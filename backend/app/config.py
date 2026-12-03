@@ -14,6 +14,11 @@ class ConfigurationError(ValueError):
     pass
 
 
+DEFAULT_FILE_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-api-1/files"
+DEFAULT_MAX_FILE_BYTES = 100 * 1024**2
+DEFAULT_FILE_CAPACITY_BYTES = 100 * 1024**3
+
+
 @dataclass(frozen=True)
 class Settings:
     database_url: str = field(repr=False)
@@ -23,6 +28,9 @@ class Settings:
     cors_origins: tuple[str, ...]
     auth_origins: tuple[str, ...] = ()
     allow_insecure_local_auth: bool = False
+    file_root: Path = DEFAULT_FILE_ROOT
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
+    file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES
 
 
 def database_address(value: str, key: str) -> str:
@@ -84,6 +92,13 @@ def runtime_database_url(env: Mapping[str, str]) -> str:
     return database_address(value, "DATABASE_URL")
 
 
+def read_byte_limit(env: Mapping[str, str], key: str, default: int) -> int:
+    value = env.get(key, str(default)).strip()
+    if not re.fullmatch(r"[0-9]{1,16}", value) or int(value) <= 0:
+        raise ConfigurationError(f"{key} 必须是正整数，单位为字节。")
+    return int(value)
+
+
 def read_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("PORT", "3000")
     if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
@@ -96,6 +111,10 @@ def read_settings(env: Mapping[str, str]) -> Settings:
     local_auth = env.get("PBDMPS_ALLOW_INSECURE_LOCAL_AUTH", "0").strip().lower()
     if local_auth not in {"0", "1", "false", "true"}:
         raise ConfigurationError("PBDMPS_ALLOW_INSECURE_LOCAL_AUTH 只接受 0、1、false 或 true。")
+    max_file_bytes = read_byte_limit(env, "PBDMPS_MAX_FILE_BYTES", DEFAULT_MAX_FILE_BYTES)
+    file_capacity_bytes = read_byte_limit(env, "PBDMPS_FILE_CAPACITY_BYTES", DEFAULT_FILE_CAPACITY_BYTES)
+    if max_file_bytes > file_capacity_bytes:
+        raise ConfigurationError("单文件额度不能超过文件库总额度。")
     return Settings(
         database_url=database_url,
         direct_url=database_address(direct_url, "DIRECT_URL") if direct_url else database_url,
@@ -104,6 +123,9 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         cors_origins=read_origins(env.get("CORS_ORIGINS", "")),
         auth_origins=read_origins(env.get("PBDMPS_AUTH_ORIGINS", ""), "PBDMPS_AUTH_ORIGINS"),
         allow_insecure_local_auth=local_auth in {"1", "true"},
+        file_root=Path(env["PBDMPS_FILE_ROOT"]).resolve() if env.get("PBDMPS_FILE_ROOT") else DEFAULT_FILE_ROOT,
+        max_file_bytes=max_file_bytes,
+        file_capacity_bytes=file_capacity_bytes,
     )
 
 

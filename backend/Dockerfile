@@ -10,6 +10,7 @@ RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirem
 RUN groupadd --gid 10001 pbdmps \
     && useradd --uid 10001 --gid pbdmps --no-create-home --shell /usr/sbin/nologin pbdmps \
     && install -d -m 0700 -o pbdmps -g pbdmps /var/lib/pbdmps/work \
+    && install -d -m 0700 -o pbdmps -g pbdmps /var/lib/pbdmps/files \
     && install -d -m 0755 -o pbdmps -g pbdmps /srv/published
 
 COPY app/ ./app/

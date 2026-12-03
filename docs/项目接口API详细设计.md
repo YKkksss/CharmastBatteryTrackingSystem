@@ -378,6 +378,12 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 
 ### 6.1 文件库与上传
 
+03.01 已接入 F01–F07、F09、F11、F12 和 F20 的基础能力。管理员从 A39 创建用途为 `library` 的上传会话，按返回的同源流式目标传输文件，确认完成后由现有 worker 校验，状态为 `ready` 时再入库。当前格式为 PDF、JPEG、PNG、WebP、GIF。首次创建会话返回 201，相同幂等请求重放 200。F06 首次建档返回 201，单一候选复用和相同请求重放返回 200。文件管理只返回文件、版本及品牌授权 ID，文件本体通过私有内容接口流式读取。
+
+基础列表支持文件名或文件 ID、所属品牌、适用品牌、分类、格式和公共分页。查看文件版本使用 F07、F09、F11，基础版只列可用版本。F12 校验员工会话、文件与版本归属，支持浏览器预览、下载和字节范围请求。首次入库创建该版本的所属品牌授权。相同内容跨品牌可共用原件，各品牌保有自己的文件条目及授权。同品牌多条匹配返回 `409 FILE_DUPLICATE_AMBIGUOUS`，给出最多 20 个候选版本。确认复用时提供 `reuse_file_version_id`，服务端复核相同摘要、品牌及有效授权。也可用 `create_distinct` 建立独立条目。
+
+03.02 通过 F05 的适用品牌查询和精确版本、品牌授权 ID 完成批次草稿挂接。完整的对象存储直传、分类维护、型号适用范围、版本替换及回收按第 07 阶段接入，匿名下载随已审核的公开文件引用接入。
+
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | F01 | POST | `/api/v1/file-upload-sessions` | 紧急 admin / 完整 staff | JSON `purpose=library` 或 `import_source`、`original_filename`、`media_type`、`byte_size`，可选 `sha256`。幂等键必填。 | 201 `UploadSession`，上传前校验相应用途、文件大小、配额与活动会话限制，发放专用于本次文件的上传目标。`import_source` 接受 UTF-8 CSV、XLSX 或完整 CSV 数据集 ZIP。 |
@@ -385,7 +391,7 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 | F03 | POST | `/api/v1/file-upload-sessions/{upload_id}/complete` | 仅会话发起人 / 两阶段 | 空 JSON。幂等键必填。资格随当前会话和用途重新校验。 | 202 `{job_id,resource_id,status}`，`resource_id=upload_id`。校验上传完成、真实内容类型、大小、SHA-256；验证完成后 F04 才返回 `ready`。 |
 | F04 | GET | `/api/v1/file-upload-sessions/{upload_id}` | 仅会话发起人 / 两阶段 | 无。 | 200 `UploadSession`，包含阶段、已确认字节数、真实文件属性、错误与到期时间。相同内容只提示可复用，最终根据使用方的建档决定执行。 |
 | F05 | GET | `/api/v1/files` | 紧急 admin / 完整 staff | `q`、`owner_brand_id`、`use_brand_id`、`model_id`（携带 `use_brand_id`）、`category_id`、`format`、`state=active/trashed`、公共分页及排序。 | 200 分页 `FileSummary`。用于选择引用时返回对目标品牌已授权、未撤回的具体版本及 `grant_id`。后台统一库允许全品牌查询，所属品牌/适用品牌分别筛选。 |
-| F06 | POST | `/api/v1/files` | 紧急 admin / 完整 staff | `upload_id`、`owner_brand_id`、`category_id`、`display_name`，可选 `version_label`、`duplicate_action=return_existing/create_distinct`。默认 `return_existing`。幂等键必填。 | 201 `{file,version,grant_id,reused_blob}`。同品牌已有可用相同内容时，默认 200 返回已授权候选、本次未新建；有多条候选时返回 409 与可选 ID，允许用户选用既有项或明确建档。 |
+| F06 | POST | `/api/v1/files` | 紧急 admin / 完整 staff | `upload_id`、`owner_brand_id`、`category_id`、`display_name`，可选 `version_label`、`duplicate_action=return_existing/create_distinct` 和 `reuse_file_version_id`。默认 `return_existing`。幂等键必填。 | 201 `{file,version,grant_id,reused_blob}`。仅有一条相同内容候选时默认复用并返回 200，也可明确指定候选版本。存在多条候选而未提供选择时返回 409。 |
 | F07 | GET | `/api/v1/files/{file_id}` | 紧急 admin / 完整 staff | 无。 | 200 `FileSummary` 加引用计数、版本入口、回收状态、所属品牌和当前展示的库内版本。返回该文件的 ETag。 |
 | F08 | PATCH | `/api/v1/files/{file_id}` | admin / 完整 | `display_name`、`category_id` 至少一项。使用 If-Match。 | 200 新 `FileSummary` 与 ETag。既有冻结槽位的名称或分类保持冻结值。 |
 | F09 | GET | `/api/v1/files/{file_id}/versions` | 紧急 admin / 完整 staff | `state=active/trashed/all`、公共分页。 | 200 分页 `FileVersion`，按版本号倒序。 |

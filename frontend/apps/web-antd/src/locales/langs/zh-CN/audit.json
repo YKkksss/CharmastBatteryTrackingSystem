@@ -35,7 +35,8 @@
     "model_default": "型号默认资料",
     "bulk_runs": "批量录入",
     "batch_routes": "固定地址",
-    "legacy_qr_routes": "历史地址"
+    "legacy_qr_routes": "历史地址",
+    "library_files": "库内文件"
   },
   "actions": {
     "brand_create": "新增品牌",
@@ -51,6 +52,8 @@
     "batch_delete_test": "删除测试批次",
     "bulk_import_confirm": "确认批量录入",
     "batch_route_reserve": "分配固定地址",
-    "batch_legacy_route_register": "登记历史地址"
+    "batch_legacy_route_register": "登记历史地址",
+    "file_create": "文件入库",
+    "file_reuse": "复用文件"
   }
 }

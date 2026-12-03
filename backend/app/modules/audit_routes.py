@@ -19,7 +19,7 @@ BUSINESS_ACTIONS = [
     "brand_create", "brand_update", "brand_profile_update",
     "model_create", "model_update", "model_default_basics_update",
     "variant_create", "variant_update", "batch_create", "batch_update", "batch_delete_test",
-    "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register",
+    "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register", "file_create", "file_reuse",
 ]
 SUMMARY_COLUMNS = "id, occurred_at, actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome"
 BUSINESS_SCOPE = "brand_id IS NOT NULL AND action = ANY(%s)"

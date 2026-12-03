@@ -144,6 +144,8 @@ const actions = computed(() =>
     'bulk_import_confirm',
     'batch_route_reserve',
     'batch_legacy_route_register',
+    'file_create',
+    'file_reuse',
   ]),
 );
 const kinds = computed(() =>
@@ -157,6 +159,7 @@ const kinds = computed(() =>
     'bulk_runs',
     'batch_routes',
     'legacy_qr_routes',
+    'library_files',
   ]),
 );
 const outcomes = computed(() => choices('outcomes', ['success', 'blocked']));

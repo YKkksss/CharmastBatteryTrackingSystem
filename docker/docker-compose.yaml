@@ -2,6 +2,9 @@ name: pbdmps
 
 x-app-environment: &app-environment
   PBDMPS_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?请先在 docker/.env 设置 POSTGRES_PASSWORD}
+  PBDMPS_FILE_ROOT: /var/lib/pbdmps/files
+  PBDMPS_MAX_FILE_BYTES: ${PBDMPS_MAX_FILE_BYTES:-104857600}
+  PBDMPS_FILE_CAPACITY_BYTES: ${PBDMPS_FILE_CAPACITY_BYTES:-107374182400}
 
 x-logging: &logging
   driver: local
@@ -74,6 +77,8 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS-http://127.0.0.1:5173,http://localhost:5173}
       PBDMPS_AUTH_ORIGINS: ${PBDMPS_AUTH_ORIGINS:-}
       FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+    volumes:
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-api-1/files:/var/lib/pbdmps/files
     tmpfs:
       - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
     ports:
@@ -97,6 +102,7 @@ services:
     command: ["python", "-m", "app.worker"]
     volumes:
       - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-worker-1/work:/var/lib/pbdmps/work
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-api-1/files:/var/lib/pbdmps/files
       - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-public-1/published:/srv/published
 
   public:

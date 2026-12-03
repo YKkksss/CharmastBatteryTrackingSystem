@@ -26,10 +26,10 @@ INITIAL = {
 
 
 @asynccontextmanager
-async def brand_client(dsn):
+async def brand_client(dsn, *, settings=None):
     password = "local-" + uuid4().hex
     user_id = bootstrap_administrator(dsn, "brand-admin", "品牌管理员", password)
-    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn)
+    settings = replace(settings or read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:

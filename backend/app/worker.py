@@ -6,13 +6,18 @@ import signal
 import sys
 import tempfile
 from collections.abc import Callable
+from functools import partial
+from pathlib import Path
 from threading import Event
+from time import monotonic
 from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from app.config import get_settings
+from app.modules.files.storage import UPLOAD_JOB
+from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
 
 
 WORKER_LOCK = 708213002
@@ -112,7 +117,9 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
     return True
 
 
-def serve(dsn: str, stop: Event) -> None:
+def serve(dsn: str, stop: Event, *, file_root: Path | None = None) -> None:
+    handlers = HANDLERS if file_root is None else {**HANDLERS, UPLOAD_JOB: partial(verify_file_upload, root=file_root)}
+    next_cleanup = 0.0
     while not stop.is_set():
         try:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker") as connection:
@@ -120,7 +127,13 @@ def serve(dsn: str, stop: Event) -> None:
                     connection.execute("LISTEN pbdmps_jobs")
                     print("后台任务进程已就绪", flush=True)
                     while not stop.is_set():
-                        if not run_one(connection, HANDLERS):
+                        if file_root is not None and monotonic() >= next_cleanup:
+                            next_cleanup = monotonic() + 60
+                            try:
+                                clean_staged_uploads(connection, file_root)
+                            except OSError:
+                                print("文件暂存目录暂时无法清理", file=sys.stderr, flush=True)
+                        if not run_one(connection, handlers):
                             for _ in connection.notifies(timeout=2.0, stop_after=1):
                                 break
                 else:
@@ -137,12 +150,13 @@ def main() -> int:
     commands.add_parser("status").add_argument("id", type=UUID)
     args = parser.parse_args()
     try:
-        dsn = get_settings().database_url
+        settings = get_settings()
+        dsn = settings.database_url
         if args.command is None:
             stop = Event()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signal.signal(sig, lambda *_: stop.set())
-            serve(dsn, stop)
+            serve(dsn, stop, file_root=settings.file_root)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":

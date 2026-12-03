@@ -27,6 +27,7 @@ from app.modules.catalog.bulk_routes import router as bulk_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.logos import router as logo_router
 from app.modules.catalog.routes import router as catalog_router
+from app.modules.files.routes import router as files_router
 
 
 SECURITY_HEADERS = {
@@ -130,6 +131,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(batch_link_router)
     app.include_router(bulk_router)
     app.include_router(logo_router)
+    app.include_router(files_router)
 
     @app.api_route("/health/live", methods=["GET", "HEAD"])
     async def live() -> JSONResponse:

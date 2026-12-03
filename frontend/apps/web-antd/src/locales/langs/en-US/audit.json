@@ -35,7 +35,8 @@
     "model_default": "Model defaults",
     "bulk_runs": "Bulk intake",
     "batch_routes": "Fixed address",
-    "legacy_qr_routes": "Legacy address"
+    "legacy_qr_routes": "Legacy address",
+    "library_files": "Library file"
   },
   "actions": {
     "brand_create": "Create brand",
@@ -51,6 +52,8 @@
     "batch_delete_test": "Delete test batch",
     "bulk_import_confirm": "Confirm bulk intake",
     "batch_route_reserve": "Assign fixed address",
-    "batch_legacy_route_register": "Register legacy address"
+    "batch_legacy_route_register": "Register legacy address",
+    "file_create": "Register library file",
+    "file_reuse": "Reuse library file"
   }
 }

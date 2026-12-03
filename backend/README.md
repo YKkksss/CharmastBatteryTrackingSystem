@@ -101,6 +101,16 @@ $env:PBDMPS_ALLOW_INSECURE_LOCAL_AUTH = '1'
 
 2026-12-03 在隔离 PostgreSQL 通过全部 92 项后端测试。隔离浏览器验证了取消、删除、占位保护、日志筛选和详情，以及版本冲突后回读最新身份并重新确认。[删除与日志回归](./tests/test_batch_delete_and_audit.py)
 
+### 基础文件库
+
+应用 `0013` 后，管理员可上传 PDF、JPEG、PNG、WebP 或 GIF。浏览器按会话流式上传，worker 校验实收大小、SHA-256 与文件格式。校验通过后在管理端明确保存至文件库。物理存储按摘要复用，文件及版本按稳定 ID 访问。管理端下载和预览使用员工同源入口，支持 Range。图片校验限制单张最大 2500 万像素，PDF 检查文件头及末尾的交叉引用和结束标记。已发布的匿名附件入口另随公开发布接入。
+
+本机和 Compose worker 共用 `docker/volumes/pbdmps-api-1/files`。本地 API 以该宿主目录为默认文件根，可用 `PBDMPS_FILE_ROOT` 覆盖。Compose API 和 worker 将该目录绑定到 `/var/lib/pbdmps/files`。Linux 部署时先建立目录并赋给容器用户 UID/GID 10001，HTTPS 管理代理的请求体限额和超时按配置上限设置。Nginx 的公开页容器独立挂载发布目录。
+
+默认单文件额度 100 MiB，文件库额度 100 GiB，分别由 `PBDMPS_MAX_FILE_BYTES` 和 `PBDMPS_FILE_CAPACITY_BYTES` 配置。上传前同时核对已登记物理用量与有效上传会话预留。上传会话有效 2 小时，单次流式请求限 8 分钟；本次传输受短时租约保护，失败可在同会话中重传。worker 定期清理过期、失败和已入库的临时文件。日常备份应把 PostgreSQL 与私有文件根保存在对应的恢复点。[文件库接口](../docs/项目接口API详细设计.md#61-文件库与上传) · [隔离库回归](./tests/test_file_library.py)
+
+2026-12-03，94 项后端测试通过。隔离浏览器验证了 PDF 和 PNG 上传、校验后入库、刷新读取原件及按名称搜索。Compose 已应用迁移，确认任务进程能写入私有挂载。
+
 开发队列和公开页时，可在项目根目录执行以下命令，将任务进程和 Nginx 一并启动。FastAPI 仍由本机 Python 进程提供。
 
 ```powershell
@@ -115,6 +125,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile ap
 |---|---|---|
 | `docker/volumes/pbdmps-db-1/data/` | `db` 的 `/var/lib/postgresql/data` | PostgreSQL 17 的数据库集群，包括品牌数据、任务和迁移历史。 |
 | `docker/volumes/pbdmps-worker-1/work/` | `worker` 的 `/var/lib/pbdmps/work` | 临时文件和批量任务的工作空间，由任务进程读写。 |
+| `docker/volumes/pbdmps-api-1/files/` | `api` 和 `worker` 的 `/var/lib/pbdmps/files` | 私有库原件和上传暂存。开发期本机 FastAPI 可直接使用同一宿主目录。 |
 | `docker/volumes/pbdmps-public-1/published/` | `worker` 和 `public` 的 `/srv/published` | worker 写入已发布文件，Nginx 只读提供页面。 |
 
 首次在 Linux 宿主机准备目录时，将空的 `work` 和 `published` 目录的属主和属组设为 `10001:10001`。工作目录权限可设为 `0700`；公开目录及其公开子目录应允许 Nginx 的 UID 101 遍历，公开文件应允许其读取，通常分别使用 `0755` 和 `0644`。PostgreSQL 数据目录交给数据库镜像的入口程序设置属主和权限。运行数据已通过 `docker/.gitignore` 排除。
@@ -125,7 +136,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile ap
 |---|---|
 | `api` | 提供健康探针、管理员登录和退出、当前会话、品牌工作区与资料草稿、Logo、型号、颜色和批次建档。连接池按需建立，最多四个连接，闲置连接可回收。 |
 | `db` | 保留既有品牌主键、唯一代码与创建时间，存储六品牌的初始草稿、候选域名、Logo、型号颜色、批次草稿和幂等记录。员工账号、会话、登录限流、审计、任务和迁移历史保存在同一个数据库。 |
-| `worker` | 一个独立 Python 进程执行持久任务。当前内置数据库与工作盘诊断。任务入队支持幂等键、失败退避重试和重启恢复。容器的临时文件写入挂载的工作目录。 |
+| `worker` | 一个独立 Python 进程执行数据库与工作盘诊断、文件校验和暂存清理。任务入队支持幂等键、失败退避重试和重启恢复。容器的临时文件写入挂载目录。 |
 | `public` | Nginx 从只读挂载的发布目录按域名和固定批次路径提供已发布静态文件，支持语言选择和英语回退。员工 API、数据库和任务进程停机期间可继续读取已存在的页面。 |
 | `migrate` | 部署时一次性运行。迁移完成后启动管理 API 和任务进程。三种 Python 入口使用同一镜像，生产镜像只安装运行依赖。 |
 

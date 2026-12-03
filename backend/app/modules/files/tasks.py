@@ -1,0 +1,63 @@
+from pathlib import Path
+from time import time
+from uuid import UUID
+
+from app.modules.files.storage import FILE_LIBRARY_LOCK, file_digest, matches_media, staging_path, storage_key
+
+
+def verify_file_upload(connection, job_id: UUID, payload: dict, *, root: Path) -> dict:
+    upload_id = UUID(payload["upload_id"])
+    row = connection.execute("""
+        SELECT status, expires_at <= CURRENT_TIMESTAMP, declared_byte_size, declared_media_type, received_sha256
+        FROM public.file_upload_sessions WHERE id = %s AND verify_job_id = %s FOR UPDATE
+    """, (upload_id, job_id)).fetchone()
+    if row is None or row[0] != "verifying":
+        return {"status": "skipped"}
+    _, expired, size, media_type, expected = row
+    if expired:
+        connection.execute("UPDATE public.file_upload_sessions SET status = 'expired' WHERE id = %s", (upload_id,))
+        return {"status": "expired"}
+
+    path = staging_path(root, upload_id)
+    error = None
+    if path.stat().st_size != size or file_digest(path) != expected:
+        error = "FILE_CHECKSUM_MISMATCH"
+    elif not matches_media(path, media_type):
+        error = "FILE_MEDIA_TYPE_UNSUPPORTED"
+    status = "failed" if error else "ready"
+    connection.execute("""
+        UPDATE public.file_upload_sessions SET status = %s, media_type = %s, error = %s WHERE id = %s
+    """, (status, media_type if not error else None, error, upload_id))
+    return {"status": status}
+
+
+def clean_staged_uploads(connection, root: Path) -> None:
+    with connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
+        connection.execute("""
+            UPDATE public.file_upload_sessions u SET status = 'failed', error = 'FILE_VERIFY_FAILED'
+            FROM public.background_jobs j WHERE u.verify_job_id = j.id AND u.status = 'verifying' AND j.state = 'failed'
+        """)
+        connection.execute("""
+            UPDATE public.file_upload_sessions SET status = 'expired', transfer_token = NULL, transfer_until = NULL
+            WHERE expires_at <= CURRENT_TIMESTAMP AND status IN ('pending', 'uploaded', 'verifying', 'ready')
+        """)
+        rows = connection.execute("""
+            SELECT id, received_sha256 FROM public.file_upload_sessions
+            WHERE staging_cleaned_at IS NULL AND status IN ('failed', 'expired', 'consumed')
+            ORDER BY expires_at, id LIMIT 24 FOR UPDATE SKIP LOCKED
+        """).fetchall()
+        for upload_id, digest in rows:
+            staging_path(root, upload_id).unlink(missing_ok=True)
+            if digest and not connection.execute("SELECT 1 FROM public.file_blobs WHERE sha256 = %s", (digest,)).fetchone():
+                (root / storage_key(digest)).unlink(missing_ok=True)
+            connection.execute("""
+                UPDATE public.file_upload_sessions SET staging_cleaned_at = CURRENT_TIMESTAMP WHERE id = %s
+            """, (upload_id,))
+    threshold = time() - 2 * 60 * 60
+    for part in (root / "staging").glob("*.part"):
+        try:
+            if part.stat().st_mtime < threshold:
+                part.unlink(missing_ok=True)
+        except FileNotFoundError:
+            continue
