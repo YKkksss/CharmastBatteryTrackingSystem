@@ -1,0 +1,163 @@
+<script lang="ts" setup>
+import type {
+  BatchBasicInfo,
+  CatalogModel,
+  CatalogModelDefaults,
+} from '#/api/core/catalog';
+
+import { onScopeDispose, ref, shallowRef } from 'vue';
+
+import { useVbenDrawer } from '@vben/common-ui';
+
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  DescriptionsItem,
+  Form,
+} from 'ant-design-vue';
+
+import { catalogApi } from '#/api/core/catalog';
+import { getApiMessage } from '#/api/request';
+import { $t } from '#/locales';
+
+import BasicInfoFields from './basic-info-fields.vue';
+import {
+  preserveBasicEdits,
+  trimBasicInfo,
+  useCatalogEditor,
+} from './catalog-editor-state';
+
+const props = defineProps<{ brandId: string; model: CatalogModel }>();
+const emit = defineEmits<{ saved: [] }>();
+const { error, persist, reset, saving, stale } = useCatalogEditor();
+const snapshot = shallowRef<CatalogModelDefaults>();
+const fields = ref<BatchBasicInfo>({});
+const reading = ref(false);
+const reloaded = ref(false);
+let controller: AbortController | undefined;
+
+const [Drawer, drawerApi] = useVbenDrawer({
+  onBeforeClose: () => !saving.value,
+  onConfirm: save,
+  onOpenChange(open) {
+    if (!open) controller?.abort();
+  },
+});
+
+onScopeDispose(() => controller?.abort());
+
+async function readLatest() {
+  if (reading.value || saving.value) return;
+  const base = snapshot.value;
+  const request = new AbortController();
+  controller = request;
+  reading.value = true;
+  error.value = '';
+  try {
+    const latest = await catalogApi.modelDefaults(
+      props.brandId,
+      props.model.id,
+      request.signal,
+    );
+    if (request.signal.aborted) return;
+    fields.value = base
+      ? preserveBasicEdits(base.basic_info, fields.value, latest.basic_info)
+      : { ...latest.basic_info };
+    snapshot.value = latest;
+    reloaded.value = Boolean(base);
+    reset();
+  } catch (reason) {
+    if (!request.signal.aborted) {
+      error.value = getApiMessage(reason, $t('catalog.loadFailed'));
+    }
+  } finally {
+    if (!request.signal.aborted) reading.value = false;
+  }
+}
+
+function open() {
+  reset();
+  reading.value = false;
+  reloaded.value = false;
+  snapshot.value = undefined;
+  fields.value = {};
+  drawerApi.open();
+  void readLatest();
+}
+
+async function save() {
+  const version = snapshot.value?.version;
+  if (version === undefined || reading.value) return;
+  await persist(
+    () =>
+      catalogApi.updateModelDefaults(
+        props.brandId,
+        props.model.id,
+        trimBasicInfo(fields.value),
+        version,
+      ),
+    () => {
+      emit('saved');
+      drawerApi.close();
+    },
+  );
+}
+
+defineExpose({ open });
+</script>
+
+<template>
+  <Drawer
+    class="w-full sm:!w-[538px]"
+    content-class="space-y-3 px-5 py-5"
+    :confirm-text="$t('catalog.saveModelDefaults')"
+    :loading="reading"
+    :show-confirm-button="Boolean(snapshot) && !stale"
+    :submitting="saving"
+    :title="$t('catalog.editModelDefaults')"
+  >
+    <Alert v-if="error" :message="error" show-icon type="error">
+      <template v-if="stale || !snapshot" #action>
+        <Button size="small" @click="readLatest">{{
+          $t('catalog.reload')
+        }}</Button>
+      </template>
+    </Alert>
+    <Alert
+      v-else-if="reloaded"
+      :message="$t('catalog.reloadedWithEdits')"
+      show-icon
+      type="info"
+    />
+    <template v-if="snapshot">
+      <Card :title="$t('catalog.defaultVersions')" size="small">
+        <Descriptions :column="{ xs: 1, sm: 2 }" layout="vertical" size="small">
+          <DescriptionsItem :label="$t('catalog.brandModel')">
+            {{ model.brand_model }}
+          </DescriptionsItem>
+          <DescriptionsItem :label="$t('catalog.adoptedVersion')">
+            {{ snapshot.adopted_version ?? $t('catalog.noAdoptedVersion') }}
+          </DescriptionsItem>
+        </Descriptions>
+      </Card>
+      <Form
+        :disabled="reading || saving || stale"
+        layout="vertical"
+        @finish="save"
+      >
+        <Card :title="$t('catalog.modelDefaults')" size="small">
+          <p class="mb-3 text-sm text-muted-foreground">
+            {{ $t('catalog.modelDefaultsHelp') }}
+          </p>
+          <BasicInfoFields
+            id-prefix="model-default"
+            :values="fields"
+            @change="(field, value) => (fields[field] = value)"
+          />
+        </Card>
+      </Form>
+    </template>
+  </Drawer>
+</template>

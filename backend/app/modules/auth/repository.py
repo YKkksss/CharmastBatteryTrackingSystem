@@ -1,0 +1,193 @@
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from uuid import UUID
+
+from psycopg import AsyncConnection
+from psycopg.rows import class_row
+
+from app.errors import ApiError
+
+
+AUDIT_SQL = """
+    INSERT INTO public.audit_events
+        (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, correlation_id)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class StaffAccount:
+    id: UUID
+    username: str
+    display_name: str
+    role: str
+    status: str
+    password_hash: str | None
+    auth_version: int
+
+    def summary(self) -> dict[str, str | UUID]:
+        return {
+            "id": self.id,
+            "username": self.username,
+            "display_name": self.display_name,
+            "role": self.role,
+            "status": self.status,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class StaffSession:
+    id: UUID
+    user_id: UUID
+    username: str
+    display_name: str
+    role: str
+    status: str
+    auth_version: int
+    created_at: datetime
+    last_seen_at: datetime
+    expires_at: datetime
+    mfa_verified_at: datetime | None
+
+    def view(self) -> dict:
+        return {
+            "id": self.id,
+            "created_at": self.created_at,
+            "last_seen_at": self.last_seen_at,
+            "expires_at": self.expires_at,
+            "current": True,
+            "user": {
+                "id": self.user_id,
+                "username": self.username,
+                "display_name": self.display_name,
+                "role": self.role,
+                "status": self.status,
+            },
+            "capabilities": ["catalog.read"],
+            "mfa_verified_at": self.mfa_verified_at,
+        }
+
+
+async def reserve_login_attempt(
+    connection: AsyncConnection,
+    now: datetime,
+    source_bucket: str,
+    account_bucket: str,
+) -> None:
+    window_start = now.replace(second=0, microsecond=0)
+    async with connection.transaction():
+        for bucket, limit in [("all", 90), (source_bucket, 30), (account_bucket, 6)]:
+            result = await connection.execute("""
+                INSERT INTO public.auth_login_limits (bucket, window_start, attempts)
+                VALUES (%s, %s, 1)
+                ON CONFLICT (bucket, window_start) DO UPDATE
+                SET attempts = auth_login_limits.attempts + 1
+                WHERE auth_login_limits.attempts < %s
+                RETURNING attempts
+            """, (bucket, window_start, limit))
+            row = await result.fetchone()
+            if row is None:
+                raise ApiError(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试。", headers={
+                    "Retry-After": str(60 - now.second),
+                })
+            if bucket == "all" and row[0] == 1:
+                await connection.execute(
+                    "DELETE FROM public.auth_login_limits WHERE window_start < %s",
+                    (window_start - timedelta(hours=1),),
+                )
+
+
+async def find_account(connection: AsyncConnection, username: str) -> StaffAccount | None:
+    async with connection.cursor(row_factory=class_row(StaffAccount)) as cursor:
+        await cursor.execute("""
+            SELECT id, username, display_name, role, status, password_hash, auth_version
+            FROM public.app_users
+            WHERE username = %s
+        """, (username,))
+        return await cursor.fetchone()
+
+
+async def find_session(
+    connection: AsyncConnection,
+    token_digest: bytes,
+    touch: bool = False,
+) -> StaffSession | None:
+    async with connection.cursor(row_factory=class_row(StaffSession)) as cursor:
+        await cursor.execute("""
+            SELECT s.id, u.id AS user_id, u.username, u.display_name, u.role, u.status,
+                   s.auth_version, s.created_at, s.last_seen_at, s.expires_at, s.mfa_verified_at
+            FROM public.user_sessions AS s
+            JOIN public.app_users AS u ON u.id = s.user_id
+            WHERE s.token_digest = %s AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP
+              AND u.status = 'active' AND u.role = 'admin' AND u.auth_version = s.auth_version
+        """, (token_digest,))
+        session = await cursor.fetchone()
+
+    if session is not None and touch:
+        result = await connection.execute("""
+            UPDATE public.user_sessions
+            SET last_seen_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+              AND last_seen_at < CURRENT_TIMESTAMP - INTERVAL '5 minutes'
+            RETURNING last_seen_at
+        """, (session.id,))
+        row = await result.fetchone()
+        if row:
+            session = replace(session, last_seen_at=row[0])
+    return session
+
+
+async def create_session(
+    connection: AsyncConnection,
+    account: StaffAccount,
+    token_digest: bytes,
+    duration_seconds: int,
+    previous_token_digest: bytes | None,
+    request_id: UUID,
+) -> tuple[StaffAccount, datetime] | None:
+    async with connection.transaction():
+        async with connection.cursor(row_factory=class_row(StaffAccount)) as cursor:
+            await cursor.execute("""
+                SELECT id, username, display_name, role, status, password_hash, auth_version
+                FROM public.app_users
+                WHERE id = %s AND status = 'active' AND role = 'admin'
+                      AND auth_version = %s AND password_hash = %s
+                FOR UPDATE
+            """, (account.id, account.auth_version, account.password_hash))
+            current = await cursor.fetchone()
+        if current is None:
+            return None
+
+        if previous_token_digest is not None:
+            await connection.execute("""
+                UPDATE public.user_sessions SET revoked_at = CURRENT_TIMESTAMP
+                WHERE token_digest = %s AND revoked_at IS NULL
+            """, (previous_token_digest,))
+
+        result = await connection.execute("""
+            INSERT INTO public.user_sessions (user_id, token_digest, auth_version, expires_at)
+            VALUES (%s, %s, %s, CURRENT_TIMESTAMP + make_interval(secs => %s))
+            RETURNING id, expires_at
+        """, (current.id, token_digest, current.auth_version, duration_seconds))
+        session_id, expires_at = await result.fetchone()
+        await connection.execute(
+            AUDIT_SQL,
+            (current.id, "employee", current.display_name, "user_session", str(session_id), "login", "success", request_id),
+        )
+        return current, expires_at
+
+
+async def revoke_session(connection: AsyncConnection, session: StaffSession, request_id: UUID) -> None:
+    async with connection.transaction():
+        result = await connection.execute("""
+            UPDATE public.user_sessions SET revoked_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND revoked_at IS NULL
+            RETURNING id
+        """, (session.id,))
+        if await result.fetchone() is None:
+            return
+        await connection.execute(
+            AUDIT_SQL,
+            (session.user_id, "employee", session.display_name, "user_session", str(session.id),
+             "logout", "success", request_id),
+        )

@@ -1,0 +1,212 @@
+# FastAPI 本机开发与单套部署
+
+六个品牌共用一个 PostgreSQL 17、一套管理服务和一个公开入口。后台使用 Python 3.13、FastAPI 和 Uvicorn。首期按欧洲单台 4 vCPU、8 GB 内存起测。业务范围和验收数据以[甲方最新版原稿](../docs/外包开发需求与验收标准-最新版.md)为准。
+
+管理端、公开批次页及发布节点的请求、响应和联调顺序见[项目接口 API 详细设计](../docs/项目接口API详细设计.md)。
+
+批次建档和首发地址生成复用 [catalog/identity.py](./app/modules/catalog/identity.py)。样本、候选判重规则和验证命令见[批次身份与永久地址数据字典](../docs/批次身份与永久地址数据字典.md)。
+
+## 本机开发
+
+前期在宿主机运行 FastAPI，数据库由名为 `pbdmps` 的 Docker Compose 项目管理。`docker/.env` 设置 PostgreSQL 密码和宿主机端口，`backend/.env` 的 `DATABASE_URL` 指向同一端口。本机当前数据库地址为 `127.0.0.1:5433`，FastAPI 地址为 `127.0.0.1:3000`。新机器使用 [Docker 环境示例](../docker/.env.example) 和[后端环境示例](./.env.example) 建立这两个文件，设置自己的密码并核对端口。进程环境中的同名配置优先。
+
+首次从旧版命名卷切换的环境，先完成[旧卷迁移](#迁移旧命名卷)。新环境或已完成迁移的环境，从项目根目录启动数据库并进入后端目录。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml up -d --wait db
+Set-Location backend
+```
+
+首次用 Python 3.13 建立虚拟环境并安装依赖。已有虚拟环境时，依赖锁文件变更后在原环境中重新执行安装命令。
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-test.txt
+```
+
+先应用数据库迁移，再启动相同版本的 FastAPI。若之前启用了容器化 API，先在项目根目录执行 `docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app stop api`，释放相同的监听端口。初次开户时用实际员工用户名替换示例中的 `administrator`，执行开户命令后按提示输入两次密码。已有管理员的环境只需迁移和启动，跳过开户命令。
+
+```powershell
+.\.venv\Scripts\python.exe -m app.migrate
+.\.venv\Scripts\python.exe -m app.modules.auth.bootstrap --username administrator --display-name '公司管理员'
+$env:PBDMPS_ALLOW_INSECURE_LOCAL_AUTH = '1'
+.\.venv\Scripts\python.exe -m app.main
+```
+
+在另一个 PowerShell 窗口执行 `Invoke-RestMethod -Uri 'http://127.0.0.1:3000/health/ready'`，返回 `ready` 即表示本机 API 已能读取品牌和会话结构。员工从前端同源入口登录。若 API 端口改动，在前端启动终端用 `PBDMPS_API_TARGET` 指向实际本机 API 地址。[前端启动说明](../frontend/README.md)
+
+本机回环 HTTP 模式用于开发。生产管理入口用 HTTPS，代理保留原始 Host 并覆盖客户端传入的转发头。若由 HTTPS 网关终止 TLS，在 API 进程环境（容器部署用 `docker/.env`）配置 `FORWARDED_ALLOW_IPS` 为实际受信管理网关地址，使 API 能读取其 `X-Forwarded-Proto`。登录写入校验 Origin，`PBDMPS_AUTH_ORIGINS` 可设置员工入口的完整来源。Cookie 在生产使用 Secure、HttpOnly、SameSite=Lax，数据库保存会话令牌摘要。登录、退出和初始开户在同一事务记录对应操作与审计。
+
+新登录签发的员工会话与浏览器 Cookie 从登录起有效 7 天。已签发会话按原到期时间处理，重新登录后使用 7 天有效期。
+
+### 已有员工账号切换为用户名
+
+升级时先停止旧版管理 API，再应用 [用户名迁移](./migrations/0006_staff_usernames.sql) 并启动新版管理 API 和员工端。迁移按现有员工 ID 保留密码、会话与审计归属。旧邮箱 `@` 前的部分符合用户名规则、在历史账号中唯一且避开迁移保留格式时，会沿用为用户名。其他账号分配 `migrated-` 加原员工 UUID 去掉连字符后的 32 位十六进制字符。部署人员可在受控数据库内按员工 ID 核对 `app_users.username`，通过公司认可的渠道把用户名告知员工。
+
+用户名区分于业务日志和界面使用的展示名。用户名去除首尾空白后统一为小写，允许 3–64 个英文字母、数字、点、下划线或连字符，以英文字母或数字开头。预先记录各员工的稳定 ID，方便从旧邮箱切换后核对账号和归属。
+
+### 品牌配置与 Logo 草稿
+
+[配置迁移](./migrations/0007_brand_configuration.sql)按稳定品牌代码给已有工作区补齐六品牌公开名称、官网、主色草稿以及候选域名。候选域名起始状态为待验证。迁移保留已有工作区的 UUID、代码和内部名称。新增工作区可以先无域名，品牌数量可继续增加。
+
+在员工工作台选择品牌后维护工作区和品牌资料。管理员可分别保存内部名称、说明以及公开名称、官网、主色和 Logo 草稿。内部信息和公开草稿使用各自的版本，遇到版本冲突时重新读取最新内容后修改。品牌资料随后由批次首发流程确认，正式素材、域名及证书由甲方确认。Logo 接受 PNG、JPEG 或 WebP 静态图片，单张至多 2 MiB、原始最长边至多 2048 像素。系统转换为最长边至多 512 像素的 PNG，通过员工入口鉴权预览。当前小型 Logo 文件由数据库备份覆盖，通用文件库接入后按历史草稿引用迁移。[工作区和草稿接口](../docs/项目接口API详细设计.md#32-品牌和网站绑定)
+
+2026-12-03 已在本机开发库应用 0007，核对六个初始品牌、待验证域名和现有管理员。用独立 PostgreSQL、FastAPI 和前端浏览器会话验证新增无域名品牌、分别编辑两类资料、Logo 上传预览和移除、刷新恢复、并发冲突后重新加载。后端新增集成测试覆盖六品牌初始配置、幂等和审计、跨品牌 Logo 请求拒绝、旧草稿文件保留及无会话请求拒绝。
+
+### 管理员与品牌工作台本机验证
+
+2026-12-03 使用隔离 PostgreSQL 17 应用全部迁移和创建两名测试管理员。通过 Antdv 开发入口的两个独立 Chromium 上下文验证实际登录、会话独立、六品牌列表读取、选择与刷新恢复，以及退出后再次请求员工接口得到 401。第二个浏览器退出前仍可读取品牌列表。通过本机公开 Nginx 向品牌 Host 请求员工 API 返回 404。后端全量 62 项和前端单元测试 843 项通过，管理端通过类型检查和生产构建。正式验收时，在约定的 HTTPS 管理入口用两台获准员工电脑复测。
+
+2026-12-03 在本机开发库应用 `0006_staff_usernames.sql`，核对员工表已使用 `username` 且已移除 `login_email`。用迁移前的密码在 Antdv 员工入口输入带空白和大写的用户名，拖动滑块后进入品牌工作台。登录和会话返回规范化用户名，通过页头退出后回到登录页，原会话返回 401，旧邮箱字段请求返回 422。隔离库覆盖同名账号分配及密码、会话和审计关联保留。后端全量 64 项、前端单元测试 843 项、管理端类型检查和生产构建均通过。
+
+### 型号、颜色与批次建档
+
+2026-12-03 在隔离 PostgreSQL 17 上应用 `0001`–`0008` 并运行全部 69 项后端测试。覆盖同品牌同型号的异色同批号、同色同月多批、跨品牌引用限制、源批号保真、创建幂等、并发版本冲突和操作审计。实际浏览器使用隔离数据建一个型号、两种颜色和三个批次，核对批号搜索、负责人、批次独立编辑和品牌切换。已在本机开发库应用 `0008`。
+
+当前用品牌、颜色、年月和原始批号判重，生产使用口径待甲方样本确认。基础资料写入各批次独立草稿，固定地址与发布结果由后续步骤接通。[建档迁移](./migrations/0008_catalog_identity.sql) · [回归测试](./tests/test_catalog_entries.py) · [接口设计](../docs/项目接口API详细设计.md#33-型号颜色与批次)
+
+### 型号默认资料与批次草稿复用
+
+在型号详情编辑默认基本资料，保存后的版本供以后建档。新建批次可按型号与颜色查看来源并带入资料，每批保留独立草稿及初次采用的来源版本。建档期间来源发生变化时需重新读取并核对，已手动输入或清空的字段可以继续保存。保存已有批次时校验该批次版本。此阶段复用现有内容对象和版本表，无需新增迁移。
+
+2026-12-03 在隔离库运行全部 72 项后端测试，通过跨品牌关系、幂等、版本冲突、已有结构和附件版本引用复制等校验。浏览器用同一版默认资料建两批，修改第一批后第二批保留原值和来源版。测试建档期间默认资料由第 2 版更新到第 3 版，重读后保留了手填字段，并采用第 3 版的其他字段。实际文件上传和选用在 03.01–03.02 接续，原线上页由发布联调验证。[复用测试](./tests/test_draft_reuse.py) · [接口设计](../docs/项目接口API详细设计.md#33-型号颜色与批次)
+
+开发队列和公开页时，可在项目根目录执行以下命令，将任务进程和 Nginx 一并启动。FastAPI 仍由本机 Python 进程提供。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app up -d --build db migrate worker public
+```
+
+### 本机挂载目录
+
+下表使用默认 Compose 项目名 `pbdmps`，路径均相对于项目根目录。自定义项目名时，目录名中的项目前缀随之调整。数据库和发布文件在容器重建后仍留在工作目录。worker 和 Nginx 共享同一份公开文件，各自的挂载权限见下表。
+
+| 宿主机目录 | 容器内位置 | 用途 |
+|---|---|---|
+| `docker/volumes/pbdmps-db-1/data/` | `db` 的 `/var/lib/postgresql/data` | PostgreSQL 17 的数据库集群，包括品牌数据、任务和迁移历史。 |
+| `docker/volumes/pbdmps-worker-1/work/` | `worker` 的 `/var/lib/pbdmps/work` | 临时文件和批量任务的工作空间，由任务进程读写。 |
+| `docker/volumes/pbdmps-public-1/published/` | `worker` 和 `public` 的 `/srv/published` | worker 写入已发布文件，Nginx 只读提供页面。 |
+
+首次在 Linux 宿主机准备目录时，将空的 `work` 和 `published` 目录的属主和属组设为 `10001:10001`。工作目录权限可设为 `0700`；公开目录及其公开子目录应允许 Nginx 的 UID 101 遍历，公开文件应允许其读取，通常分别使用 `0755` 和 `0644`。PostgreSQL 数据目录交给数据库镜像的入口程序设置属主和权限。运行数据已通过 `docker/.gitignore` 排除。
+
+## 当前可运行的服务
+
+| 服务 | 当前能力与数据边界 |
+|---|---|
+| `api` | 提供健康探针、管理员登录和退出、当前会话、品牌工作区与资料草稿、Logo、型号、颜色和批次建档。连接池按需建立，最多四个连接，闲置连接可回收。 |
+| `db` | 保留既有品牌主键、唯一代码与创建时间，存储六品牌的初始草稿、候选域名、Logo、型号颜色、批次草稿和幂等记录。员工账号、会话、登录限流、审计、任务和迁移历史保存在同一个数据库。 |
+| `worker` | 一个独立 Python 进程执行持久任务。当前内置数据库与工作盘诊断。任务入队支持幂等键、失败退避重试和重启恢复。容器的临时文件写入挂载的工作目录。 |
+| `public` | Nginx 从只读挂载的发布目录按域名和固定批次路径提供已发布静态文件，支持语言选择和英语回退。员工 API、数据库和任务进程停机期间可继续读取已存在的页面。 |
+| `migrate` | 部署时一次性运行。迁移完成后启动管理 API 和任务进程。三种 Python 入口使用同一镜像，生产镜像只安装运行依赖。 |
+
+目前已具备单条批次建档及基本资料编辑。接下来接通可复用资料、首批多行录入、固定地址、正式域名核验、文件维护、确认发布和二维码码包。完整审核、增量翻译、带授权的附件下载、批量交换和访问报表的验收见[软件需求分析说明书](../docs/产品电池资料管理与发布系统-软件需求分析说明书.md)。发布目录初始为空，此时批次地址应返回 404。
+
+## 全容器联调与部署
+
+需要验证完整容器部署时，从项目根目录启用 `app` 配置。先停止占用同一端口的本机 API，让容器接管端口；若使用本地 worker，也先停止该进程。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app up -d --build
+docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app ps -a
+Invoke-RestMethod -Uri 'http://127.0.0.1:3000/health/live'
+Invoke-RestMethod -Uri 'http://127.0.0.1:3000/health/ready'
+```
+
+迁移容器应以 0 退出。存活探针返回 `{"status":"ok"}`。数据库品牌表可读时，就绪探针返回 200 和 `{"status":"ready"}`；连接失败、表缺失或访问权限不足时返回 503 和 `{"status":"unavailable"}`。响应包含服务端生成的 `X-Request-Id`。正常探针不写访问日志，失败请求记录状态和耗时。
+
+| 环境项 | 设置位置和用途 |
+|---|---|
+| `POSTGRES_PASSWORD`、`POSTGRES_PORT` | Compose 初始化数据库应用账号，默认只向本机发布 5432。已有数据库的密码轮换需同步修改 PostgreSQL 角色和应用配置。 |
+| `API_PORT`、`PUBLIC_PORT` | 私有管理 API 和公开 HTTP 源站的宿主机端口，分别默认绑定 `127.0.0.1:3000`、`127.0.0.1:8080`。远程管理通过员工 VPN 或受控网关接入。 |
+| `DATABASE_URL`、`DIRECT_URL` | 原生运行读取数据库连接串。迁移优先使用可单独注入的 `DIRECT_URL`。Compose 默认从数据库密码构造内部连接串。旧连接串的 `schema=public` 兼容，特殊字符密码需要在 URL 中编码。 |
+| `HOST`、`PORT`、`CORS_ORIGINS` | 原生 API 默认使用回环地址和 3000 端口。携带凭据的跨域请求需要精确的 HTTP(S) 来源白名单，以逗号分隔。同源部署可留空。 |
+| `PBDMPS_AUTH_ORIGINS`、`FORWARDED_ALLOW_IPS` | 前者限制员工登录写入的 Origin，后者在 API 进程环境限制可设置协议和来源的管理网关。员工入口及代理地址由实际部署确定。 |
+| `TMPDIR` | Compose 将 worker 的临时目录设为磁盘挂载点 `/var/lib/pbdmps/work`。批量任务在此分批处理，预留临时空间并在结束或失败后清理。 |
+
+若宿主机已有其他服务占用 5432、3000 或 8080，在 `docker/.env` 中改用空闲的宿主机端口。原生开发的 `DATABASE_URL` 随 `POSTGRES_PORT` 一起调整；容器之间继续使用内部数据库地址。
+
+### 公开域名与 HTTPS
+
+已有 TLS 网关时，只将已验证的品牌域名转发到 8080，保留原始 `Host`。可以让同一个 Nginx 直接处理 HTTPS。准备签发给已启用品牌域名的证书，在 `docker/.env` 中给 `PUBLIC_TLS_DIRECTORY` 填写服务器上的证书目录绝对路径。目录内提供 `fullchain.pem` 和 `privkey.pem`，授权容器 UID 101 读取，私钥保存在仓库外。覆盖配置默认将宿主机 443 映射到该 Nginx 的 8443，可用 `PUBLIC_HTTPS_BIND`、`PUBLIC_HTTPS_PORT` 调整绑定。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml -f docker/docker-compose.tls.yaml --profile app up -d --build
+```
+
+上线前核对 DNS、证书名称、续签和重新加载。公开域名只连接 Nginx。管理端口通过约定员工网络访问，数据库保留在内部网络。各品牌资格与资料就绪后再开放对应域名。[域名映射](../docker/nginx/brand-hosts.map) · [HTTPS 部署覆盖](../docker/docker-compose.tls.yaml)
+
+### 公开文件与语言
+
+发布目录挂载在 `/srv/published`。例如，charmast 域名的 `/battery-info/M1/B1` 对应该目录下的 `charmast/battery-info/M1/B1/index.html`。无语言参数或 `?lang=en` 使用该英语文件，`?lang=de` 读取同目录下的 `de.html`。合法目标语言的文件缺失且英语存在时，源站跳转到同一批次的英语地址，带上 `fallback` 参数；英文页面模板应据此告知用户已回退英语。未知域名、未发布批次、目录、草稿与历史路径均返回 404。域名决定品牌，查询参数不能切换品牌。[公开入口配置](../docker/nginx/nginx.conf)
+
+发布业务接入时，先在同一磁盘卷的私有目录构建整批所需语言与引用，再一次切换当前目录。Linux 上可用同卷目录原子交换保留旧版本并支持回滚。这样更新某批次时，出货二维码仍访问原路径。静态卷只存公开产物，大型 PDF 和图片的源文件及历史版本放对象存储，匿名下载须验证当前品牌的有效发布引用。
+
+## 调试 worker 与运行测试
+
+本机也可直接调试 worker。若容器 worker 已启动，先在项目根目录执行 `docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app stop worker`。进入 `backend` 后，在独立的终端运行以下命令，使用与容器相同的宿主机工作目录。
+
+```powershell
+$workerPath = New-Item -ItemType Directory -Force -Path '../docker/volumes/pbdmps-worker-1/work'
+$env:TMPDIR = $workerPath.FullName
+.\.venv\Scripts\python.exe -m app.worker
+```
+
+在另一个终端的 `backend` 目录中可运行诊断和测试。任务排队期间可再次运行状态查询。
+
+```powershell
+$jobId = .\.venv\Scripts\python.exe -m app.worker enqueue-check
+.\.venv\Scripts\python.exe -m app.worker status $jobId
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+完整数据库集成测试需在运行 pytest 前将 `TEST_DATABASE_URL` 指向具有 `CREATEDB` 权限的隔离 PostgreSQL 测试实例。测试会创建并清理专属临时数据库。未设置该变量时只运行无需真实数据库的测试。依赖范围在 [pyproject.toml](./pyproject.toml) 中维护，生产和开发测试对应两份锁定清单。升级依赖时在 `backend` 中重新解析并执行全套测试。
+
+```powershell
+uv pip compile pyproject.toml --universal --python-version 3.13 --no-annotate --no-header --output-file requirements.txt
+uv pip compile pyproject.toml --group test --constraint requirements.txt --universal --python-version 3.13 --no-annotate --no-header --output-file requirements-test.txt
+```
+
+## 旧库升级与运行保障
+
+1. 升级前备份数据库和实际存在的发布文件，保留可恢复的上个版本。沿用当前 Compose 项目名、数据库账号和端口，核对三个工作目录挂载与备份范围。
+2. [迁移程序](./app/migrate.py)验证既有 `brand_workspaces` 的关键结构，保留品牌 UUID、唯一代码、名称和时间。旧 Prisma 迁移表和 pg-boss 历史可继续保留。新版本记录 SQL 文件名和校验和，重复部署自动跳过已应用版本，失败整次回滚。原仓库的 pg-boss 没有业务处理器。自行增设过处理器的环境应先排空或明确迁移未完成任务。
+3. [后台任务](./app/worker.py)可与业务事务一起入队。重试同一业务请求时传稳定的幂等键，重复提交会得到原任务 ID。处理器的数据库改动与成功状态一起提交；外部翻译、对象存储或文件发布还需按任务或版本 ID 去重。默认一次执行一项任务，收到停止信号后等待当前处理完成，意外中断由新 worker 按剩余尝试次数恢复。
+4. 日志按容器轮转。公开日志记录品牌、路径、语言、时间、请求来源标记和浏览器标识。正式接入报表时按保留期限持续汇总；使用 CDN 时采集边缘命中的访问，从已验证的来源获取地区。备份应覆盖数据库、权限、固定路由、文件版本和公开快照，并实际演练恢复。
+5. 生产容量验收要同时观察扫码响应 P95、后台保存耗时、任务等待时间、可用内存和临时磁盘峰值。业务接入后以 5,000 行 CSV/XLSX 导入和 1,000 个批次二维码导出测试，PNG 和 SVG 渲染结果均独立解码核对。完整业务压测、第三方存储和正式品牌域名验收另需真实环境与资料。
+
+迁移、API 和 worker 的运行日志可从项目根目录查看。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app logs --tail 100 migrate api worker public
+```
+
+### 迁移旧命名卷
+
+从原有三份命名卷迁移的机器，须在首次用新挂载启动数据库之前操作。新安装可跳过本节。在维护窗口停止本机 API 和任务进程，将数据库与文件备份到独立位置。先停止容器中的应用，记录数据库集群标识、品牌数、任务数与已应用的迁移数，再让 PostgreSQL 正常退出。以下命令均从项目根目录运行。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app stop api worker public
+$inventory = 'SELECT system_identifier, (SELECT count(*) FROM brand_workspaces) AS brands, (SELECT count(*) FROM background_jobs) AS jobs, (SELECT count(*) FROM pbdmps_migrations) AS migrations FROM pg_control_system()'
+docker compose --env-file docker/.env -f docker/docker-compose.yaml exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d pbdmps -c $inventory
+docker compose --env-file docker/.env -f docker/docker-compose.yaml stop db
+docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app ps -a
+```
+
+一次性[迁移配置](../docker/migrate-volumes.yaml)以只读方式挂载旧的 `pbdmps_postgres-data`、`pbdmps_worker-work` 和 `pbdmps_published-pages`。它检查 PostgreSQL 17 和目标空目录，保留文件属性进行冷复制，并逐个目录比较内容。旧环境使用自定义项目名时，要为两个 Compose 配置传入相同的原项目名。
+
+```powershell
+docker compose --env-file docker/.env -f docker/docker-compose.yaml -f docker/migrate-volumes.yaml --profile app run --rm --no-deps -T copy-data
+if ($LASTEXITCODE -ne 0) { throw '旧卷尚未完整迁移，暂缓启动新挂载。' }
+docker compose --env-file docker/.env -f docker/docker-compose.yaml up -d --wait db
+docker compose --env-file docker/.env -f docker/docker-compose.yaml exec -T db psql -X -v ON_ERROR_STOP=1 -U postgres -d pbdmps -c $inventory
+```
+
+核对两次查询结果，抽查已有公开文件的哈希。启动本机 API 并确认 `/health/ready` 返回 `ready`。保留原卷作为切换时点的回退副本。若须回退，先停止新实例，备份并处理切换后产生的写入，然后用原 Compose 配置和原命名卷启动。
+
+## 本次换栈的验证记录
+
+2026-12-02 在隔离环境执行。HTTP、配置、迁移与任务共 24 项自动测试通过，数据库测试使用 PostgreSQL 17。用旧版 SQL 创建品牌表后写入测试品牌，连续迁移两次，保留 UUID、代码、名称、创建时间、旧迁移历史和旧队列记录。断开数据库后，同一 API 进程的就绪状态从 200 转为 503，恢复连接后回到 200，存活探针持续返回 200。
+
+Compose 测试验证六个域名在相同批次路径上各自返回对应品牌、缺译回退、历史路径隔离和整批目录切换及回滚。停止管理 API、worker 和数据库后，公开服务器仍能读取已发布测试页。直接 HTTPS 模式使用本地测试证书验证了证书链和主机名，管理路径及未知域名均返回 404。
+
+静态读取并发测试使用 Windows Docker Desktop / WSL2、本机回环 HTTP、一个限制为 1 vCPU 和 128 MiB 的 Nginx 容器及 32 KiB 测试页。32 个客户端各预热一次后复用连接，共发起 2,048 次 GET，所有响应均为 200 且内容一致，用时 8.51 秒，完整响应 P95 为 176 毫秒。该记录只覆盖本地静态路径；欧洲网络、真实附件及批量业务的混合负载仍按前述生产验收方式实测。

@@ -1,0 +1,51 @@
+name: pbdmps
+
+services:
+  copy-data:
+    image: python:3.13-slim-bookworm
+    profiles: [migration]
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - old-db:/old/db:ro
+      - old-work:/old/work:ro
+      - old-pages:/old/pages:ro
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-db-1/data:/new/db
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-worker-1/work:/new/work
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-public-1/published:/new/pages
+    command:
+      - python
+      - -c
+      - |
+        from pathlib import Path
+        from subprocess import run
+
+        old, new = Path('/old'), Path('/new')
+        names = ('db', 'work', 'pages')
+        if (old / 'db/postmaster.pid').exists():
+            raise SystemExit('请先正常停止原数据库，并确认应用和任务均已停止写入。')
+        if (old / 'db/PG_VERSION').read_text().strip() != '17':
+            raise SystemExit('本次原地迁移需要 PostgreSQL 17 数据目录。')
+        if any((old / 'db/pg_tblspc').iterdir()) or (old / 'db/pg_wal').is_symlink():
+            raise SystemExit('请先迁移数据库使用的外部表空间或 WAL 目录。')
+        for name in names:
+            if any((new / name).iterdir()):
+                raise SystemExit(f'目标目录 {name} 非空，已停止复制。')
+        for name in names:
+            source, target = old / name, new / name
+            run(['cp', '--archive', f'{source}/.', str(target)], check=True)
+            run(['diff', '--recursive', '--brief', '--no-dereference', str(source), str(target)], check=True)
+            print(f'{name} 已复制并逐文件核对。', flush=True)
+
+volumes:
+  old-db:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-pbdmps}_postgres-data
+  old-work:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-pbdmps}_worker-work
+  old-pages:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME:-pbdmps}_published-pages

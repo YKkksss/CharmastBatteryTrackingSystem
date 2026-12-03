@@ -1,0 +1,170 @@
+import argparse
+import json
+import os
+import shutil
+import signal
+import sys
+import tempfile
+from collections.abc import Callable
+from threading import Event
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+from app.config import get_settings
+
+
+WORKER_LOCK = 708213002
+Handler = Callable[[psycopg.Connection, UUID, dict], dict]
+
+
+class IdempotencyConflict(ValueError):
+    pass
+
+
+def enqueue_job(
+    connection: psycopg.Connection, kind: str, payload: dict, max_attempts: int = 3,
+    *, idempotency_key: str | None = None,
+) -> UUID:
+    with connection.transaction():
+        created = connection.execute("""
+            INSERT INTO public.background_jobs (kind, payload, max_attempts, idempotency_key)
+            VALUES (%s, %s, %s, %s) ON CONFLICT (idempotency_key) DO NOTHING RETURNING id
+        """, (kind, Jsonb(payload), max_attempts, idempotency_key)).fetchone()
+        if created is None:
+            job_id, matches = connection.execute("""
+                SELECT id, kind = %s AND payload = %s AND max_attempts = %s
+                FROM public.background_jobs WHERE idempotency_key = %s
+            """, (kind, Jsonb(payload), max_attempts, idempotency_key)).fetchone()
+            if not matches:
+                raise IdempotencyConflict("该任务幂等键已用于不同请求")
+            return job_id
+        connection.execute("NOTIFY pbdmps_jobs")
+        return created[0]
+
+
+def check_runtime(connection: psycopg.Connection, job_id: UUID, payload: dict) -> dict:
+    if payload:
+        raise ValueError("诊断任务无需参数")
+    connection.execute("SELECT id FROM public.brand_workspaces LIMIT 1")
+    directory = os.environ.get("TMPDIR") or tempfile.gettempdir()
+    with tempfile.TemporaryFile(dir=directory) as probe:
+        probe.write(b"pbdmps")
+        probe.flush()
+    return {"database": "ready", "work_disk_free_bytes": shutil.disk_usage(directory).free}
+
+
+HANDLERS: dict[str, Handler] = {"system.check": check_runtime}
+
+
+def acquire_worker(connection: psycopg.Connection) -> bool:
+    acquired = connection.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_LOCK,)).fetchone()[0]
+    if acquired:
+        connection.execute("""
+            UPDATE public.background_jobs
+            SET state = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
+                finished_at = CASE WHEN attempts >= max_attempts THEN now() END,
+                available_at = now(), last_error = 'worker_interrupted'
+            WHERE state = 'running'
+        """)
+    return acquired
+
+
+def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> bool:
+    job = connection.execute("""
+        UPDATE public.background_jobs
+        SET state = 'running', attempts = attempts + 1
+        WHERE id = (
+            SELECT id FROM public.background_jobs
+            WHERE state = 'queued' AND available_at <= now()
+            ORDER BY available_at, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+        )
+        RETURNING id, kind, payload, attempts, max_attempts
+    """).fetchone()
+    if job is None:
+        return False
+    job_id, kind, payload, attempts, max_attempts = job
+    handler = handlers.get(kind)
+    if handler is None:
+        connection.execute("""
+            UPDATE public.background_jobs SET state = 'failed', last_error = 'unsupported_kind', finished_at = now()
+            WHERE id = %s
+        """, (job_id,))
+        return True
+    try:
+        with connection.transaction():
+            result = handler(connection, job_id, payload)
+            connection.execute("""
+                UPDATE public.background_jobs SET state = 'succeeded', result = %s, finished_at = now(), last_error = NULL
+                WHERE id = %s
+            """, (Jsonb(result), job_id))
+    except Exception as error:
+        if connection.closed:
+            raise
+        retry = attempts < max_attempts
+        connection.execute("""
+            UPDATE public.background_jobs SET state = %s, last_error = %s,
+                available_at = now() + %s * interval '1 second',
+                finished_at = CASE WHEN %s THEN NULL ELSE now() END
+            WHERE id = %s
+        """, ("queued" if retry else "failed", type(error).__name__, min(60, 2 ** attempts), retry, job_id))
+    return True
+
+
+def serve(dsn: str, stop: Event) -> None:
+    while not stop.is_set():
+        try:
+            with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker") as connection:
+                if acquire_worker(connection):
+                    connection.execute("LISTEN pbdmps_jobs")
+                    print("后台任务进程已就绪", flush=True)
+                    while not stop.is_set():
+                        if not run_one(connection, HANDLERS):
+                            for _ in connection.notifies(timeout=2.0, stop_after=1):
+                                break
+                else:
+                    stop.wait(3)
+        except psycopg.OperationalError:
+            print("任务数据库连接中断，等待重连", file=sys.stderr, flush=True)
+            stop.wait(3)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="运行后台任务或检查队列")
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("enqueue-check")
+    commands.add_parser("status").add_argument("id", type=UUID)
+    args = parser.parse_args()
+    try:
+        dsn = get_settings().database_url
+        if args.command is None:
+            stop = Event()
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                signal.signal(sig, lambda *_: stop.set())
+            serve(dsn, stop)
+        else:
+            with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
+                if args.command == "enqueue-check":
+                    print(enqueue_job(connection, "system.check", {}))
+                else:
+                    cursor = connection.execute("""
+                        SELECT state, attempts, max_attempts, last_error, result
+                        FROM public.background_jobs WHERE id = %s
+                    """, (args.id,))
+                    row = cursor.fetchone()
+                    if row is None:
+                        print("找不到该任务", file=sys.stderr)
+                        return 1
+                    print(json.dumps(dict(zip((column.name for column in cursor.description), row)), ensure_ascii=False))
+    except psycopg.Error as error:
+        print(f"后台任务数据库错误（{error.sqlstate or type(error).__name__}）", file=sys.stderr)
+        return 1
+    except (OSError, ValueError, RuntimeError) as error:
+        print(f"后台任务启动失败（{type(error).__name__}）", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

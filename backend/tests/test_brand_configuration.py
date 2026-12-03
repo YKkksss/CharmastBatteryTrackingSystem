@@ -1,0 +1,161 @@
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from io import BytesIO
+from uuid import uuid4
+
+import httpx
+import psycopg
+from PIL import Image
+from PIL.PngImagePlugin import PngInfo
+
+from app.config import read_settings
+from app.main import create_app
+from app.modules.auth.bootstrap import bootstrap_administrator
+from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
+
+
+BRANDS = "/api/v1/brands"
+INITIAL = {
+    "charmast": ("charmast.com", "#46BDCB"),
+    "vrurc": ("vrurcpower.com", "#2189ff"),
+    "veger": ("vegerpower.com", "#0FA0FA"),
+    "orfeika": ("orfeika.com", "#1B489B"),
+    "coowisty": ("coowisty.com", "#df581e"),
+    "viyisi": ("viyisilife.com", "#000000"),
+}
+
+
+@asynccontextmanager
+async def brand_client(dsn):
+    password = "local-" + uuid4().hex
+    user_id = bootstrap_administrator(dsn, "brand-admin", "品牌管理员", password)
+    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            assert (await client.get(BRANDS)).status_code == 401
+            token = (await client.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
+            response = await client.post(
+                "/api/v1/auth/login", headers={"Origin": ORIGIN, "X-CSRF-Token": token},
+                json={"username": "brand-admin", "password": password},
+            )
+            assert response.status_code == 200
+            token = (await client.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
+            client.headers.update({"Origin": ORIGIN, "X-CSRF-Token": token})
+            yield client, user_id
+
+
+def test_initial_brand_data_and_independent_draft_edits(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, user_id):
+            result = await client.get(BRANDS)
+            assert result.status_code == 200
+            brands = result.json()["data"]["items"]
+            assert {brand["code"] for brand in brands} == INITIAL.keys()
+            for brand in brands:
+                code, brand_id = brand["code"], brand["id"]
+                domain, primary_color = INITIAL[code]
+                assert brand["planned_domain"] == f"service.{domain}"
+                assert brand["primary_domain"] is None and brand["domain_state"] == "pending"
+                assert brand["public_name"] is None and brand["default_template_subject_id"]
+                draft = await client.get(f"{BRANDS}/{brand_id}/profile-draft")
+                assert draft.headers["etag"] == '"1"'
+                assert draft.json()["data"] == {
+                    "public_name": code, "official_website_url": f"https://{domain}",
+                    "primary_color": primary_color, "logo_file_id": None, "version": 1,
+                }
+            brand = next(item for item in brands if item["code"] == "charmast")
+            brand_path = f"{BRANDS}/{brand['id']}"
+            draft_path = f"{brand_path}/profile-draft"
+            detail = await client.get(brand_path)
+            assert detail.headers["etag"] == '"1"'
+            assert (await client.patch(brand_path, json={"internal_name": "公司内名称"})).status_code == 428
+            changed = await client.patch(
+                brand_path, headers={"If-Match": detail.headers["etag"]},
+                json={"internal_name": "公司内名称", "description": "内部分工"},
+            )
+            assert changed.status_code == 200 and changed.json()["data"]["internal_name"] == "公司内名称"
+            assert changed.headers["etag"] == '"2"'
+            stale = await client.patch(
+                brand_path, headers={"If-Match": '"1"'}, json={"internal_name": "不应覆盖"},
+            )
+            assert stale.status_code == 412
+            assert (await client.get(draft_path)).json()["data"]["public_name"] == "charmast"
+            for invalid in ({"public_name": "Charmast"}, {"official_website_url": "http://example.test"}):
+                rejected = await client.patch(draft_path, headers={"If-Match": '"1"'}, json=invalid)
+                assert rejected.status_code == 422
+            draft = await client.patch(
+                draft_path, headers={"If-Match": '"1"'},
+                json={"official_website_url": "https://example.test/company", "primary_color": "#1234AB"},
+            )
+            assert draft.status_code == 200 and draft.headers["etag"] == '"2"'
+            assert draft.json()["data"]["primary_color"] == "#1234AB"
+            assert (await client.get(brand_path)).json()["data"]["public_name"] is None
+            assert (await client.get(f"{BRANDS}/{uuid4()}/profile-draft")).status_code == 404
+            with psycopg.connect(database_dsn) as connection:
+                events = dict(connection.execute(
+                    "SELECT action, count(*) FROM audit_events WHERE actor_id = %s AND brand_id = %s GROUP BY action",
+                    (user_id, brand["id"]),
+                ).fetchall())
+                assert events == {"brand_update": 1, "brand_profile_update": 1}
+
+    run(check())
+
+
+def test_expand_workspaces_and_keep_logo_private_and_versioned(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            body = {"code": "new-brand", "internal_name": "新品牌"}
+            headers = {"Idempotency-Key": str(uuid4())}
+            created = await client.post(BRANDS, json=body, headers=headers)
+            assert created.status_code == 201
+            replay = await client.post(BRANDS, json=body, headers=headers)
+            assert replay.status_code == 201 and replay.json()["data"] == created.json()["data"]
+            conflict = await client.post(BRANDS, json={**body, "internal_name": "重放时改名"}, headers=headers)
+            assert conflict.status_code == 409
+            brand = created.json()["data"]
+            assert all(brand[key] is None for key in ("primary_domain", "planned_domain", "public_name"))
+            all_brands = (await client.get(BRANDS)).json()["data"]
+            assert all_brands["total"] == 7
+            other_id = next(item["id"] for item in all_brands["items"] if item["code"] == "veger")
+            draft_path = f"{BRANDS}/{brand['id']}/profile-draft"
+            draft = await client.get(draft_path)
+            assert draft.headers["etag"] == '"1"' and draft.json()["data"]["public_name"] is None
+            content = BytesIO()
+            metadata = PngInfo()
+            metadata.add_text("staff-note", "only for test")
+            with Image.new("RGBA", (600, 300), "#46bdcb") as image:
+                image.save(content, format="PNG", pnginfo=metadata)
+            valid_headers = {"If-Match": '"1"', "Content-Type": "image/png"}
+            assert (await client.put(f"{draft_path}/logo", headers=valid_headers, content=b"not an image")).status_code == 422
+            assert (await client.put(f"{draft_path}/logo", headers=valid_headers, content=b"x" * (2 * 1024 * 1024 + 1))).status_code == 413
+            uploaded = await client.put(f"{draft_path}/logo", headers=valid_headers, content=content.getvalue())
+            assert uploaded.status_code == 200 and uploaded.headers["etag"] == '"2"'
+            logo = uploaded.json()["data"]["logo_file_id"]
+            assert logo
+            duplicate = await client.put(
+                f"{draft_path}/logo", headers={**valid_headers, "If-Match": '"2"'}, content=content.getvalue(),
+            )
+            assert duplicate.status_code == 200 and duplicate.json()["data"]["logo_file_id"] == logo
+            logo_path = f"{draft_path}/logo-files/{logo}"
+            preview = await client.get(logo_path)
+            assert preview.headers["content-type"] == "image/png"
+            assert preview.headers["cache-control"] == "private, no-store"
+            with Image.open(BytesIO(preview.content)) as image:
+                assert image.size == (512, 256) and "staff-note" not in image.info
+            other_path = f"{BRANDS}/{other_id}/profile-draft"
+            assert (await client.get(f"{other_path}/logo-files/{logo}")).status_code == 404
+            assert (await client.patch(other_path, headers={"If-Match": '"1"'}, json={"logo_file_id": logo})).status_code == 404
+            anonymous = await client.get(logo_path, headers={"Cookie": ""})
+            assert anonymous.status_code == 401
+            removed = await client.patch(
+                draft_path, headers={"If-Match": duplicate.headers["etag"]}, json={"logo_file_id": None},
+            )
+            assert removed.status_code == 200 and removed.json()["data"]["logo_file_id"] is None
+            with psycopg.connect(database_dsn) as connection:
+                assert connection.execute("SELECT count(*) FROM public.brand_logo_files").fetchone() == (1,)
+                assert connection.execute(
+                    "SELECT count(*) FROM public.content_revisions WHERE logo_file_id = %s", (logo,),
+                ).fetchone()[0] >= 1
+
+    run(check())

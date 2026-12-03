@@ -1,0 +1,163 @@
+import re
+from urllib.parse import urlsplit, urlunsplit
+from uuid import UUID
+
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.errors import ApiError
+from app.modules.catalog.brand_support import brand_not_found, match_version, validate_display_text, write_brand_audit
+from app.modules.catalog.identity import _canonical_public_host
+
+
+HEX_COLOR_PATTERN = re.compile(r"#[0-9A-Fa-f]{6}")
+
+
+class BrandProfilePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    public_name: str | None = Field(default=None, min_length=1, max_length=120)
+    official_website_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    primary_color: str | None = None
+    logo_file_id: UUID | None = None
+
+    @field_validator("public_name", mode="before")
+    @classmethod
+    def clean_name(cls, value: object) -> object:
+        return validate_display_text(value) if isinstance(value, str) else value
+
+    @field_validator("official_website_url")
+    @classmethod
+    def check_website(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            if validate_display_text(value) != value or "\\" in value or any(c.isspace() for c in value):
+                raise ValueError
+            url = urlsplit(value)
+            if url.scheme != "https" or url.username is not None or url.port not in {None, 443}:
+                raise ValueError
+            host = _canonical_public_host((url.hostname or "").encode("idna").decode("ascii"))
+            if host.rsplit(".", 1)[-1] in {"localhost", "local", "internal"}:
+                raise ValueError
+            return urlunsplit(("https", host, url.path, url.query, url.fragment))
+        except (ValueError, UnicodeError):
+            raise ValueError("请填写有效的 HTTPS 官网地址。") from None
+
+    @field_validator("primary_color")
+    @classmethod
+    def check_color(cls, value: str | None) -> str | None:
+        if value is not None and not HEX_COLOR_PATTERN.fullmatch(value):
+            raise ValueError("品牌主色须为六位十六进制颜色。")
+        return value
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if not self.model_fields_set:
+            raise ValueError("请提供至少一个要修改的公开资料字段。")
+        return self
+
+
+def profile_view(row: dict) -> dict:
+    theme = row["source_data"].get("theme", {})
+    return {
+        "public_name": theme.get("public_brand_name"),
+        "official_website_url": theme.get("official_website_url"),
+        "primary_color": theme.get("palette", {}).get("primary"),
+        "logo_file_id": row["logo_file_id"],
+        "version": row["version"],
+    }
+
+
+async def load_profile(connection, brand_id: UUID) -> dict:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute("""
+            SELECT s.brand_id, b.code, s.draft_version AS version, s.id AS subject_id,
+                   r.id AS revision_id, r.schema_version, r.source_locale, r.source_data, r.logo_file_id
+            FROM public.content_subjects AS s
+            JOIN public.brand_workspaces AS b ON b.id = s.brand_id
+            JOIN public.content_revisions AS r
+              ON r.brand_id = s.brand_id AND r.subject_id = s.id AND r.id = s.draft_revision_id
+            WHERE s.brand_id = %s AND s.subject_kind = 'brand_template'
+        """, (brand_id,))
+        row = await cursor.fetchone()
+    if row is None:
+        raise brand_not_found()
+    return row
+
+
+async def lock_profile(connection, brand_id: UUID, expected_version: int) -> dict:
+    result = await connection.execute("""
+        SELECT s.draft_version, b.status
+        FROM public.brand_workspaces AS b
+        JOIN public.content_subjects AS s ON s.brand_id = b.id AND s.subject_kind = 'brand_template'
+        WHERE b.id = %s FOR SHARE OF b FOR UPDATE OF s
+    """, (brand_id,))
+    row = await result.fetchone()
+    if row is None:
+        raise brand_not_found()
+    match_version(expected_version, row[0])
+    if row[1] != "active":
+        raise ApiError(409, "STATE_CONFLICT", "已归档品牌的公开资料草稿不能修改。")
+    return await load_profile(connection, brand_id)
+
+
+async def save_profile_revision(connection, profile_row: dict, updates: dict, session, request_id: str) -> dict:
+    before = profile_view(profile_row)
+    after = {**before, **updates}
+    brand_id = profile_row["brand_id"]
+    subject_id = profile_row["subject_id"]
+    logo_file_id = after["logo_file_id"]
+    if profile_row["code"] == "charmast" and after["public_name"] != "charmast":
+        raise ApiError(422, "VALIDATION_FAILED", "此品牌的公开名称固定为 charmast。", details={
+            "fields": [{"path": "/public_name", "code": "FIXED_BRAND_NAME"}],
+        })
+    if after == before:
+        return before
+    if "logo_file_id" in updates and logo_file_id is not None:
+        result = await connection.execute("""
+            SELECT 1 FROM public.brand_logo_files WHERE brand_id = %s AND id = %s
+        """, (brand_id, logo_file_id))
+        if await result.fetchone() is None:
+            raise ApiError(404, "RESOURCE_NOT_FOUND", "此品牌的 Logo 文件不存在。")
+
+    document = profile_row["source_data"]
+    theme = document.get("theme", {})
+    updated_theme = {
+        **theme,
+        "public_brand_name": after["public_name"],
+        "official_website_url": after["official_website_url"],
+        "palette": {**theme.get("palette", {}), "primary": after["primary_color"]},
+    }
+    if "logo_file_id" in updates:
+        updated_theme["logo_slot_key"] = "brand-logo" if logo_file_id is not None else None
+    updated_document = {**document, "theme": updated_theme}
+    await connection.execute("""
+        WITH next_revision AS (
+            INSERT INTO public.content_revisions
+                (brand_id, subject_id, revision_no, revision_kind, parent_revision_id, schema_version,
+                 source_locale, source_data, content_hash, logo_file_id, created_by)
+            SELECT %s, %s,
+                   (SELECT COALESCE(MAX(revision_no), 0) + 1 FROM public.content_revisions
+                    WHERE brand_id = %s AND subject_id = %s),
+                   'draft', %s, %s, %s, document,
+                   sha256(convert_to(document::text || COALESCE(logo_id::text, ''), 'UTF8')),
+                   logo_id, %s
+            FROM (VALUES (%s::jsonb, %s::uuid)) AS updated(document, logo_id)
+            RETURNING id
+        )
+        UPDATE public.content_subjects SET draft_revision_id = next_revision.id,
+            draft_version = draft_version + 1
+        FROM next_revision WHERE content_subjects.brand_id = %s AND content_subjects.id = %s
+    """, (
+        brand_id, subject_id, brand_id, subject_id, profile_row["revision_id"], profile_row["schema_version"],
+        profile_row["source_locale"], session.user_id, Jsonb(updated_document), logo_file_id, brand_id, subject_id,
+    ))
+    after["version"] += 1
+    await write_brand_audit(
+        connection, request_id, session, brand_id,
+        action="brand_profile_update", object_kind="brand_template", object_id=subject_id,
+        changes={"before": before, "after": after},
+    )
+    return after

@@ -1,0 +1,143 @@
+name: pbdmps
+
+x-app-environment: &app-environment
+  PBDMPS_DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?请先在 docker/.env 设置 POSTGRES_PASSWORD}
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-runtime: &runtime
+  profiles: [app]
+  image: ${COMPOSE_PROJECT_NAME:-pbdmps}-backend:local
+  pull_policy: never
+  restart: unless-stopped
+  init: true
+  logging: *logging
+  stop_grace_period: 45s
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: pbdmps
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请先在 docker/.env 设置 POSTGRES_PASSWORD}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-db-1/data:/var/lib/postgresql/data
+    configs:
+      - source: database-init
+        target: /docker-entrypoint-initdb.d/01-application-role.sql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - PGPASSWORD="$${POSTGRES_PASSWORD}" psql -h 127.0.0.1 -U pbdmps_app -d pbdmps -w -Atqc 'SELECT 1' >/dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    stop_grace_period: 60s
+
+  migrate:
+    <<: *runtime
+    build:
+      context: ../backend
+      target: runtime
+    environment: *app-environment
+    command: ["python", "-m", "app.migrate"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *runtime
+    environment:
+      <<: *app-environment
+      HOST: 0.0.0.0
+      PORT: "3000"
+      CORS_ORIGINS: ${CORS_ORIGINS-http://127.0.0.1:5173,http://localhost:5173}
+      PBDMPS_AUTH_ORIGINS: ${PBDMPS_AUTH_ORIGINS:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1,::1}
+    tmpfs:
+      - /tmp:size=8m,mode=1777,noexec,nosuid,nodev
+    ports:
+      - "127.0.0.1:${API_PORT:-3000}:3000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:3000/health/ready', timeout=4.5).close()"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 15s
+
+  worker:
+    <<: *runtime
+    environment:
+      <<: *app-environment
+      TMPDIR: /var/lib/pbdmps/work
+    command: ["python", "-m", "app.worker"]
+    volumes:
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-worker-1/work:/var/lib/pbdmps/work
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-public-1/published:/srv/published
+
+  public:
+    image: nginx:stable-alpine
+    profiles: [app]
+    restart: unless-stopped
+    logging: *logging
+    user: "101:101"
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      - "127.0.0.1:${PUBLIC_PORT:-8080}:8080"
+    configs:
+      - source: public-nginx
+        target: /etc/nginx/nginx.conf
+      - source: brand-hosts
+        target: /etc/nginx/brand-hosts.map
+    volumes:
+      - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-public-1/published:/srv/published:ro
+    tmpfs:
+      - /tmp:size=4m,mode=1777,noexec,nosuid,nodev
+    networks:
+      - public
+
+networks:
+  public:
+
+configs:
+  public-nginx:
+    file: ./nginx/nginx.conf
+  brand-hosts:
+    file: ./nginx/brand-hosts.map
+  database-init:
+    content: |
+      \getenv application_password POSTGRES_PASSWORD
+      SET password_encryption = 'scram-sha-256';
+      CREATE ROLE pbdmps_app LOGIN PASSWORD :'application_password';
+      ALTER DATABASE pbdmps OWNER TO pbdmps_app;
+      ALTER ROLE postgres PASSWORD NULL;

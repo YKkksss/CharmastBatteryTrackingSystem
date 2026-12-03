@@ -1,0 +1,78 @@
+import type { RouteRecordRaw } from 'vue-router';
+
+import { $t } from '#/locales';
+
+const modelList = () => import('#/views/catalog/models.vue');
+const batchList = () => import('#/views/catalog/batches.vue');
+const brandPath = '/manage/brands/:brandKey';
+
+const routes: RouteRecordRaw[] = [
+  {
+    name: 'CatalogModelsHome',
+    path: '/manage/models',
+    component: modelList,
+    meta: {
+      hideInTab: true,
+      icon: 'lucide:boxes',
+      order: 20,
+      title: $t('catalog.modelsMenu'),
+    },
+  },
+  {
+    name: 'CatalogBatchesHome',
+    path: '/manage/batches',
+    component: batchList,
+    meta: {
+      hideInTab: true,
+      icon: 'lucide:layers-3',
+      order: 21,
+      title: $t('catalog.batches'),
+    },
+  },
+  {
+    name: 'CatalogModels',
+    path: `${brandPath}/models`,
+    component: modelList,
+    meta: {
+      activePath: '/manage/models',
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('catalog.models'),
+    },
+  },
+  {
+    name: 'CatalogModel',
+    path: `${brandPath}/models/:modelId`,
+    component: () => import('#/views/catalog/model-detail.vue'),
+    meta: {
+      activePath: '/manage/models',
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('catalog.modelDetail'),
+    },
+  },
+  {
+    name: 'CatalogBatches',
+    path: `${brandPath}/batches`,
+    component: batchList,
+    meta: {
+      activePath: '/manage/batches',
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('catalog.batches'),
+    },
+  },
+  {
+    name: 'CatalogBatch',
+    path: `${brandPath}/batches/:batchId`,
+    component: () => import('#/views/catalog/batch-detail.vue'),
+    meta: {
+      activePath: '/manage/batches',
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('catalog.batchDetail'),
+    },
+  },
+];
+
+export default routes;

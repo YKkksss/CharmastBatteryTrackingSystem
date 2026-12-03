@@ -1,0 +1,231 @@
+<script lang="ts" setup>
+import type { BrandWorkspace } from '#/api/core/brands';
+import type { CatalogModel, CatalogVariant } from '#/api/core/catalog';
+
+import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue';
+
+import { useVbenDrawer } from '@vben/common-ui';
+
+import { Alert, Button, Card, Form, FormItem, Input } from 'ant-design-vue';
+
+import { catalogApi } from '#/api/core/catalog';
+import { getApiMessage } from '#/api/request';
+import { $t } from '#/locales';
+
+import { useCatalogEditor } from './catalog-editor-state';
+
+type Item = CatalogModel | CatalogVariant;
+
+const props = defineProps<{
+  brand: BrandWorkspace;
+  model?: CatalogModel | undefined;
+}>();
+const emit = defineEmits<{ saved: [] }>();
+const { error, idempotencyKey, persist, reset, saving, stale } =
+  useCatalogEditor();
+const editing = shallowRef<Item>();
+const fields = reactive({ key: '', name: '', factory: '' });
+const reading = ref(false);
+const title = computed(() =>
+  $t(
+    props.model
+      ? editing.value
+        ? 'catalog.editColor'
+        : 'catalog.addColor'
+      : editing.value
+        ? 'catalog.editModel'
+        : 'catalog.addModel',
+  ),
+);
+let controller: AbortController | undefined;
+
+function fill(item?: Item) {
+  editing.value = item;
+  fields.key = item
+    ? 'color_key' in item
+      ? item.color_key
+      : item.model_key
+    : '';
+  fields.name = item
+    ? 'color_name' in item
+      ? item.color_name
+      : item.brand_model
+    : '';
+  fields.factory = item && 'factory_model' in item ? item.factory_model : '';
+}
+
+const [Drawer, drawerApi] = useVbenDrawer({
+  onBeforeClose: () => !saving.value,
+  onConfirm: save,
+  onOpenChange(open) {
+    if (!open) controller?.abort();
+  },
+});
+
+onScopeDispose(() => controller?.abort());
+
+function open(item?: Item) {
+  reset();
+  reading.value = false;
+  fill(item);
+  drawerApi.open();
+}
+
+async function reload() {
+  if (!editing.value || reading.value) return;
+  const item = editing.value;
+  controller?.abort();
+  const request = new AbortController();
+  controller = request;
+  reading.value = true;
+  try {
+    const updated =
+      'model_id' in item
+        ? await catalogApi.variant(
+            props.brand.id,
+            item.model_id,
+            item.id,
+            request.signal,
+          )
+        : await catalogApi.model(props.brand.id, item.id, request.signal);
+    if (request.signal.aborted) return;
+    fill(updated);
+    reset();
+  } catch (reason) {
+    if (!request.signal.aborted)
+      error.value = getApiMessage(reason, $t('catalog.loadFailed'));
+  } finally {
+    if (!request.signal.aborted) reading.value = false;
+  }
+}
+
+async function save() {
+  const name = fields.name.trim();
+  const factory = fields.factory.trim();
+  const key = fields.key.trim();
+  const model = props.model;
+  const item = editing.value;
+  if (!name || (!model && !factory)) {
+    error.value = $t(model ? 'catalog.requiredColor' : 'catalog.modelRequired');
+    return;
+  }
+  if (!item && key && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(key)) {
+    error.value = $t('catalog.keyRule');
+    return;
+  }
+  await persist<Item>(() => {
+    if (model) {
+      const data = {
+        color_name: name,
+        ...(key && !item ? { color_key: key } : {}),
+      };
+      return item && 'color_key' in item
+        ? catalogApi.updateVariant(props.brand.id, item, data)
+        : catalogApi.createVariant(
+            props.brand.id,
+            model.id,
+            data,
+            idempotencyKey(data),
+          );
+    }
+    const data = {
+      brand_model: name,
+      factory_model: factory,
+      ...(key && !item ? { model_key: key } : {}),
+    };
+    return item && 'model_key' in item
+      ? catalogApi.updateModel(props.brand.id, item, data)
+      : catalogApi.createModel(props.brand.id, data, idempotencyKey(data));
+  }, emitSaved);
+}
+
+function emitSaved() {
+  emit('saved');
+  drawerApi.close();
+}
+
+defineExpose({ open });
+</script>
+
+<template>
+  <Drawer
+    class="w-full sm:!w-[538px]"
+    content-class="space-y-3 px-5 py-5"
+    :confirm-text="$t(model ? 'catalog.saveColor' : 'catalog.saveModel')"
+    :loading="reading"
+    :show-confirm-button="!stale"
+    :submitting="saving"
+    :title="title"
+  >
+    <p class="text-sm text-muted-foreground">
+      {{ $t(model ? 'catalog.colorDescription' : 'catalog.stableIdentity') }}
+    </p>
+    <Alert v-if="error" :message="error" show-icon type="error">
+      <template v-if="stale" #action>
+        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+      </template>
+    </Alert>
+    <Form
+      :disabled="reading || saving || stale"
+      layout="vertical"
+      @finish="save"
+    >
+      <Card
+        :title="$t(model ? 'catalog.colorAssignment' : 'catalog.modelIdentity')"
+        size="small"
+      >
+        <div class="grid gap-x-4 sm:grid-cols-2">
+          <FormItem html-for="identity-brand" :label="$t('catalog.brand')">
+            <Input id="identity-brand" :value="brand.internal_name" readonly />
+          </FormItem>
+          <FormItem
+            html-for="identity-parent"
+            :label="$t(model ? 'catalog.brandModel' : 'catalog.factoryModel')"
+            :required="!model"
+          >
+            <Input
+              v-if="model"
+              id="identity-parent"
+              :value="model.brand_model"
+              readonly
+            />
+            <Input
+              v-else
+              id="identity-parent"
+              v-model:value="fields.factory"
+              :maxlength="120"
+            />
+          </FormItem>
+          <FormItem
+            html-for="identity-name"
+            :label="$t(model ? 'catalog.colorName' : 'catalog.brandModel')"
+            required
+          >
+            <Input
+              id="identity-name"
+              v-model:value="fields.name"
+              :maxlength="120"
+            />
+          </FormItem>
+          <FormItem
+            :extra="editing ? undefined : $t('catalog.keyHint')"
+            html-for="identity-key"
+            :label="$t(model ? 'catalog.colorKey' : 'catalog.modelKey')"
+          >
+            <Input
+              id="identity-key"
+              v-model:value="fields.key"
+              :maxlength="120"
+              :readonly="Boolean(editing)"
+            />
+          </FormItem>
+        </div>
+      </Card>
+      <Card class="mt-3" :title="$t('catalog.inherit')" size="small">
+        <span class="text-muted-foreground">
+          {{ model?.brand_model ?? $t('catalog.brandTemplate') }}
+        </span>
+      </Card>
+    </Form>
+  </Drawer>
+</template>

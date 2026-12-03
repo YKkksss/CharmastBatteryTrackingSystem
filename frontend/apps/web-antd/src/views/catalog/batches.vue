@@ -1,0 +1,476 @@
+<script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
+import type { CatalogBatch } from '#/api/core/catalog';
+
+import { computed, reactive, ref, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+
+import { Search } from '@vben/icons';
+
+import {
+  Alert,
+  Button,
+  Checkbox,
+  DatePicker,
+  Empty,
+  Input,
+  Select,
+  Skeleton,
+  Table,
+  Tag,
+} from 'ant-design-vue';
+
+import { catalogApi } from '#/api/core/catalog';
+import { $t } from '#/locales';
+
+import BatchEditor from './batch-editor.vue';
+import {
+  draftStates,
+  modelOptions,
+  ownerOptions,
+  publicationStates,
+  variantOptions,
+} from './catalog-choices';
+import CatalogPage from './catalog-page.vue';
+import CatalogPagination from './catalog-pagination.vue';
+import CatalogPicker from './catalog-picker.vue';
+import {
+  pageIn,
+  pageSizeIn,
+  paramText,
+  queryValues,
+  useCatalogBrand,
+  useCatalogLoad,
+} from './catalog-state';
+
+const route = useRoute();
+const router = useRouter();
+const editor = useTemplateRef('editor');
+const workspace = useCatalogBrand('CatalogBatches');
+const { brand, brandError, brandLoading, brandOptions } = workspace;
+const more = ref(false);
+const validation = ref('');
+const page = computed(() => pageIn(route.query.page));
+const pageSize = computed(() => pageSizeIn(route.query.page_size));
+const filters = computed(() => {
+  const query = route.query;
+  const unassigned = paramText(query.unassigned) === 'true';
+  return {
+    q: paramText(query.q).slice(0, 120),
+    model_id: paramText(query.model_id) || undefined,
+    variant_id: paramText(query.model_id)
+      ? paramText(query.variant_id) || undefined
+      : undefined,
+    month_from: paramText(query.month_from) || undefined,
+    month_to: paramText(query.month_to) || undefined,
+    owner_id: unassigned ? undefined : paramText(query.owner_id) || undefined,
+    draft_state: paramText(query.draft_state) || undefined,
+    published_state: paramText(query.published_state) || undefined,
+    usage_class: paramText(query.usage_class) || undefined,
+    status: paramText(query.status) || undefined,
+    unassigned,
+  };
+});
+const form = reactive({ ...filters.value });
+watch(
+  filters,
+  (applied) => {
+    Object.assign(form, applied);
+    validation.value = '';
+    if (
+      applied.published_state ||
+      applied.usage_class ||
+      applied.status ||
+      applied.unassigned ||
+      applied.month_from !== applied.month_to
+    )
+      more.value = true;
+  },
+  { immediate: true },
+);
+
+const month = computed({
+  get: () => (form.month_from === form.month_to ? form.month_from : undefined),
+  set: (value) => {
+    form.month_from = value || undefined;
+    form.month_to = value || undefined;
+  },
+});
+
+const key = computed(() =>
+  brand.value
+    ? ([
+        brand.value.id,
+        { ...filters.value, page: page.value, page_size: pageSize.value },
+      ] as const)
+    : undefined,
+);
+const { data, error, loading, reload } = useCatalogLoad(
+  key,
+  ([brandId, query], signal) =>
+    catalogApi.batches(
+      brandId,
+      {
+        ...query,
+        q: query.q || undefined,
+        unassigned: query.unassigned || undefined,
+      },
+      signal,
+    ),
+);
+const selectedModelKey = computed(() =>
+  brand.value && form.model_id
+    ? ([brand.value.id, form.model_id] as const)
+    : undefined,
+);
+const { data: selectedModel } = useCatalogLoad(
+  selectedModelKey,
+  ([id, model], signal) => catalogApi.model(id, model, signal),
+);
+const selectedVariantKey = computed(() =>
+  selectedModelKey.value && form.variant_id
+    ? ([...selectedModelKey.value, form.variant_id] as const)
+    : undefined,
+);
+const { data: selectedVariant } = useCatalogLoad(
+  selectedVariantKey,
+  ([id, model, variant], signal) =>
+    catalogApi.variant(id, model, variant, signal),
+);
+const initialModel = computed(() =>
+  selectedModel.value
+    ? { label: selectedModel.value.brand_model, value: selectedModel.value.id }
+    : undefined,
+);
+const initialVariant = computed(() =>
+  selectedVariant.value
+    ? {
+        label: selectedVariant.value.color_name,
+        value: selectedVariant.value.id,
+      }
+    : undefined,
+);
+const initialOwner = computed(() => {
+  const item = data.value?.items.find(
+    (entry) => entry.owner?.id === form.owner_id,
+  );
+  return item?.owner
+    ? { label: item.owner.display_name, value: item.owner.id }
+    : undefined;
+});
+
+const draftOptions = computed(draftStates);
+const publicationOptions = computed(publicationStates);
+const usageOptions = computed(() => [
+  { label: $t('catalog.production'), value: 'production' },
+  { label: $t('catalog.test'), value: 'test' },
+]);
+const visibilityOptions = computed(() => [
+  { label: $t('catalog.active'), value: 'active' },
+  { label: $t('catalog.archived'), value: 'archived' },
+]);
+const columns = computed<TableColumnsType<CatalogBatch>>(() => [
+  { title: $t('catalog.batchCode'), dataIndex: 'batch_code', width: 164 },
+  { title: $t('catalog.brandModelColor'), key: 'model', width: 178 },
+  {
+    title: $t('catalog.batchMonth'),
+    dataIndex: 'manufacture_month',
+    width: 104,
+  },
+  { title: $t('catalog.batchOwner'), key: 'owner', width: 140 },
+  { title: $t('catalog.drafts'), key: 'draft', width: 115 },
+  { title: $t('catalog.publishedState'), key: 'publication', width: 115 },
+  { title: $t('catalog.operations'), key: 'action', width: 80 },
+]);
+
+function changeModel(id?: string) {
+  form.model_id = id;
+  form.variant_id = undefined;
+}
+
+function allowUnassigned(checked: boolean) {
+  form.unassigned = checked;
+  if (checked) form.owner_id = undefined;
+}
+
+function navigate(values: typeof form, current: number, size: number) {
+  if (!brand.value) return;
+  void router.replace({
+    name: 'CatalogBatches',
+    params: { brandKey: brand.value.code },
+    query: queryValues({
+      ...values,
+      q: values.q.trim(),
+      page: current,
+      page_size: size,
+    }),
+  });
+}
+
+function apply() {
+  if (form.month_from && form.month_to && form.month_from > form.month_to) {
+    validation.value = $t('catalog.monthRangeInvalid');
+    return;
+  }
+  validation.value = '';
+  navigate(form, 1, pageSize.value);
+}
+
+function reset() {
+  Object.assign(form, {
+    q: '',
+    model_id: undefined,
+    variant_id: undefined,
+    month_from: undefined,
+    month_to: undefined,
+    owner_id: undefined,
+    draft_state: undefined,
+    published_state: undefined,
+    usage_class: undefined,
+    status: undefined,
+    unassigned: false,
+  });
+  apply();
+}
+
+function getDraft(value: CatalogBatch['draft_state']) {
+  return draftOptions.value.find((item) => item.value === value);
+}
+
+function getPublication(value: CatalogBatch['published_state']) {
+  return publicationOptions.value.find((item) => item.value === value);
+}
+</script>
+
+<template>
+  <CatalogPage
+    :brand-error="brandError"
+    :brand-id="brand?.id"
+    :brand-loading="brandLoading"
+    :brand-options="brandOptions"
+    :description="$t('catalog.batchDescription')"
+    :title="$t('catalog.batches')"
+    @brand="workspace.chooseBrand"
+    @retry="workspace.reloadBrands"
+  >
+    <template #actions>
+      <Button
+        v-if="brand?.status === 'active'"
+        type="primary"
+        @click="editor?.open()"
+      >
+        {{ $t('catalog.createBatch') }}
+      </Button>
+    </template>
+    <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
+      <template #action>
+        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+      </template>
+    </Alert>
+    <div class="overflow-hidden rounded-lg border border-border bg-card">
+      <form class="space-y-2 p-3" @submit.prevent="apply">
+        <div class="flex flex-wrap items-center gap-2">
+          <Input
+            v-model:value="form.q"
+            class="!w-44"
+            :aria-label="$t('catalog.batchSearch')"
+            :maxlength="120"
+            :placeholder="$t('catalog.batchSearch')"
+            allow-clear
+          >
+            <template #prefix
+              ><Search class="size-4 text-muted-foreground"
+            /></template>
+          </Input>
+          <CatalogPicker
+            v-if="brand"
+            class="w-28"
+            :initial="initialModel"
+            :label="$t('catalog.model')"
+            :load="(q, signal) => modelOptions(brand!.id, q, signal)"
+            :scope="brand.id"
+            :value="form.model_id"
+            @update:value="changeModel"
+          />
+          <CatalogPicker
+            v-if="brand"
+            v-model:value="form.variant_id"
+            class="w-28"
+            :disabled="!form.model_id"
+            :initial="initialVariant"
+            :label="$t('catalog.color')"
+            :load="
+              (q, signal) =>
+                variantOptions(brand!.id, form.model_id ?? '', q, signal)
+            "
+            :scope="form.model_id ?? ''"
+          />
+          <DatePicker
+            v-model:value="month"
+            class="w-[118px]"
+            :aria-label="$t('catalog.batchMonth')"
+            :placeholder="$t('catalog.batchMonth')"
+            format="YYYY-MM"
+            picker="month"
+            value-format="YYYY-MM"
+          />
+          <CatalogPicker
+            v-model:value="form.owner_id"
+            class="w-28"
+            :disabled="form.unassigned"
+            :initial="initialOwner"
+            :label="$t('catalog.batchOwner')"
+            :load="ownerOptions"
+            :scope="brand?.id ?? ''"
+          />
+          <Select
+            v-model:value="form.draft_state"
+            :aria-label="$t('catalog.statusFilter')"
+            class="w-[118px]"
+            :options="draftOptions"
+            :placeholder="$t('catalog.statusFilter')"
+            allow-clear
+          />
+          <Button :aria-expanded="more" @click="more = !more">{{
+            $t('catalog.moreFilters')
+          }}</Button>
+          <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+        </div>
+        <div
+          v-if="more"
+          class="flex flex-wrap items-center gap-2 border-t border-border pt-2"
+        >
+          <Select
+            v-model:value="form.published_state"
+            class="w-32"
+            :aria-label="$t('catalog.publishedState')"
+            :options="publicationOptions"
+            :placeholder="$t('catalog.publishedState')"
+            allow-clear
+          />
+          <Select
+            v-model:value="form.usage_class"
+            class="w-28"
+            :aria-label="$t('catalog.usage')"
+            :options="usageOptions"
+            :placeholder="$t('catalog.usage')"
+            allow-clear
+          />
+          <Select
+            v-model:value="form.status"
+            class="w-28"
+            :aria-label="$t('catalog.status')"
+            :options="visibilityOptions"
+            :placeholder="$t('catalog.status')"
+            allow-clear
+          />
+          <DatePicker
+            v-model:value="form.month_from"
+            class="w-32"
+            :aria-label="$t('catalog.startMonth')"
+            :placeholder="$t('catalog.startMonth')"
+            format="YYYY-MM"
+            picker="month"
+            value-format="YYYY-MM"
+          />
+          <DatePicker
+            v-model:value="form.month_to"
+            class="w-32"
+            :aria-label="$t('catalog.endMonth')"
+            :placeholder="$t('catalog.endMonth')"
+            format="YYYY-MM"
+            picker="month"
+            value-format="YYYY-MM"
+          />
+          <Checkbox
+            :checked="form.unassigned"
+            @update:checked="allowUnassigned"
+            >{{ $t('catalog.unassigned') }}</Checkbox
+          >
+          <Button @click="reset">{{ $t('catalog.clear') }}</Button>
+        </div>
+        <Alert
+          v-if="validation"
+          :message="validation"
+          show-icon
+          type="warning"
+        />
+      </form>
+      <Skeleton
+        v-if="loading && !data"
+        class="px-4 py-4"
+        :paragraph="{ rows: 4 }"
+        active
+      />
+      <Table
+        v-else-if="data"
+        class="catalog-table"
+        :columns="columns"
+        :data-source="data.items"
+        :loading="{ spinning: loading, delay: 200 }"
+        :pagination="false"
+        :scroll="{ x: 885 }"
+        row-key="id"
+      >
+        <template #emptyText>
+          <Empty
+            :description="
+              $t(
+                Object.values(filters).some(Boolean)
+                  ? 'catalog.noMatch'
+                  : 'catalog.noItems',
+              )
+            "
+            :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          />
+        </template>
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'model'"
+            >{{ record.brand_model }} / {{ record.color_name }}</template
+          >
+          <template v-else-if="column.key === 'owner'">{{
+            record.owner?.display_name ?? $t('catalog.unassigned')
+          }}</template>
+          <Tag
+            v-else-if="column.key === 'draft'"
+            :color="getDraft(record.draft_state)?.color"
+          >
+            {{ getDraft(record.draft_state)?.label ?? '—' }}
+          </Tag>
+          <Tag
+            v-else-if="column.key === 'publication'"
+            :color="getPublication(record.published_state)?.color"
+          >
+            {{ getPublication(record.published_state)?.label ?? '—' }}
+          </Tag>
+          <RouterLink
+            v-else-if="column.key === 'action' && brand"
+            class="font-medium text-primary hover:underline"
+            :to="{
+              name: 'CatalogBatch',
+              params: { brandKey: brand.code, batchId: record.id },
+              query: route.query,
+            }"
+          >
+            {{ $t('catalog.view') }}
+          </RouterLink>
+        </template>
+      </Table>
+      <CatalogPagination
+        v-if="data"
+        :current="page"
+        :page-size="pageSize"
+        :total="data.total"
+        @change="(current, size) => navigate(filters, current, size)"
+      />
+    </div>
+    <BatchEditor
+      v-if="brand"
+      :key="brand.id"
+      ref="editor"
+      :brand="brand"
+      @saved="reload"
+    />
+  </CatalogPage>
+</template>

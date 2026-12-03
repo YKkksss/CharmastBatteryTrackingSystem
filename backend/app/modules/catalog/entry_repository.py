@@ -1,0 +1,483 @@
+from dataclasses import dataclass
+from hashlib import sha256
+from uuid import UUID, uuid4
+
+from fastapi.encoders import jsonable_encoder
+from psycopg import sql
+from psycopg.errors import UniqueViolation
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from app.errors import ApiError
+from app.modules.auth.repository import StaffSession
+from app.modules.catalog.brand_support import brand_not_found, match_version, write_brand_audit
+from app.modules.catalog.entry_content import (
+    BASIC_FIELDS, adopted_source, basic_info_view, create_entry_subject, entry_draft,
+    model_defaults_view, save_basic_info, save_entry_basics, source_view,
+)
+from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelPatch, NamedQuery, PageQuery, VariantCreate, VariantPatch
+from app.modules.catalog.identity import candidate_duplicate_key, parse_manufacture_month
+
+
+@dataclass(frozen=True)
+class Entry:
+    name: str
+    table: str
+    subject_kind: str
+    select: str
+    relations: str
+    search_columns: tuple[str, ...]
+    name_column: str | None = None
+
+
+COMMON_COLUMNS = """
+    e.id, e.brand_id, e.status, e.lock_version AS version,
+    e.updated_by, updater.display_name AS updated_by_name, e.updated_at, e.created_at
+"""
+MODEL = Entry(
+    "model", "product_models", "model_default", f"""
+    {COMMON_COLUMNS}, e.model_key, e.factory_model, e.brand_model,
+    s.id AS default_subject_id,
+    ARRAY(SELECT v.color_name FROM public.model_variants v
+          WHERE v.brand_id = e.brand_id AND v.model_id = e.id
+          ORDER BY v.color_name, v.id LIMIT 4) AS color_names,
+    (SELECT count(*) FROM public.model_variants v WHERE v.brand_id = e.brand_id AND v.model_id = e.id) AS variant_count
+    """, """
+    FROM public.product_models e
+    JOIN public.app_users updater ON updater.id = e.updated_by
+    JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.model_id = e.id
+    """, ("e.factory_model", "e.brand_model", "e.model_key"), "brand_model",
+)
+VARIANT = Entry(
+    "variant", "model_variants", "variant_default", f"""
+    {COMMON_COLUMNS}, e.model_id, e.color_key, e.color_name,
+    s.id AS default_subject_id,
+    (SELECT count(*) FROM public.production_batches b
+     WHERE b.brand_id = e.brand_id AND b.variant_id = e.id AND b.status <> 'deleted_test') AS batch_count
+    """, """
+    FROM public.model_variants e
+    JOIN public.app_users updater ON updater.id = e.updated_by
+    JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
+    """, ("e.color_name", "e.color_key"), "color_name",
+)
+BATCH = Entry(
+    "batch", "production_batches", "batch", f"""
+    {COMMON_COLUMNS}, v.model_id, v.color_name, e.variant_id, m.factory_model, m.brand_model,
+    e.batch_code, to_char(e.manufacture_month, 'YYYY-MM') AS manufacture_month, e.usage_class, e.owner_id,
+    CASE WHEN owner.id IS NOT NULL THEN jsonb_build_object('id', owner.id, 'display_name', owner.display_name) END AS owner,
+    s.id AS content_subject_id, s.draft_version,
+    NULL::jsonb AS route, 'unpublished'::text AS published_state, 'draft'::text AS draft_state,
+    CASE WHEN inherited.id IS NOT NULL THEN jsonb_build_object(
+        'kind', CASE WHEN revision.variant_source_revision_id IS NOT NULL THEN 'variant_default'
+                     WHEN revision.model_source_revision_id IS NOT NULL THEN 'model_default'
+                     ELSE 'brand_template' END,
+        'revision_id', inherited.id, 'version', inherited.revision_no
+    ) END AS source,
+    COALESCE((
+        SELECT jsonb_object_agg(field.value->>'semantic_key', field.value->'value')
+        FROM jsonb_array_elements(revision.source_data->'fields') AS field(value)
+        WHERE field.value->>'type' = 'text'
+          AND jsonb_typeof(field.value->'value') = 'string'
+          AND field.value->>'semantic_key' IN ({", ".join(f"'{key}'" for key in BASIC_FIELDS)})
+          AND field.value->>'block_id' = (
+              SELECT block.value->>'block_id'
+              FROM jsonb_array_elements(revision.source_data->'blocks') AS block(value)
+              WHERE block.value->>'semantic_key' = 'battery_basic'
+              LIMIT 1
+          )
+    ), '{{}}'::jsonb) AS basic_info
+    """, """
+    FROM public.production_batches e
+    JOIN public.app_users updater ON updater.id = e.updated_by
+    JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
+    JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+    JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.batch_id = e.id
+    JOIN public.content_revisions revision
+      ON revision.brand_id = s.brand_id AND revision.subject_id = s.id AND revision.id = s.draft_revision_id
+    LEFT JOIN public.content_revisions inherited
+      ON inherited.brand_id = s.brand_id
+      AND inherited.id = COALESCE(revision.variant_source_revision_id, revision.model_source_revision_id,
+                                  revision.template_revision_id)
+    LEFT JOIN public.app_users owner ON owner.id = e.owner_id
+    """, ("e.batch_code", "m.brand_model", "m.factory_model", "v.color_name"),
+)
+
+
+def resource_not_found() -> ApiError:
+    return ApiError(404, "RESOURCE_NOT_FOUND", "当前品牌下没有该记录。")
+
+
+def rejected_filter(field: str, message: str) -> ApiError:
+    return ApiError(422, "VALIDATION_FAILED", message, details={
+        "fields": [{"path": f"/{field}", "code": "INVALID_RELATION"}],
+    })
+
+
+async def read_brand_status(connection, brand_id: UUID, *, write: bool = False) -> str:
+    lock = "FOR SHARE" if write else ""
+    result = await connection.execute(f"SELECT status FROM public.brand_workspaces WHERE id = %s {lock}", (brand_id,))
+    row = await result.fetchone()
+    if row is None:
+        raise brand_not_found()
+    if write and row[0] != "active":
+        raise ApiError(409, "STATE_CONFLICT", "已归档的品牌资料只读。")
+    return row[0]
+
+
+async def lock_actor(connection, session: StaffSession) -> None:
+    result = await connection.execute("""
+        SELECT id FROM public.app_users
+        WHERE id = %s AND role = %s AND status = 'active' AND auth_version = %s
+        FOR SHARE
+    """, (session.user_id, session.role, session.auth_version))
+    if await result.fetchone() is None:
+        raise ApiError(403, "ACCESS_DENIED", "员工权限已变更，请重新登录。")
+
+
+async def check_parent(connection, entry: Entry, brand_id: UUID, item_id: UUID, *, write: bool = False):
+    lock = "FOR SHARE" if write else ""
+    columns = "status, model_id" if entry is VARIANT else "status"
+    result = await connection.execute(
+        f"SELECT {columns} FROM public.{entry.table} WHERE brand_id = %s AND id = %s {lock}",
+        (brand_id, item_id),
+    )
+    row = await result.fetchone()
+    if row is None:
+        raise resource_not_found()
+    if write and row[0] != "active":
+        raise ApiError(409, "STATE_CONFLICT", "已归档的上级记录不能用于新增。")
+    return row
+
+
+async def check_owner(connection, owner_id: UUID | None) -> None:
+    if owner_id is None:
+        return
+    result = await connection.execute(
+        "SELECT id FROM public.app_users WHERE id = %s AND status = 'active' FOR SHARE", (owner_id,),
+    )
+    if await result.fetchone() is None:
+        raise rejected_filter("owner_id", "负责人必须是有效员工。")
+
+
+async def read_model_defaults(connection, brand_id: UUID, model_id: UUID) -> dict:
+    row = await entry_draft(connection, brand_id, MODEL.subject_kind, model_id)
+    if row is None:
+        raise resource_not_found()
+    return model_defaults_view(row)
+
+
+async def update_model_defaults(
+    connection, brand_id: UUID, model_id: UUID, values: dict[str, str],
+    expected: int, session: StaffSession, request_id: str,
+) -> dict:
+    await lock_actor(connection, session)
+    await read_brand_status(connection, brand_id, write=True)
+    await check_parent(connection, MODEL, brand_id, model_id, write=True)
+    row = await entry_draft(connection, brand_id, MODEL.subject_kind, model_id, locked=True)
+    if row is None:
+        raise resource_not_found()
+    match_version(expected, row["draft_version"])
+    before = model_defaults_view(row)
+    if not await save_entry_basics(connection, brand_id, session.user_id, row, values, adopt=True):
+        return before
+    after = await read_model_defaults(connection, brand_id, model_id)
+    await write_brand_audit(
+        connection, request_id, session, brand_id, action="model_default_basics_update",
+        object_kind=MODEL.subject_kind, object_id=row["subject_id"], changes={"before": before, "after": after},
+    )
+    return after
+
+
+async def read_batch_defaults(connection, brand_id: UUID, model_id: UUID, variant_id: UUID) -> dict:
+    _, owner_model_id = await check_parent(connection, VARIANT, brand_id, variant_id)
+    if owner_model_id != model_id:
+        raise resource_not_found()
+    source = await adopted_source(connection, brand_id, owner_model_id, variant_id)
+    return {
+        "basic_info": basic_info_view(source["source_data"]) if source else {},
+        "source": source_view(source),
+    }
+
+
+def scoped(entry: Entry, brand_id: UUID, parent_id: UUID | None = None) -> tuple[list[str], list]:
+    conditions = ["e.brand_id = %s"]
+    params = [brand_id]
+    if entry is VARIANT:
+        conditions.append("e.model_id = %s")
+        params.append(parent_id)
+    if entry is BATCH:
+        conditions.append("e.status <> 'deleted_test'")
+    return conditions, params
+
+
+async def fetch_entry(
+    connection, entry: Entry, brand_id: UUID, entry_id: UUID,
+    parent_id: UUID | None = None, *, locked: bool = False,
+) -> dict:
+    conditions, params = scoped(entry, brand_id, parent_id)
+    conditions.append("e.id = %s")
+    params.append(entry_id)
+    lock = "FOR UPDATE OF e" if locked else ""
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(
+            f"SELECT {entry.select} {entry.relations} WHERE {' AND '.join(conditions)} {lock}",
+            params,
+        )
+        row = await cursor.fetchone()
+    if row is None:
+        raise resource_not_found()
+    return row
+
+
+async def page_result(connection, selection: str, order: str, params: list, query: PageQuery) -> dict:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            WITH matched AS NOT MATERIALIZED ({selection}),
+            selected AS (
+                SELECT * FROM matched ORDER BY {order} LIMIT %s OFFSET %s
+            )
+            SELECT (SELECT count(*) FROM matched) AS total,
+                   COALESCE(jsonb_agg(to_jsonb(selected) ORDER BY {order}), '[]'::jsonb) AS items
+            FROM selected
+        """, [*params, query.page_size, (query.page - 1) * query.page_size])
+        data = await cursor.fetchone()
+    return {**data, "page": query.page, "page_size": query.page_size}
+
+
+def add_search(
+    conditions: list[str], params: list, columns: tuple[str, ...], keyword: str,
+    *, model_colors: bool = False,
+) -> None:
+    if keyword:
+        expressions = [f"strpos(lower({field}), lower(%s)) > 0" for field in columns]
+        if model_colors:
+            expressions.append("""
+                EXISTS (SELECT 1 FROM public.model_variants search_variant
+                        WHERE search_variant.brand_id = e.brand_id AND search_variant.model_id = e.id
+                          AND strpos(lower(search_variant.color_name), lower(%s)) > 0)
+            """)
+        conditions.append(f"({' OR '.join(expressions)})")
+        params.extend([keyword] * len(expressions))
+
+
+async def list_entries(
+    connection, entry: Entry, brand_id: UUID, query: NamedQuery | BatchQuery,
+    parent_id: UUID | None = None,
+) -> dict:
+    await read_brand_status(connection, brand_id)
+    conditions, params = scoped(entry, brand_id, parent_id)
+    if entry is VARIANT:
+        await check_parent(connection, MODEL, brand_id, parent_id)
+    if query.status is not None:
+        conditions.append("e.status = %s")
+        params.append(query.status)
+    if isinstance(query, BatchQuery):
+        await add_batch_filters(connection, brand_id, query, conditions, params)
+    add_search(conditions, params, entry.search_columns, query.q, model_colors=entry is MODEL)
+    sort_field = query.sort.removeprefix("-")
+    column = entry.name_column if sort_field == "name" else sort_field
+    direction = "DESC" if query.sort.startswith("-") else "ASC"
+    return await page_result(
+        connection, f"SELECT {entry.select} {entry.relations} WHERE {' AND '.join(conditions)}",
+        f"{column} {direction}, id", params, query,
+    )
+
+
+async def add_batch_filters(
+    connection, brand_id: UUID, query: BatchQuery, conditions: list[str], params: list,
+) -> None:
+    if query.model_id is not None:
+        await check_parent(connection, MODEL, brand_id, query.model_id)
+    if query.variant_id is not None:
+        _, actual_model_id = await check_parent(connection, VARIANT, brand_id, query.variant_id)
+        if query.model_id is not None and query.model_id != actual_model_id:
+            raise rejected_filter("variant_id", "颜色不属于所选型号。")
+
+    filters = (
+        ("v.model_id = %s", query.model_id),
+        ("e.variant_id = %s", query.variant_id),
+        ("e.owner_id = %s", query.owner_id),
+        ("e.usage_class = %s", query.usage_class),
+        ("e.manufacture_month >= %s", parse_manufacture_month(query.month_from) if query.month_from else None),
+        ("e.manufacture_month <= %s", parse_manufacture_month(query.month_to) if query.month_to else None),
+    )
+    for condition, value in filters:
+        if value is not None:
+            conditions.append(condition)
+            params.append(value)
+    if query.unassigned:
+        conditions.append("e.owner_id IS NULL")
+    if query.published_state not in {None, "unpublished"} or query.draft_state not in {None, "draft"}:
+        conditions.append("false")
+
+
+async def list_owners(connection, query: PageQuery) -> dict:
+    conditions = ["status = 'active'"]
+    params = []
+    add_search(conditions, params, ("display_name",), query.q)
+    return await page_result(
+        connection, f"SELECT id, display_name FROM public.app_users WHERE {' AND '.join(conditions)}",
+        "display_name, id", params, query,
+    )
+
+
+def creation_conflict(entry: Entry) -> ApiError:
+    if entry is BATCH:
+        return ApiError(409, "BATCH_DUPLICATE", "这个型号颜色在该制造月份已登记相同批号。")
+    if entry is MODEL:
+        return ApiError(409, "MODEL_KEY_CONFLICT", "这个品牌已使用该型号标识。")
+    return ApiError(409, "COLOR_KEY_CONFLICT", "这个型号已使用该颜色标识。")
+
+
+async def insert_entry(
+    connection, entry: Entry, brand_id: UUID, parent_id: UUID | None,
+    body: ModelCreate | VariantCreate | BatchCreate, actor: UUID,
+) -> UUID:
+    values = {"brand_id": brand_id, "updated_by": actor}
+    model_id = None
+    variant_id = None
+    basic_info = None
+    if entry is MODEL:
+        values.update(factory_model=body.factory_model, brand_model=body.brand_model,
+                      model_key=body.model_key or f"m-{uuid4().hex}")
+    elif entry is VARIANT:
+        model_id = parent_id
+        await check_parent(connection, MODEL, brand_id, parent_id, write=True)
+        values.update(model_id=parent_id, color_name=body.color_name, color_key=body.color_key or f"c-{uuid4().hex}")
+    else:
+        variant_id = body.variant_id
+        _, model_id = await check_parent(connection, VARIANT, brand_id, variant_id, write=True)
+        await check_parent(connection, MODEL, brand_id, model_id, write=True)
+        await check_owner(connection, body.owner_id)
+        _, _, month, normalized = candidate_duplicate_key(brand_id, variant_id, body.manufacture_month, body.batch_code)
+        values.update(
+            variant_id=variant_id, manufacture_month=month, batch_code=body.batch_code,
+            normalized_batch_code=normalized, usage_class=body.usage_class, owner_id=body.owner_id, created_by=actor,
+        )
+        if body.basic_info is not None:
+            basic_info = body.basic_info.overrides_for_draft()
+    source = await adopted_source(connection, brand_id, model_id, variant_id)
+    if isinstance(body, BatchCreate) and "expected_source_revision_id" in body.model_fields_set:
+        actual = source["id"] if source else None
+        if body.expected_source_revision_id != actual:
+            raise ApiError(409, "DEFAULT_SOURCE_CHANGED", "默认资料已更新，请重新读取后再建档。", details={
+                "source": source_view(source),
+            })
+    statement = sql.SQL("INSERT INTO public.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING id").format(
+        sql.Identifier(entry.table), sql.SQL(", ").join(map(sql.Identifier, values)),
+        sql.SQL(", ").join(sql.Placeholder() for _ in values),
+    )
+    result = await connection.execute(statement, list(values.values()))
+    row = await result.fetchone()
+    if row is None:
+        raise creation_conflict(entry)
+    entry_id = row[0]
+    await create_entry_subject(
+        connection, brand_id, entry.subject_kind, entry_id, actor, source, basic_info,
+    )
+    return entry_id
+
+
+def catalog_request_hash(entry: Entry, parent_id: UUID | None, body_json: str) -> bytes:
+    return sha256(f"{entry.name}:{parent_id}:{body_json}".encode("utf-8")).digest()
+
+
+async def create_catalog_entry(
+    connection, entry: Entry, brand_id: UUID,
+    body: ModelCreate | VariantCreate | BatchCreate, session: StaffSession, request_id: str,
+    request_key: str, parent_id: UUID | None = None,
+) -> dict:
+    await lock_actor(connection, session)
+    legacy_batch = isinstance(body, BatchCreate) and "expected_source_revision_id" not in body.model_fields_set
+    excluded = {}
+    if legacy_batch:
+        excluded["expected_source_revision_id"] = True
+    if isinstance(body, BatchCreate) and body.basic_info is not None:
+        excluded["basic_info"] = set(type(body.basic_info).model_fields) - body.basic_info.model_fields_set
+    request_hash = catalog_request_hash(entry, parent_id, body.model_dump_json(exclude=excluded))
+    await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
+        f"catalog-create:{session.user_id}:{brand_id}:{request_key}",
+    ))
+    result = await connection.execute("""
+        SELECT request_hash, response_data FROM public.catalog_create_requests
+        WHERE actor_id = %s AND brand_id = %s AND request_key = %s
+    """, (session.user_id, brand_id, request_key))
+    existing = await result.fetchone()
+    if existing is not None:
+        stored_hash, stored_response = existing
+        if stored_hash == request_hash:
+            return stored_response
+        if legacy_batch and "source" not in stored_response:
+            legacy_payload = body.model_dump_json(exclude={"expected_source_revision_id"})
+            if stored_hash == catalog_request_hash(entry, parent_id, legacy_payload):
+                return stored_response
+        raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔建档请求。")
+
+    await read_brand_status(connection, brand_id, write=True)
+    entry_id = await insert_entry(connection, entry, brand_id, parent_id, body, session.user_id)
+    created = await fetch_entry(connection, entry, brand_id, entry_id, parent_id)
+    await connection.execute("""
+        INSERT INTO public.catalog_create_requests (actor_id, brand_id, request_key, request_hash, response_data)
+        VALUES (%s, %s, %s, %s, %s)
+    """, (session.user_id, brand_id, request_key, request_hash, Jsonb(jsonable_encoder(created))))
+    await write_brand_audit(
+        connection, request_id, session, brand_id, action=f"{entry.name}_create",
+        object_kind=entry.table, object_id=entry_id, changes={"after": body.model_dump()},
+    )
+    return created
+
+
+async def update_catalog_entry(
+    connection, entry: Entry, brand_id: UUID, entry_id: UUID,
+    body: ModelPatch | VariantPatch | BatchPatch, expected: int, session: StaffSession, request_id: str,
+    parent_id: UUID | None = None,
+) -> dict:
+    await lock_actor(connection, session)
+    await read_brand_status(connection, brand_id, write=True)
+    current = await fetch_entry(connection, entry, brand_id, entry_id, parent_id, locked=True)
+    match_version(expected, current["version"])
+    if body.status == "archived" and session.role != "admin":
+        raise ApiError(403, "ACCESS_DENIED", "只有管理员可以申请归档。")
+    if current["status"] != "active" or (body.status is not None and body.status != current["status"]):
+        raise ApiError(409, "STATE_CONFLICT", "当前状态不能修改，此阶段仅支持在用记录的资料维护。")
+
+    updates = body.model_dump(exclude_unset=True, exclude={"status", "basic_info"})
+    changes = {field: value for field, value in updates.items() if value != current[field]}
+    audit_changes = dict(changes)
+    if entry is BATCH:
+        if "owner_id" in changes:
+            await check_owner(connection, changes["owner_id"])
+        if "manufacture_month" in changes:
+            changes["manufacture_month"] = parse_manufacture_month(changes["manufacture_month"])
+        if "batch_code" in changes:
+            changes["normalized_batch_code"] = changes["batch_code"]
+        if body.basic_info is not None:
+            values = body.basic_info.values_for_draft()
+            if await save_basic_info(connection, brand_id, entry_id, session.user_id, values):
+                audit_changes["basic_info"] = values
+    if not audit_changes:
+        return current
+    changes["updated_by"] = session.user_id
+
+    assignments = sql.SQL(", ").join(
+        sql.SQL("{} = %s").format(sql.Identifier(column)) for column in changes
+    )
+    statement = sql.SQL("""
+        UPDATE public.{}
+        SET {}, lock_version = lock_version + 1, updated_at = CURRENT_TIMESTAMP
+        WHERE brand_id = %s AND id = %s
+    """).format(sql.Identifier(entry.table), assignments)
+    try:
+        await connection.execute(statement, [*changes.values(), brand_id, entry_id])
+    except UniqueViolation as error:
+        if error.diag.constraint_name == "production_batches_identity_idx":
+            raise creation_conflict(BATCH) from None
+        raise
+    await write_brand_audit(
+        connection, request_id, session, brand_id, action=f"{entry.name}_update", object_kind=entry.table,
+        object_id=entry_id, changes={
+            "before": {name: current[name] for name in audit_changes},
+            "after": audit_changes,
+        },
+    )
+    return await fetch_entry(connection, entry, brand_id, entry_id, parent_id)

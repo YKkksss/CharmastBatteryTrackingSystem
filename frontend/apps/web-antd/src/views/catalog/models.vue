@@ -1,0 +1,263 @@
+<script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
+import type { CatalogModel } from '#/api/core/catalog';
+
+import { computed, ref, useTemplateRef, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+
+import { Plus, Search } from '@vben/icons';
+
+import {
+  Alert,
+  Button,
+  Empty,
+  Input,
+  Select,
+  Skeleton,
+  Table,
+} from 'ant-design-vue';
+
+import { catalogApi } from '#/api/core/catalog';
+import { $t } from '#/locales';
+
+import CatalogPage from './catalog-page.vue';
+import CatalogPagination from './catalog-pagination.vue';
+import IdentityEditor from './identity-editor.vue';
+import {
+  displayTime,
+  pageIn,
+  pageSizeIn,
+  paramText,
+  queryValues,
+  useCatalogBrand,
+  useCatalogLoad,
+} from './catalog-state';
+
+const route = useRoute();
+const router = useRouter();
+const editor = useTemplateRef('editor');
+const workspace = useCatalogBrand('CatalogModels');
+const { brand, brandError, brandLoading, brandOptions } = workspace;
+const status = computed(() => paramText(route.query.status));
+const page = computed(() => pageIn(route.query.page));
+const pageSize = computed(() => pageSizeIn(route.query.page_size));
+const appliedSearch = computed(() => paramText(route.query.q).slice(0, 120));
+const search = ref('');
+watch(appliedSearch, (value) => (search.value = value), { immediate: true });
+const key = computed(() =>
+  brand.value
+    ? ([
+        brand.value.id,
+        appliedSearch.value,
+        status.value,
+        page.value,
+        pageSize.value,
+      ] as const)
+    : undefined,
+);
+const { data, error, loading, reload } = useCatalogLoad(
+  key,
+  ([id, q, state, current, size], signal) =>
+    catalogApi.models(
+      id,
+      {
+        q: q || undefined,
+        status: state || undefined,
+        page: current,
+        page_size: size,
+      },
+      signal,
+    ),
+);
+const columns = computed<TableColumnsType<CatalogModel>>(() => [
+  { title: $t('catalog.brandModel'), dataIndex: 'brand_model', width: 170 },
+  { title: $t('catalog.factoryModel'), dataIndex: 'factory_model', width: 165 },
+  { title: $t('catalog.color'), key: 'colors', width: 155 },
+  { title: $t('catalog.recentChange'), key: 'updated_at', width: 155 },
+  { title: $t('catalog.updatedBy'), key: 'updated_by', width: 135 },
+  { title: $t('catalog.operations'), key: 'action', width: 82 },
+]);
+const states = computed(() => [
+  { value: 'active', label: $t('catalog.active') },
+  { value: 'archived', label: $t('catalog.archived') },
+]);
+
+function navigate(
+  q: string,
+  state: string,
+  current = 1,
+  size = pageSize.value,
+) {
+  if (!brand.value) return;
+  void router.replace({
+    name: 'CatalogModels',
+    params: { brandKey: brand.value.code },
+    query: queryValues({
+      q: q.trim(),
+      status: state,
+      page: current,
+      page_size: size,
+    }),
+  });
+}
+
+function changeStatus(value: unknown) {
+  navigate(search.value, paramText(value));
+}
+
+function resetSearch() {
+  search.value = '';
+  navigate('', '');
+}
+
+function openBatches() {
+  if (brand.value) {
+    void router.push({
+      name: 'CatalogBatches',
+      params: { brandKey: brand.value.code },
+    });
+  }
+}
+</script>
+
+<template>
+  <CatalogPage
+    :brand-error="brandError"
+    :brand-id="brand?.id"
+    :brand-loading="brandLoading"
+    :brand-options="brandOptions"
+    :description="$t('catalog.modelDescription')"
+    :title="$t('catalog.models')"
+    @brand="workspace.chooseBrand"
+    @retry="workspace.reloadBrands"
+  >
+    <template #actions>
+      <Button v-if="brand" @click="openBatches">{{
+        $t('catalog.openBatches')
+      }}</Button>
+      <Button
+        v-if="brand?.status === 'active'"
+        type="primary"
+        @click="editor?.open()"
+      >
+        <template #icon><Plus class="size-4" /></template>
+        {{ $t('catalog.addModel') }}
+      </Button>
+    </template>
+    <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
+      <template #action>
+        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+      </template>
+    </Alert>
+    <div class="overflow-hidden rounded-lg border border-border bg-card">
+      <form
+        class="flex flex-wrap items-center gap-2 p-3"
+        @submit.prevent="navigate(search, status)"
+      >
+        <Input
+          v-model:value="search"
+          :aria-label="$t('catalog.modelSearch')"
+          class="!w-64"
+          :maxlength="120"
+          :placeholder="$t('catalog.modelSearch')"
+          allow-clear
+        >
+          <template #prefix
+            ><Search class="size-4 text-muted-foreground"
+          /></template>
+        </Input>
+        <Select
+          :aria-label="$t('catalog.modelStatus')"
+          class="w-32"
+          :options="states"
+          :placeholder="$t('catalog.modelStatus')"
+          :value="status || undefined"
+          allow-clear
+          @change="changeStatus"
+        />
+        <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+        <Button @click="resetSearch">{{ $t('catalog.clear') }}</Button>
+      </form>
+      <Skeleton
+        v-if="loading && !data"
+        class="px-4 py-4"
+        :paragraph="{ rows: 4 }"
+        active
+      />
+      <Table
+        v-else-if="data"
+        class="catalog-table"
+        :columns="columns"
+        :data-source="data.items"
+        :loading="{ spinning: loading, delay: 200 }"
+        :pagination="false"
+        :scroll="{ x: 840 }"
+        row-key="id"
+      >
+        <template #emptyText>
+          <Empty
+            :description="
+              $t(
+                appliedSearch || status ? 'catalog.noMatch' : 'catalog.noItems',
+              )
+            "
+            :image="Empty.PRESENTED_IMAGE_SIMPLE"
+          />
+        </template>
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'colors'">
+            {{
+              record.color_names?.join('、') ||
+              (record.variant_count
+                ? $t('catalog.variantsCount', { count: record.variant_count })
+                : '—')
+            }}
+            <span
+              v-if="
+                record.color_names?.length &&
+                record.variant_count > record.color_names.length
+              "
+              class="text-muted-foreground"
+            >
+              {{ $t('catalog.variantsCount', { count: record.variant_count }) }}
+            </span>
+          </template>
+          <template v-else-if="column.key === 'updated_at'">{{
+            displayTime(record.updated_at)
+          }}</template>
+          <template v-else-if="column.key === 'updated_by'">{{
+            record.updated_by_name ?? '—'
+          }}</template>
+          <template v-else-if="column.key === 'action' && brand">
+            <RouterLink
+              class="font-medium text-primary hover:underline"
+              :to="{
+                name: 'CatalogModel',
+                params: { brandKey: brand.code, modelId: record.id },
+                query: route.query,
+              }"
+              >{{ $t('catalog.details') }}</RouterLink
+            >
+          </template>
+        </template>
+      </Table>
+      <CatalogPagination
+        v-if="data"
+        :current="page"
+        :page-size="pageSize"
+        :total="data.total"
+        @change="
+          (current, size) => navigate(appliedSearch, status, current, size)
+        "
+      />
+    </div>
+    <IdentityEditor
+      v-if="brand"
+      :key="brand.id"
+      ref="editor"
+      :brand="brand"
+      @saved="reload"
+    />
+  </CatalogPage>
+</template>

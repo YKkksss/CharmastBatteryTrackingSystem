@@ -1,0 +1,257 @@
+import asyncio
+import os
+import sys
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+from uuid import uuid4
+
+import httpx
+import psycopg
+import pytest
+from psycopg import sql
+from psycopg.conninfo import make_conninfo
+
+from app.config import read_settings
+from app.main import create_app
+from app.migrate import migrate
+from app.modules.auth.bootstrap import bootstrap_administrator
+from app.modules.auth.routes import PREAUTH_COOKIE, SESSION_COOKIE
+from app.modules.auth.security import cookie_digest, csrf_token, verify_csrf
+
+
+TEST_DATABASE = "postgresql://test:local@127.0.0.1/test"
+ORIGIN = "https://staff.example.test"
+USERNAME = "admin.team_1-west"
+
+
+def run(coroutine):
+    loop = asyncio.SelectorEventLoop if sys.platform == "win32" else None
+    with asyncio.Runner(loop_factory=loop) as runner:
+        return runner.run(coroutine)
+
+
+@pytest.fixture
+def database_dsn():
+    control_dsn = os.environ.get("TEST_DATABASE_URL")
+    if not control_dsn:
+        pytest.skip("需要隔离的 TEST_DATABASE_URL")
+    database_name = "pbdmps_auth_test_" + uuid4().hex
+    name = sql.Identifier(database_name)
+    with psycopg.connect(control_dsn, autocommit=True) as control:
+        control.execute(sql.SQL("CREATE DATABASE {}").format(name))
+        dsn = make_conninfo(control_dsn, dbname=database_name)
+        try:
+            migrate(dsn)
+            yield dsn
+        finally:
+            control.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(name))
+
+
+def test_csrf_is_bound_to_session_purpose_origin_and_expiry():
+    sample = "s" * 43
+    token = csrf_token(sample, "preauth", ORIGIN, 150)
+    assert verify_csrf(token, sample, "preauth", ORIGIN, 100, 60)
+    assert not verify_csrf(token, sample, "session", ORIGIN, 100, 60)
+    assert not verify_csrf(token, sample, "preauth", "https://other.example.test", 100, 60)
+    assert not verify_csrf(token, "r" * 43, "preauth", ORIGIN, 100, 60)
+    assert not verify_csrf(token, sample, "preauth", ORIGIN, 150, 60)
+    assert not verify_csrf(token, sample, "preauth", ORIGIN, 80, 60)
+
+
+def test_production_refuses_http_and_dev_requires_loopback():
+    async def check():
+        disabled = create_app(read_settings({"DATABASE_URL": TEST_DATABASE}))
+        enabled = create_app(read_settings({
+            "DATABASE_URL": TEST_DATABASE, "PBDMPS_ALLOW_INSECURE_LOCAL_AUTH": "1",
+        }))
+        async with httpx.AsyncClient(
+            base_url="http://127.0.0.1:5666", transport=httpx.ASGITransport(app=disabled),
+        ) as client:
+            assert (await client.get("/api/v1/auth/csrf")).json()["code"] == "HTTPS_REQUIRED"
+        async with httpx.AsyncClient(
+            base_url="http://127.0.0.1:5666", transport=httpx.ASGITransport(app=enabled, client=("127.0.0.1", 1234)),
+        ) as client:
+            response = await client.get("/api/v1/auth/csrf")
+            assert response.status_code == 200
+            assert "HttpOnly" in response.headers["set-cookie"]
+            assert "Secure" not in response.headers["set-cookie"]
+        async with httpx.AsyncClient(
+            base_url="http://127.0.0.1:5666", transport=httpx.ASGITransport(app=enabled, client=("192.0.2.5", 1234)),
+        ) as client:
+            assert (await client.get("/api/v1/auth/csrf")).json()["code"] == "HTTPS_REQUIRED"
+
+    run(check())
+
+
+def test_login_rejects_email_credentials_and_invalid_usernames():
+    async def check():
+        app = create_app(read_settings({"DATABASE_URL": TEST_DATABASE}))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            legacy_email = "admin@example.test"
+            legacy_body = {"email": legacy_email, "password": "wrong"}
+            response = await client.post("/api/v1/auth/login", json=legacy_body)
+            assert (response.status_code, response.json()["code"]) == (422, "VALIDATION_FAILED")
+            assert {field["code"] for field in response.json()["details"]["fields"]} == {"MISSING", "EXTRA_FORBIDDEN"}
+            response = await client.post("/api/v1/auth/login", json={**legacy_body, "username": USERNAME})
+            assert response.status_code == 422
+            assert response.json()["details"]["fields"] == [{"path": "", "code": "EXTRA_FORBIDDEN"}]
+            for username in (legacy_email, "ab", "a" * 65, ".admin", "admin team", "Key", "员工", 123):
+                response = await client.post("/api/v1/auth/login", json={"username": username, "password": "wrong"})
+                assert response.status_code == 422
+                assert response.json()["details"]["fields"][0]["path"] == "/username"
+                assert legacy_email not in response.text
+
+    run(check())
+
+
+def test_session_returns_safe_error_when_database_is_unavailable():
+    class UnavailablePool:
+        @asynccontextmanager
+        async def connection(self):
+            raise psycopg.OperationalError("private-connection-value")
+            yield
+
+    class UnavailableDatabase:
+        pool = UnavailablePool()
+
+    async def check():
+        app = create_app(read_settings({"DATABASE_URL": TEST_DATABASE}))
+        app.state.database = UnavailableDatabase()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+            response = await client.get("/api/v1/auth/session", headers={"Cookie": f"{SESSION_COOKIE}={'s' * 43}"})
+            assert response.status_code == 503
+            assert response.json()["code"] == "SERVICE_UNAVAILABLE"
+            assert response.json()["request_id"] == response.headers["X-Request-Id"]
+            assert "private-connection-value" not in response.text
+
+    run(check())
+
+
+def test_bootstrap_refuses_duplicate_and_records_audit(database_dsn):
+    password = "t-" + uuid4().hex
+    user_id = bootstrap_administrator(database_dsn, f"  {USERNAME.upper()} ", "员工", password)
+    with pytest.raises(ValueError, match="员工账号已存在"):
+        bootstrap_administrator(database_dsn, USERNAME, "其他名称", "t-" + uuid4().hex)
+    with pytest.raises(ValueError, match="用户名须为"):
+        bootstrap_administrator(database_dsn, "admin@example.test", "其他名称", password)
+    with psycopg.connect(database_dsn) as connection:
+        account = connection.execute("SELECT id, username, display_name, password_hash FROM app_users").fetchone()
+        assert account[:3] == (user_id, USERNAME, "员工")
+        assert password not in account[3]
+        assert connection.execute("SELECT action, object_id FROM audit_events").fetchall() == [
+            ("bootstrap_admin", str(user_id)),
+        ]
+
+
+def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
+    password = "t-" + uuid4().hex
+    user_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", password)
+    user = {"id": str(user_id), "username": USERNAME, "display_name": "测试管理员", "role": "admin", "status": "active"}
+    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn)
+    app = create_app(settings)
+
+    async def csrf(client) -> str:
+        response = await client.get("/api/v1/auth/csrf")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        return response.json()["data"]["csrf_token"]
+
+    async def check():
+        async with app.router.lifespan_context(app):
+            async with (
+                httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as first,
+                httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as second,
+            ):
+                assert (await first.get("/api/v1/auth/session")).status_code == 401
+                credentials = {"username": f"  {USERNAME.upper()} ", "password": password}
+                pre_token = await csrf(first)
+                assert first.cookies.get(PREAUTH_COOKIE)
+                assert (await first.post("/api/v1/auth/login", headers={"Origin": ORIGIN}, json=credentials)).status_code == 403
+                assert (await first.post("/api/v1/auth/login", headers={
+                    "Origin": "https://other.example.test", "X-CSRF-Token": pre_token,
+                }, json=credentials)).status_code == 403
+                wrong = await first.post("/api/v1/auth/login", headers={
+                    "Origin": ORIGIN, "X-CSRF-Token": pre_token,
+                }, json={"username": USERNAME, "password": "wrong"})
+                assert (wrong.status_code, wrong.json()["code"]) == (401, "INVALID_CREDENTIALS")
+                assert wrong.json()["message"] == "用户名或密码不正确。"
+                for client, token in [(first, pre_token), (second, await csrf(second))]:
+                    response = await client.post("/api/v1/auth/login", headers={
+                        "Origin": ORIGIN, "X-CSRF-Token": token,
+                    }, json=credentials)
+                    assert response.status_code == 200
+                    assert response.json()["data"]["user"] == user
+                    flags = response.headers.get_list("set-cookie")[0]
+                    assert all(flag in flags for flag in ["HttpOnly", "Secure", "SameSite=lax", "Path=/api/v1"])
+                    assert "Max-Age=604800" in flags.split("; ")
+                    assert not client.cookies.get(PREAUTH_COOKIE)
+                first_session = first.cookies.get(SESSION_COOKIE)
+                second_session = second.cookies.get(SESSION_COOKIE)
+                assert first_session and second_session and first_session != second_session
+                session = (await second.get("/api/v1/auth/session")).json()["data"]
+                assert session["user"] == user
+                assert session["capabilities"] == ["catalog.read"]
+                with psycopg.connect(database_dsn) as verification:
+                    rows = verification.execute(
+                        "SELECT token_digest, expires_at - created_at FROM user_sessions"
+                    ).fetchall()
+                    assert {row[0] for row in rows} == {cookie_digest(first_session), cookie_digest(second_session)}
+                    assert all(lifetime == timedelta(days=7) for _, lifetime in rows)
+                assert (await first.post("/api/v1/auth/logout", headers={
+                    "Origin": ORIGIN, "X-CSRF-Token": pre_token,
+                })).status_code == 403
+                assert (await first.post("/api/v1/auth/logout", headers={
+                    "Origin": ORIGIN, "X-CSRF-Token": await csrf(first),
+                })).status_code == 204
+                assert not first.cookies.get(SESSION_COOKIE)
+                assert (await first.post("/api/v1/auth/logout", headers={"Origin": ORIGIN})).status_code == 204
+                assert (await first.get("/api/v1/auth/session", headers={
+                    "Cookie": f"{SESSION_COOKIE}={first_session}",
+                })).status_code == 401
+                assert (await second.get("/api/v1/auth/session")).status_code == 200
+                with psycopg.connect(database_dsn) as connection:
+                    connection.execute(
+                        "UPDATE app_users SET auth_version = auth_version + 1 WHERE id = %s",
+                        (user_id,),
+                    )
+                assert (await second.get("/api/v1/auth/session")).status_code == 401
+        with psycopg.connect(database_dsn) as connection:
+            rows = connection.execute("SELECT action, COUNT(*) FROM audit_events GROUP BY action").fetchall()
+            assert dict(rows) == {"bootstrap_admin": 1, "login": 2, "logout": 1}
+
+    run(check())
+
+
+def test_login_attempt_limit_is_persisted_without_raw_identifiers(database_dsn, monkeypatch):
+    from app.modules.auth import routes
+
+    fixed_time = datetime(2026, 12, 3, 2, 0, 10, tzinfo=timezone.utc)
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_time.astimezone(tz) if tz else fixed_time.replace(tzinfo=None)
+
+    monkeypatch.setattr(routes, "datetime", FixedDateTime)
+    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn)
+    app = create_app(settings)
+    bucket = f"account:{cookie_digest(USERNAME).hex()}"
+    with psycopg.connect(database_dsn) as connection:
+        connection.execute("""
+            INSERT INTO auth_login_limits (bucket, window_start, attempts) VALUES (%s, %s, 6)
+        """, (bucket, fixed_time.replace(second=0)))
+
+    async def check():
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+                csrf = (await client.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
+                result = await client.post("/api/v1/auth/login", headers={
+                    "Origin": ORIGIN, "X-CSRF-Token": csrf,
+                }, json={"username": f"  {USERNAME.upper()} ", "password": "wrong"})
+                assert (result.status_code, result.json()["code"]) == (429, "RATE_LIMITED")
+                assert result.headers["Retry-After"] == "50"
+
+    run(check())
+    with psycopg.connect(database_dsn) as connection:
+        assert connection.execute("SELECT bucket, attempts FROM auth_login_limits").fetchall() == [(bucket, 6)]

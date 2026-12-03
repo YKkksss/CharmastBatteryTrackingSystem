@@ -1,0 +1,18 @@
+services:
+  public:
+    ports:
+      - "${PUBLIC_HTTPS_BIND:-0.0.0.0}:${PUBLIC_HTTPS_PORT:-443}:8443"
+    configs:
+      - source: public-tls-listener
+        target: /etc/nginx/pbdmps-listeners/https.conf
+    volumes:
+      - type: bind
+        source: ${PUBLIC_TLS_DIRECTORY:?请设置证书链和私钥的绝对目录}
+        target: /run/pbdmps-tls
+        read_only: true
+        bind:
+          create_host_path: false
+
+configs:
+  public-tls-listener:
+    file: ./nginx/https.conf
