@@ -1,7 +1,9 @@
 <script lang="ts" setup>
 import type { UploadProps } from 'ant-design-vue';
 
-import type { FileCategory, UploadSession } from '#/api/core/files';
+import type { FileCategory } from '#/api/core/files';
+
+import type { UploadItem, UploadRequest } from './upload-queue';
 
 import {
   computed,
@@ -25,226 +27,141 @@ import {
   Modal,
   Progress,
   Select,
+  Tag,
   UploadDragger,
 } from 'ant-design-vue';
 
-import { libraryApi } from '#/api/core/files';
-import { getApiErrorCode, getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
+import {
+  acceptedFiles,
+  clearReuseOptions,
+  createUploadItem,
+  runUploadQueue,
+} from './upload-queue';
+
 const props = defineProps<{
-  categories: FileCategory[];
   brands: { label: string; value: string }[];
+  categories: FileCategory[];
   initialBrand?: string;
 }>();
-const emit = defineEmits<{ saved: [id: string] }>();
+const emit = defineEmits<{ saved: [] }>();
 const opened = defineModel<boolean>('open', { required: true });
-const file = shallowRef<File>();
-const upload = shallowRef<UploadSession>();
-const running = ref(false);
-const progress = ref(0);
-const statusMessage = ref('');
-const error = ref('');
-const reuseOptions = ref<{ label: string; value: string }[]>([]);
-const reuseVersion = ref<string>();
-const meta = reactive({
-  brand: undefined as string | undefined,
-  category: undefined as string | undefined,
-  name: '',
-  version: '',
-  distinct: false,
-});
-const canPrepare = computed(() => file.value && !running.value);
-const canSave = computed(
-  () =>
-    meta.brand &&
-    meta.category &&
-    meta.name.trim() &&
-    !running.value &&
-    (reuseOptions.value.length === 0 || meta.distinct || reuseVersion.value),
+const items = ref<UploadItem[]>([]);
+const rejected = ref<string[]>([]);
+const controller = shallowRef<AbortController>();
+const defaults = reactive<{ brand?: string; category?: string }>({});
+const running = computed(() => Boolean(controller.value));
+const categories = computed(() =>
+  props.categories.map((category) => ({
+    label: category.display_name,
+    value: category.id,
+  })),
 );
-const ready = computed(() => upload.value?.status === 'ready');
-const typesByExtension: Record<string, string> = {
-  pdf: 'application/pdf',
-  png: 'image/png',
-  jpeg: 'image/jpeg',
-  jpg: 'image/jpeg',
-  webp: 'image/webp',
-  gif: 'image/gif',
+const pending = computed(() =>
+  items.value.filter((item) => item.stage !== 'saved'),
+);
+const requests = computed(() =>
+  pending.value.flatMap((item) => {
+    const request = uploadRequest(item);
+    return request ? [request] : [];
+  }),
+);
+const missingMetadata = computed(() =>
+  pending.value.some(
+    (item) =>
+      !(item.brand ?? defaults.brand) ||
+      !(item.category ?? defaults.category) ||
+      !item.name.trim(),
+  ),
+);
+const stages: Record<UploadItem['stage'], string> = {
+  ready: 'files.verified',
+  saved: 'files.saved',
+  saving: 'files.saving',
+  transferring: 'files.transferring',
+  verifying: 'files.verifying',
+  waiting: 'files.waiting',
 };
-let controller: AbortController | undefined;
-let uploadKey = '';
-let verificationKey = '';
-let previousSave: { key: string; serialized: string } | undefined;
 
 watch(opened, (value) => {
   if (!value) {
-    controller?.abort();
+    controller.value?.abort();
+    controller.value = undefined;
     return;
   }
-  file.value = undefined;
-  resetUpload();
-  Object.assign(meta, {
-    brand: props.initialBrand,
-    category: undefined,
-    name: '',
-    version: '',
-    distinct: false,
-  });
+  items.value = [];
+  rejected.value = [];
+  defaults.brand = props.initialBrand;
+  defaults.category = undefined;
 });
-onBeforeUnmount(() => controller?.abort());
-watch(() => meta.brand, clearReuseChoice);
+watch(
+  () => defaults.brand,
+  () => {
+    for (const item of pending.value) {
+      if (!item.brand) clearReuseOptions(item);
+    }
+  },
+);
+onBeforeUnmount(() => controller.value?.abort());
 
-function clearReuseChoice() {
-  reuseOptions.value = [];
-  reuseVersion.value = undefined;
-}
-
-function resetUpload() {
-  upload.value = undefined;
-  progress.value = 0;
-  statusMessage.value = '';
-  error.value = '';
-  clearReuseChoice();
-  previousSave = undefined;
-  uploadKey = crypto.randomUUID();
-  verificationKey = crypto.randomUUID();
-}
-
-function mediaType(source: File) {
-  return Object.values(typesByExtension).includes(source.type)
-    ? source.type
-    : (typesByExtension[source.name.split('.').at(-1)?.toLowerCase() ?? ''] ??
-        '');
+function rejectFiles(sources: File[]) {
+  rejected.value = [
+    ...new Set([...rejected.value, ...sources.map((file) => file.name)]),
+  ];
 }
 
 const selectFile: UploadProps['beforeUpload'] = (source) => {
-  if (!mediaType(source) || source.size === 0) {
-    error.value = $t('files.unsupported');
-    return false;
-  }
-  file.value = source;
-  resetUpload();
-  meta.name =
-    source.name.replace(/\.[^.]+$/, '').slice(0, 160) ||
-    source.name.slice(0, 160);
+  if (running.value) return false;
+  const item = createUploadItem(source);
+  if (item) items.value.push(item);
+  else rejectFiles([source]);
   return false;
 };
 
-async function prepare(signal: AbortSignal) {
-  const source = file.value;
-  if (!source) return;
-  if (upload.value)
-    upload.value = await libraryApi.getUpload(upload.value.id, signal);
-  if (upload.value?.status === 'expired' || upload.value?.status === 'failed')
-    resetUpload();
-  upload.value ??= await libraryApi.start(
-    source,
-    mediaType(source),
-    uploadKey,
-    signal,
-  );
-  const id = upload.value.id;
-  if (upload.value.status === 'pending') {
-    statusMessage.value = $t('files.transferring');
-    await libraryApi.transfer(
-      upload.value,
-      source,
-      (sent) => {
-        progress.value = Math.min(100, Math.round((sent * 100) / source.size));
-      },
-      signal,
-    );
-    upload.value = await libraryApi.getUpload(id, signal);
-  }
-  if (upload.value.status === 'uploaded')
-    await libraryApi.verify(id, verificationKey, signal);
-  progress.value = 100;
-  statusMessage.value = $t('files.verifying');
-  for (let round = 0; round < 36 && !signal.aborted; round += 1) {
-    upload.value = await libraryApi.getUpload(id, signal);
-    if (upload.value.status === 'ready') {
-      statusMessage.value = $t('files.verified');
-      return;
-    }
-    if (upload.value.status === 'expired' || upload.value.status === 'failed') {
-      statusMessage.value = '';
-      error.value = upload.value.error?.message ?? $t('files.uploadExpired');
-      return;
-    }
-    await new Promise<void>((resolve) => window.setTimeout(resolve, 1000));
-  }
-  if (!signal.aborted) statusMessage.value = $t('files.continueVerify');
+function setBrand(item: UploadItem, brand: string | undefined) {
+  const previousBrand = item.brand ?? defaults.brand;
+  item.brand = brand;
+  if ((brand ?? defaults.brand) !== previousBrand) clearReuseOptions(item);
 }
 
-async function save(signal: AbortSignal) {
-  if (!upload.value || !meta.brand || !meta.category) return;
-  const payload = {
-    category_id: meta.category,
-    display_name: meta.name.trim(),
-    duplicate_action: meta.distinct
-      ? ('create_distinct' as const)
-      : ('return_existing' as const),
-    owner_brand_id: meta.brand,
-    reuse_file_version_id: meta.distinct ? undefined : reuseVersion.value,
-    upload_id: upload.value.id,
-    version_label: meta.version.trim() || undefined,
-  };
-  const serialized = JSON.stringify(payload);
-  if (previousSave?.serialized !== serialized)
-    previousSave = { key: crypto.randomUUID(), serialized };
-  const result = await libraryApi.create(payload, previousSave.key, signal);
-  if (signal.aborted) return;
-  message.success(
-    $t(result.reused_blob ? 'files.savedWithReuse' : 'files.saved'),
-  );
-  opened.value = false;
-  emit('saved', result.file.id);
+function removeItem(id: string) {
+  items.value = items.value.filter((item) => item.id !== id);
 }
 
-async function submit() {
-  if (running.value || (ready.value ? !canSave.value : !canPrepare.value))
+function uploadRequest(item: UploadItem): UploadRequest | undefined {
+  const brand = item.brand ?? defaults.brand;
+  const category = item.category ?? defaults.category;
+  if (
+    !brand ||
+    !category ||
+    !item.name.trim() ||
+    (item.reuseOptions.length && !item.distinct && !item.reuseVersion)
+  )
     return;
+  return { brand, category, item };
+}
+
+async function submit(work: UploadRequest[]) {
+  if (controller.value || !work.length) return;
   const ticket = new AbortController();
-  controller = ticket;
-  running.value = true;
-  error.value = '';
+  controller.value = ticket;
   try {
-    if (ready.value) await save(ticket.signal);
-    else await prepare(ticket.signal);
-  } catch (failure) {
-    if (ticket.signal.aborted) return;
-    if (getApiErrorCode(failure) === 'FILE_DUPLICATE_AMBIGUOUS') {
-      const response = (
-        failure as {
-          response: {
-            data: {
-              details: {
-                candidates: {
-                  display_name: string;
-                  file_version_id: string;
-                  original_filename: string;
-                  version_no: number;
-                }[];
-              };
-            };
-          };
-        }
-      ).response;
-      reuseOptions.value = (response.data.details.candidates ?? []).map(
-        (item) => ({
-          label: `${item.display_name} · ${item.original_filename} · V${item.version_no} · ${item.file_version_id.slice(-8)}`,
-          value: item.file_version_id,
-        }),
-      );
+    const saved = await runUploadQueue(work, ticket.signal);
+    if (saved) {
+      emit('saved');
+      if (controller.value === ticket) {
+        message.success($t('files.batchSaved', { count: saved }));
+      }
     }
-    error.value = getApiMessage(failure, $t('files.uploadFailed'));
   } finally {
-    if (controller === ticket) {
-      controller = undefined;
-      running.value = false;
-    }
+    if (controller.value === ticket) controller.value = undefined;
   }
+}
+
+function retry(item: UploadItem) {
+  const request = uploadRequest(item);
+  if (request) void submit([request]);
 }
 </script>
 
@@ -252,131 +169,256 @@ async function submit() {
   <Modal
     v-model:open="opened"
     :title="$t('files.upload')"
-    width="min(680px, calc(100vw - 32px))"
+    width="min(860px, calc(100vw - 32px))"
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
+    :closable="!running"
+    :keyboard="!running"
     :mask-closable="!running"
     centered
   >
     <div class="grid gap-4">
-      <section class="rounded-lg border border-border p-4">
-        <Form layout="vertical" :disabled="running">
-          <div class="grid grid-cols-2 gap-x-4">
-            <FormItem :label="$t('files.brand')" required>
+      <UploadDragger
+        :accept="acceptedFiles"
+        class="focus-within:ring-2 focus-within:ring-ring"
+        :before-upload="selectFile"
+        :disabled="running"
+        :file-list="[]"
+        :height="144"
+        :multiple="true"
+        :show-upload-list="false"
+        @dragover.prevent
+        @drop.prevent
+        @reject="rejectFiles"
+      >
+        <p class="ant-upload-drag-icon">
+          <Inbox aria-hidden="true" class="mx-auto size-8 text-primary" />
+        </p>
+        <p class="ant-upload-text">{{ $t('files.dropFile') }}</p>
+        <p class="ant-upload-hint">{{ $t('files.dropFileHint') }}</p>
+      </UploadDragger>
+      <Alert
+        v-if="rejected.length"
+        :message="$t('files.unsupported')"
+        :description="rejected.join(' · ')"
+        class="break-all"
+        show-icon
+        type="warning"
+        closable
+        @close="rejected = []"
+      />
+      <Form
+        v-if="items.length"
+        layout="vertical"
+        :disabled="running"
+        class="grid gap-4"
+      >
+        <section
+          v-if="pending.length > 1"
+          class="rounded-lg border border-border px-4 pt-4"
+        >
+          <p class="mb-3 text-sm text-muted-foreground">
+            {{ $t('files.defaultsHint') }}
+          </p>
+          <div class="grid gap-x-4 sm:grid-cols-2">
+            <FormItem
+              :label="$t('files.defaultBrand')"
+              html-for="upload-default-brand"
+            >
               <Select
-                v-model:value="meta.brand"
-                :aria-label="$t('files.brand')"
+                id="upload-default-brand"
+                v-model:value="defaults.brand"
                 :options="brands"
                 option-filter-prop="label"
-                show-search
-              />
-            </FormItem>
-            <FormItem :label="$t('files.category')" required>
-              <Select
-                v-model:value="meta.category"
-                :aria-label="$t('files.category')"
-                :options="
-                  categories.map((item) => ({
-                    label: item.display_name,
-                    value: item.id,
-                  }))
-                "
-                option-filter-prop="label"
+                allow-clear
                 show-search
               />
             </FormItem>
             <FormItem
+              :label="$t('files.defaultCategory')"
+              html-for="upload-default-category"
+            >
+              <Select
+                id="upload-default-category"
+                v-model:value="defaults.category"
+                :options="categories"
+                option-filter-prop="label"
+                allow-clear
+                show-search
+              />
+            </FormItem>
+          </div>
+        </section>
+        <section
+          v-for="item in items"
+          :key="item.id"
+          class="grid min-w-0 gap-3 rounded-lg border border-border p-4"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <h3 class="min-w-0 break-all font-medium">
+              {{ item.source.name }}
+            </h3>
+            <div class="flex shrink-0 items-center gap-1">
+              <Tag
+                :color="
+                  item.stage === 'saved'
+                    ? 'green'
+                    : item.error
+                      ? 'red'
+                      : undefined
+                "
+                role="status"
+              >
+                {{
+                  item.error
+                    ? $t('files.needsAttention')
+                    : $t(stages[item.stage])
+                }}
+              </Tag>
+              <Button
+                v-if="item.error"
+                size="small"
+                :disabled="running || !uploadRequest(item)"
+                @click="retry(item)"
+              >
+                {{ $t('files.retry') }}
+              </Button>
+              <Button
+                v-if="item.stage !== 'saved'"
+                size="small"
+                type="text"
+                :disabled="running"
+                @click="removeItem(item.id)"
+              >
+                {{ $t('files.remove') }}
+              </Button>
+            </div>
+          </div>
+          <div
+            v-if="item.stage !== 'saved'"
+            class="grid gap-x-4 sm:grid-cols-2"
+          >
+            <FormItem
+              :label="$t('files.brand')"
+              :html-for="`upload-brand-${item.id}`"
+              required
+            >
+              <Select
+                :id="`upload-brand-${item.id}`"
+                :value="item.brand ?? defaults.brand"
+                :options="brands"
+                option-filter-prop="label"
+                allow-clear
+                show-search
+                @update:value="
+                  (brand) =>
+                    setBrand(
+                      item,
+                      typeof brand === 'string' ? brand : undefined,
+                    )
+                "
+              />
+            </FormItem>
+            <FormItem
+              :label="$t('files.category')"
+              :html-for="`upload-category-${item.id}`"
+              required
+            >
+              <Select
+                :id="`upload-category-${item.id}`"
+                :value="item.category ?? defaults.category"
+                :options="categories"
+                option-filter-prop="label"
+                allow-clear
+                show-search
+                @update:value="
+                  (category) =>
+                    (item.category =
+                      typeof category === 'string' ? category : undefined)
+                "
+              />
+            </FormItem>
+            <FormItem
               :label="$t('files.displayName')"
-              html-for="library-upload-name"
+              :html-for="`upload-name-${item.id}`"
               required
             >
               <Input
-                id="library-upload-name"
-                v-model:value="meta.name"
+                :id="`upload-name-${item.id}`"
+                v-model:value="item.name"
                 :maxlength="160"
               />
             </FormItem>
             <FormItem
               :label="$t('files.versionLabel')"
-              html-for="library-upload-version"
+              :html-for="`upload-version-${item.id}`"
             >
               <Input
-                id="library-upload-version"
-                v-model:value="meta.version"
+                :id="`upload-version-${item.id}`"
+                v-model:value="item.version"
                 :maxlength="80"
               />
             </FormItem>
           </div>
-          <UploadDragger
-            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif"
-            class="focus-within:ring-2 focus-within:ring-ring"
-            :before-upload="selectFile"
-            :disabled="running"
-            :height="144"
-            :multiple="false"
-            :show-upload-list="false"
-            @dragover.prevent
-            @drop.prevent
-            @reject="error = $t('files.unsupported')"
-          >
-            <p class="ant-upload-drag-icon">
-              <Inbox aria-hidden="true" class="mx-auto size-8 text-primary" />
-            </p>
-            <p class="ant-upload-text">{{ $t('files.dropFile') }}</p>
-            <p class="ant-upload-hint">{{ $t('files.dropFileHint') }}</p>
-          </UploadDragger>
-          <p v-if="file" class="mt-3 break-all text-sm" role="status">
-            {{ $t('files.selectedFile', { name: file.name }) }}
-          </p>
-        </Form>
-      </section>
-      <section
-        v-if="statusMessage || upload?.sha256"
-        aria-live="polite"
-        class="rounded-lg border border-border p-4"
-      >
-        <p>{{ statusMessage }}</p>
-        <p
-          v-if="upload?.media_type && upload.byte_size"
-          class="mt-1 text-xs text-muted-foreground"
-        >
-          {{ upload.media_type }} · {{ upload.byte_size.toLocaleString() }} B
-        </p>
-        <Progress v-if="progress < 100" :percent="progress" size="small" />
-        <div v-if="upload?.sha256" class="mt-2 break-all font-mono text-xs">
-          SHA-256 {{ upload.sha256 }}
-        </div>
-        <div v-if="ready" class="mt-3">
-          <Checkbox v-model:checked="meta.distinct" :disabled="running">{{
-            $t('files.createDistinct')
-          }}</Checkbox>
-          <Select
-            v-if="reuseOptions.length && !meta.distinct"
-            v-model:value="reuseVersion"
-            :aria-label="$t('files.reuseChoice')"
-            :placeholder="$t('files.reuseChoice')"
-            :options="reuseOptions"
-            class="mt-2 w-full"
+          <Progress
+            v-if="item.stage === 'transferring'"
+            :percent="item.progress"
+            size="small"
           />
-        </div>
-      </section>
+          <div
+            v-if="item.session?.sha256"
+            class="grid gap-2 text-xs text-muted-foreground"
+          >
+            <p class="break-all font-mono">SHA-256 {{ item.session.sha256 }}</p>
+            <p v-if="item.reused">{{ $t('files.savedWithReuse') }}</p>
+          </div>
+          <Alert
+            v-if="item.error"
+            :message="item.error"
+            show-icon
+            type="warning"
+          />
+          <div v-if="item.stage !== 'saved'" class="grid gap-2">
+            <Checkbox v-model:checked="item.distinct">{{
+              $t('files.createDistinct')
+            }}</Checkbox>
+            <Select
+              v-if="item.reuseOptions.length && !item.distinct"
+              v-model:value="item.reuseVersion"
+              :aria-label="$t('files.reuseChoice')"
+              :placeholder="$t('files.reuseChoice')"
+              :options="item.reuseOptions"
+            />
+          </div>
+        </section>
+      </Form>
       <Alert
-        v-if="error"
-        :message="error"
-        :type="reuseOptions.length ? 'warning' : 'error'"
+        v-if="missingMetadata"
+        :message="$t('files.missingMetadata')"
         show-icon
+        type="info"
       />
     </div>
     <template #footer>
-      <div class="flex justify-end gap-2">
-        <Button @click="opened = false">{{ $t('catalog.cancel') }}</Button>
-        <Button
-          type="primary"
-          :loading="running"
-          :disabled="ready ? !canSave : !canPrepare"
-          @click="submit"
-        >
-          {{ $t(ready ? 'files.save' : 'files.check') }}
-        </Button>
+      <div class="flex flex-wrap items-center justify-between gap-3 text-left">
+        <p class="text-sm text-muted-foreground">
+          {{ $t('files.saveAfterVerify') }}
+        </p>
+        <div class="flex justify-end gap-2">
+          <Button v-if="running" @click="controller?.abort()">
+            {{ $t('files.stopUpload') }}
+          </Button>
+          <Button v-else @click="opened = false">{{
+            $t('files.close')
+          }}</Button>
+          <Button
+            type="primary"
+            :loading="running"
+            :disabled="!requests.length"
+            @click="submit(requests)"
+          >
+            {{ $t('files.uploadAndSave', { count: requests.length }) }}
+          </Button>
+        </div>
       </div>
     </template>
   </Modal>
