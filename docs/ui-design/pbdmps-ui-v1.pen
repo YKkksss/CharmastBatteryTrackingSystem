@@ -121591,7 +121591,7 @@
           "x": 12360,
           "y": 2343,
           "name": "C01 · 扫码资料 · 紧急版",
-          "context": "§0、§2–4、§5.6 | 消费者 · 匿名 | 紧急 | 消费者扫码后直接看到该品牌、型号、颜色、制造年月、批次和经确认允许公开的简单资料，可打开已有附件。 | 状态：首次成功发布才可公开、仅展示甲方确认语言及资料、旧码更新后仍指同批次、演示预览不作量产页",
+          "context": "§0、§2–4、§5.6 · 消费者匿名扫码 · C01 紧急版桌面。身份摘要、已公开的参数和附件均来自当前批次。语言选择仅列出该批已发布语言。示例值与附件名称用于设计评审。",
           "metadata": {
             "type": "pbdmps-ui",
             "screen": "C01",
@@ -121599,593 +121599,974 @@
           },
           "clip": true,
           "width": 1440,
-          "height": 850,
+          "height": 964,
           "fill": "$canvas",
           "layout": "none",
           "children": [
             {
               "type": "frame",
-              "id": "IWkPg",
+              "id": "p0nGB",
               "x": 0,
               "y": 0,
-              "name": "消费者页头",
+              "name": "品牌页头",
               "width": 1440,
               "height": 68,
               "fill": "$surface",
-              "gap": 12,
-              "padding": [
-                0,
-                120
-              ],
-              "alignItems": "center",
+              "layout": "none",
               "children": [
                 {
-                  "type": "text",
-                  "id": "YrLfy",
-                  "name": "品牌字标",
-                  "fill": "#075986",
-                  "textGrowth": "fixed-width",
-                  "width": "fill_container",
-                  "content": "veger",
-                  "lineHeight": 1.34,
-                  "fontFamily": "DM Sans",
-                  "fontSize": 24,
-                  "fontWeight": "750"
-                },
-                {
-                  "type": "text",
-                  "id": "nJVXZ",
-                  "name": "官网入口",
-                  "fill": "$accentText",
-                  "content": "Home",
-                  "lineHeight": 1.34,
-                  "fontFamily": "DM Sans",
-                  "fontSize": 13,
-                  "fontWeight": "650"
+                  "type": "rectangle",
+                  "id": "KU0z3",
+                  "x": 0,
+                  "y": 67,
+                  "name": "页头分隔线",
+                  "fill": "$line",
+                  "width": 1440,
+                  "height": 1
                 },
                 {
                   "type": "frame",
-                  "id": "c0nBaN",
-                  "name": "语言入口",
-                  "height": 36,
-                  "fill": "$canvas",
-                  "cornerRadius": 7,
-                  "stroke": "$line",
-                  "strokeWidth": 1,
-                  "strokeAlignment": "inner",
-                  "gap": 7,
-                  "padding": [
-                    0,
-                    9
-                  ],
-                  "alignItems": "center",
+                  "id": "c8k4nC",
+                  "x": 200,
+                  "y": 0,
+                  "name": "页头内容",
+                  "width": 1040,
+                  "height": 68,
+                  "layout": "none",
                   "children": [
                     {
-                      "type": "icon",
-                      "id": "rpSEa",
-                      "name": "语言图标",
-                      "width": 15,
-                      "height": 15,
-                      "icon": "languages",
-                      "library": "lucide",
-                      "fill": "$accent"
+                      "type": "text",
+                      "id": "H3eRC",
+                      "x": 0,
+                      "y": 17,
+                      "name": "品牌名称或 Logo",
+                      "fill": "$forest",
+                      "content": "veger",
+                      "fontFamily": "Inter",
+                      "fontSize": 27,
+                      "fontWeight": "700",
+                      "letterSpacing": -1.1
                     },
                     {
                       "type": "text",
-                      "id": "s9acO",
-                      "name": "当前语言",
-                      "fill": "$ink",
-                      "content": "English",
-                      "lineHeight": 1.34,
-                      "fontFamily": "DM Sans",
-                      "fontSize": 13,
-                      "fontWeight": "600"
+                      "id": "Xz3xi",
+                      "x": 780,
+                      "y": 25,
+                      "name": "品牌官网",
+                      "fill": "$muted",
+                      "content": "Brand website",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
                     },
                     {
                       "type": "icon",
-                      "id": "TVDo5",
-                      "name": "展开",
-                      "width": 13,
-                      "height": 13,
-                      "icon": "chevron-down",
+                      "id": "E4H1V",
+                      "x": 876,
+                      "y": 26,
+                      "name": "官网外链图标",
+                      "width": 15,
+                      "height": 15,
+                      "icon": "arrow-up-right",
                       "library": "lucide",
                       "fill": "$muted"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "JJeaL",
+                      "x": 916,
+                      "y": 14,
+                      "name": "语言选择",
+                      "width": 124,
+                      "height": 40,
+                      "fill": "$surface",
+                      "cornerRadius": 8,
+                      "stroke": "$line",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "icon",
+                          "id": "tamjo",
+                          "x": 12,
+                          "y": 12,
+                          "name": "语言图标",
+                          "width": 16,
+                          "height": 16,
+                          "icon": "globe",
+                          "library": "lucide",
+                          "fill": "$accentText"
+                        },
+                        {
+                          "type": "text",
+                          "id": "bJigg",
+                          "x": 36,
+                          "y": 12,
+                          "name": "当前语言",
+                          "fill": "$ink",
+                          "content": "English",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "icon",
+                          "id": "Iuaop",
+                          "x": 98,
+                          "y": 13,
+                          "name": "多语言展开指示",
+                          "width": 14,
+                          "height": 14,
+                          "icon": "chevron-down",
+                          "library": "lucide",
+                          "fill": "$muted"
+                        }
+                      ]
                     }
                   ]
                 }
               ]
             },
             {
-              "type": "rectangle",
-              "id": "VpjjR",
-              "x": 0,
-              "y": 68,
-              "name": "品牌主题细线",
-              "fill": "#0FA0FA",
-              "width": 1440,
-              "height": 3
-            },
-            {
               "type": "frame",
-              "id": "SpBZV",
-              "x": 120,
-              "y": 102,
-              "name": "扫码资料正文",
-              "width": 1200,
-              "height": 520,
-              "layout": "vertical",
-              "gap": 18,
+              "id": "xunm8",
+              "x": 200,
+              "y": 104,
+              "name": "批次资料正文",
+              "width": 1040,
+              "height": 761,
+              "layout": "none",
               "children": [
                 {
                   "type": "frame",
-                  "id": "cvY4R",
-                  "name": "电池摘要",
-                  "width": "fill_container",
-                  "fill": "$accentSoft",
-                  "cornerRadius": 10,
-                  "stroke": "$line",
-                  "strokeWidth": 1,
-                  "strokeAlignment": "inner",
-                  "layout": "vertical",
-                  "gap": 14,
-                  "padding": 24,
+                  "id": "C91xQE",
+                  "x": 0,
+                  "y": 0,
+                  "name": "批次首屏",
+                  "clip": true,
+                  "width": 1040,
+                  "height": 260,
+                  "fill": "$forest",
+                  "cornerRadius": 16,
+                  "layout": "none",
                   "children": [
                     {
-                      "type": "frame",
-                      "id": "kWR3U",
-                      "name": "公共标题",
-                      "width": "fill_container",
-                      "layout": "vertical",
-                      "gap": 7,
-                      "children": [
-                        {
-                          "type": "text",
-                          "id": "GOQfJ",
-                          "name": "页面 H1",
-                          "fill": "$ink",
-                          "textGrowth": "fixed-width",
-                          "width": "fill_container",
-                          "content": "Battery information",
-                          "lineHeight": 1.34,
-                          "fontFamily": "DM Sans",
-                          "fontSize": 43,
-                          "fontWeight": "680"
-                        }
-                      ]
+                      "type": "text",
+                      "id": "IqKMa",
+                      "x": 34,
+                      "y": 30,
+                      "name": "资料类型",
+                      "fill": "$forestText",
+                      "content": "Battery information",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rg90g",
+                      "x": 34,
+                      "y": 57,
+                      "name": "电池名称",
+                      "fill": "$surface",
+                      "textGrowth": "fixed-width",
+                      "width": 502,
+                      "content": "Rechargeable lithium-ion\nbattery pack",
+                      "lineHeight": 1.11,
+                      "fontFamily": "Inter",
+                      "fontSize": 41,
+                      "fontWeight": "700",
+                      "letterSpacing": -1.35
                     },
                     {
                       "type": "frame",
-                      "id": "LCGpq",
-                      "name": "参数行",
-                      "width": "fill_container",
-                      "gap": 12,
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "P5lRYe",
-                          "name": "Model",
-                          "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 4,
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "um1sy",
-                              "name": "字段名称",
-                              "fill": "$muted",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "Model",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 13,
-                              "fontWeight": "550"
-                            },
-                            {
-                              "type": "text",
-                              "id": "SWSRO",
-                              "name": "字段内容",
-                              "fill": "$ink",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "DEMO-VEGER-001",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 15,
-                              "fontWeight": "680"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "vTKgk",
-                          "name": "Colour",
-                          "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 4,
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "x13lM",
-                              "name": "字段名称",
-                              "fill": "$muted",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "Colour",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 13,
-                              "fontWeight": "550"
-                            },
-                            {
-                              "type": "text",
-                              "id": "Vft7g",
-                              "name": "字段内容",
-                              "fill": "$ink",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "Graphite",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 15,
-                              "fontWeight": "680"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "Aa4lS",
-                      "name": "参数行",
-                      "width": "fill_container",
-                      "gap": 12,
-                      "children": [
-                        {
-                          "type": "frame",
-                          "id": "Ss98w",
-                          "name": "Batch",
-                          "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 4,
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "URb25",
-                              "name": "字段名称",
-                              "fill": "$muted",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "Batch",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 13,
-                              "fontWeight": "550"
-                            },
-                            {
-                              "type": "text",
-                              "id": "uXirI",
-                              "name": "字段内容",
-                              "fill": "$ink",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "DEMO-202611-01",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 15,
-                              "fontWeight": "680"
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "JF4ug",
-                          "name": "Manufactured",
-                          "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 4,
-                          "children": [
-                            {
-                              "type": "text",
-                              "id": "oMm8x",
-                              "name": "字段名称",
-                              "fill": "$muted",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "Manufactured",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 13,
-                              "fontWeight": "550"
-                            },
-                            {
-                              "type": "text",
-                              "id": "RmE9o",
-                              "name": "字段内容",
-                              "fill": "$ink",
-                              "textGrowth": "fixed-width",
-                              "width": "fill_container",
-                              "content": "November 2026",
-                              "lineHeight": 1.34,
-                              "fontFamily": "DM Sans",
-                              "fontSize": 15,
-                              "fontWeight": "680"
-                            }
-                          ]
-                        }
-                      ]
-                    },
-                    {
-                      "type": "frame",
-                      "id": "XtG77",
-                      "name": "View documents",
-                      "height": 41,
+                      "id": "RVOz8",
+                      "x": 34,
+                      "y": 181,
+                      "name": "查看附件入口",
+                      "width": 176,
+                      "height": 44,
                       "fill": "$accent",
-                      "cornerRadius": 7,
-                      "gap": 9,
-                      "padding": [
-                        0,
-                        14
-                      ],
-                      "alignItems": "center",
+                      "cornerRadius": 8,
+                      "layout": "none",
                       "children": [
                         {
                           "type": "text",
-                          "id": "OgRLQ",
-                          "name": "操作文字",
+                          "id": "we7VC",
+                          "x": 15,
+                          "y": 13,
+                          "name": "查看附件按钮文字",
                           "fill": "$surface",
                           "content": "View documents",
-                          "lineHeight": 1.34,
-                          "fontFamily": "DM Sans",
+                          "fontFamily": "Inter",
                           "fontSize": 14,
-                          "fontWeight": "650"
+                          "fontWeight": "600"
                         },
                         {
                           "type": "icon",
-                          "id": "L49nnA",
-                          "name": "操作图标",
-                          "width": 14,
-                          "height": 14,
-                          "icon": "arrow-right",
+                          "id": "Xd5LF",
+                          "x": 146,
+                          "y": 14,
+                          "name": "跳到附件图标",
+                          "width": 16,
+                          "height": 16,
+                          "icon": "arrow-down",
                           "library": "lucide",
                           "fill": "$surface"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "Mjf9n",
+                      "x": 582,
+                      "y": 28,
+                      "name": "批次身份",
+                      "width": 430,
+                      "height": 204,
+                      "fill": "$forestLight",
+                      "cornerRadius": 11,
+                      "stroke": "#3C5274",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "none",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "sDPYD",
+                          "x": 24,
+                          "y": 25,
+                          "name": "Model label",
+                          "fill": "$forestText",
+                          "content": "Model",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "NH8VF",
+                          "x": 24,
+                          "y": 49,
+                          "name": "Model value",
+                          "fill": "$surface",
+                          "content": "DEMO-VGR-01",
+                          "fontFamily": "Inter",
+                          "fontSize": 19,
+                          "fontWeight": "650"
+                        },
+                        {
+                          "type": "text",
+                          "id": "GZ9OQ",
+                          "x": 228,
+                          "y": 25,
+                          "name": "Colour label",
+                          "fill": "$forestText",
+                          "content": "Colour",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "HVFNH",
+                          "x": 228,
+                          "y": 49,
+                          "name": "Colour value",
+                          "fill": "$surface",
+                          "content": "Graphite",
+                          "fontFamily": "Inter",
+                          "fontSize": 19,
+                          "fontWeight": "650"
+                        },
+                        {
+                          "type": "text",
+                          "id": "ZpTiV",
+                          "x": 24,
+                          "y": 116,
+                          "name": "Batch number label",
+                          "fill": "$forestText",
+                          "content": "Batch number",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "Oyg5X",
+                          "x": 24,
+                          "y": 140,
+                          "name": "Batch number value",
+                          "fill": "$surface",
+                          "content": "DEMO-2611-01",
+                          "fontFamily": "Inter",
+                          "fontSize": 19,
+                          "fontWeight": "650"
+                        },
+                        {
+                          "type": "text",
+                          "id": "lRQ9B",
+                          "x": 228,
+                          "y": 116,
+                          "name": "Manufactured label",
+                          "fill": "$forestText",
+                          "content": "Manufactured",
+                          "fontFamily": "Inter",
+                          "fontSize": 13,
+                          "fontWeight": "500"
+                        },
+                        {
+                          "type": "text",
+                          "id": "gZRGE",
+                          "x": 228,
+                          "y": 140,
+                          "name": "Manufactured value",
+                          "fill": "$surface",
+                          "content": "November 2026",
+                          "fontFamily": "Inter",
+                          "fontSize": 19,
+                          "fontWeight": "650"
+                        },
+                        {
+                          "type": "rectangle",
+                          "id": "bgFZo",
+                          "x": 24,
+                          "y": 101,
+                          "name": "身份横向分隔",
+                          "fill": "#466083",
+                          "width": 382,
+                          "height": 1
+                        },
+                        {
+                          "type": "rectangle",
+                          "id": "NdX24",
+                          "x": 203,
+                          "y": 26,
+                          "name": "身份纵向分隔",
+                          "fill": "#466083",
+                          "width": 1,
+                          "height": 151
                         }
                       ]
                     }
                   ]
                 },
                 {
+                  "type": "text",
+                  "id": "c1ZrDS",
+                  "x": 0,
+                  "y": 293,
+                  "name": "参数区标题",
+                  "fill": "$ink",
+                  "content": "Battery specifications",
+                  "fontFamily": "Inter",
+                  "fontSize": 26,
+                  "fontWeight": "700",
+                  "letterSpacing": -0.6
+                },
+                {
                   "type": "frame",
-                  "id": "Ke4yW",
-                  "name": "产品资料与附件",
-                  "width": "fill_container",
-                  "gap": 18,
+                  "id": "jt476",
+                  "x": 0,
+                  "y": 338,
+                  "name": "电池参数表",
+                  "width": 1040,
+                  "height": 174,
+                  "fill": "$surface",
+                  "cornerRadius": 12,
+                  "stroke": "$line",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "none",
                   "children": [
                     {
-                      "type": "frame",
-                      "id": "OLNFi",
-                      "name": "Product information",
-                      "width": "fill_container",
-                      "fill": "$surface",
-                      "cornerRadius": 10,
-                      "stroke": "$line",
-                      "strokeWidth": 1,
-                      "strokeAlignment": "inner",
-                      "layout": "vertical",
-                      "gap": 12,
-                      "padding": 20,
-                      "children": [
-                        {
-                          "type": "text",
-                          "id": "vx2kK",
-                          "name": "栏目标题",
-                          "fill": "$accentText",
-                          "textGrowth": "fixed-width",
-                          "width": "fill_container",
-                          "content": "Product information",
-                          "lineHeight": 1.34,
-                          "fontFamily": "DM Sans",
-                          "fontSize": 17,
-                          "fontWeight": "680"
-                        },
-                        {
-                          "type": "frame",
-                          "id": "pNSoK",
-                          "name": "参数行",
-                          "width": "fill_container",
-                          "gap": 12,
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "X0EYe",
-                              "name": "资料内容",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 4,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "YeaEl",
-                                  "name": "字段内容",
-                                  "fill": "$ink",
-                                  "textGrowth": "fixed-width",
-                                  "width": "fill_container",
-                                  "content": "Battery name",
-                                  "lineHeight": 1.34,
-                                  "fontFamily": "DM Sans",
-                                  "fontSize": 15,
-                                  "fontWeight": "430"
-                                }
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "V511cP",
-                          "name": "参数行",
-                          "width": "fill_container",
-                          "gap": 12,
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "hwPaM",
-                              "name": "资料内容",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 4,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "c0bJEU",
-                                  "name": "字段内容",
-                                  "fill": "$ink",
-                                  "textGrowth": "fixed-width",
-                                  "width": "fill_container",
-                                  "content": "Manufacturer",
-                                  "lineHeight": 1.34,
-                                  "fontFamily": "DM Sans",
-                                  "fontSize": 15,
-                                  "fontWeight": "430"
-                                }
-                              ]
-                            }
-                          ]
-                        },
-                        {
-                          "type": "frame",
-                          "id": "lvnqy",
-                          "name": "参数行",
-                          "width": "fill_container",
-                          "gap": 12,
-                          "children": [
-                            {
-                              "type": "frame",
-                              "id": "Lz2ex",
-                              "name": "资料内容",
-                              "width": "fill_container",
-                              "layout": "vertical",
-                              "gap": 4,
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "OqksQ",
-                                  "name": "字段内容",
-                                  "fill": "$ink",
-                                  "textGrowth": "fixed-width",
-                                  "width": "fill_container",
-                                  "content": "Rated values · approved data only",
-                                  "lineHeight": 1.34,
-                                  "fontFamily": "DM Sans",
-                                  "fontSize": 15,
-                                  "fontWeight": "430"
-                                }
-                              ]
-                            }
-                          ]
-                        }
-                      ]
+                      "type": "text",
+                      "id": "IBWyV",
+                      "x": 24,
+                      "y": 20,
+                      "name": "Battery category label",
+                      "fill": "$muted",
+                      "content": "Battery category",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "V4GbRs",
+                      "x": 250,
+                      "y": 19,
+                      "name": "Battery category value",
+                      "fill": "$ink",
+                      "content": "Portable battery",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "MzWv9",
+                      "x": 24,
+                      "y": 57,
+                      "name": "Battery category divider",
+                      "fill": "$line",
+                      "width": 472,
+                      "height": 1
+                    },
+                    {
+                      "type": "text",
+                      "id": "MCQGd",
+                      "x": 24,
+                      "y": 75,
+                      "name": "Chemistry label",
+                      "fill": "$muted",
+                      "content": "Chemistry",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "txnSd",
+                      "x": 250,
+                      "y": 74,
+                      "name": "Chemistry value",
+                      "fill": "$ink",
+                      "content": "Lithium-ion",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "N4bnGh",
+                      "x": 24,
+                      "y": 112,
+                      "name": "Chemistry divider",
+                      "fill": "$line",
+                      "width": 472,
+                      "height": 1
+                    },
+                    {
+                      "type": "text",
+                      "id": "aiqGt",
+                      "x": 24,
+                      "y": 130,
+                      "name": "Approx. weight label",
+                      "fill": "$muted",
+                      "content": "Approx. weight",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "RsZAG",
+                      "x": 250,
+                      "y": 129,
+                      "name": "Approx. weight value",
+                      "fill": "$ink",
+                      "content": "230 g",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "a3xKk",
+                      "x": 544,
+                      "y": 20,
+                      "name": "Rated voltage label",
+                      "fill": "$muted",
+                      "content": "Rated voltage",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "f9JFg",
+                      "x": 770,
+                      "y": 19,
+                      "name": "Rated voltage value",
+                      "fill": "$ink",
+                      "content": "7.4 V",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "ZcWgg",
+                      "x": 544,
+                      "y": 57,
+                      "name": "Rated voltage divider",
+                      "fill": "$line",
+                      "width": 472,
+                      "height": 1
+                    },
+                    {
+                      "type": "text",
+                      "id": "J4Rft0",
+                      "x": 544,
+                      "y": 75,
+                      "name": "Rated capacity label",
+                      "fill": "$muted",
+                      "content": "Rated capacity",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "eqqDh",
+                      "x": 770,
+                      "y": 74,
+                      "name": "Rated capacity value",
+                      "fill": "$ink",
+                      "content": "5.0 Ah",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "D0wBcP",
+                      "x": 544,
+                      "y": 112,
+                      "name": "Rated capacity divider",
+                      "fill": "$line",
+                      "width": 472,
+                      "height": 1
+                    },
+                    {
+                      "type": "text",
+                      "id": "STFju",
+                      "x": 544,
+                      "y": 130,
+                      "name": "Nominal energy label",
+                      "fill": "$muted",
+                      "content": "Nominal energy",
+                      "fontFamily": "Inter",
+                      "fontSize": 14,
+                      "fontWeight": "500"
+                    },
+                    {
+                      "type": "text",
+                      "id": "FiueF",
+                      "x": 770,
+                      "y": 129,
+                      "name": "Nominal energy value",
+                      "fill": "$ink",
+                      "content": "37 Wh",
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "rectangle",
+                      "id": "J7CgFg",
+                      "x": 519,
+                      "y": 17,
+                      "name": "参数分栏",
+                      "fill": "$line",
+                      "width": 1,
+                      "height": 140
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "Whfmd",
+                  "x": 0,
+                  "y": 545,
+                  "name": "公开附件",
+                  "width": 1040,
+                  "height": 212,
+                  "layout": "none",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "MYJWq",
+                      "x": 0,
+                      "y": 0,
+                      "name": "附件区标题",
+                      "fill": "$ink",
+                      "content": "Documents",
+                      "fontFamily": "Inter",
+                      "fontSize": 26,
+                      "fontWeight": "700",
+                      "letterSpacing": -0.6
                     },
                     {
                       "type": "frame",
-                      "id": "rikoJ",
-                      "name": "Documents",
-                      "width": "fill_container",
+                      "id": "Lxgt1",
+                      "x": 0,
+                      "y": 44,
+                      "name": "附件列表",
+                      "width": 1040,
+                      "height": 146,
                       "fill": "$surface",
-                      "cornerRadius": 10,
+                      "cornerRadius": 12,
                       "stroke": "$line",
                       "strokeWidth": 1,
                       "strokeAlignment": "inner",
-                      "layout": "vertical",
-                      "gap": 12,
-                      "padding": 20,
+                      "layout": "none",
                       "children": [
                         {
-                          "type": "text",
-                          "id": "SNOiN",
-                          "name": "栏目标题",
-                          "fill": "$accentText",
-                          "textGrowth": "fixed-width",
-                          "width": "fill_container",
-                          "content": "Documents",
-                          "lineHeight": 1.34,
-                          "fontFamily": "DM Sans",
-                          "fontSize": 17,
-                          "fontWeight": "680"
-                        },
-                        {
                           "type": "frame",
-                          "id": "x4F7W",
-                          "name": "文档项",
-                          "width": "fill_container",
-                          "layout": "vertical",
-                          "gap": 8,
+                          "id": "bgptq",
+                          "x": 1,
+                          "y": 1,
+                          "name": "Battery information sheet row",
+                          "width": 1038,
+                          "height": 72,
+                          "layout": "none",
                           "children": [
                             {
                               "type": "frame",
-                              "id": "A53qM",
-                              "name": "文档 1",
-                              "width": "fill_container",
-                              "fill": "$surface",
-                              "cornerRadius": 6,
-                              "gap": 10,
-                              "padding": [
-                                7,
-                                0
-                              ],
-                              "alignItems": "center",
+                              "id": "tBbS8",
+                              "x": 20,
+                              "y": 15,
+                              "name": "PDF icon background",
+                              "width": 40,
+                              "height": 40,
+                              "fill": "$blueSoft",
+                              "cornerRadius": 8,
+                              "layout": "none",
                               "children": [
                                 {
                                   "type": "icon",
-                                  "id": "lGy92",
-                                  "name": "附件类型",
-                                  "width": 16,
-                                  "height": 16,
+                                  "id": "vmqML",
+                                  "x": 11,
+                                  "y": 11,
+                                  "name": "PDF icon",
+                                  "width": 18,
+                                  "height": 18,
                                   "icon": "file-text",
                                   "library": "lucide",
-                                  "fill": "$accent"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "NwJcT",
-                                  "name": "附件名称",
-                                  "fill": "$ink",
-                                  "textGrowth": "fixed-width",
-                                  "width": "fill_container",
-                                  "content": "Product information sheet · PDF",
-                                  "lineHeight": 1.34,
-                                  "fontFamily": "DM Sans",
-                                  "fontSize": 14,
-                                  "fontWeight": "450"
-                                },
-                                {
-                                  "type": "text",
-                                  "id": "Zagz4",
-                                  "name": "查看文档",
-                                  "fill": "$accentText",
-                                  "content": "View",
-                                  "lineHeight": 1.34,
-                                  "fontFamily": "DM Sans",
-                                  "fontSize": 13,
-                                  "fontWeight": "650"
-                                },
+                                  "fill": "$accentText"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "xfQnr",
+                              "x": 75,
+                              "y": 14,
+                              "name": "Battery information sheet",
+                              "fill": "$ink",
+                              "content": "Battery information sheet",
+                              "fontFamily": "Inter",
+                              "fontSize": 15,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "smsK9",
+                              "x": 75,
+                              "y": 37,
+                              "name": "文件格式",
+                              "fill": "$muted",
+                              "content": "PDF",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "500"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "enCHq",
+                              "x": 809,
+                              "y": 15,
+                              "name": "View",
+                              "width": 82,
+                              "height": 40,
+                              "fill": "$accentSoft",
+                              "cornerRadius": 7,
+                              "layout": "none",
+                              "children": [
                                 {
                                   "type": "icon",
-                                  "id": "g7m17",
-                                  "name": "下载文件",
-                                  "width": 15,
-                                  "height": 15,
+                                  "id": "e2txVO",
+                                  "x": 10,
+                                  "y": 12,
+                                  "name": "View icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "icon": "external-link",
+                                  "library": "lucide",
+                                  "fill": "$accentText"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "c8CePn",
+                                  "x": 33,
+                                  "y": 12,
+                                  "name": "View text",
+                                  "fill": "$accentText",
+                                  "content": "View",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "oZtKw",
+                              "x": 902,
+                              "y": 15,
+                              "name": "Download",
+                              "width": 112,
+                              "height": 40,
+                              "fill": "$surface",
+                              "cornerRadius": 7,
+                              "stroke": "$line",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "layout": "none",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "s0FX3",
+                                  "x": 10,
+                                  "y": 12,
+                                  "name": "Download icon",
+                                  "width": 16,
+                                  "height": 16,
                                   "icon": "download",
                                   "library": "lucide",
-                                  "fill": "$accent"
+                                  "fill": "$accentText"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "xldEF",
+                                  "x": 33,
+                                  "y": 12,
+                                  "name": "Download text",
+                                  "fill": "$accentText",
+                                  "content": "Download",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600"
                                 }
                               ]
                             }
                           ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "iUJTV",
+                          "x": 1,
+                          "y": 73,
+                          "name": "Battery label row",
+                          "width": 1038,
+                          "height": 72,
+                          "layout": "none",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "FvapE",
+                              "x": 20,
+                              "y": 15,
+                              "name": "PNG icon background",
+                              "width": 40,
+                              "height": 40,
+                              "fill": "$blueSoft",
+                              "cornerRadius": 8,
+                              "layout": "none",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "FM62i",
+                                  "x": 11,
+                                  "y": 11,
+                                  "name": "PNG icon",
+                                  "width": 18,
+                                  "height": 18,
+                                  "icon": "image",
+                                  "library": "lucide",
+                                  "fill": "$accentText"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "S4TXfq",
+                              "x": 75,
+                              "y": 14,
+                              "name": "Battery label",
+                              "fill": "$ink",
+                              "content": "Battery label",
+                              "fontFamily": "Inter",
+                              "fontSize": 15,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "bfDyy",
+                              "x": 75,
+                              "y": 37,
+                              "name": "文件格式",
+                              "fill": "$muted",
+                              "content": "PNG",
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "500"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "GC03s",
+                              "x": 809,
+                              "y": 15,
+                              "name": "View",
+                              "width": 82,
+                              "height": 40,
+                              "fill": "$accentSoft",
+                              "cornerRadius": 7,
+                              "layout": "none",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "K1JhG",
+                                  "x": 10,
+                                  "y": 12,
+                                  "name": "View icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "icon": "external-link",
+                                  "library": "lucide",
+                                  "fill": "$accentText"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "u00O9",
+                                  "x": 33,
+                                  "y": 12,
+                                  "name": "View text",
+                                  "fill": "$accentText",
+                                  "content": "View",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "frame",
+                              "id": "yC4di",
+                              "x": 902,
+                              "y": 15,
+                              "name": "Download",
+                              "width": 112,
+                              "height": 40,
+                              "fill": "$surface",
+                              "cornerRadius": 7,
+                              "stroke": "$line",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "layout": "none",
+                              "children": [
+                                {
+                                  "type": "icon",
+                                  "id": "EbFQD",
+                                  "x": 10,
+                                  "y": 12,
+                                  "name": "Download icon",
+                                  "width": 16,
+                                  "height": 16,
+                                  "icon": "download",
+                                  "library": "lucide",
+                                  "fill": "$accentText"
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "SpLdU",
+                                  "x": 33,
+                                  "y": 12,
+                                  "name": "Download text",
+                                  "fill": "$accentText",
+                                  "content": "Download",
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "rectangle",
+                          "id": "otjih",
+                          "x": 22,
+                          "y": 73,
+                          "name": "文件行分隔线",
+                          "fill": "$line",
+                          "width": 996,
+                          "height": 1
                         }
                       ]
                     }
                   ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "DLQmH",
+              "x": 200,
+              "y": 884,
+              "name": "页脚",
+              "width": 1040,
+              "height": 58,
+              "layout": "none",
+              "children": [
+                {
+                  "type": "rectangle",
+                  "id": "ItFsr",
+                  "x": 0,
+                  "y": 0,
+                  "name": "页脚分隔线",
+                  "fill": "$line",
+                  "width": 1040,
+                  "height": 1
+                },
+                {
+                  "type": "text",
+                  "id": "PLaSD",
+                  "x": 0,
+                  "y": 20,
+                  "name": "示意资料提示",
+                  "fill": "$muted",
+                  "content": "Design preview · Sample data",
+                  "fontFamily": "Inter",
+                  "fontSize": 12,
+                  "fontWeight": "500"
+                },
+                {
+                  "type": "text",
+                  "id": "mUlDz",
+                  "x": 943,
+                  "y": 17,
+                  "name": "返回顶部",
+                  "fill": "$accentText",
+                  "content": "Back to top",
+                  "fontFamily": "Inter",
+                  "fontSize": 13,
+                  "fontWeight": "600"
+                },
+                {
+                  "type": "icon",
+                  "id": "B3d9g2",
+                  "x": 1022,
+                  "y": 19,
+                  "name": "返回顶部箭头",
+                  "width": 15,
+                  "height": 15,
+                  "icon": "arrow-up",
+                  "library": "lucide",
+                  "fill": "$accentText"
                 }
               ]
             }
