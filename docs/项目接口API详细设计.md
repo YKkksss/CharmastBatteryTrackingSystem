@@ -132,8 +132,10 @@ ETag: "7"
 | A19 | GET | `/api/v1/team/users/{user_id}/sessions` | admin / 一期 | 分页 | 200 员工有效会话列表，返回脱敏设备信息。 |
 | A20 | DELETE | `/api/v1/team/users/{user_id}/sessions/{session_id}` | admin / 一期 | 路径归属核对 | 204，立即撤销目标会话并审计。 |
 | A21 | GET | `/api/v1/staff-options` | staff / 紧急 | `q,page,page_size` | 200 负责人选项 `id,display_name,status`；新增分工只允许有效员工。 |
-| A22 | GET | `/api/v1/audit-events` | staff / 紧急 | `brand_id,actor_id,object_kind,object_id,action,outcome,from,to`，分页 | 200 日志摘要 `id,occurred_at,actor,brand_id,object,action,outcome`。 |
-| A23 | GET | `/api/v1/audit-events/{event_id}` | staff / 紧急 | 路径 ID | 200 日志详情，含相关对象和关联 ID。完整一期补脱敏前后值、审核与发布详情。 |
+| A22 | GET | `/api/v1/audit-events` | staff / 紧急 | 可按 `brand_id,actor_id,object_kind,object_id,action,outcome,from,to` 筛选。默认第 1 页、20 条，支持 10、20、50、100 条。 | 200 `{items,total,page,page_size}`，按发生时间降序和 ID 升序。摘要含 `id,occurred_at,actor,brand_id,object,action,outcome`。 |
+| A23 | GET | `/api/v1/audit-events/{event_id}` | staff / 紧急 | 路径 ID | 200 摘要及 `reason,correlation_id`。安全日志或未知 ID 均返回 404。 |
+
+A22/A23 根据有效员工会话授权并默认跨品牌查询。紧急版登录开放给管理员，维护专员登录随 05.06 开放。筛选字段精确匹配，`from` 包含下界，`to` 排除上界，时间参数须带时区，响应时间为 UTC。`actor` 为 `{id,kind,name}`，显示名取写入事件时的快照。`object` 为 `{kind,id}`。02.08 读取品牌维护、型号颜色批次新增与修改、首批多行录入、地址占位、历史登记和测试批次删除。两种查询共用业务动作范围，排除登录、退出和开户，原始变更 JSON 留在服务端。实际发布与二维码导出接入后登记各自结果。更完整的脱敏差异、审核与防篡改留存见 05.10。
 
 初始管理员通过受控部署命令的 `--username` 参数建立并记录审计。紧急版使用员工用户名和至少 12 字符的密码。用户名先去除首尾空白再转小写，长度为 3–64 个字符，以英文字母或数字开头，只允许英文字母、数字、点、下划线和连字符。规范化用户名在管理系统内唯一。新会话自登录起 7 天到期，会话 Cookie 的 `Max-Age` 为 604800 秒。已签发的会话按其记录的时间到期。CSRF 值有效期最长 10 分钟。登录限流按全局、来源和规范化用户名分桶，错误密码、未知或停用账号使用一致的外部提示。[开户与会话联调](../backend/README.md#本机开发)
 
@@ -195,7 +197,8 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | D10 | POST | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `variant_id,batch_code,manufacture_month,usage_class`，可选 `owner_id,basic_info,expected_source_revision_id`，幂等键 | 201 Batch。服务端取真实型号、品牌，从选定的模板或默认资料形成独立草稿。 |
 | D11 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急 | 路径 ID | 200 Batch、草稿 ID、固定地址摘要 `{id,url,state}` 或 `null`、当前公开状态和 ETag。首次通过 Q02A 占位后批次聚合 `version` 加一，ETag 随新版本返回。 |
 | D12 | PATCH | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急；归档 admin | `owner_id,batch_code,manufacture_month,usage_class,status`，If-Match；受保护改动需理由 | 200 Batch 及新版本。分工元数据可独立更新；影响公开结果的改动进入草稿并登记操作者。存在待审轮时拒绝影响已冻结内容的修改。 |
-| D13 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/delete-test` | admin / 紧急 | If-Match、幂等键，JSON `confirm_delete=true,reason` | 204，仅对从未公开、未发码的测试批次启用，登记审计，保留已分配地址的占位。 |
+| D13A | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/delete-test` | admin / 紧急 | 批次 ID。打开确认窗口时读取。 | 200 `{eligible,blocker,has_reserved_address,version,batch}`，附确认视图的强 ETag。 |
+| D13 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/delete-test` | admin / 紧急 | D13A 的 `If-Match`、`Idempotency-Key`、CSRF，JSON `{confirm_delete:true,reason}`。 | 204，原批次标为 `deleted_test` 并保留草稿、修订和地址占位。 |
 | D14 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/default-basics` | staff / 紧急 | 路径 ID | 200 型号基本默认资料，含工作稿版本及已经采用的版本，ETag 为工作稿版本。 |
 | D15 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}/default-basics` | staff / 紧急 | `basic_info`，If-Match 使用 D14 的版本 | 200 更新后的默认资料。紧急版保存后供以后建档复制。 |
 | D16 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}/batch-defaults` | staff / 紧急 | 核对同品牌及型号、颜色关系 | 200 `basic_info,source`，预览该颜色新建批次时采用的来源。 |
@@ -203,6 +206,10 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 产品标识和实际批号按文本处理。研发候选唯一范围为品牌、颜色变体、制造年月、原始批号，最终范围由甲方真实样本确认后作为数据库约束。实际批号保持原样。首次固定地址由 02.06 的管理员占位请求以稳定型号、批次 UUID 生成并登记，D09/D11 读取 `{id,url,state}`；未登记为 `null`，登记后 `state=reserved`、`published_state=unpublished`。颜色身份通过变体及独立的批次路径明确。已出货对象的品牌、型号、颜色归属受保护。原入口、别名及试用地址占位的管理见第 6 节。并发创建撞车返回 409 `BATCH_DUPLICATE`，错误详情只返回该员工有权限读的冲突项目。[批次身份与永久地址数据字典](./批次身份与永久地址数据字典.md)
 
 D10/D12/D15 可接收 `basic_info`，其中 `product_name,battery_category,chemistry,rated_voltage,rated_capacity,nominal_energy,approximate_weight,manufacture_location,country_of_origin` 各为最多 300 字符的文本，可附单位。D10 先复制默认资料，再覆盖本次明确提交的字段。省略的字段继承来源，显式 `null` 或空文本清除该项。D12 省略 `basic_info` 时保留草稿，提交该对象替换上述简版文本项，`owner_id=null` 清除分工。D15 的工作稿版本独立于型号身份编辑版本。
+
+D13A 的 `batch` 含 `{brand_name,brand_model,color_name,manufacture_month,batch_code,usage_class,canonical_url}`。确认版本由品牌、型号、颜色与批次四个版本组成。D13 锁定这些记录后重新核对实际保护状态。量产批次、曾公开、已签发二维码或已登记历史码的保护原因依次为 `production_batch`、`published_batch`、`issued_qr`、`legacy_address`。返回 409 `BATCH_DELETE_PROTECTED` 并写入 `blocked` 日志。确认字段须为布尔真，理由去除首尾空白后为 1–500 字符。版本过期返回 412，弹窗刷新确认视图、保留理由，并要求再次勾选。归档品牌沿用只读限制。
+
+首次成功追加 `batch_delete_test` 审计。相同操作者在同品牌同批次使用相同幂等键和理由时重放 204。同键更改理由返回 409 `IDEMPOTENCY_CONFLICT`。跨品牌、未知批次和已删批次的新操作返回 404。已分配的未使用路径保留为 `tombstone`，同名重建会获得新批次 ID 和路径。
 
 D14、D15 返回 `subject_id,basic_info,version,adopted_revision_id,adopted_version`。D16 与批次响应的 `source` 为 `{kind,revision_id,version}` 或 `null`，来源顺序为已有采用版本的颜色默认、型号默认、品牌模板。D10 可传预览得到的 `expected_source_revision_id`。显式 `null` 表示预览时无采用来源，省略该字段的既有调用继续采用当前来源。来源已变化时返回 409 `DEFAULT_SOURCE_CHANGED`，重新读取后可再提交。批次保存保留初次采用的版本信息与已有附件版本引用，受控文件选择在 03.01–03.02 接通。当前草稿为 `draft`、公开状态为 `unpublished`；固定地址由 02.06 的 Q02A 登记，线上状态仍由 03.05 及后续发布提供。
 

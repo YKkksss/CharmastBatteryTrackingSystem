@@ -58,15 +58,17 @@ async def write_brand_audit(
     object_kind: str,
     object_id: UUID,
     changes: dict,
+    outcome: str = "success",
+    reason: str | None = None,
 ) -> None:
     await connection.execute("""
         INSERT INTO public.audit_events
             (actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id,
-             action, outcome, changes, correlation_id)
-        VALUES (%s, 'employee', %s, %s, %s, %s, %s, 'success', %s, %s)
+             action, outcome, changes, reason, correlation_id)
+        VALUES (%s, 'employee', %s, %s, %s, %s, %s, %s, %s, %s, %s)
     """, (
         session.user_id, session.display_name, brand_id, object_kind, str(object_id), action,
-        Jsonb(jsonable_encoder(changes)), UUID(request_id),
+        outcome, Jsonb(jsonable_encoder(changes)), reason, UUID(request_id),
     ))
 
 

@@ -1,6 +1,6 @@
 <script lang="ts" setup>
 import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { Copy } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
@@ -22,6 +22,7 @@ import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
+import BatchDeleteDialog from './batch-delete-dialog.vue';
 import BatchEditor from './batch-editor.vue';
 import BatchLegacyRoutes from './batch-legacy-routes.vue';
 import {
@@ -39,6 +40,8 @@ import {
 } from './catalog-state';
 
 const route = useRoute();
+const router = useRouter();
+const showDeletion = ref(false);
 const editor = useTemplateRef('editor');
 const legacyRoutes = useTemplateRef('legacyRoutes');
 const userStore = useUserStore();
@@ -90,6 +93,7 @@ const canViewLegacyRoutes = computed(
 );
 
 watch(key, () => {
+  showDeletion.value = false;
   assignSequence += 1;
   assignController?.abort();
   assignController = undefined;
@@ -177,6 +181,15 @@ async function copyRoute() {
     message.error($t('catalog.routeCopyFailed'));
   }
 }
+
+function finishDeletion() {
+  if (!brand.value) return;
+  void router.replace({
+    name: 'CatalogBatches',
+    params: { brandKey: brand.value.code },
+    query: route.query,
+  });
+}
 </script>
 
 <template>
@@ -207,6 +220,13 @@ async function copyRoute() {
       <Button v-if="canEdit" type="primary" @click="editor?.open(batch)">{{
         $t('catalog.editBatch')
       }}</Button>
+      <Button
+        v-if="isAdmin && brand && batch"
+        danger
+        @click="showDeletion = true"
+      >
+        {{ $t('batch-deletion.open') }}
+      </Button>
     </template>
     <Alert v-if="error" :message="error" show-icon type="error">
       <template #action>
@@ -423,6 +443,14 @@ async function copyRoute() {
       ref="legacyRoutes"
       :batch-id="batch.id"
       :brand-id="brand.id"
+    />
+    <BatchDeleteDialog
+      v-if="isAdmin && brand && batch"
+      :key="batch.id"
+      v-model:open="showDeletion"
+      :batch-id="batch.id"
+      :brand-id="brand.id"
+      @deleted="finishDeletion"
     />
   </CatalogPage>
 </template>

@@ -1,0 +1,19 @@
+{
+  "open": "Delete test batch",
+  "title": "Delete unpublished test batch",
+  "execute": "Confirm test batch deletion",
+  "target": "Verify the batch",
+  "eligible": "This test batch can be deleted. An audit event will be saved.",
+  "production_batch": "This production batch is protected.",
+  "published_batch": "This batch was published and is protected.",
+  "issued_qr": "A QR code was issued for this batch. The batch is protected.",
+  "legacy_address": "This batch has a registered legacy QR code. Its address and ownership are protected.",
+  "address": "Fixed address",
+  "showAddress": "Show related link",
+  "retainAddress": "After deletion, the fixed address will still belong to this batch.",
+  "reason": "Reason",
+  "confirm": "I have reviewed the batch and confirm its deletion.",
+  "stale": "The batch changed. Your reason has been kept. Review the current details and confirm again.",
+  "failed": "Unable to delete this batch. Try again.",
+  "removed": "Test batch deleted."
+}

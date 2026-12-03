@@ -1,11 +1,14 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
-from app.modules.catalog.brand_support import brand_connection, require_idempotency_key, require_version, version_response
+from app.modules.catalog.batch_deletion import DeleteTestBatch, delete_test_batch, preview_test_batch_deletion
+from app.modules.catalog.brand_support import (
+    brand_connection, require_brand_admin, require_idempotency_key, require_version, version_response,
+)
 from app.modules.catalog.entry_repository import (
     BATCH, MODEL, VARIANT, Entry, create_catalog_entry, fetch_entry, list_entries, list_owners,
     read_batch_defaults, read_model_defaults, update_catalog_entry, update_model_defaults,
@@ -19,6 +22,7 @@ from app.responses import success
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
 Staff = Annotated[StaffSession, Depends(require_staff)]
+Admin = Annotated[StaffSession, Depends(require_brand_admin)]
 MODELS = "/brands/{brand_id}/models"
 MODEL_DETAIL = f"{MODELS}/{{model_id}}"
 VARIANTS = f"{MODEL_DETAIL}/variants"
@@ -163,3 +167,21 @@ async def get_batch(request: Request, brand_id: UUID, batch_id: UUID):
 @router.patch(BATCH_DETAIL)
 async def patch_batch(request: Request, brand_id: UUID, batch_id: UUID, body: BatchPatch, session: Staff):
     return await edit_entry(request, BATCH, brand_id, batch_id, body, session)
+
+
+@router.get(f"{BATCH_DETAIL}/delete-test", dependencies=[Depends(require_brand_admin)])
+async def get_test_batch_delete_eligibility(request: Request, brand_id: UUID, batch_id: UUID):
+    async with brand_connection(request) as connection:
+        eligibility = await preview_test_batch_deletion(connection, brand_id, batch_id)
+    return version_response(request, eligibility)
+
+
+@router.post(f"{BATCH_DETAIL}/delete-test", status_code=204)
+async def post_delete_test_batch(request: Request, brand_id: UUID, batch_id: UUID, body: DeleteTestBatch, session: Admin):
+    key = require_idempotency_key(request, "删除测试批次")
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        blocked = await delete_test_batch(connection, brand_id, batch_id, body, expected, key, session, request.state.request_id)
+    if blocked is not None:
+        raise blocked
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})

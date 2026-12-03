@@ -1,0 +1,109 @@
+from datetime import datetime, timezone
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from psycopg.rows import dict_row
+from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, model_validator
+
+from app.errors import ApiError
+from app.modules.auth.routes import require_staff
+from app.modules.catalog.brand_support import brand_connection, validate_display_text
+from app.modules.catalog.entry_schemas import PaginationQuery
+from app.responses import success
+
+
+router = APIRouter(prefix="/api/v1/audit-events", tags=["业务操作日志"], dependencies=[Depends(require_staff)])
+
+BUSINESS_ACTIONS = [
+    "brand_create", "brand_update", "brand_profile_update",
+    "model_create", "model_update", "model_default_basics_update",
+    "variant_create", "variant_update", "batch_create", "batch_update", "batch_delete_test",
+    "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register",
+]
+SUMMARY_COLUMNS = "id, occurred_at, actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome"
+BUSINESS_SCOPE = "brand_id IS NOT NULL AND action = ANY(%s)"
+FILTER_FIELDS = ("brand_id", "actor_id", "object_kind", "object_id", "action", "outcome")
+
+
+def clean_filter(value: object) -> object:
+    return validate_display_text(value) if isinstance(value, str) else value
+
+
+FilterValue = Annotated[str, StringConstraints(min_length=1, max_length=128), BeforeValidator(clean_filter)]
+
+
+class AuditQuery(PaginationQuery):
+    brand_id: UUID | None = None
+    actor_id: UUID | None = None
+    object_kind: FilterValue | None = None
+    object_id: FilterValue | None = None
+    action: FilterValue | None = None
+    outcome: FilterValue | None = None
+    from_: AwareDatetime | None = Field(default=None, alias="from")
+    to: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def check_range(self):
+        if self.from_ is not None and self.to is not None and self.from_ >= self.to:
+            raise ValueError("结束时间必须晚于开始时间。")
+        return self
+
+
+def audit_summary(row: dict) -> dict:
+    occurred_at = row["occurred_at"]
+    if isinstance(occurred_at, str):
+        occurred_at = datetime.fromisoformat(occurred_at)
+    return {
+        "id": row["id"], "occurred_at": occurred_at.astimezone(timezone.utc), "brand_id": row["brand_id"],
+        "actor": {"id": row["actor_id"], "name": row["actor_snapshot"], "kind": row["actor_kind"]},
+        "object": {"kind": row["object_kind"], "id": row["object_id"]},
+        "action": row["action"], "outcome": row["outcome"],
+    }
+
+
+@router.get("")
+async def list_audit_events(request: Request, query: Annotated[AuditQuery, Query()]):
+    conditions = [BUSINESS_SCOPE]
+    parameters: list[object] = [BUSINESS_ACTIONS]
+    for field in FILTER_FIELDS:
+        value = getattr(query, field)
+        if value is not None:
+            conditions.append(f"{field} = %s")
+            parameters.append(value)
+    if query.from_ is not None:
+        conditions.append("occurred_at >= %s")
+        parameters.append(query.from_)
+    if query.to is not None:
+        conditions.append("occurred_at < %s")
+        parameters.append(query.to)
+    where = " AND ".join(conditions)
+
+    async with brand_connection(request) as connection, connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            WITH matches AS NOT MATERIALIZED (
+                SELECT {SUMMARY_COLUMNS} FROM public.audit_events WHERE {where}
+            ), page AS (
+                SELECT * FROM matches ORDER BY occurred_at DESC, id LIMIT %s OFFSET %s
+            )
+            SELECT (SELECT count(*) FROM matches) AS total,
+                   COALESCE((SELECT jsonb_agg(p ORDER BY p.occurred_at DESC, p.id) FROM page p), '[]') AS items
+        """, (*parameters, query.page_size, (query.page - 1) * query.page_size))
+        result = await cursor.fetchone()
+    return success(request, {
+        "items": [audit_summary(row) for row in result["items"]], "total": result["total"],
+        "page": query.page, "page_size": query.page_size,
+    })
+
+
+@router.get("/{event_id}")
+async def get_audit_event(request: Request, event_id: UUID):
+    async with brand_connection(request) as connection, connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            SELECT {SUMMARY_COLUMNS}, reason, correlation_id
+            FROM public.audit_events WHERE {BUSINESS_SCOPE} AND id = %s
+        """, (BUSINESS_ACTIONS, event_id))
+        event = await cursor.fetchone()
+    if event is None:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "没有找到该业务操作记录。")
+    return success(request, {**audit_summary(event), "reason": event["reason"], "correlation_id": event["correlation_id"]})

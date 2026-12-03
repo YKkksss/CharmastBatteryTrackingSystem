@@ -20,6 +20,7 @@ from app.errors import (
     ApiError, UnexpectedErrorMiddleware, api_error_handler, http_error_handler,
     validation_error_handler,
 )
+from app.modules.audit_routes import router as audit_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.bulk_routes import router as bulk_router
@@ -123,6 +124,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         )
     app.add_middleware(RequestMetadata)
     app.include_router(auth_router)
+    app.include_router(audit_router)
     app.include_router(catalog_router)
     app.include_router(entry_router)
     app.include_router(batch_link_router)

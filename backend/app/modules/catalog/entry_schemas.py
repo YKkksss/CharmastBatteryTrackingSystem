@@ -108,10 +108,9 @@ class BatchPatch(EntryPatch):
     basic_info: BasicInfo | None = None
 
 
-class PageQuery(EntryInput):
+class PaginationQuery(EntryInput):
     page: Page = 1
     page_size: Annotated[int, Field(ge=1, le=100)] = 20
-    q: SearchText = ""
 
     @field_validator("page_size")
     @classmethod
@@ -119,6 +118,10 @@ class PageQuery(EntryInput):
         if value not in {10, 20, 50, 100}:
             raise ValueError("每页数量只支持 10、20、50、100。")
         return value
+
+
+class PageQuery(PaginationQuery):
+    q: SearchText = ""
 
 
 class NamedQuery(PageQuery):
