@@ -1,0 +1,121 @@
+from uuid import UUID
+
+from psycopg.rows import dict_row
+
+from app.errors import ApiError
+from app.modules.auth.repository import StaffSession
+from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audit
+from app.modules.catalog.entry_repository import resource_not_found
+from app.modules.catalog.identity import BatchIdentity, BrandDomainBinding, IdentityInputError, propose_batch_route
+
+
+ROUTE_COLUMNS = "id, domain_id, host, exact_path, issued_query, state, version, issued_at"
+
+
+async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bool = False) -> dict:
+    lock = "FOR UPDATE OF e FOR SHARE OF b, v, m" if locked else ""
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            SELECT e.brand_id, e.id AS batch_id, v.model_id, v.id AS variant_id,
+                   m.brand_model AS product_label, v.color_name AS color_label, e.batch_code,
+                   e.lock_version + v.lock_version + m.lock_version AS identity_version,
+                   e.status AS batch_status, v.status AS variant_status,
+                   m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route
+            FROM public.production_batches e
+            JOIN public.brand_workspaces b ON b.id = e.brand_id
+            JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
+            JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+            LEFT JOIN public.batch_routes r ON r.brand_id = e.brand_id AND r.batch_id = e.id AND r.kind = 'primary'
+            WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test'
+            {lock}
+        """, (brand_id, batch_id))
+        target = await cursor.fetchone()
+    if target is None:
+        raise resource_not_found()
+    return target
+
+
+async def current_route(connection, brand_id: UUID, batch_id: UUID) -> dict | None:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            SELECT {ROUTE_COLUMNS} FROM public.batch_routes
+            WHERE brand_id = %s AND batch_id = %s AND kind = 'primary'
+        """, (brand_id, batch_id))
+        return await cursor.fetchone()
+
+
+def link_view(target: dict, route: dict | None) -> dict:
+    data = {key: target[key] for key in (
+        "brand_id", "batch_id", "model_id", "variant_id", "product_label", "color_label", "batch_code",
+    )}
+    url = f'https://{route["host"]}{route["exact_path"]}' if route else None
+    return {
+        **data,
+        "route_id": route["id"] if route else None,
+        "canonical_url": url,
+        "qr_url": f'{url}?{route["issued_query"]}' if route and route["issued_query"] else url,
+        "state": route["state"] if route else "unassigned",
+        "version": target["identity_version"] + (route["version"] if route else 0),
+        "issued_at": route["issued_at"] if route else None,
+        "legacy_urls": [],
+        "publication_id": None,
+        "verified_at": None,
+        "verification_status": "not_checked",
+    }
+
+
+async def read_batch_link(connection, brand_id: UUID, batch_id: UUID) -> dict:
+    target = await route_target(connection, brand_id, batch_id)
+    return link_view(target, target["current_route"])
+
+
+async def reserve_batch_link(
+    connection, brand_id: UUID, batch_id: UUID, session: StaffSession, request_id: str,
+) -> tuple[dict, bool]:
+    await lock_brand_admin(connection, session)
+    target = await route_target(connection, brand_id, batch_id, locked=True)
+    existing = await current_route(connection, brand_id, batch_id)
+    if existing:
+        return link_view(target, existing), False
+
+    if any(target[key] != "active" for key in ("brand_status", "model_status", "variant_status", "batch_status")):
+        raise ApiError(409, "STATE_CONFLICT", "只有启用品牌、型号和颜色下的有效批次可以分配固定链接。")
+
+    result = await connection.execute("""
+        SELECT id, brand_id, host FROM public.brand_domains
+        WHERE brand_id = %s AND state = 'verified' AND active_for_new_routes
+          AND tls_expires_at > CURRENT_TIMESTAMP
+        FOR SHARE
+    """, (brand_id,))
+    domain = await result.fetchone()
+    if domain is None:
+        raise ApiError(409, "PUBLIC_DOMAIN_NOT_VERIFIED", "该品牌需要先启用已完成 DNS 和 HTTPS 验证的正式域名。")
+
+    identity = BatchIdentity(brand_id, target["model_id"], target["variant_id"], batch_id)
+    try:
+        address = propose_batch_route(identity, BrandDomainBinding(domain[1], domain[2], True))
+    except IdentityInputError as exc:
+        raise ApiError(409, exc.code, "该品牌的正式域名暂时不能用于分配固定链接。") from exc
+
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            INSERT INTO public.batch_routes (brand_id, domain_id, host, batch_id, exact_path, issued_query, kind)
+            VALUES (%s, %s, %s, %s, %s, 'source=qr', 'primary')
+            ON CONFLICT DO NOTHING
+            RETURNING {ROUTE_COLUMNS}
+        """, (brand_id, domain[0], address.host, batch_id, address.path))
+        route = await cursor.fetchone()
+    if route is None:
+        raise ApiError(409, "BATCH_ROUTE_CONFLICT", "该域名路径已被占用，请联系管理员核对记录。")
+
+    await connection.execute("""
+        UPDATE public.production_batches
+        SET lock_version = lock_version + 1, updated_at = CURRENT_TIMESTAMP, updated_by = %s
+        WHERE brand_id = %s AND id = %s
+    """, (session.user_id, brand_id, batch_id))
+    await write_brand_audit(
+        connection, request_id, session, brand_id, action="batch_route_reserve", object_kind="batch_routes",
+        object_id=route["id"], changes={"batch_id": batch_id, "canonical_url": address.url},
+    )
+    target["identity_version"] += 1
+    return link_view(target, route), True

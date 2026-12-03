@@ -14,7 +14,8 @@ from app.modules.catalog.identity import validate_brand_code
 BRAND_COLUMNS = """
     b.id, b.code, b.internal_name, b.description, b.status, b.lock_version AS version,
     b.updated_at, r.source_data #>> '{theme,public_brand_name}' AS public_name,
-    CASE WHEN d.state = 'verified' AND d.active_for_new_routes THEN d.host END AS primary_domain,
+    CASE WHEN d.state = 'verified' AND d.active_for_new_routes AND d.tls_expires_at > CURRENT_TIMESTAMP
+         THEN d.host END AS primary_domain,
     d.host AS planned_domain, d.state AS domain_state, s.id AS default_template_subject_id
 """
 
@@ -24,7 +25,7 @@ BRAND_RELATIONS = """
     LEFT JOIN public.content_revisions AS r
       ON r.brand_id = b.id AND r.subject_id = s.id AND r.id = s.effective_revision_id
     LEFT JOIN LATERAL (
-        SELECT host, state, active_for_new_routes
+        SELECT host, state, active_for_new_routes, tls_expires_at
         FROM public.brand_domains WHERE brand_id = b.id AND state <> 'retired'
         ORDER BY (state = 'verified' AND active_for_new_routes) DESC, created_at, id
         LIMIT 1

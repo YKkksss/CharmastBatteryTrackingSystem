@@ -14,7 +14,7 @@
 | 内网投递发布 | 管理后台 worker 主动出站，访问受限发布接收服务 | 拟新增，仅发布服务之间使用。内网与公开端同机时可复用同一清单校验与切换逻辑，通过本机受控接收端或进程入口执行。 |
 | 前端开发模拟 | `/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/codes`、`/api/user/info`、`/api/menu/all` | 仅开发模拟服务，使用临时口令及前端模板的 Bearer 令牌逻辑。切换真实 API 时按第 2 节适配。 |
 
-**设计清单共 174 个方法与路径组合。** 153 个为紧急版、完整一期或其运维所需，21 个属于独立选配。此计数另计当前已实现的两个健康检查路径，GET、HEAD 均已支持。共享接口供多个流程复用，按同一路径及方法计一次。
+**设计清单共 175 个方法与路径组合。** 154 个为紧急版、完整一期或其运维所需，21 个属于独立选配。此计数另计当前已实现的两个健康检查路径，GET、HEAD 均已支持。共享接口供多个流程复用，按同一路径及方法计一次。
 
 业务模块可在 FastAPI 内按领域拆分 router、请求/响应模型和事务服务。实现每个路由时，为其声明响应模型、权限、状态码和稳定的 operation_id，建议沿用本文件编号作为前缀。受控开发、测试环境可生成接口规范供联调，员工探针保留现有路径，品牌公开站仅提供本设计的公开路由。[现有 FastAPI 入口](../backend/app/main.py) · [开发模拟接口](../frontend/apps/backend-mock/api/)
 
@@ -29,7 +29,7 @@
 | M07 翻译与人工校对 | §4 T01–T08 |
 | M08 审核、发布与回滚 | §5 W01–W13、§7 S01–S06 |
 | M09 公开批次页、附件与 SEO | §7 P01–P07 |
-| M10 固定链接与二维码 | §6.2 Q01–Q05 |
+| M10 固定链接与二维码 | §6.2 Q01–Q05、Q02A |
 | M11 批量交换与任务 | §6.3 B01–B08、J01–J02 |
 | M12 访问统计和运行提醒 | §8 O01–O16 |
 | M13 运维、教程与交接 | §1 健康探针、§8 O17–O21 |
@@ -67,7 +67,7 @@ ETag: "7"
 ### 2.3 并发、幂等与审计
 
 - 可编辑详情响应携带强 `ETag`，例如 `"7"`。端点要求时，写请求携带上次读取的 `If-Match` 原值。缺少返回 428，已过期返回 412 并给出 `current_version` 或当前可见 ETag；审核、提交流程已进入终态时返回 409 可读状态。服务端在事务内以预期版本或行锁再次核对。
-- 文档标注幂等的命令必须带 `Idempotency-Key`。键按员工或服务身份、操作、资源路径划定范围，对请求体、相关文件摘要及有意义的请求参数做指纹。同键同指纹返回原操作或同一作业引用，同键异指纹 409。首次执行先鉴权，同键重放也重新鉴权，禁止向失权员工吐出历史作业或下载地址。审批、发布、发码等持久性操作还有数据库唯一键和状态守卫。
+- 文档标注幂等的命令必须带 `Idempotency-Key`。键按员工或服务身份、操作、资源路径划定范围，对请求体、相关文件摘要及有意义的请求参数做指纹。同键同指纹返回原操作或同一作业引用，同键异指纹 409。资源路径本身已构成唯一业务键的首次占位（如 Q02A）不另要求幂等键，重试按品牌和批次路径读取原结果。首次执行先鉴权，同键重放也重新鉴权，禁止向失权员工吐出历史作业或下载地址。审批、发布、发码等持久性操作还有数据库唯一键和状态守卫。
 - 保存业务记录、参与人、状态变更、审计和必要的入队记录在同一事务内完成。外部发布、翻译、文件同步及码包生成用持久任务，外部结果带请求关联标识及确认回执。每次重试应核对资源、真实主体及其当时的期望版本。
 - `X-Request-Id` 由服务端生成，`request_id` 返回同值。所有变更记录实际人员、品牌、对象、变更和结果。凭据、一次性口令、临时签名、私有路径和个人秘密不进入审计详情。业务日志供全部启用员工查看；安全凭据相关事件仅向有权管理员暴露脱敏信息。
 
@@ -89,7 +89,7 @@ ETag: "7"
 | 403 | ACCESS_DENIED、CSRF_INVALID、SELF_REVIEW_FORBIDDEN | 禁止当前动作，提示权限或换独立审核员。 |
 | 404 | RESOURCE_NOT_FOUND | 检查入口和品牌、型号、批次的归属关系。 |
 | 405 | METHOD_NOT_ALLOWED | 按 `Allow` 核对这个资源支持的方法。 |
-| 409 | STATE_CONFLICT、IDEMPOTENCY_CONFLICT、BATCH_DUPLICATE、ROUTE_PROTECTED | 显示当前业务状态，刷新或修正请求。 |
+| 409 | STATE_CONFLICT、IDEMPOTENCY_CONFLICT、BATCH_DUPLICATE、ROUTE_PROTECTED、PUBLIC_DOMAIN_NOT_VERIFIED、BATCH_ROUTE_CONFLICT | 显示当前业务状态，刷新或修正请求。 |
 | 412 / 428 | VERSION_MISMATCH / PRECONDITION_REQUIRED | 重新读资源并比较，保留员工尚未保存的修改。 |
 | 410 | ARTIFACT_EXPIRED | 提示产物已过保留期，可按当前权限重新创建导出。 |
 | 413 / 415 / 416 | FILE_TOO_LARGE / UNSUPPORTED_MEDIA_TYPE / INVALID_RANGE | 提示容量、格式或下载范围。 |
@@ -179,7 +179,7 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 
 `Model` 返回 `id,brand_id,model_key,factory_model,brand_model,status,default_subject_id,updated_at,updated_by,version`。颜色 `Variant` 返回 `id,brand_id,model_id,color_key,color_name,status,default_subject_id,updated_at,updated_by,version`。型号或颜色当前维护值可供后台使用，发布页按获批快照更新。
 
-`Batch` 返回 `id,brand_id,model_id,variant_id,batch_code,manufacture_month,usage_class,owner,status,content_subject_id,route,published_state,updated_at,updated_by,version`。路由未分配时为空，published_state 为后端汇总，兼容紧急与完整流程。批次详情可附最新审批和发布记录 ID，历史记录入口在第 5 节。
+`Batch` 返回 `id,brand_id,model_id,variant_id,batch_code,manufacture_month,usage_class,owner,status,content_subject_id,route,published_state,updated_at,updated_by,version`。`route` 未分配时为 `null`，02.06 首占后为 `{id,url,state}`，其中 `url` 即 `canonical_url`，`state` 最初为 `reserved`；`published_state` 在该阶段仍为 `unpublished`。批次详情可附最新审批和发布记录 ID，历史记录入口在第 5 节。
 
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
@@ -191,20 +191,20 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | D06 | POST | `/api/v1/brands/{brand_id}/models/{model_id}/variants` | staff / 紧急 | `color_name`，可选稳定 `color_key`，幂等键 | 201 Variant；同型号内 color_key 唯一。 |
 | D07 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}` | staff / 紧急 | 核对品牌和型号关系 | 200 Variant 及 ETag。 |
 | D08 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}` | staff / 紧急；归档 admin | `color_name,status`，If-Match，归档理由 | 200 Variant，展示名变更随审批后生效，固定路由维持绑定。 |
-| D09 | GET | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `q,model_id,variant_id,month_from,month_to,owner_id,unassigned,usage_class,status,published_state,sort,page,page_size` | 200 Batch 列表，型号与颜色筛选须匹配；每页 10、20、50、100 条。 |
+| D09 | GET | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `q,model_id,variant_id,month_from,month_to,owner_id,unassigned,usage_class,status,published_state,sort,page,page_size` | 200 Batch 列表，型号与颜色筛选须匹配；每页 10、20、50、100 条。条目中的 `route` 为 `{id,url,state}` 或 `null`。 |
 | D10 | POST | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `variant_id,batch_code,manufacture_month,usage_class`，可选 `owner_id,basic_info,expected_source_revision_id`，幂等键 | 201 Batch。服务端取真实型号、品牌，从选定的模板或默认资料形成独立草稿。 |
-| D11 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急 | 路径 ID | 200 Batch、草稿 ID、当前公开状态和 ETag。 |
+| D11 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急 | 路径 ID | 200 Batch、草稿 ID、固定地址摘要 `{id,url,state}` 或 `null`、当前公开状态和 ETag。首次通过 Q02A 占位后批次聚合 `version` 加一，ETag 随新版本返回。 |
 | D12 | PATCH | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急；归档 admin | `owner_id,batch_code,manufacture_month,usage_class,status`，If-Match；受保护改动需理由 | 200 Batch 及新版本。分工元数据可独立更新；影响公开结果的改动进入草稿并登记操作者。存在待审轮时拒绝影响已冻结内容的修改。 |
 | D13 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/delete-test` | admin / 紧急 | If-Match、幂等键，JSON `confirm_delete=true,reason` | 204，仅对从未公开、未发码的测试批次启用，登记审计，保留已分配地址的占位。 |
 | D14 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/default-basics` | staff / 紧急 | 路径 ID | 200 型号基本默认资料，含工作稿版本及已经采用的版本，ETag 为工作稿版本。 |
 | D15 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}/default-basics` | staff / 紧急 | `basic_info`，If-Match 使用 D14 的版本 | 200 更新后的默认资料。紧急版保存后供以后建档复制。 |
 | D16 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}/batch-defaults` | staff / 紧急 | 核对同品牌及型号、颜色关系 | 200 `basic_info,source`，预览该颜色新建批次时采用的来源。 |
 
-产品标识和实际批号按文本处理。研发候选唯一范围为品牌、颜色变体、制造年月、原始批号，最终范围由甲方真实样本确认后作为数据库约束。实际批号保持原样。首次发布流程以稳定型号、批次 UUID 生成并登记候选路径，颜色身份通过变体及独立的批次路径明确。已出货对象的品牌、型号、颜色归属受保护。原入口、别名及试用地址占位的管理见第 6 节。并发创建撞车返回 409 `BATCH_DUPLICATE`，错误详情只返回该员工有权限读的冲突项目。[批次身份与永久地址数据字典](./批次身份与永久地址数据字典.md)
+产品标识和实际批号按文本处理。研发候选唯一范围为品牌、颜色变体、制造年月、原始批号，最终范围由甲方真实样本确认后作为数据库约束。实际批号保持原样。首次固定地址由 02.06 的管理员占位请求以稳定型号、批次 UUID 生成并登记，D09/D11 读取 `{id,url,state}`；未登记为 `null`，登记后 `state=reserved`、`published_state=unpublished`。颜色身份通过变体及独立的批次路径明确。已出货对象的品牌、型号、颜色归属受保护。原入口、别名及试用地址占位的管理见第 6 节。并发创建撞车返回 409 `BATCH_DUPLICATE`，错误详情只返回该员工有权限读的冲突项目。[批次身份与永久地址数据字典](./批次身份与永久地址数据字典.md)
 
 D10/D12/D15 可接收 `basic_info`，其中 `product_name,battery_category,chemistry,rated_voltage,rated_capacity,nominal_energy,approximate_weight,manufacture_location,country_of_origin` 各为最多 300 字符的文本，可附单位。D10 先复制默认资料，再覆盖本次明确提交的字段。省略的字段继承来源，显式 `null` 或空文本清除该项。D12 省略 `basic_info` 时保留草稿，提交该对象替换上述简版文本项，`owner_id=null` 清除分工。D15 的工作稿版本独立于型号身份编辑版本。
 
-D14、D15 返回 `subject_id,basic_info,version,adopted_revision_id,adopted_version`。D16 与批次响应的 `source` 为 `{kind,revision_id,version}` 或 `null`，来源顺序为已有采用版本的颜色默认、型号默认、品牌模板。D10 可传预览得到的 `expected_source_revision_id`。显式 `null` 表示预览时无采用来源，省略该字段的既有调用继续采用当前来源。来源已变化时返回 409 `DEFAULT_SOURCE_CHANGED`，重新读取后可再提交。批次保存保留初次采用的版本信息与已有附件版本引用，受控文件选择在 03.01–03.02 接通。当前草稿为 `draft`、公开状态为 `unpublished`，固定地址和线上状态由后续步骤提供。
+D14、D15 返回 `subject_id,basic_info,version,adopted_revision_id,adopted_version`。D16 与批次响应的 `source` 为 `{kind,revision_id,version}` 或 `null`，来源顺序为已有采用版本的颜色默认、型号默认、品牌模板。D10 可传预览得到的 `expected_source_revision_id`。显式 `null` 表示预览时无采用来源，省略该字段的既有调用继续采用当前来源。来源已变化时返回 409 `DEFAULT_SOURCE_CHANGED`，重新读取后可再提交。批次保存保留初次采用的版本信息与已有附件版本引用，受控文件选择在 03.01–03.02 接通。当前草稿为 `draft`、公开状态为 `unpublished`；固定地址由 02.06 的 Q02A 登记，线上状态仍由 03.05 及后续发布提供。
 
 ~~~http
 POST /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches
@@ -215,7 +215,7 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 {"variant_id":"f54e9bab-0ad9-4b3d-b00c-2023a1198f52","batch_code":"0011-02","manufacture_month":"2026-11","usage_class":"production"}
 ~~~
 
-响应 201，`data.id` 供管理端路由使用，`data.content_subject_id` 供进入资料编辑页，`route=null`、`published_state=unpublished` 表示尚未完成正式发布。相同按钮提交可以用同一幂等键取回同一批次。
+响应 201，`data.id` 供管理端路由使用，`data.content_subject_id` 供进入资料编辑页，`route=null`、`published_state=unpublished` 表示尚未登记固定地址或完成正式发布。完成 Q02A 后 `route={id,url,state}` 且 `state=reserved`，但 `published_state` 仍为 `unpublished`，此时没有公开页面或二维码。相同按钮提交可以用同一幂等键取回同一批次。
 
 ## 4. 资料、模板与翻译
 
@@ -411,15 +411,46 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 
 ### 6.2 固定链接与二维码
 
+02.06 先交付固定地址占位：Q02A 首次登记一条 `reserved` 路由，Q02 读取同一资源；本阶段不发布线上页面、不生成二维码。历史旧码导入由 02.07 的 Q03 接入，公开页面、真实域名、发码和逐张核验分别由 03.05、04.01–04.04 交付。
+
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | Q01 | GET | `/api/v1/batch-links` | 紧急 admin / 完整 staff | `brand_id`、`model_id`、`variant_id`、`q`、`state`、`verification_status`、公共分页。 | 200 分页 `BatchLink`。未正式可用的批次标示状态及无法量产导出的原因。 |
-| Q02 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | 紧急 admin / 完整 staff | 无。 | 200 `BatchLink` 或属于该批次的未分配状态，并返回路由版本 ETag。若已分配，返回完整规范地址与仍应解析到该批次的历史兼容地址。 |
+| Q02 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 无。 | 200 `BatchRouteView`，附当前视图的强 ETag。未分配时 `state=unassigned`，`route_id,canonical_url,qr_url` 为 `null`。初次分配后 `state=reserved` 并返回规范地址。 |
+| Q02A | PUT | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 正文为 JSON 空对象 `{}`，按管理端规则校验 CSRF。请求以批次资源路径天然幂等。 | 首次 201，`Location` 指向本路径，同时返回强 ETag 及 `state=reserved` 的 `BatchRouteView`。同一批次再次提交返回 200 和原地址，沿用既有登记。非空对象、缺失对象或未知字段返回 422。 |
 | Q03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 历史迁移或恢复时 | `legacy_url`、`evidence_ref`、`reason`，If-Match、幂等键。证据为已分发 URL 清单、打样或迁移记录。 | 202，`resource_id` 为兼容映射 ID。验证品牌域名、旧路径身份与已有归属，成功后记录历史解析映射。已占用地址和不受控域名返回 409。 |
 | Q04 | POST | `/api/v1/bulk-runs/qr-exports` | 紧急 admin / 完整 staff | `selection` 和 `delivery=single/package`，幂等键必填。`single` 限 1 个批次。 | 202，`resource_id=run_id`。单码含 PNG/SVG 两份产物，批量为 ZIP、CSV 和验证结果。正式码只接受已生效真实 HTTPS 批次。 |
 | Q05 | GET | `/api/v1/bulk-runs/{run_id}/qr-items` | 紧急作业授权 admin / 完整作业授权 staff | `decode_status`、`sample_status`、公共分页。 | 200 分页 `QrItem`，列出逐批 PNG 与 SVG 解码、线上身份比对和错误。 |
 
-`BatchLink` 含 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status}`。路由按品牌正式绑定的域名、路径和内部关联定位。新签发地址的 `qr_url` 包含持久化的 `source=qr` 查询参数。Q04 的逐张独立解码与导出清单以已登记 `qr_url` 为准。首发分配后型号、颜色或标题改名均沿用旧地址，同一个物理批次再次申请仍使用同一固定链接。测试同名重建的记录须拥有不同内部 ID 和分配路径。已分发旧地址只可保留或映射回原批次。公开版本和路由均不存在时，返回可解释的状态，公共端对应 HTTPS 路径仍以公开读取契约为准。
+Q02/Q02A 的 `BatchRouteView` 为 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status,version}`。`product_label`、`color_label` 取当前型号和颜色展示名，改名后沿用已登记路径。02.06 的 `legacy_urls` 为 `[]`，`publication_id`、`issued_at`、`verified_at` 为 `null`，`verification_status` 为 `not_checked`。`version` 为批次、颜色、型号版本与主路由版本之和，未分配时主路由取零，ETag 使用该视图版本。
+
+首次分配只从本品牌 `brand_domains.state=verified`、`active_for_new_routes=true` 且 `tls_expires_at` 非空并晚于当前时间的域名中选择，不退回待验证、失败、停用或证书已过期的域名。地址为 `https://{host}/battery-info/m-{model_id.hex}/b-{batch_id.hex}`，`host` 取归一化小写 ASCII 主机名并随路由快照保存，`canonical_url` 由该 host 和 `exact_path` 拼接。`qr_url` 为 `canonical_url` 加 `?` 与已固定的 `issued_query=source=qr`，但 `issued_at=null`，02.06 不生成 PNG/SVG，也不代表已发码。每品牌最多一个启用新发码的域名；首次登记后再次请求直接读取原地址，新增发码域名或证书变化都不触发换址。`legacy_urls` 在 02.07 前保持空数组；`publication_id` 在 03.05 前为 `null`；`verified_at` 和 `verification_status` 直到 04.04 完成真实地址与独立解码核验才更新。
+
+首次占位在单一事务内写入一条 `kind=primary`、`state=reserved` 路由，把批次聚合版本加一，并写一条 `batch_route_reserve` 审计。并发的相同请求由唯一约束收敛为一笔登记，后到请求读取原记录；重试不新增路由、版本或审计。员工不调用 Q02/Q02A，通过 D09/D11 读取已有 `{id,url,state}`，管理员专用接口也不改变 `published_state=unpublished`。
+
+- `404 RESOURCE_NOT_FOUND`：品牌、型号、变体或批次不在同一路径归属下，或目标资源不存在。跨品牌路径不暴露对象是否存在。
+- `409 STATE_CONFLICT` 对应品牌、型号、颜色或批次已归档时尝试首次分配。已有登记仍按原地址读取。
+- `409 PUBLIC_DOMAIN_NOT_VERIFIED`：本品牌没有可用的已验证发码域名，或证书已过期。服务端不使用待验证域名、演示域名或第三方短链兜底。
+- `409 BATCH_ROUTE_CONFLICT`：精确路径已被其他路由或兼容登记占用。
+- `422 VALIDATION_FAILED`：正文不是空 JSON 对象，或包含未知写入字段。Q02A 的 `{}` 是唯一合法业务输入。
+
+~~~http
+PUT /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches/614a89c9-deab-446b-8f9d-71103cdbdf5f/route
+Content-Type: application/json
+X-CSRF-Token: example
+
+{}
+
+HTTP/1.1 201 Created
+Location: /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches/614a89c9-deab-446b-8f9d-71103cdbdf5f/route
+ETag: "1"
+~~~
+
+同一请求重试返回 `200 OK` 和首次登记的地址；未发生后续状态更新时 `ETag` 与首次一致，不写入审计。
+
+`BatchLink` 含 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status}`，用于 Q01 的链接管理。Q02/Q02A 的 `BatchRouteView` 使用同一组身份和地址字段并增加 `version`。路由按品牌正式绑定的域名、路径和内部关联定位。Q02/Q02A 按 02.06 阶段返回 `reserved` 状态和由 `issued_query` 决定的固定二维码候选地址。Q04 的逐张独立解码与导出清单以实际签发后的登记地址为准。首次分配后型号、颜色或标题改名均沿用旧地址，同一个物理批次再次申请仍使用同一固定链接。测试同名重建的记录须拥有不同内部 ID 和分配路径。已分发旧地址在 02.07 只可保留或映射回原批次。公开版本和路由均不存在时，返回可解释的状态；仅有 `reserved` 路由而尚无生效快照时，公开端仍按未上线处理。
+
+02.06 只完成占位。02.07 才导入旧码和兼容路径；03.05 才让公开页按当前激活快照提供内容并在 Q02 中返回 `publication_id`；04.01 完成首批真实域名、DNS 和 HTTPS 发布；04.02 实际签发二维码并写 `issued_at`；04.03 生成批量码包；04.04 完成独立解码与线上身份核验，更新链接响应和核验记录中的 `verified_at`、`verification_status`。后续段落保留这些完整设计，不在 02.06 提前执行。
 
 `selection` 二选一。显式选择使用 `{batch_ids:[...]}`；筛选快照使用 `{brand_ids:[...],model_ids:[...],from_month,to_month,states:[...]}`，跨品牌导出显示各自域名。筛选至少有一个明确限制。创建作业时去重并固化选择及当期发布版本，执行前和签发前复核域名、路由、发布版本和公开状态，版本变化时重新核验或返回 `409 QR_PUBLICATION_CHANGED`。编码地址由服务端从固定路由读取，包括已保留的规范参数；请求模型拒绝客户端传入任意 URL。准备产物但确认失败时，结果保留在私有诊断区。签发/下载时登记谁在何时获取了哪批实际生产二维码及作业清单，持久标记受保护地址并写入审计。
 
@@ -520,7 +551,7 @@ Q04 使用已存在批次的选择集。返回作业后，依次通过 J02、B03
 | P06 | GET | `/api/v1/brands/{brand_id}/seo-settings` | staff / 一期 | 品牌 UUID | `200 {brand_id,batch_noindex,support_enabled,verified_hosts,search_console_guide_url,version}` |
 | P07 | PATCH | `/api/v1/brands/{brand_id}/seo-settings` | admin / 一期 | `If-Match`；`verification_status?` 与 `verification_note?` 用于登记接入进度和证据，正式批次一期保持默认 `noindex` | `200` 更新设置、版本及审计记录；若二期未获准，开启收录返回 `409 FEATURE_NOT_ENABLED` |
 
-- 使用已验证的 Host、固定路径和此批次当前激活清单定位内容。`model_key`、`batch_key` 取已有永久地址，型号／颜色区分落实在分配记录；调整展示名、版式或内部域名策略时保留原固定地址的映射。官方域名首页、批次上级及未知组合返回 `404`。旧码别名在同品牌明确登记，正常同路径直达；确需迁移时按登记目标转接并逐码验收。入口无法切换其它品牌。旧码和 `source=qr` 在选择语言后仍保留归因上下文。
+- 使用已验证的 Host、固定路径和此批次当前激活清单定位内容。`model_key`、`batch_key` 取已有永久地址，型号／颜色区分落实在分配记录；调整展示名、版式或内部域名策略时保留原固定地址的映射。官方域名首页、批次上级及未知组合返回 `404`。旧码别名在同品牌明确登记，正常同路径直达；确需迁移时按登记目标转接并逐码验收。入口无法切换其它品牌。旧码和 `source=qr` 在选择语言后仍保留归因上下文。02.06 的 `reserved` 路由只登记地址，不产生可访问页面；尚未生成并激活快照时仍按未上线处理，03.05 才接入本入口。
 - `lang` 接受已配置语言标签。异常缺译按已批准英语和明确提示展示，并可用指向同批次 `?lang=en` 的同源临时跳转实现。跳转保持合法归因参数，原二维码仍命中同一批次。页面和语言在发布时固化，页面访问和语言切换在源站直接完成。按品牌、永久路径、语言和发布代数隔离缓存；根路径、后台、预览、样例及批次禁止误收录，保留 §7 选配支持中心的单独收录能力。
 - `entry_key` 是该品牌及批次当前清单内的引用键，媒资字节由经批准的 `file_version_id`、`sha256` 和源站内部键读取。存储桶和历史目录保持私有；经当前清单授权后返回 `Content-Type`、`Content-Disposition`、`Accept-Ranges: bytes`，可用文件内容哈希作强 ETag。授权检查先于返回 `304` 或处理 Range，撤下后对应入口和缓存同时失效，另一批次仍可凭自己的当前有效条目读取。文件同名时始终校验版本和摘要，外链不得携带管理凭据。PDF、图片预览分别使用对应的响应类型；禁止上传内容借公开报告路径以内联 HTML 或脚本执行。
 
@@ -648,7 +679,7 @@ Q04 使用已存在批次的选择集。返回作业后，依次通过 J02、B03
 | M04–M06 / 03、07–09 | F01 → 传输 → F03 → F04 → F06 → C03 → C05 → C04 → C08；模板用 C09 预计算影响 | 同哈希物理文件复用，同名异文件不覆盖；已发布历史引用保留。排序与显隐保留字段值、稳定行键以及附件版本。两个编辑者持旧 ETag 时，至多一个保存成功。 |
 | M07–M08 / 06、09 | T04 → J02 → T02/T05 → T06 → W02 → W06 → W07 → J02 → W08/W10 | 增量翻译，原文变更和迟到结果并发，人工译文可追溯。同轮修改人及提交人不能自审。两位合格管理员同时决定只成功一次。 |
 | M08–M09 / 03、06、09 | 紧急 W03 或一期 W07 → S01–S05 → P01/P03；失败 W11，回滚 W12 | 接收端先验证再切换，实际域名和已发布附件对上品牌、型号、颜色和批次。切换后断线先查回执。首次回读失败时撤回候选公开入口，历史存在时按代数补偿；内网中断时旧可用网页仍能访问。 |
-| M10–M11 / 04、10 | Q01/Q02 → Q04 → J02 → B03/Q05 → B08；批量输入用 B01–B05，数据导出用 B06 | 量产码直接指向真实 HTTPS 页面。每批 PNG、SVG 独立解码、逐字符比较 URL、抽验身份，1,000 个批次码及文件哈希可追溯。5,000 行导入全量预检、全有或全无写入草稿，重复确认重放只得到原结果。停用员工无法取私有下载。 |
+| M10–M11 / 02.06、04、10 | Q02A → D09/D11 → Q02/Q01 → Q04 → J02 → B03/Q05 → B08；批量输入用 B01–B05，数据导出用 B06 | 02.06 首占只登记 `reserved`，重复请求同址且不新增审计；04 阶段量产码再指向真实 HTTPS 页面。每批 PNG、SVG 独立解码、逐字符比较 URL、抽验身份，1,000 个批次码及文件哈希可追溯。5,000 行导入全量预检、全有或全无写入草稿，重复确认重放只得到原结果。停用员工无法取私有下载。 |
 | M12–M13 / 11–13 | O01–O04 读统计，O05–O16 验告警，O17–O21 验保留、恢复和教程 | 启用前及缺失时段有说明，不填零。双渠道确实送达。恢复验收以实际旧二维码、权限和文件哈希为证。 |
 | M14 / 14 | E01–E21 按各项书面确认后启用 | 可选标签只供内部筛选。支持内容独立启用索引。售后先核定外部系统、消费者身份、授权和留存。 |
 

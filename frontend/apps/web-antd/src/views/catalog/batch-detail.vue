@@ -1,18 +1,25 @@
 <script lang="ts" setup>
-import { computed, useTemplateRef } from 'vue';
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useRoute } from 'vue-router';
 
+import { Copy } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
+
+import { useClipboard } from '@vueuse/core';
 import {
   Alert,
   Button,
   Card,
   Descriptions,
   DescriptionsItem,
+  message,
+  Popconfirm,
   Skeleton,
   Tag,
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
+import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
@@ -32,8 +39,14 @@ import {
 
 const route = useRoute();
 const editor = useTemplateRef('editor');
+const userStore = useUserStore();
+const { copied, copy } = useClipboard({ legacy: true });
 const workspace = useCatalogBrand('CatalogBatches');
 const { brand, brandError, brandLoading, brandOptions } = workspace;
+const assigning = ref(false);
+const assignError = ref('');
+let assignController: AbortController | undefined;
+let assignSequence = 0;
 const id = computed(() => paramText(route.params.batchId));
 const key = computed(() =>
   brand.value && id.value ? ([brand.value.id, id.value] as const) : undefined,
@@ -60,6 +73,105 @@ const publication = computed(() =>
     (item) => item.value === batch.value?.published_state,
   ),
 );
+const isAdmin = computed(
+  () => userStore.userInfo?.roles?.includes('admin') === true,
+);
+const canAssignRoute = computed(
+  () =>
+    isAdmin.value &&
+    brand.value?.status === 'active' &&
+    batch.value?.status === 'active' &&
+    !batch.value.route,
+);
+
+watch(key, () => {
+  assignSequence += 1;
+  assignController?.abort();
+  assignController = undefined;
+  assigning.value = false;
+  assignError.value = '';
+});
+
+onBeforeUnmount(() => {
+  assignSequence += 1;
+  assignController?.abort();
+});
+
+function isCurrentTarget(brandId: string, batchId: string) {
+  return brand.value?.id === brandId && id.value === batchId;
+}
+
+async function assignRoute() {
+  const currentBrand = brand.value;
+  const currentBatch = batch.value;
+  if (
+    !currentBrand ||
+    !currentBatch ||
+    !currentBrand.primary_domain ||
+    !canAssignRoute.value ||
+    assigning.value
+  )
+    return;
+  const controller = new AbortController();
+  assignController?.abort();
+  assignController = controller;
+  const sequence = ++assignSequence;
+  assigning.value = true;
+  assignError.value = '';
+  try {
+    const result = await catalogApi.assignBatchRoute(
+      currentBrand.id,
+      currentBatch.id,
+      controller.signal,
+    );
+    if (
+      controller.signal.aborted ||
+      sequence !== assignSequence ||
+      !isCurrentTarget(currentBrand.id, currentBatch.id)
+    )
+      return;
+    if (
+      batch.value &&
+      result.canonical_url &&
+      result.route_id &&
+      result.state !== 'unassigned'
+    ) {
+      batch.value = {
+        ...batch.value,
+        route: {
+          id: result.route_id,
+          state: result.state,
+          url: result.canonical_url,
+        },
+      };
+    }
+    message.success($t('catalog.assignRouteSuccess'));
+    reload();
+  } catch (reason) {
+    if (
+      controller.signal.aborted ||
+      sequence !== assignSequence ||
+      !isCurrentTarget(currentBrand.id, currentBatch.id)
+    )
+      return;
+    assignError.value = getApiMessage(reason, $t('catalog.assignRouteFailed'));
+  } finally {
+    if (assignController === controller) assignController = undefined;
+    if (sequence === assignSequence) assigning.value = false;
+  }
+}
+
+async function copyRoute() {
+  const url = batch.value?.route?.url;
+  if (!url || !isAdmin.value) return;
+  try {
+    await copy(url);
+    if (copied.value) message.success($t('catalog.routeCopied'));
+    else message.error($t('catalog.routeCopyFailed'));
+  } catch {
+    message.error($t('catalog.routeCopyFailed'));
+  }
+}
 </script>
 
 <template>
@@ -162,9 +274,28 @@ const publication = computed(() =>
               <template v-else>{{ $t('catalog.noBasicSource') }}</template>
             </DescriptionsItem>
             <DescriptionsItem :label="$t('catalog.route')">
-              <span class="break-all">{{
-                batch.route?.url ?? $t('catalog.noPublicRoute')
-              }}</span>
+              <div v-if="batch.route" class="min-w-0 space-y-1.5">
+                <div class="flex min-w-0 flex-wrap items-start gap-x-2">
+                  <span class="min-w-0 break-all font-mono text-xs">{{
+                    batch.route.url
+                  }}</span>
+                  <Button
+                    v-if="isAdmin"
+                    size="small"
+                    type="link"
+                    @click="copyRoute"
+                  >
+                    <template #icon><Copy class="size-3.5" /></template>
+                    {{ $t('catalog.copyRoute') }}
+                  </Button>
+                </div>
+                <div class="flex flex-wrap gap-1">
+                  <Tag v-if="batch.route.state === 'reserved'" color="blue">{{
+                    $t('catalog.routeReserved')
+                  }}</Tag>
+                </div>
+              </div>
+              <Tag v-else color="orange">{{ $t('catalog.noPublicRoute') }}</Tag>
             </DescriptionsItem>
             <DescriptionsItem :label="$t('catalog.recentChange')">
               {{ batch.updated_by_name ?? '—' }} ·
@@ -191,16 +322,79 @@ const publication = computed(() =>
         </Card>
       </div>
       <Card :title="$t('catalog.batchStatus')" size="small">
-        <Tag v-if="batch.status === 'archived'">{{
-          $t('catalog.archivedReadonly')
-        }}</Tag>
-        <Tag v-if="!batch.route" color="orange">{{
-          $t('catalog.noPublicRoute')
-        }}</Tag>
-        <div
-          class="mt-3 border-t border-border pt-3 text-sm text-muted-foreground"
-        >
-          {{ publication?.label ?? '—' }}
+        <div class="space-y-3">
+          <div class="flex flex-wrap gap-1">
+            <Tag v-if="batch.status === 'archived'">{{
+              $t('catalog.archivedReadonly')
+            }}</Tag>
+            <Tag :color="batch.route ? 'blue' : 'orange'">{{
+              batch.route?.state === 'reserved'
+                ? $t('catalog.routeReserved')
+                : $t(
+                    batch.route
+                      ? 'catalog.routeAssigned'
+                      : 'catalog.noPublicRoute',
+                  )
+            }}</Tag>
+          </div>
+          <div class="border-t border-border pt-3 text-sm">
+            <div class="text-muted-foreground">
+              {{ $t('catalog.publishedState') }}
+            </div>
+            <Tag class="mt-1" :color="publication?.color">{{
+              publication?.label ?? '—'
+            }}</Tag>
+          </div>
+          <div
+            v-if="batch.route?.state === 'reserved'"
+            class="border-t border-border pt-3 text-xs text-muted-foreground"
+          >
+            {{ $t('catalog.routeUnpublishedHint') }}
+          </div>
+          <div
+            v-else-if="canAssignRoute"
+            class="space-y-2 border-t border-border pt-3"
+          >
+            <template v-if="brand.primary_domain">
+              <p class="text-xs text-muted-foreground">
+                {{
+                  $t('catalog.assignRouteHelp', {
+                    domain: brand.primary_domain,
+                  })
+                }}
+              </p>
+              <Popconfirm
+                :cancel-text="$t('catalog.cancel')"
+                :disabled="assigning"
+                :ok-text="$t('catalog.assignRouteOk')"
+                :title="$t('catalog.assignRouteConfirm')"
+                @confirm="assignRoute"
+              >
+                <Button
+                  block
+                  :disabled="assigning"
+                  :loading="assigning"
+                  type="primary"
+                >
+                  {{ $t('catalog.assignRoute') }}
+                </Button>
+              </Popconfirm>
+            </template>
+            <template v-else>
+              <Alert
+                :message="$t('catalog.routeDomainRequired')"
+                show-icon
+                type="warning"
+              />
+              <Button block disabled>{{ $t('catalog.assignRoute') }}</Button>
+            </template>
+            <Alert
+              v-if="assignError"
+              :message="assignError"
+              show-icon
+              type="error"
+            />
+          </div>
         </div>
       </Card>
       <BatchEditor

@@ -21,6 +21,7 @@ from app.errors import (
     validation_error_handler,
 )
 from app.modules.auth.routes import router as auth_router
+from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.bulk_routes import router as bulk_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.logos import router as logo_router
@@ -124,6 +125,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(auth_router)
     app.include_router(catalog_router)
     app.include_router(entry_router)
+    app.include_router(batch_link_router)
     app.include_router(bulk_router)
     app.include_router(logo_router)
 

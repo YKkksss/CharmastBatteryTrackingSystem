@@ -66,7 +66,9 @@ BATCH = Entry(
     e.batch_code, to_char(e.manufacture_month, 'YYYY-MM') AS manufacture_month, e.usage_class, e.owner_id,
     CASE WHEN owner.id IS NOT NULL THEN jsonb_build_object('id', owner.id, 'display_name', owner.display_name) END AS owner,
     s.id AS content_subject_id, s.draft_version,
-    NULL::jsonb AS route, 'unpublished'::text AS published_state, 'draft'::text AS draft_state,
+    CASE WHEN link.id IS NOT NULL THEN jsonb_build_object(
+        'id', link.id, 'url', 'https://' || link.host || link.exact_path, 'state', link.state
+    ) END AS route, 'unpublished'::text AS published_state, 'draft'::text AS draft_state,
     CASE WHEN inherited.id IS NOT NULL THEN jsonb_build_object(
         'kind', CASE WHEN revision.variant_source_revision_id IS NOT NULL THEN 'variant_default'
                      WHEN revision.model_source_revision_id IS NOT NULL THEN 'model_default'
@@ -99,6 +101,7 @@ BATCH = Entry(
       AND inherited.id = COALESCE(revision.variant_source_revision_id, revision.model_source_revision_id,
                                   revision.template_revision_id)
     LEFT JOIN public.app_users owner ON owner.id = e.owner_id
+    LEFT JOIN public.batch_routes link ON link.brand_id = e.brand_id AND link.batch_id = e.id AND link.kind = 'primary'
     """, ("e.batch_code", "m.brand_model", "m.factory_model", "v.color_name"),
 )
 

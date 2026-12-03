@@ -9,6 +9,7 @@ export interface CatalogPage<T> {
 
 export type CatalogStatus = 'active' | 'archived';
 export type BatchUsage = 'production' | 'test';
+type BatchRouteState = 'reserved' | 'serving' | 'tombstone';
 export type CatalogQuery = Record<
   string,
   boolean | number | string | undefined
@@ -100,10 +101,30 @@ export interface CatalogBatch extends CatalogRecord {
     | 'publishing'
     | 'unpublished'
     | 'withdrawn';
-  route: null | { url: string };
+  route: null | { id: string; state: BatchRouteState; url: string };
   source: CatalogDraftSource | null;
   usage_class: BatchUsage;
   variant_id: string;
+}
+
+export interface CatalogBatchRoute {
+  brand_id: string;
+  model_id: string;
+  variant_id: string;
+  batch_id: string;
+  product_label: string;
+  color_label: string;
+  batch_code: string;
+  route_id: null | string;
+  canonical_url: null | string;
+  qr_url: null | string;
+  legacy_urls: string[];
+  state: BatchRouteState | 'unassigned';
+  publication_id: null | string;
+  issued_at: null | string;
+  verified_at: null | string;
+  verification_status: string;
+  version: number;
 }
 
 export interface ModelWrite {
@@ -153,6 +174,8 @@ const modelPath = (brand: string, model: string) =>
 const variantsPath = (brand: string, model: string) =>
   `${modelPath(brand, model)}/variants`;
 const batchesPath = (brand: string) => `/brands/${brand}/batches`;
+const batchPath = (brand: string, batch: string) =>
+  `${batchesPath(brand)}/${batch}`;
 
 export const catalogApi = {
   models(brand: string, params: CatalogQuery, signal?: AbortSignal) {
@@ -230,7 +253,14 @@ export const catalogApi = {
     return list<CatalogBatch>(batchesPath(brand), params, signal);
   },
   batch(brand: string, batch: string, signal?: AbortSignal) {
-    return get<CatalogBatch>(`${batchesPath(brand)}/${batch}`, signal);
+    return get<CatalogBatch>(batchPath(brand, batch), signal);
+  },
+  assignBatchRoute(brand: string, batch: string, signal?: AbortSignal) {
+    return requestClient.put<CatalogBatchRoute>(
+      `${batchPath(brand, batch)}/route`,
+      {},
+      { signal },
+    );
   },
   batchDefaults(
     brand: string,
