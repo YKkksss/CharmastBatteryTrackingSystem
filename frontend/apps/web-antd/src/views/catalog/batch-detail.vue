@@ -218,6 +218,18 @@ function finishDeletion() {
       </RouterLink>
     </template>
     <template #actions>
+      <RouterLink
+        v-if="brand && batch"
+        v-slot="{ navigate }"
+        :to="{
+          name: 'CatalogBatchPublicationPreview',
+          params: { brandKey: brand.code, batchId: batch.id },
+          query: route.query,
+        }"
+        custom
+      >
+        <Button @click="navigate">{{ $t('publication.preview') }}</Button>
+      </RouterLink>
       <Button v-if="canEdit" type="primary" @click="editor?.open(batch)">{{
         $t('catalog.editBatch')
       }}</Button>

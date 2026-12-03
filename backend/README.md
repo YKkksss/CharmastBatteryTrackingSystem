@@ -107,6 +107,12 @@ $env:PBDMPS_ALLOW_INSECURE_LOCAL_AUTH = '1'
 
 应用 `0014` 后，员工从批次详情打开「编辑批次附件」，选择当前品牌有权使用的具体版本，调整名称、说明、顺序和展示状态后保存草稿。批次草稿保存时检查 ETag，在同一事务写入新修订、版本引用和审计。其他批次及此前的修订保留其各自引用。原件由文件库继续管理。[引用迁移](./migrations/0014_batch_attachment_references.sql) · [隔离库回归](./tests/test_batch_attachments.py)
 
+### 发布前预览与确认
+
+应用 `0015` 后，员工可从批次详情打开发布前预览，查看草稿、公开品牌样式、固定地址、附件以及发布检查。甲方确认首发语言后，在宿主机的 `backend/.env` 或 Compose 的 `docker/.env` 设置 `PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES`。格式为品牌稳定代码到语言数组的 JSON 对象，例如测试配置 `{"charmast":["en"]}`。正式环境按甲方确认值填写，空对象保持确认入口停用。当前预览使用草稿原文，首发语言缺少实际资料时停止确认。
+
+管理员确认量产草稿时填写原因并勾选资料已核对。服务端重新检查草稿和预览摘要、正式固定链接、HTTPS 核验记录、文件授权及存在性，再写入确认和操作日志。确认后显示待构建，公开页面和线上核验由后续发布阶段接续。[发布确认迁移](./migrations/0015_emergency_publication_confirmations.sql) · [发布确认回归](./tests/test_batch_publication.py)
+
 本机和 Compose worker 共用 `docker/volumes/pbdmps-api-1/files`。本地 API 以该宿主目录为默认文件根，可用 `PBDMPS_FILE_ROOT` 覆盖。Compose API 和 worker 将该目录绑定到 `/var/lib/pbdmps/files`。Linux 部署时先建立目录并赋给容器用户 UID/GID 10001，HTTPS 管理代理的请求体限额和超时按配置上限设置。Nginx 的公开页容器独立挂载发布目录。
 
 默认单文件额度 100 MiB，文件库额度 100 GiB，分别由 `PBDMPS_MAX_FILE_BYTES` 和 `PBDMPS_FILE_CAPACITY_BYTES` 配置。上传前同时核对已登记物理用量与有效上传会话预留。上传会话有效 2 小时，单次流式请求限 8 分钟；本次传输受短时租约保护，失败可在同会话中重传。worker 定期清理过期、失败和已入库的临时文件。日常备份应把 PostgreSQL 与私有文件根保存在对应的恢复点。[文件库接口](../docs/项目接口API详细设计.md#61-文件库与上传) · [隔离库回归](./tests/test_file_library.py)

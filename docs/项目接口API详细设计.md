@@ -322,7 +322,8 @@ C04 将修订、附件引用、参与者、草稿指针和审计放入同一事�
 | --- | --- | --- | --- | --- | --- |
 | W01 | GET | `/api/v1/brands/{brand_id}/reviews` | staff / 一期 | `subject_kind, subject_id, state, submitted_by, submitted_from, submitted_to, publication_state`，分页 | `200`，条目为 `ReviewSummary`。展示待办、已处理、退回和实际发布进度。 |
 | W02 | POST | `/api/v1/brands/{brand_id}/content-subjects/{subject_id}/submit` | staff / 一期 | `Idempotency-Key`、草稿 `If-Match`；`note` 可空；品牌模板必填 C09 核定的 `scope,impact_digest` | `201 ReviewDetail`，轮次进入 `submitted`；返回 `Location` 指向 W04 和轮次 `ETag`。同一轮草稿转为只读。 |
-| W03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/confirm-publish` | admin / 紧急版 | `Idempotency-Key`、该批次草稿 `If-Match`；`reason` 非空，使用该品牌预先确认的首发语言与域名 | `202 {job_id,resource_id,status}`，`resource_id=publication_id`。先封版并记录紧急批准，再进入共用发布作业。阶段切换后停止接受紧急确认。 |
+| W03P | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/publication-preview` | staff / 紧急版 03.03 | 批次 ID | 200 返回品牌、型号、颜色、批次、当前草稿和品牌资料修订、正式地址、可见资料和附件、首发语言、阻塞原因及最新确认。仅供员工核对。 |
+| W03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/confirm-publish` | admin / 紧急版 | `Idempotency-Key`，预览草稿版本对应的 `If-Match` 和 `{preview_digest,reason,materials_confirmed:true}` | 03.03 首次记录确认返回 `201 {id,draft_version,confirmed_at,status:"confirmed"}`，相同请求重放返回 200。03.04 接入快照构建及持续发布作业后提供作业入口，公开状态依生产回读确定。 |
 | W04 | GET | `/api/v1/brands/{brand_id}/reviews/{round_id}` | staff / 一期 | 已存在的轮次 ID | `200 ReviewDetail` 加轮次 `ETag`；返回提交人、参与者、决定、冻结版本、目标汇总及当前用户可执行动作。 |
 | W05 | GET | `/api/v1/brands/{brand_id}/reviews/{round_id}/targets` | staff / 一期 | 可选 `batch_id, publication_state`，分页 | `200`，按目标返回 `ReviewTarget`。默认资料单独审核时目标可以为零。 |
 | W06 | GET | `/api/v1/brands/{brand_id}/reviews/{round_id}/diff` | staff / 一期 | `target_id` 可空；选择模板影响批次时必填；可筛选 `locale, change_kind, block_id`，分页 | `200 {base_revision_id,submitted_revision_id,target_id,items}`。逐项返回差异类型、稳定键、字段路径、变更前后值、语言、显隐、顺序、文件版及关联人员。首发旧值为空。 |
@@ -335,6 +336,8 @@ C04 将修订、附件引用、参与者、草稿指针和审计放入同一事�
 | W13 | POST | `/api/v1/brands/{brand_id}/content-subjects/{subject_id}/restore-template-draft` | staff / 一期，仅准备草稿 | `Idempotency-Key`、草稿 `If-Match`；同一模板对象的 `template_revision_id,reason`，选择曾获准的保留版本；有未提交修改时须提供 `confirm_discard_draft=true` | `200 DraftDocument` 加新 `ETag`。创建新草稿修订并记录原始来源；取 C09 最新影响后用 W02 送审，按完整审核流程上线。 |
 
 **审核与发布对象**
+
+03.03 的 W03 在事务内复核操作人的实时管理员权限、品牌与批次归属、草稿版本、正式固定地址与证书、批次为量产、有可展示基本资料、可见附件可读以及甲方确认的首发语言均具备内容。预览摘要覆盖品牌资料修订、具体型号颜色和批次、正式地址、语言、资料及文件版本，同一版本即使草稿号没变，核对范围有变也会返回 412。没有部署语言配置、已核对语言缺少草稿内容、演示地址或附件不可用时返回 409 和阻塞原因。同一确认不可重复写入审计。03.03 记录管理员确认和所审资料，公开页和二维码继续由后续阶段处理。
 
 | 对象 | 合同字段及规则 |
 | --- | --- |

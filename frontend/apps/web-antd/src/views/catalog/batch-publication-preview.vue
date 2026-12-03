@@ -1,0 +1,478 @@
+<script lang="ts" setup>
+import type { PublicationBlocker } from '#/api/core/batch-publication';
+
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+
+import { useUserStore } from '@vben/stores';
+
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Descriptions,
+  DescriptionsItem,
+  Form,
+  FormItem,
+  Input,
+  message,
+  Modal,
+  Skeleton,
+  Tag,
+} from 'ant-design-vue';
+
+import { publicationApi } from '#/api/core/batch-publication';
+import { brandLogoUrl } from '#/api/core/brands';
+import { fileContentUrl } from '#/api/core/files';
+import { getApiMessage, getHttpStatus } from '#/api/request';
+import { $t } from '#/locales';
+
+import CatalogPage from './catalog-page.vue';
+import {
+  displayTime,
+  paramText,
+  useCatalogBrand,
+  useCatalogLoad,
+} from './catalog-state';
+
+const route = useRoute();
+const user = useUserStore();
+const workspace = useCatalogBrand('CatalogBatches');
+const { brand, brandError, brandLoading, brandOptions } = workspace;
+const id = computed(() => paramText(route.params.batchId));
+const target = computed(() =>
+  brand.value && id.value ? ([brand.value.id, id.value] as const) : undefined,
+);
+const {
+  data: preview,
+  error,
+  loading,
+  reload,
+} = useCatalogLoad(target, ([brandId, batchId], signal) =>
+  publicationApi.preview(brandId, batchId, signal),
+);
+const isAdmin = computed(
+  () => user.userInfo?.roles?.includes('admin') === true,
+);
+const dialog = ref(false);
+const reviewing = ref(false);
+const attested = ref(false);
+const reason = ref('');
+const failure = ref('');
+const dialogError = ref('');
+let request: AbortController | undefined;
+let pendingKey: { key: string; payload: string } | undefined;
+const readyForConfirmation = computed(
+  () =>
+    isAdmin.value &&
+    !loading.value &&
+    !error.value &&
+    Boolean(preview.value) &&
+    !preview.value?.blockers.length &&
+    !preview.value?.confirmation?.matches_preview,
+);
+const backLink = computed(() => ({
+  name: 'CatalogBatch',
+  params: { brandKey: brand.value?.code, batchId: id.value },
+  query: route.query,
+}));
+const logoUrl = computed(() => {
+  const file = preview.value?.brand_theme.logo_file_id;
+  return brand.value && file ? brandLogoUrl(brand.value.id, file) : undefined;
+});
+const accent = computed(() => {
+  const color = preview.value?.brand_theme.primary_color;
+  return color && /^#[\da-f]{6}$/i.test(color) ? color : undefined;
+});
+
+watch(target, () => {
+  request?.abort();
+  request = undefined;
+  reviewing.value = false;
+  dialog.value = false;
+  failure.value = '';
+  dialogError.value = '';
+  attested.value = false;
+  reason.value = '';
+  pendingKey = undefined;
+});
+onBeforeUnmount(() => request?.abort());
+
+function blockerText(blocker: PublicationBlocker) {
+  if (blocker.code === 'LANGUAGE_CONTENT_MISSING') {
+    return $t('publication.blocker.LANGUAGE_CONTENT_MISSING', {
+      languages: blocker.languages?.join(', '),
+    });
+  }
+  if (blocker.code === 'ATTACHMENT_UNAVAILABLE') {
+    const item = preview.value?.attachments.find(
+      (file) => file.slot_key === blocker.slot_key,
+    );
+    return $t('publication.blocker.ATTACHMENT_UNAVAILABLE', {
+      name: item?.display_name ?? '—',
+    });
+  }
+  return $t(`publication.blocker.${blocker.code}`);
+}
+
+function openConfirmation() {
+  if (!readyForConfirmation.value) return;
+  dialogError.value = '';
+  attested.value = false;
+  dialog.value = true;
+}
+
+async function confirm() {
+  const current = preview.value;
+  const scope = target.value;
+  const note = reason.value.trim();
+  if (
+    !scope ||
+    !current ||
+    !note ||
+    !attested.value ||
+    reviewing.value ||
+    !readyForConfirmation.value
+  )
+    return;
+  const ticket = new AbortController();
+  const payload = JSON.stringify([current.preview_digest, note]);
+  if (pendingKey?.payload !== payload)
+    pendingKey = { payload, key: crypto.randomUUID() };
+  request = ticket;
+  reviewing.value = true;
+  dialogError.value = '';
+  try {
+    const result = await publicationApi.confirm(
+      ...scope,
+      current,
+      note,
+      pendingKey.key,
+      ticket.signal,
+    );
+    if (ticket.signal.aborted) return;
+    preview.value = {
+      ...current,
+      confirmation: { ...result, matches_preview: true },
+    };
+    dialog.value = false;
+    failure.value = '';
+    reason.value = '';
+    pendingKey = undefined;
+    message.success($t('publication.confirmed'));
+  } catch (problem) {
+    if (ticket.signal.aborted) return;
+    const explanation = getApiMessage(problem, $t('publication.failed'));
+    if ([409, 412].includes(getHttpStatus(problem) ?? 0)) {
+      failure.value = explanation;
+      dialog.value = false;
+      reload();
+    } else {
+      dialogError.value = explanation;
+    }
+  } finally {
+    if (request === ticket) {
+      request = undefined;
+      reviewing.value = false;
+    }
+  }
+}
+</script>
+
+<template>
+  <CatalogPage
+    :brand-id="brand?.id"
+    :brand-error="brandError"
+    :brand-loading="brandLoading"
+    :brand-options="brandOptions"
+    :title="$t('publication.preview')"
+    :description="$t('publication.subtitle')"
+    @brand="workspace.chooseBrand"
+    @retry="workspace.reloadBrands"
+  >
+    <template #back>
+      <RouterLink
+        v-if="brand"
+        :to="backLink"
+        class="mb-3 inline-block text-sm text-primary hover:underline"
+      >
+        {{ $t('publication.backToBatch') }}
+      </RouterLink>
+    </template>
+    <template #actions>
+      <Button :loading="loading" @click="reload">{{
+        $t('catalog.reload')
+      }}</Button>
+      <Button
+        v-if="isAdmin && preview"
+        type="primary"
+        :disabled="!readyForConfirmation"
+        @click="openConfirmation"
+      >
+        {{ $t('publication.confirm') }}
+      </Button>
+    </template>
+    <div class="grid gap-4">
+      <Alert
+        v-if="failure"
+        :message="failure"
+        show-icon
+        type="warning"
+        closable
+        @close="failure = ''"
+      />
+      <Alert v-if="error" :message="error" show-icon type="error" />
+      <Skeleton v-else-if="loading && !preview" active />
+      <div
+        v-else-if="preview"
+        class="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_320px]"
+      >
+        <div class="grid min-w-0 gap-4">
+          <section
+            class="rounded-lg border border-border border-t-4 bg-card px-6 py-5"
+            :style="{ borderTopColor: accent }"
+          >
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <img
+                  v-if="logoUrl"
+                  :src="logoUrl"
+                  alt=""
+                  class="h-9 max-w-28 object-contain"
+                />
+                <span class="text-lg font-semibold">{{
+                  preview.identity.brand_name || '—'
+                }}</span>
+              </div>
+              <Tag>{{ preview.locale }}</Tag>
+            </div>
+            <h2 class="mb-4 break-words text-2xl font-semibold">
+              {{
+                preview.basic_info.find((field) => field.key === 'product_name')
+                  ?.value ?? $t('publication.batteryInformation')
+              }}
+            </h2>
+            <Descriptions :column="2" layout="vertical" size="small">
+              <DescriptionsItem :label="$t('catalog.brandModel')">{{
+                preview.identity.model
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.color')">{{
+                preview.identity.color
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.batchCode')">{{
+                preview.identity.batch_code
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.batchMonth')">{{
+                preview.identity.manufacture_month
+              }}</DescriptionsItem>
+            </Descriptions>
+          </section>
+          <div class="grid items-start gap-4 lg:grid-cols-2">
+            <Card :title="$t('catalog.basics')" size="small">
+              <Descriptions
+                v-if="preview.basic_info.length"
+                :column="1"
+                size="small"
+                layout="vertical"
+              >
+                <DescriptionsItem
+                  v-for="field in preview.basic_info"
+                  :key="field.key"
+                  :label="$t(`catalog.${field.key}`)"
+                >
+                  <span class="whitespace-pre-wrap break-words">{{
+                    field.value
+                  }}</span>
+                </DescriptionsItem>
+              </Descriptions>
+              <p v-else class="text-sm text-muted-foreground">
+                {{ $t('publication.noBasicInfo') }}
+              </p>
+            </Card>
+            <Card :title="$t('attachments.title')" size="small">
+              <ul
+                v-if="preview.attachments.length"
+                class="grid list-none gap-3"
+              >
+                <li
+                  v-for="item in preview.attachments"
+                  :key="item.slot_key"
+                  class="flex items-start justify-between gap-3 rounded-md border border-border p-3"
+                >
+                  <div class="min-w-0 break-all">
+                    <p class="font-medium">{{ item.display_name }}</p>
+                    <p class="text-xs text-muted-foreground">
+                      {{ item.version_label || 'V' + item.version_no }}
+                    </p>
+                    <p
+                      v-if="item.description"
+                      class="mt-2 whitespace-pre-wrap text-sm"
+                    >
+                      {{ item.description }}
+                    </p>
+                  </div>
+                  <a
+                    v-if="item.available"
+                    :href="fileContentUrl(item.file_id, item.file_version_id)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="shrink-0 text-primary hover:underline"
+                    >{{ $t('files.preview') }}</a
+                  >
+                  <Tag v-else color="red">{{
+                    $t('attachments.unavailable')
+                  }}</Tag>
+                </li>
+              </ul>
+              <p v-else class="text-sm text-muted-foreground">
+                {{ $t('publication.noVisibleAttachments') }}
+              </p>
+            </Card>
+          </div>
+        </div>
+        <aside class="grid min-w-0 gap-4">
+          <Card :title="$t('publication.checklist')" size="small">
+            <div class="grid gap-4">
+              <Descriptions :column="1" layout="vertical" size="small">
+                <DescriptionsItem :label="$t('catalog.draftVersion')"
+                  >V{{ preview.draft_version }}</DescriptionsItem
+                >
+                <DescriptionsItem :label="$t('publication.sourceLanguage')">{{
+                  preview.locale
+                }}</DescriptionsItem>
+                <DescriptionsItem :label="$t('publication.approvedLanguages')">
+                  <div
+                    v-if="preview.required_languages.length"
+                    class="flex flex-wrap gap-y-1"
+                  >
+                    <Tag
+                      v-for="locale in preview.required_languages"
+                      :key="locale"
+                      >{{ locale }}</Tag
+                    >
+                  </div>
+                  <span v-else>—</span>
+                </DescriptionsItem>
+                <DescriptionsItem :label="$t('catalog.route')">
+                  <span class="break-all">{{ preview.public_url ?? '—' }}</span>
+                </DescriptionsItem>
+                <DescriptionsItem
+                  v-if="preview.tls_expires_at"
+                  :label="$t('publication.certificateExpiry')"
+                >
+                  {{ displayTime(preview.tls_expires_at) }}
+                </DescriptionsItem>
+              </Descriptions>
+              <Alert
+                v-if="preview.blockers.length"
+                :message="$t('publication.blocked')"
+                show-icon
+                type="warning"
+              >
+                <template #description>
+                  <ul class="mb-0 list-disc space-y-1 pl-4">
+                    <li
+                      v-for="blocker in preview.blockers"
+                      :key="blocker.code + (blocker.slot_key ?? '')"
+                    >
+                      {{ blockerText(blocker) }}
+                    </li>
+                  </ul>
+                </template>
+              </Alert>
+              <Tag v-else color="green" class="w-fit">{{
+                $t('publication.eligible')
+              }}</Tag>
+            </div>
+          </Card>
+          <Alert
+            v-if="preview.confirmation"
+            :message="
+              $t('publication.confirmedVersion', {
+                version: preview.confirmation.draft_version,
+              })
+            "
+            show-icon
+            type="info"
+          >
+            <template #description>
+              <p>{{ displayTime(preview.confirmation.confirmed_at) }}</p>
+              <p>{{ $t('publication.awaitingBuild') }}</p>
+            </template>
+          </Alert>
+        </aside>
+      </div>
+    </div>
+    <Modal
+      v-model:open="dialog"
+      :title="$t('publication.confirm')"
+      width="min(620px, calc(100vw - 32px))"
+      :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
+      :closable="!reviewing"
+      :keyboard="!reviewing"
+      :mask-closable="false"
+      :cancel-text="$t('catalog.cancel')"
+      :cancel-button-props="{ disabled: reviewing }"
+      :ok-text="$t('publication.confirmAction')"
+      :ok-button-props="{
+        disabled: !readyForConfirmation || !attested || !reason.trim(),
+      }"
+      :confirm-loading="reviewing"
+      centered
+      @ok="confirm"
+    >
+      <Form
+        v-if="preview"
+        layout="vertical"
+        :disabled="reviewing"
+        class="grid gap-4"
+      >
+        <div class="rounded-md border border-border p-3">
+          <p class="font-medium">
+            {{ preview.identity.brand_name }} · {{ preview.identity.model }} ·
+            {{ preview.identity.color }} · {{ preview.identity.batch_code }}
+          </p>
+          <p class="mt-1 break-all text-sm text-muted-foreground">
+            {{ preview.public_url }}
+          </p>
+          <p class="mt-1 text-sm">
+            {{
+              $t('publication.confirmSummary', {
+                version: preview.draft_version,
+                languages: preview.required_languages.join(', '),
+              })
+            }}
+          </p>
+        </div>
+        <Alert
+          :message="$t('publication.awaitingBuild')"
+          show-icon
+          type="info"
+        />
+        <FormItem
+          :label="$t('publication.reason')"
+          html-for="publication-reason"
+          class="!mb-0"
+          required
+        >
+          <Input.TextArea
+            id="publication-reason"
+            v-model:value="reason"
+            :maxlength="500"
+            :rows="3"
+          />
+        </FormItem>
+        <Checkbox v-model:checked="attested">{{
+          $t('publication.materialsAttested')
+        }}</Checkbox>
+        <Alert
+          v-if="dialogError"
+          :message="dialogError"
+          show-icon
+          type="error"
+        />
+      </Form>
+    </Modal>
+  </CatalogPage>
+</template>

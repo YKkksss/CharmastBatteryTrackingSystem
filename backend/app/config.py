@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from collections.abc import Mapping
@@ -9,6 +10,8 @@ from dotenv import dotenv_values
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 
+from app.modules.catalog.identity import BRAND_CODE_PATTERN
+
 
 class ConfigurationError(ValueError):
     pass
@@ -17,6 +20,10 @@ class ConfigurationError(ValueError):
 DEFAULT_FILE_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-api-1/files"
 DEFAULT_MAX_FILE_BYTES = 100 * 1024**2
 DEFAULT_FILE_CAPACITY_BYTES = 100 * 1024**3
+PUBLICATION_LOCALES = frozenset(
+    ("bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "ga", "hr", "hu",
+     "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "sk", "sl", "sv", "zh-CN"),
+)
 
 
 @dataclass(frozen=True)
@@ -31,6 +38,7 @@ class Settings:
     file_root: Path = DEFAULT_FILE_ROOT
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES
+    emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def database_address(value: str, key: str) -> str:
@@ -99,6 +107,34 @@ def read_byte_limit(env: Mapping[str, str], key: str, default: int) -> int:
     return int(value)
 
 
+def read_publication_languages(value: str) -> dict[str, tuple[str, ...]]:
+    def unique_brands(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError
+        return result
+
+    try:
+        values = json.loads(value or "{}", object_pairs_hook=unique_brands)
+        if not isinstance(values, dict):
+            raise ValueError
+        for brand, languages in values.items():
+            if (
+                len(brand) > 64
+                or not BRAND_CODE_PATTERN.fullmatch(brand)
+                or not isinstance(languages, list)
+                or not languages
+                or any(not isinstance(locale, str) or locale not in PUBLICATION_LOCALES for locale in languages)
+                or len(set(languages)) != len(languages)
+            ):
+                raise ValueError
+        return {brand: tuple(languages) for brand, languages in values.items()}
+    except ValueError:
+        raise ConfigurationError(
+            "PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES 应为品牌代码到已确认语言列表的 JSON 对象。",
+        ) from None
+
+
 def read_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("PORT", "3000")
     if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
@@ -126,6 +162,9 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         file_root=Path(env["PBDMPS_FILE_ROOT"]).resolve() if env.get("PBDMPS_FILE_ROOT") else DEFAULT_FILE_ROOT,
         max_file_bytes=max_file_bytes,
         file_capacity_bytes=file_capacity_bytes,
+        emergency_publication_languages=read_publication_languages(
+            env.get("PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES", ""),
+        ),
     )
 
 

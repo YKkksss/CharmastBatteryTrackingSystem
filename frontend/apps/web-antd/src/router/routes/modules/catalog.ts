@@ -85,6 +85,17 @@ const routes: RouteRecordRaw[] = [
       title: $t('catalog.batchDetail'),
     },
   },
+  {
+    name: 'CatalogBatchPublicationPreview',
+    path: `${brandPath}/batches/:batchId/preview`,
+    component: () => import('#/views/catalog/batch-publication-preview.vue'),
+    meta: {
+      activePath: '/manage/batches',
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('publication.preview'),
+    },
+  },
 ];
 
 export default routes;
