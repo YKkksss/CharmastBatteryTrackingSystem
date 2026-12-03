@@ -116,7 +116,7 @@ defineExpose({ open });
     open-auto-focus
     :fullscreen-button="false"
     :z-index="1000"
-    content-class="space-y-3 px-5 py-5"
+    content-class="grid content-start gap-4 px-5 py-5"
     :confirm-text="$t('catalog.saveModelDefaults')"
     :loading="reading"
     :show-confirm-button="Boolean(snapshot) && !stale"

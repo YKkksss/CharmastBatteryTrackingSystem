@@ -171,6 +171,7 @@ defineExpose({ open });
       </template>
     </Alert>
     <Form
+      class="flex flex-col gap-4"
       :disabled="reading || saving || stale"
       layout="vertical"
       @finish="save"
@@ -226,7 +227,7 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card class="mt-3" :title="$t('catalog.inherit')" size="small">
+      <Card :title="$t('catalog.inherit')" size="small">
         <span class="text-muted-foreground">
           {{ model?.brand_model ?? $t('catalog.brandTemplate') }}
         </span>

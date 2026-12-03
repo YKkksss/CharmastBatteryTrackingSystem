@@ -255,7 +255,7 @@ async function submit() {
     :mask-closable="!running"
     centered
   >
-    <div class="space-y-4">
+    <div class="grid gap-4">
       <section class="rounded-lg border border-border p-4">
         <Form layout="vertical" :disabled="running">
           <div class="grid grid-cols-2 gap-x-4">
