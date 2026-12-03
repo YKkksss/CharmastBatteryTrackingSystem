@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
+from app.modules.catalog.batch_attachments import BatchAttachmentsWrite, read_batch_attachments, save_batch_attachments
 from app.modules.catalog.batch_deletion import DeleteTestBatch, delete_test_batch, preview_test_batch_deletion
 from app.modules.catalog.brand_support import (
     brand_connection, require_brand_admin, require_idempotency_key, require_version, version_response,
@@ -167,6 +168,23 @@ async def get_batch(request: Request, brand_id: UUID, batch_id: UUID):
 @router.patch(BATCH_DETAIL)
 async def patch_batch(request: Request, brand_id: UUID, batch_id: UUID, body: BatchPatch, session: Staff):
     return await edit_entry(request, BATCH, brand_id, batch_id, body, session)
+
+
+@router.get(f"{BATCH_DETAIL}/draft/attachments")
+async def get_batch_attachments(request: Request, brand_id: UUID, batch_id: UUID):
+    async with brand_connection(request) as connection:
+        data = await read_batch_attachments(connection, brand_id, batch_id)
+    return version_response(request, data)
+
+
+@router.put(f"{BATCH_DETAIL}/draft/attachments")
+async def put_batch_attachments(request: Request, brand_id: UUID, batch_id: UUID, body: BatchAttachmentsWrite, session: Staff):
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        data = await save_batch_attachments(
+            connection, brand_id, batch_id, body, expected, session, request.state.request_id,
+        )
+    return version_response(request, data)
 
 
 @router.get(f"{BATCH_DETAIL}/delete-test", dependencies=[Depends(require_brand_admin)])

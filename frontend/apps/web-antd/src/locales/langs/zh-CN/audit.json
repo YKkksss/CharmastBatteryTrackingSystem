@@ -49,6 +49,7 @@
     "variant_update": "更新颜色",
     "batch_create": "新增批次",
     "batch_update": "更新批次",
+    "batch_attachment_update": "更新批次附件",
     "batch_delete_test": "删除测试批次",
     "bulk_import_confirm": "确认批量录入",
     "batch_route_reserve": "分配固定地址",

@@ -25,8 +25,38 @@ export interface LibraryFile {
   category_name: string;
   current_version: FileVersion;
   display_name: string;
+  grant_id: string;
   id: string;
   owner_brand_name: string;
+}
+
+export interface AuthorizedFileVersion extends FileVersion {
+  grant_id: string;
+}
+
+export interface BatchAttachmentInput {
+  description: string;
+  display_name: string;
+  file_version_id: string;
+  grant_id: string;
+  slot_key: string;
+  visible: boolean;
+}
+
+export interface BatchAttachment extends BatchAttachmentInput {
+  available: boolean;
+  category_name: null | string;
+  file_id: string;
+  media_type: string;
+  original_filename: string;
+  version_label: null | string;
+  version_no: number;
+}
+
+export interface BatchAttachmentDraft {
+  attachments: BatchAttachment[];
+  revision_id: string;
+  version: number;
 }
 
 export interface UploadSession {
@@ -73,6 +103,10 @@ function uploadPath(id: string) {
   return `${uploadsPath}/${encodeURIComponent(id)}`;
 }
 
+function batchAttachmentsPath(brand: string, batch: string) {
+  return `/brands/${encodeURIComponent(brand)}/batches/${encodeURIComponent(batch)}/draft/attachments`;
+}
+
 function idempotency(key: string) {
   return { 'Idempotency-Key': key };
 }
@@ -88,6 +122,14 @@ export function fileContentUrl(
 }
 
 export const libraryApi = {
+  batchAttachments(brand: string, batch: string, signal: AbortSignal) {
+    return requestClient.get<BatchAttachmentDraft>(
+      batchAttachmentsPath(brand, batch),
+      {
+        signal,
+      },
+    );
+  },
   categories(signal: AbortSignal) {
     return requestClient.get<CatalogPage<FileCategory>>('/file-categories', {
       params: { is_active: true, page_size: 100 },
@@ -103,11 +145,24 @@ export const libraryApi = {
   getUpload(id: string, signal: AbortSignal) {
     return requestClient.get<UploadSession>(uploadPath(id), { signal });
   },
-  list(params: CatalogQuery, signal: AbortSignal) {
+  list(params: CatalogQuery & { use_brand_id?: string }, signal: AbortSignal) {
     return requestClient.get<CatalogPage<LibraryFile>>('/files', {
       params,
       signal,
     });
+  },
+  saveBatchAttachments(
+    brand: string,
+    batch: string,
+    attachments: BatchAttachmentInput[],
+    version: number,
+    signal: AbortSignal,
+  ) {
+    return requestClient.put<BatchAttachmentDraft>(
+      batchAttachmentsPath(brand, batch),
+      { attachments },
+      { headers: { 'If-Match': `"${version}"` }, signal },
+    );
   },
   start(file: File, mediaType: string, key: string, signal: AbortSignal) {
     return requestClient.post<UploadSession>(
@@ -147,6 +202,16 @@ export const libraryApi = {
       `${uploadPath(id)}/complete`,
       {},
       { headers: idempotency(key), signal },
+    );
+  },
+  versions(
+    file: string,
+    params: { page: number; use_brand_id: string },
+    signal: AbortSignal,
+  ) {
+    return requestClient.get<CatalogPage<AuthorizedFileVersion>>(
+      `/files/${encodeURIComponent(file)}/versions`,
+      { params: { ...params, page_size: 10 }, signal },
     );
   },
 };

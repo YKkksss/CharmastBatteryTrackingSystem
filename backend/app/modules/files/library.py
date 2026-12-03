@@ -10,7 +10,7 @@ from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audit
 from app.modules.catalog.entry_repository import read_brand_status
 from app.modules.catalog.entry_schemas import PaginationQuery
-from app.modules.files.schemas import CategoryQuery, CreateFile, FileQuery
+from app.modules.files.schemas import CategoryQuery, CreateFile, FileQuery, VersionQuery
 from app.modules.files.storage import FILE_LIBRARY_LOCK, FORMATS, record_blob, storage_key
 from app.modules.files.uploads import (
     check_expiry, find_upload, library_size, request_digest, storage_unavailable, upload_conflict,
@@ -93,10 +93,26 @@ async def read_file(connection, file_id: UUID) -> dict:
     return item
 
 
-async def list_versions(connection, file_id: UUID, query: PaginationQuery) -> dict:
-    await read_file(connection, file_id)
-    rows = VER_ROWS + " WHERE v.file_id = %s AND v.trashed_at IS NULL"
-    return await paginate(connection, VER_COLUMNS, rows, "version_no DESC, id", (file_id,), query)
+async def list_versions(connection, file_id: UUID, query: VersionQuery) -> dict:
+    if query.use_brand_id is None:
+        await read_file(connection, file_id)
+        rows = VER_ROWS + " WHERE v.file_id = %s AND v.trashed_at IS NULL"
+        return await paginate(connection, VER_COLUMNS, rows, "version_no DESC, id", (file_id,), query)
+    exists = await connection.execute(
+        "SELECT 1 FROM public.library_files WHERE id = %s AND trashed_at IS NULL", (file_id,),
+    )
+    if await exists.fetchone() is None:
+        raise file_not_found()
+    rows = VER_ROWS + """
+        JOIN public.file_brand_grants g ON g.file_version_id = v.id AND g.brand_id = %s
+          AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
+        JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
+        WHERE v.file_id = %s AND v.trashed_at IS NULL
+    """
+    return await paginate(
+        connection, VER_COLUMNS + ", g.id AS grant_id", rows, "version_no DESC, id",
+        (query.use_brand_id, file_id), query,
+    )
 
 
 async def read_version(connection, file_id: UUID, version_id: UUID) -> tuple[dict, str]:

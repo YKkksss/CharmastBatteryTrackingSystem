@@ -58,3 +58,7 @@ class FileQuery(PageQuery):
 
 class CategoryQuery(PaginationQuery):
     is_active: bool | None = None
+
+
+class VersionQuery(PaginationQuery):
+    use_brand_id: UUID | None = None

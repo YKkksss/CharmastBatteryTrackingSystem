@@ -8,11 +8,10 @@ from starlette.responses import FileResponse
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, require_brand_admin, require_idempotency_key, version_response
-from app.modules.catalog.entry_schemas import PaginationQuery
 from app.modules.files.library import (
     content_path, create_library_file, list_categories, list_files, list_versions, read_file, read_version,
 )
-from app.modules.files.schemas import CategoryQuery, CreateFile, FileQuery, FinishUpload, StartUpload
+from app.modules.files.schemas import CategoryQuery, CreateFile, FileQuery, FinishUpload, StartUpload, VersionQuery
 from app.modules.files.uploads import create_upload, find_upload, queue_verification, receive_upload, upload_view
 from app.responses import success
 
@@ -89,7 +88,7 @@ async def get_file(request: Request, file_id: UUID):
 
 
 @router.get(VERSIONS)
-async def get_versions(request: Request, file_id: UUID, query: Annotated[PaginationQuery, Query()]):
+async def get_versions(request: Request, file_id: UUID, query: Annotated[VersionQuery, Query()]):
     async with brand_connection(request) as connection:
         data = await list_versions(connection, file_id, query)
     return success(request, data)

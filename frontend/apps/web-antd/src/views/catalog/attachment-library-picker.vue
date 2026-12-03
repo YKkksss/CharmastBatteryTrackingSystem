@@ -1,0 +1,284 @@
+<script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
+import type { AuthorizedFileVersion, LibraryFile } from '#/api/core/files';
+
+import { computed, ref, shallowRef } from 'vue';
+
+import {
+  Alert,
+  Button,
+  Form,
+  Input,
+  Pagination,
+  Select,
+  Table,
+} from 'ant-design-vue';
+
+import { fileContentUrl, libraryApi } from '#/api/core/files';
+import { $t } from '#/locales';
+
+import { useCatalogLoad } from './catalog-state';
+
+const props = defineProps<{ brandId: string; disabled: boolean }>();
+const emit = defineEmits<{
+  select: [file: LibraryFile, version: AuthorizedFileVersion];
+}>();
+const page = ref(1);
+const versionPage = ref(1);
+const query = ref('');
+const search = ref('');
+const category = ref<string>();
+const format = ref<string>();
+const file = shallowRef<LibraryFile>();
+const categories = useCatalogLoad(
+  computed(() => props.brandId),
+  (_brand, signal) => libraryApi.categories(signal),
+);
+const options = computed(() =>
+  (categories.data.value?.items ?? []).map((item) => ({
+    label: item.display_name,
+    value: item.id,
+  })),
+);
+const formats = ['pdf', 'jpeg', 'png', 'webp', 'gif'].map((value) => ({
+  label: value.toUpperCase(),
+  value,
+}));
+const library = useCatalogLoad(
+  computed(() =>
+    file.value
+      ? undefined
+      : {
+          category_id: category.value,
+          format: format.value,
+          page: page.value,
+          page_size: 10,
+          q: search.value,
+          use_brand_id: props.brandId,
+        },
+  ),
+  libraryApi.list,
+);
+const versions = useCatalogLoad(
+  computed(() =>
+    file.value
+      ? {
+          fileId: file.value.id,
+          brandId: props.brandId,
+          page: versionPage.value,
+        }
+      : undefined,
+  ),
+  (target, signal) =>
+    libraryApi.versions(
+      target.fileId,
+      {
+        page: target.page,
+        use_brand_id: target.brandId,
+      },
+      signal,
+    ),
+);
+const fileColumns = computed<TableColumnsType<LibraryFile>>(() => [
+  { title: $t('files.name'), key: 'name' },
+  { title: $t('files.brand'), dataIndex: 'owner_brand_name', width: 120 },
+  { title: $t('files.category'), dataIndex: 'category_name', width: 150 },
+  { title: $t('files.version'), key: 'version', width: 108 },
+  { title: $t('files.actions'), key: 'actions', width: 240 },
+]);
+const versionColumns = computed<TableColumnsType<AuthorizedFileVersion>>(() => [
+  { title: $t('files.version'), key: 'version', width: 140 },
+  { title: $t('attachments.originalName'), dataIndex: 'original_filename' },
+  { title: $t('files.actions'), key: 'actions', width: 170 },
+]);
+
+function apply() {
+  page.value = 1;
+  search.value = query.value.trim();
+}
+
+function showVersions(record: LibraryFile) {
+  versionPage.value = 1;
+  file.value = record;
+}
+
+function selectLatest(record: LibraryFile) {
+  emit('select', record, {
+    ...record.current_version,
+    grant_id: record.grant_id,
+  });
+}
+
+function selectVersion(version: AuthorizedFileVersion) {
+  if (file.value) emit('select', file.value, version);
+}
+</script>
+
+<template>
+  <div class="grid gap-4">
+    <template v-if="file">
+      <div class="flex flex-wrap items-center gap-3">
+        <Button size="small" @click="file = undefined">{{
+          $t('attachments.backToLibrary')
+        }}</Button>
+        <strong class="break-all">{{ file.display_name }}</strong>
+      </div>
+      <Alert
+        v-if="versions.error.value"
+        :message="versions.error.value"
+        show-icon
+        type="error"
+      >
+        <template #action
+          ><Button size="small" @click="versions.reload">{{
+            $t('catalog.reload')
+          }}</Button></template
+        >
+      </Alert>
+      <Table
+        :columns="versionColumns"
+        :data-source="versions.data.value?.items ?? []"
+        :loading="versions.loading.value"
+        :pagination="false"
+        :locale="{ emptyText: $t('attachments.noEligibleFiles') }"
+        row-key="id"
+        size="small"
+      >
+        <template #bodyCell="{ column, record }">
+          <template v-if="column.key === 'version'">{{
+            record.version_label || 'V' + record.version_no
+          }}</template>
+          <div
+            v-else-if="column.key === 'actions'"
+            class="flex flex-wrap items-center gap-3"
+          >
+            <a
+              :href="fileContentUrl(file.id, record.id)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-primary hover:underline"
+              >{{ $t('files.preview') }}</a
+            >
+            <Button
+              size="small"
+              :disabled="disabled"
+              @click="selectVersion(record as AuthorizedFileVersion)"
+              >{{ $t('attachments.selectFile') }}</Button
+            >
+          </div>
+        </template>
+      </Table>
+      <Pagination
+        v-if="(versions.data.value?.total ?? 0) > 10"
+        v-model:current="versionPage"
+        :page-size="10"
+        :show-size-changer="false"
+        :total="versions.data.value?.total ?? 0"
+        size="small"
+      />
+    </template>
+    <template v-else>
+      <Form layout="inline" class="gap-y-2" @finish="apply">
+        <Input
+          v-model:value="query"
+          :aria-label="$t('files.search')"
+          :placeholder="$t('files.search')"
+          :maxlength="120"
+          class="!w-56"
+          allow-clear
+        />
+        <Select
+          v-model:value="category"
+          :aria-label="$t('files.category')"
+          :placeholder="$t('files.category')"
+          :options="options"
+          class="w-44"
+          allow-clear
+          show-search
+          option-filter-prop="label"
+          @change="page = 1"
+        />
+        <Select
+          v-model:value="format"
+          :aria-label="$t('files.format')"
+          :placeholder="$t('files.format')"
+          :options="formats"
+          class="w-28"
+          allow-clear
+          @change="page = 1"
+        />
+        <Button html-type="submit">{{ $t('files.apply') }}</Button>
+      </Form>
+      <Alert
+        v-if="library.error.value || categories.error.value"
+        :message="library.error.value || categories.error.value"
+        show-icon
+        type="error"
+      >
+        <template #action>
+          <Button
+            size="small"
+            @click="(library.reload(), categories.reload())"
+            >{{ $t('catalog.reload') }}</Button
+          >
+        </template>
+      </Alert>
+      <Table
+        :columns="fileColumns"
+        :data-source="library.data.value?.items ?? []"
+        :loading="library.loading.value"
+        :pagination="false"
+        :locale="{ emptyText: $t('attachments.noEligibleFiles') }"
+        :scroll="{ x: 710 }"
+        row-key="id"
+        size="small"
+      >
+        <template #bodyCell="{ column, record }">
+          <div v-if="column.key === 'name'" class="break-all">
+            <p class="font-medium">{{ record.display_name }}</p>
+            <p class="text-xs text-muted-foreground">
+              {{ record.current_version.original_filename }}
+            </p>
+          </div>
+          <template v-else-if="column.key === 'version'">{{
+            record.current_version.version_label ||
+            'V' + record.current_version.version_no
+          }}</template>
+          <div
+            v-else-if="column.key === 'actions'"
+            class="flex flex-wrap items-center gap-3"
+          >
+            <a
+              :href="fileContentUrl(record.id, record.current_version.id)"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="text-primary hover:underline"
+              >{{ $t('files.preview') }}</a
+            >
+            <Button
+              size="small"
+              type="link"
+              @click="showVersions(record as LibraryFile)"
+              >{{ $t('attachments.versions') }}</Button
+            >
+            <Button
+              size="small"
+              :disabled="disabled"
+              @click="selectLatest(record as LibraryFile)"
+              >{{ $t('attachments.selectFile') }}</Button
+            >
+          </div>
+        </template>
+      </Table>
+      <Pagination
+        v-if="(library.data.value?.total ?? 0) > 10"
+        v-model:current="page"
+        :page-size="10"
+        :show-size-changer="false"
+        :total="library.data.value?.total ?? 0"
+        size="small"
+      />
+    </template>
+  </div>
+</template>

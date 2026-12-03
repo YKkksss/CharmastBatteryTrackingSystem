@@ -123,6 +123,7 @@ async def create_entry_subject(
         template_id=snapshot.get("id" if source_kind == "brand_template" else "template_revision_id"),
         model_source_id=snapshot.get("id" if source_kind == "model_default" else "model_source_revision_id"),
         variant_source_id=snapshot.get("id") if source_kind == "variant_default" else None,
+        inherited_refs_from=snapshot.get("id"),
     )
 
 
@@ -131,8 +132,9 @@ async def append_entry_revision(
     document: dict, source_locale: str, *, version: int, previous_id: UUID | None,
     template_id: UUID | None, model_source_id: UUID | None, variant_source_id: UUID | None,
     schema_version: int = 1, logo_file_id: UUID | None = None, adopt: bool = False,
-) -> None:
-    await connection.execute("""
+    copy_refs: bool = True, inherited_refs_from: UUID | None = None,
+) -> UUID:
+    result = await connection.execute("""
         WITH revision AS (
             INSERT INTO public.content_revisions
                 (brand_id, subject_id, revision_no, revision_kind, parent_revision_id, schema_version,
@@ -152,11 +154,26 @@ async def append_entry_revision(
             effective_revision_id = CASE WHEN %s THEN revision.id ELSE s.effective_revision_id END
         FROM revision
         WHERE s.brand_id = %s AND s.id = %s
+        RETURNING revision.id
     """, (
         brand_id, subject_id, brand_id, subject_id, previous_id, schema_version, source_locale,
         actor_id, template_id, model_source_id, variant_source_id, Jsonb(document), logo_file_id,
         version, adopt, brand_id, subject_id,
     ))
+    revision_id = (await result.fetchone())[0]
+    source_revision_id = previous_id or inherited_refs_from
+    if copy_refs and source_revision_id:
+        await connection.execute("""
+            INSERT INTO public.revision_file_refs (
+                brand_id, revision_id, slot_key, role, file_version_id, grant_id,
+                category_id, display_name, description, version_label, visible, sort_order
+            )
+            SELECT brand_id, %s, slot_key, role, file_version_id, grant_id,
+                   category_id, display_name, description, version_label, visible, sort_order
+            FROM public.revision_file_refs
+            WHERE brand_id = %s AND revision_id = %s
+        """, (revision_id, brand_id, source_revision_id))
+    return revision_id
 
 
 async def entry_draft(connection, brand_id: UUID, kind: str, entry_id: UUID, *, locked: bool = False) -> dict | None:

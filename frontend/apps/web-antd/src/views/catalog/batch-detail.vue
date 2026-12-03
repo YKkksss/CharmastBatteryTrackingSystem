@@ -22,6 +22,7 @@ import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
+import BatchAttachments from './batch-attachments.vue';
 import BatchDeleteDialog from './batch-delete-dialog.vue';
 import BatchEditor from './batch-editor.vue';
 import BatchLegacyRoutes from './batch-legacy-routes.vue';
@@ -353,6 +354,14 @@ function finishDeletion() {
             </DescriptionsItem>
           </Descriptions>
         </Card>
+        <BatchAttachments
+          :key="batch.id"
+          :brand-id="brand.id"
+          :batch-id="batch.id"
+          :editable="canEdit"
+          :version="batch.draft_version"
+          @saved="reload"
+        />
       </div>
       <Card :title="$t('catalog.batchStatus')" size="small">
         <div class="space-y-3">
