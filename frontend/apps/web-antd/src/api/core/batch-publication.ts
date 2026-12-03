@@ -13,6 +13,27 @@ export interface PublicationConfirmation {
   status: 'confirmed';
 }
 
+export interface PublicationProgress {
+  active: {
+    activated_at: string;
+    confirmation_id: string;
+    draft_version: number;
+    generation: number;
+  } | null;
+  job: {
+    confirmation_id: string;
+    job_id: null | string;
+    last_error: null | string;
+    state:
+      | 'activated'
+      | 'failed'
+      | 'queued'
+      | 'running'
+      | 'superseded'
+      | 'waiting';
+  } | null;
+}
+
 export interface PublicationPreview {
   attachments: {
     available: boolean;
@@ -45,6 +66,7 @@ export interface PublicationPreview {
   };
   locale: string;
   preview_digest: string;
+  publication: PublicationProgress;
   public_url: null | string;
   required_languages: string[];
   template_revision_id: null | string;
@@ -84,6 +106,19 @@ export const publicationApi = {
         },
         signal,
       },
+    );
+  },
+  retry(
+    brandId: string,
+    batchId: string,
+    confirmationId: string,
+    signal: AbortSignal,
+  ) {
+    const path = batchPath(brandId, batchId);
+    return requestClient.post<PublicationProgress>(
+      `${path}/publication-confirmations/${encodeURIComponent(confirmationId)}/retry`,
+      undefined,
+      { signal },
     );
   },
 };

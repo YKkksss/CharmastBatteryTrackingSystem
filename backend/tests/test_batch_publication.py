@@ -118,7 +118,11 @@ def test_publish_confirmation_binds_reviewed_revision_and_replays_without_activa
                 assert connection.execute("SELECT state, issued_at FROM public.batch_routes WHERE id = %s", (
                     route["route_id"],
                 )).fetchone() == ("reserved", None)
-                assert connection.execute("SELECT count(*) FROM public.background_jobs").fetchone()[0] == 0
+                assert connection.execute("SELECT kind, state, payload FROM public.background_jobs").fetchall() == [
+                    ("publication.activate", "queued", {"confirmation_id": recorded["id"]}),
+                ]
+                assert connection.execute("SELECT count(*) FROM public.batch_publication_heads").fetchone()[0] == 0
+                assert "publication" not in saved[1]
             assert (await client.get(path)).json()["data"]["published_state"] == "unpublished"
 
     run(check())

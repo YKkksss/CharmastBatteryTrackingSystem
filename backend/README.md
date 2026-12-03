@@ -111,7 +111,15 @@ $env:PBDMPS_ALLOW_INSECURE_LOCAL_AUTH = '1'
 
 应用 `0015` 后，员工可从批次详情打开发布前预览，查看草稿、公开品牌样式、固定地址、附件以及发布检查。甲方确认首发语言后，在宿主机的 `backend/.env` 或 Compose 的 `docker/.env` 设置 `PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES`。格式为品牌稳定代码到语言数组的 JSON 对象，例如测试配置 `{"charmast":["en"]}`。正式环境按甲方确认值填写，空对象保持确认入口停用。当前预览使用草稿原文，首发语言缺少实际资料时停止确认。
 
-管理员确认量产草稿时填写原因并勾选资料已核对。服务端重新检查草稿和预览摘要、正式固定链接、HTTPS 核验记录、文件授权及存在性，再写入确认和操作日志。确认后显示待构建，公开页面和线上核验由后续发布阶段接续。[发布确认迁移](./migrations/0015_emergency_publication_confirmations.sql) · [发布确认回归](./tests/test_batch_publication.py)
+管理员确认量产草稿时填写原因并勾选资料已核对。服务端重新检查草稿和预览摘要、正式固定链接、HTTPS 核验记录、文件授权及存在性，再将确认、操作日志和构建任务一起提交。管理端展示排队、构建、失败和当前快照。失败后可在发布预览页重试；升级前已确认的记录由管理员在同一页发起首次构建。[发布确认迁移](./migrations/0015_emergency_publication_confirmations.sql) · [发布确认回归](./tests/test_batch_publication.py)
+
+### 快照构建与切换
+
+应用 `0016` 后运行相同版本的 API、Compose worker 和公开 Nginx。worker 读取确认时冻结的草稿、品牌配置和附件版本，在公开卷的独立发布目录构建 HTML 与文件清单。附件按 SHA-256 流式校验后共用一份公开副本。品牌固定地址只从当前快照取文件。同一附件位置更换内容后生成新的摘要地址，被替换的入口失效。历次产物保存在发布卷中，供后续保留与回滚逻辑使用。
+
+构建期间旧页继续服务。worker 再次检查域名、权限和附件授权后，将当前目录链接原子替换，随后记录版本代数及审计。若在切换后、数据库提交前中断，重试按公开卷的激活回执补记同一次切换。员工界面显示“快照已切换，待线上核验”。实际品牌 HTTPS 的回读与正式生效状态由 03.07 接续。
+
+公开卷的 `hosts/` 存放当前指针，`releases/` 存放构建产物，`objects/` 存放去重后的公开文件副本。Nginx 只读挂载该卷。不要用手工修改指针处理失败。备份发布卷时需要保留相对符号链接及归属关系。本机 FastAPI 可继续在 Windows 开发，发布 worker 通过 Linux Compose 运行，其卷需支持原子重命名和符号链接。当前实现使用同机共享卷，内网管理端与公网服务器分开部署时需接入跨机发布协议。[发布迁移](./migrations/0016_batch_publication_activation.sql) · [切换故障回归](./tests/test_publication_activation.py)
 
 本机和 Compose worker 共用 `docker/volumes/pbdmps-api-1/files`。本地 API 以该宿主目录为默认文件根，可用 `PBDMPS_FILE_ROOT` 覆盖。Compose API 和 worker 将该目录绑定到 `/var/lib/pbdmps/files`。Linux 部署时先建立目录并赋给容器用户 UID/GID 10001，HTTPS 管理代理的请求体限额和超时按配置上限设置。Nginx 的公开页容器独立挂载发布目录。
 
@@ -144,7 +152,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile ap
 |---|---|
 | `api` | 提供健康探针、管理员登录和退出、当前会话、品牌工作区与资料草稿、Logo、型号、颜色和批次建档。连接池按需建立，最多四个连接，闲置连接可回收。 |
 | `db` | 保留既有品牌主键、唯一代码与创建时间，存储六品牌的初始草稿、候选域名、Logo、型号颜色、批次草稿和幂等记录。员工账号、会话、登录限流、审计、任务和迁移历史保存在同一个数据库。 |
-| `worker` | 一个独立 Python 进程执行数据库与工作盘诊断、文件校验和暂存清理。任务入队支持幂等键、失败退避重试和重启恢复。容器的临时文件写入挂载目录。 |
+| `worker` | 一个独立 Python 进程执行数据库与工作盘诊断、文件校验、暂存清理和快照构建。任务入队支持幂等键、失败退避重试和重启恢复。容器的临时文件写入挂载目录。 |
 | `public` | Nginx 从只读挂载的发布目录按域名和固定批次路径提供已发布静态文件，支持语言选择和英语回退。员工 API、数据库和任务进程停机期间可继续读取已存在的页面。 |
 | `migrate` | 部署时一次性运行。迁移完成后启动管理 API 和任务进程。三种 Python 入口使用同一镜像，生产镜像只安装运行依赖。 |
 
@@ -192,7 +200,7 @@ docker compose --env-file docker/.env -f docker/docker-compose.yaml -f docker/do
 
 ## 调试 worker 与运行测试
 
-本机也可直接调试 worker。若容器 worker 已启动，先在项目根目录执行 `docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app stop worker`。进入 `backend` 后，在独立的终端运行以下命令，使用与容器相同的宿主机工作目录。
+诊断及文件校验可本机直接调试 worker。存在待处理发布任务时使用 Linux Compose worker。若容器 worker 已启动，先在项目根目录执行 `docker compose --env-file docker/.env -f docker/docker-compose.yaml --profile app stop worker`。进入 `backend` 后，在独立的终端运行以下命令，使用与容器相同的宿主机工作目录。
 
 ```powershell
 $workerPath = New-Item -ItemType Directory -Force -Path '../docker/volumes/pbdmps-worker-1/work'

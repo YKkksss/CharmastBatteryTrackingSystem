@@ -51,6 +51,8 @@
     "batch_update": "Update batch",
     "batch_attachment_update": "Update batch attachments",
     "batch_publication_confirm": "Confirm batch for publication",
+    "batch_publication_activate": "Switch public batch snapshot",
+    "batch_publication_retry": "Rebuild batch snapshot",
     "batch_delete_test": "Delete test batch",
     "bulk_import_confirm": "Confirm bulk intake",
     "batch_route_reserve": "Assign fixed address",

@@ -7,6 +7,7 @@ from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_publication import ConfirmPublication, collect_preview, confirm_publication
 from app.modules.catalog.brand_support import brand_connection, require_brand_admin, require_idempotency_key, require_version
+from app.modules.catalog.publication_queue import retry_publication
 from app.responses import success
 
 
@@ -35,3 +36,12 @@ async def post_confirm_publication(
             request.state.request_id, request.app.state.settings,
         )
     return success(request, data, status_code=201 if created else 200)
+
+
+@router.post(f"{BATCH}/publication-confirmations/{{confirmation_id}}/retry", status_code=202)
+async def post_retry_publication(request: Request, brand_id: UUID, batch_id: UUID, confirmation_id: UUID, session: Admin):
+    async with brand_connection(request) as connection, connection.transaction():
+        progress = await retry_publication(
+            connection, brand_id, batch_id, confirmation_id, session, request.state.request_id,
+        )
+    return success(request, progress, status_code=202)

@@ -21,6 +21,7 @@ from app.modules.catalog.brand_support import lock_brand_admin, match_version, v
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_fields
 from app.modules.catalog.entry_repository import BATCH, fetch_entry
 from app.modules.catalog.entry_schemas import EntryInput
+from app.modules.catalog.publication_queue import enqueue_publication, publication_progress
 
 
 class ConfirmPublication(EntryInput):
@@ -199,6 +200,7 @@ async def collect_preview(
     confirmation = await confirmation_row(connection, brand_id, batch_id)
     return {
         **review_data, "preview_digest": preview_digest, "blockers": blockers,
+        "publication": await publication_progress(connection, brand_id, batch_id),
         "confirmation": {
             **confirmation_view(confirmation), "matches_preview": confirmation["preview_digest"] == preview_digest,
         } if confirmation else None,
@@ -235,7 +237,9 @@ async def confirm_publication(
         raise ApiError(409, "PUBLICATION_PRECONDITION_FAILED", "当前资料未满足发布确认条件。", details={
             "blockers": preview["blockers"],
         })
-    review_data = {name: value for name, value in preview.items() if name not in {"confirmation", "blockers"}}
+    review_data = {
+        name: value for name, value in preview.items() if name not in {"confirmation", "blockers", "publication"}
+    }
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             INSERT INTO public.emergency_publication_confirmations (
@@ -255,10 +259,11 @@ async def confirm_publication(
         raise ApiError(409, "PUBLICATION_ALREADY_CONFIRMED", "该版本已经确认发布。", details={
             "confirmation": confirmation_view(existing) if existing else None,
         })
+    job_id = await enqueue_publication(connection, record["id"])
     await write_brand_audit(
         connection, request_id, session, brand_id, action="batch_publication_confirm", object_kind="production_batches",
         object_id=batch_id, reason=body.reason, changes={
-            "confirmation_id": record["id"], "draft_revision_id": preview["draft_revision_id"],
+            "confirmation_id": record["id"], "draft_revision_id": preview["draft_revision_id"], "job_id": job_id,
             "public_url": preview["public_url"], "required_languages": preview["required_languages"],
         },
     )

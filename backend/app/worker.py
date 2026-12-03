@@ -16,6 +16,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.config import get_settings
+from app.modules.catalog.publication_store import PublicationError
+from app.modules.catalog.publication_worker import PUBLICATION_JOB, build_publication
 from app.modules.files.storage import UPLOAD_JOB
 from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
 
@@ -113,12 +115,18 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
                 available_at = now() + %s * interval '1 second',
                 finished_at = CASE WHEN %s THEN NULL ELSE now() END
             WHERE id = %s
-        """, ("queued" if retry else "failed", type(error).__name__, min(60, 2 ** attempts), retry, job_id))
+        """, (
+            "queued" if retry else "failed",
+            error.code if isinstance(error, PublicationError) else type(error).__name__,
+            min(60, 2 ** attempts), retry, job_id,
+        ))
     return True
 
 
-def serve(dsn: str, stop: Event, *, file_root: Path | None = None) -> None:
+def serve(dsn: str, stop: Event, *, file_root: Path | None = None, publication_root: Path | None = None) -> None:
     handlers = HANDLERS if file_root is None else {**HANDLERS, UPLOAD_JOB: partial(verify_file_upload, root=file_root)}
+    if file_root is not None and publication_root is not None:
+        handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root)
     next_cleanup = 0.0
     while not stop.is_set():
         try:
@@ -156,7 +164,7 @@ def main() -> int:
             stop = Event()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signal.signal(sig, lambda *_: stop.set())
-            serve(dsn, stop, file_root=settings.file_root)
+            serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":

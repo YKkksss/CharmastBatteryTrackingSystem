@@ -51,6 +51,8 @@
     "batch_update": "更新批次",
     "batch_attachment_update": "更新批次附件",
     "batch_publication_confirm": "确认批次发布资料",
+    "batch_publication_activate": "切换批次公开快照",
+    "batch_publication_retry": "重新构建批次快照",
     "batch_delete_test": "删除测试批次",
     "bulk_import_confirm": "确认批量录入",
     "batch_route_reserve": "分配固定地址",

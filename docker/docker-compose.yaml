@@ -100,6 +100,7 @@ services:
     environment:
       <<: *app-environment
       TMPDIR: /var/lib/pbdmps/work
+      PBDMPS_PUBLICATION_ROOT: /srv/published
     command: ["python", "-m", "app.worker"]
     volumes:
       - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-worker-1/work:/var/lib/pbdmps/work

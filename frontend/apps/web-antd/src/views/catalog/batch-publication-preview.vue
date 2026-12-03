@@ -1,7 +1,14 @@
 <script lang="ts" setup>
 import type { PublicationBlocker } from '#/api/core/batch-publication';
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import {
+  computed,
+  onActivated,
+  onBeforeUnmount,
+  onDeactivated,
+  ref,
+  watch,
+} from 'vue';
 import { useRoute } from 'vue-router';
 
 import { useUserStore } from '@vben/stores';
@@ -57,16 +64,26 @@ const isAdmin = computed(
 );
 const dialog = ref(false);
 const reviewing = ref(false);
+const retrying = ref(false);
+const pageActive = ref(true);
 const attested = ref(false);
 const reason = ref('');
 const failure = ref('');
 const dialogError = ref('');
 let request: AbortController | undefined;
 let pendingKey: { key: string; payload: string } | undefined;
+const job = computed(() => preview.value?.publication?.job);
+const activeRelease = computed(() => preview.value?.publication?.active);
+const canRetry = computed(
+  () =>
+    isAdmin.value &&
+    (job.value?.state === 'failed' || job.value?.state === 'waiting'),
+);
 const readyForConfirmation = computed(
   () =>
     isAdmin.value &&
     !loading.value &&
+    !retrying.value &&
     !error.value &&
     Boolean(preview.value) &&
     !preview.value?.blockers.length &&
@@ -90,6 +107,7 @@ watch(target, () => {
   request?.abort();
   request = undefined;
   reviewing.value = false;
+  retrying.value = false;
   dialog.value = false;
   failure.value = '';
   dialogError.value = '';
@@ -98,6 +116,21 @@ watch(target, () => {
   pendingKey = undefined;
 });
 onBeforeUnmount(() => request?.abort());
+onActivated(() => {
+  pageActive.value = true;
+});
+onDeactivated(() => {
+  pageActive.value = false;
+});
+watch(
+  [pageActive, () => job.value?.state, loading, error],
+  ([visible, state, busy, problem], _, cleanup) => {
+    if (!visible || busy || problem || (state !== 'queued' && state !== 'running'))
+      return;
+    const timer = window.setTimeout(reload, 3000);
+    cleanup(() => window.clearTimeout(timer));
+  },
+);
 
 function blockerText(blocker: PublicationBlocker) {
   if (blocker.code === 'LANGUAGE_CONTENT_MISSING') {
@@ -161,6 +194,7 @@ async function confirm() {
     reason.value = '';
     pendingKey = undefined;
     message.success($t('publication.confirmed'));
+    reload();
   } catch (problem) {
     if (ticket.signal.aborted) return;
     const explanation = getApiMessage(problem, $t('publication.failed'));
@@ -175,6 +209,36 @@ async function confirm() {
     if (request === ticket) {
       request = undefined;
       reviewing.value = false;
+    }
+  }
+}
+
+async function retryBuild() {
+  const scope = target.value;
+  const candidate = job.value;
+  if (!scope || !candidate || retrying.value || reviewing.value || !canRetry.value)
+    return;
+  const ticket = new AbortController();
+  request = ticket;
+  retrying.value = true;
+  failure.value = '';
+  try {
+    const progress = await publicationApi.retry(
+      ...scope,
+      candidate.confirmation_id,
+      ticket.signal,
+    );
+    if (ticket.signal.aborted) return;
+    if (preview.value) preview.value = { ...preview.value, publication: progress };
+    reload();
+  } catch (problem) {
+    if (ticket.signal.aborted) return;
+    failure.value = getApiMessage(problem, $t('publication.retryFailed'));
+    if (getHttpStatus(problem) === 409) reload();
+  } finally {
+    if (request === ticket) {
+      request = undefined;
+      retrying.value = false;
     }
   }
 }
@@ -386,21 +450,63 @@ async function confirm() {
               }}</Tag>
             </div>
           </Card>
-          <Alert
+          <Card
             v-if="preview.confirmation"
-            :message="
-              $t('publication.confirmedVersion', {
-                version: preview.confirmation.draft_version,
-              })
-            "
-            show-icon
-            type="info"
+            :title="$t('publication.buildProgress')"
+            size="small"
           >
-            <template #description>
-              <p>{{ displayTime(preview.confirmation.confirmed_at) }}</p>
-              <p>{{ $t('publication.awaitingBuild') }}</p>
-            </template>
-          </Alert>
+            <div class="grid gap-3">
+              <div>
+                <p class="font-medium">
+                  {{
+                    $t('publication.confirmedVersion', {
+                      version: preview.confirmation.draft_version,
+                    })
+                  }}
+                </p>
+                <p class="text-sm text-muted-foreground">
+                  {{ displayTime(preview.confirmation.confirmed_at) }}
+                </p>
+              </div>
+              <Alert
+                v-if="job"
+                :message="$t(`publication.buildState.${job.state}`)"
+                :description="job.state === 'failed' ? (job.last_error ?? undefined) : undefined"
+                :type="job.state === 'failed' ? 'error' : 'info'"
+                show-icon
+              />
+              <div
+                v-if="activeRelease"
+                class="rounded-md border border-border p-3 text-sm"
+              >
+                <p class="font-medium">
+                  {{
+                    $t('publication.activeRelease', {
+                      version: activeRelease.draft_version,
+                      generation: activeRelease.generation,
+                    })
+                  }}
+                </p>
+                <p class="text-muted-foreground">
+                  {{ displayTime(activeRelease.activated_at) }}
+                </p>
+              </div>
+              <Button
+                v-if="canRetry"
+                :loading="retrying"
+                class="w-fit"
+                @click="retryBuild"
+              >
+                {{
+                  $t(
+                    job?.state === 'waiting'
+                      ? 'publication.startBuild'
+                      : 'publication.retryBuild',
+                  )
+                }}
+              </Button>
+            </div>
+          </Card>
         </aside>
       </div>
     </div>

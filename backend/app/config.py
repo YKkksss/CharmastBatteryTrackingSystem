@@ -18,6 +18,7 @@ class ConfigurationError(ValueError):
 
 
 DEFAULT_FILE_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-api-1/files"
+DEFAULT_PUBLICATION_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-public-1/published"
 DEFAULT_MAX_FILE_BYTES = 100 * 1024**2
 DEFAULT_FILE_CAPACITY_BYTES = 100 * 1024**3
 PUBLICATION_LOCALES = frozenset(
@@ -39,6 +40,7 @@ class Settings:
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES
     emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    publication_root: Path = DEFAULT_PUBLICATION_ROOT
 
 
 def database_address(value: str, key: str) -> str:
@@ -165,6 +167,8 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         emergency_publication_languages=read_publication_languages(
             env.get("PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES", ""),
         ),
+        publication_root=Path(env["PBDMPS_PUBLICATION_ROOT"]).resolve()
+        if env.get("PBDMPS_PUBLICATION_ROOT") else DEFAULT_PUBLICATION_ROOT,
     )
 
 
