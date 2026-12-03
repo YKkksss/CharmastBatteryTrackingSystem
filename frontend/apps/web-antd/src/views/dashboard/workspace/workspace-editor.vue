@@ -3,7 +3,7 @@ import type { BrandWorkspace } from '#/api/core/brands';
 
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 
-import { useVbenDrawer } from '@vben/common-ui';
+import { useVbenModal } from '@vben/common-ui';
 import { Plus, Settings } from '@vben/icons';
 
 import {
@@ -43,7 +43,7 @@ const title = computed(() =>
 let readController: AbortController | undefined;
 let pendingCreate: { key: string; payload: string } | undefined;
 
-const [Drawer, drawerApi] = useVbenDrawer({
+const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
   onConfirm: save,
   onOpenChange(open) {
@@ -66,7 +66,7 @@ function openEditor(brand?: BrandWorkspace) {
   needsReload.value = false;
   pendingCreate = undefined;
   fillFields(brand);
-  drawerApi.open();
+  modalApi.open();
   if (brand) void reload();
 }
 
@@ -137,7 +137,7 @@ async function save() {
 
   emit('saved', updated, !current);
   message.success($t('page.brand.saved'));
-  drawerApi.close();
+  modalApi.close();
 }
 </script>
 
@@ -153,7 +153,13 @@ async function save() {
     <template #icon><Settings class="size-4" /></template>
     {{ $t('page.brand.editWorkspace') }}
   </Button>
-  <Drawer
+  <Modal
+    class="w-[560px]"
+    animation-type="scale"
+    centered
+    open-auto-focus
+    :fullscreen-button="false"
+    :z-index="1000"
     :confirm-text="$t('page.brand.save')"
     content-class="px-5 py-5 sm:px-6"
     :loading="loading"
@@ -210,5 +216,5 @@ async function save() {
         />
       </FormItem>
     </Form>
-  </Drawer>
+  </Modal>
 </template>

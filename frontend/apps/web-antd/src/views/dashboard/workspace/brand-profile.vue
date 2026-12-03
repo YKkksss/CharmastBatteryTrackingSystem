@@ -10,7 +10,7 @@ import {
   shallowRef,
 } from 'vue';
 
-import { useVbenDrawer } from '@vben/common-ui';
+import { useVbenModal } from '@vben/common-ui';
 import { ExternalLink, ImagePlus, Link2, Palette, Settings } from '@vben/icons';
 
 import {
@@ -60,7 +60,7 @@ const logoUrl = computed(() =>
 const isCharmast = computed(() => props.brand.code === 'charmast');
 let readController: AbortController | undefined;
 
-const [Drawer, drawerApi] = useVbenDrawer({
+const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
   onConfirm: saveProfile,
   onOpenChange(open) {
@@ -103,7 +103,7 @@ function openEditor() {
   if (!draft.value) return;
   fillFields(draft.value);
   error.value = '';
-  drawerApi.open();
+  modalApi.open();
 }
 
 async function saveChange(
@@ -159,7 +159,7 @@ async function saveProfile() {
       version,
     ),
   );
-  if (saved) drawerApi.close();
+  if (saved) modalApi.close();
 }
 
 function selectLogo(file: File) {
@@ -316,7 +316,13 @@ function removeLogo() {
       </div>
     </div>
   </section>
-  <Drawer
+  <Modal
+    class="w-[640px]"
+    animation-type="scale"
+    centered
+    open-auto-focus
+    :fullscreen-button="false"
+    :z-index="1000"
     :confirm-text="$t('page.brand.save')"
     content-class="px-5 py-5 sm:px-6"
     :loading="loading"
@@ -384,5 +390,5 @@ function removeLogo() {
         </Input>
       </FormItem>
     </Form>
-  </Drawer>
+  </Modal>
 </template>

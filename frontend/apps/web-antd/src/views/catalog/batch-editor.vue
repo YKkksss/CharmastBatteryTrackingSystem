@@ -17,7 +17,7 @@ import {
   watch,
 } from 'vue';
 
-import { useVbenDrawer } from '@vben/common-ui';
+import { useVbenModal } from '@vben/common-ui';
 
 import {
   Alert,
@@ -161,7 +161,7 @@ const usageOptions = computed(() => [
   { value: 'test', label: $t('catalog.test') },
 ]);
 
-const [Drawer, drawerApi] = useVbenDrawer({
+const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
   onConfirm: save,
   onOpenChange(open) {
@@ -191,7 +191,7 @@ function open(batch?: CatalogBatch) {
   showDefaults.value = false;
   defaultsApplied.value = false;
   fill(batch);
-  drawerApi.open();
+  modalApi.open();
 }
 
 function changeModel(value?: string) {
@@ -284,7 +284,7 @@ async function save() {
   const info = trimBasicInfo(fields.info);
   const onSaved = () => {
     emit('saved');
-    drawerApi.close();
+    modalApi.close();
   };
   if (batch) {
     const data: BatchWrite = { ...identity, basic_info: info };
@@ -337,8 +337,13 @@ defineExpose({ open });
 </script>
 
 <template>
-  <Drawer
-    class="w-full sm:!w-[538px]"
+  <Modal
+    class="w-[860px]"
+    animation-type="scale"
+    centered
+    open-auto-focus
+    :fullscreen-button="false"
+    :z-index="1000"
     content-class="space-y-3 px-5 py-5"
     :confirm-text="$t('catalog.saveDraft')"
     :loading="reading"
@@ -557,5 +562,5 @@ defineExpose({ open });
         />
       </Card>
     </Form>
-  </Drawer>
+  </Modal>
 </template>

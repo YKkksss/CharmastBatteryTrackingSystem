@@ -4,7 +4,7 @@ import type { CatalogModel, CatalogVariant } from '#/api/core/catalog';
 
 import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue';
 
-import { useVbenDrawer } from '@vben/common-ui';
+import { useVbenModal } from '@vben/common-ui';
 
 import { Alert, Button, Card, Form, FormItem, Input } from 'ant-design-vue';
 
@@ -54,7 +54,7 @@ function fill(item?: Item) {
   fields.factory = item && 'factory_model' in item ? item.factory_model : '';
 }
 
-const [Drawer, drawerApi] = useVbenDrawer({
+const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
   onConfirm: save,
   onOpenChange(open) {
@@ -68,7 +68,7 @@ function open(item?: Item) {
   reset();
   reading.value = false;
   fill(item);
-  drawerApi.open();
+  modalApi.open();
 }
 
 async function reload() {
@@ -141,15 +141,20 @@ async function save() {
 
 function emitSaved() {
   emit('saved');
-  drawerApi.close();
+  modalApi.close();
 }
 
 defineExpose({ open });
 </script>
 
 <template>
-  <Drawer
-    class="w-full sm:!w-[538px]"
+  <Modal
+    class="w-[560px]"
+    animation-type="scale"
+    centered
+    open-auto-focus
+    :fullscreen-button="false"
+    :z-index="1000"
     content-class="space-y-3 px-5 py-5"
     :confirm-text="$t(model ? 'catalog.saveColor' : 'catalog.saveModel')"
     :loading="reading"
@@ -227,5 +232,5 @@ defineExpose({ open });
         </span>
       </Card>
     </Form>
-  </Drawer>
+  </Modal>
 </template>

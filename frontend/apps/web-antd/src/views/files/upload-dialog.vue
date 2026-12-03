@@ -16,11 +16,11 @@ import {
   Alert,
   Button,
   Checkbox,
-  Drawer,
   Form,
   FormItem,
   Input,
   message,
+  Modal,
   Progress,
   Select,
   Upload,
@@ -247,11 +247,13 @@ async function submit() {
 </script>
 
 <template>
-  <Drawer
+  <Modal
     v-model:open="opened"
     :title="$t('files.upload')"
-    :width="560"
+    width="min(680px, calc(100vw - 32px))"
+    :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
     :mask-closable="!running"
+    centered
   >
     <div class="space-y-4">
       <section class="rounded-lg border border-border p-4">
@@ -365,5 +367,5 @@ async function submit() {
         </Button>
       </div>
     </template>
-  </Drawer>
+  </Modal>
 </template>

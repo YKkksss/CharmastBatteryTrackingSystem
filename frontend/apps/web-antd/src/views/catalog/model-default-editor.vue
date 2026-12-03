@@ -7,7 +7,7 @@ import type {
 
 import { onScopeDispose, ref, shallowRef } from 'vue';
 
-import { useVbenDrawer } from '@vben/common-ui';
+import { useVbenModal } from '@vben/common-ui';
 
 import {
   Alert,
@@ -38,7 +38,7 @@ const reading = ref(false);
 const reloaded = ref(false);
 let controller: AbortController | undefined;
 
-const [Drawer, drawerApi] = useVbenDrawer({
+const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
   onConfirm: save,
   onOpenChange(open) {
@@ -83,7 +83,7 @@ function open() {
   reloaded.value = false;
   snapshot.value = undefined;
   fields.value = {};
-  drawerApi.open();
+  modalApi.open();
   void readLatest();
 }
 
@@ -100,7 +100,7 @@ async function save() {
       ),
     () => {
       emit('saved');
-      drawerApi.close();
+      modalApi.close();
     },
   );
 }
@@ -109,8 +109,13 @@ defineExpose({ open });
 </script>
 
 <template>
-  <Drawer
-    class="w-full sm:!w-[538px]"
+  <Modal
+    class="w-[680px]"
+    animation-type="scale"
+    centered
+    open-auto-focus
+    :fullscreen-button="false"
+    :z-index="1000"
     content-class="space-y-3 px-5 py-5"
     :confirm-text="$t('catalog.saveModelDefaults')"
     :loading="reading"
@@ -159,5 +164,5 @@ defineExpose({ open });
         </Card>
       </Form>
     </template>
-  </Drawer>
+  </Modal>
 </template>

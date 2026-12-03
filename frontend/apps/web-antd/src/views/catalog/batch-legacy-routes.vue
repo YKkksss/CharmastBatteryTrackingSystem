@@ -12,7 +12,6 @@ import {
   Alert,
   Button,
   Checkbox,
-  Drawer,
   Empty,
   Form,
   FormItem,
@@ -23,6 +22,7 @@ import {
   Skeleton,
   Table,
   Tag,
+  theme,
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
@@ -33,6 +33,7 @@ import CatalogPagination from './catalog-pagination.vue';
 import { displayTime, useCatalogLoad } from './catalog-state';
 
 const props = defineProps<{ batchId: string; brandId: string }>();
+const { token } = theme.useToken();
 const opened = ref(false);
 const modalOpen = ref(false);
 const submitting = ref(false);
@@ -235,14 +236,25 @@ defineExpose({ open });
 </script>
 
 <template>
-  <Drawer
+  <Modal
     v-model:open="opened"
     :title="$t('catalog.legacyListTitle')"
-    width="min(920px, 100vw)"
-    placement="right"
+    width="min(1100px, calc(100vw - 32px))"
+    :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
+    :closable="!modalOpen"
+    :keyboard="!modalOpen"
+    :mask-closable="!modalOpen"
+    centered
   >
-    <template #extra>
-      <Button :disabled="!canSubmit" type="primary" @click="openForm">
+    <template #footer>
+      <Button :disabled="modalOpen" @click="opened = false">
+        {{ $t('catalog.cancel') }}
+      </Button>
+      <Button
+        :disabled="modalOpen || !canSubmit"
+        type="primary"
+        @click="openForm"
+      >
         {{ $t('catalog.legacyRegister') }}
       </Button>
     </template>
@@ -333,7 +345,7 @@ defineExpose({ open });
         />
       </template>
     </div>
-  </Drawer>
+  </Modal>
 
   <Modal
     v-model:open="modalOpen"
@@ -347,6 +359,9 @@ defineExpose({ open });
     :ok-text="$t('catalog.legacyRegister')"
     :title="$t('catalog.legacyRegisterTitle')"
     :width="'min(640px, calc(100vw - 32px))'"
+    :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
+    :z-index="token.zIndexPopupBase + 1"
+    centered
     @ok="submit"
   >
     <p class="mb-3 text-sm text-muted-foreground">
