@@ -83,7 +83,7 @@ def candidate_duplicate_key(
     )
 
 
-def _canonical_public_host(host: str) -> str:
+def canonical_public_host(host: str) -> str:
     if not isinstance(host, str) or not host.isascii():
         raise IdentityInputError("host", "INVALID_PUBLIC_HOST")
     canonical = host.lower().removesuffix(".")
@@ -103,6 +103,6 @@ def propose_batch_route(identity: BatchIdentity, domain: BrandDomainBinding) -> 
         raise IdentityInputError("domain", "BRAND_DOMAIN_MISMATCH")
     if not domain.verified:
         raise IdentityInputError("domain", "PUBLIC_DOMAIN_NOT_VERIFIED")
-    host = _canonical_public_host(domain.host)
+    host = canonical_public_host(domain.host)
     path = f"/battery-info/m-{identity.model_id.hex}/b-{identity.batch_id.hex}"
     return BatchRouteAddress(host, path)

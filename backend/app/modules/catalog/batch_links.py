@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from psycopg.errors import CheckViolation
 from psycopg.rows import dict_row
 
 from app.errors import ApiError
@@ -20,7 +21,12 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
                    m.brand_model AS product_label, v.color_name AS color_label, e.batch_code,
                    e.lock_version + v.lock_version + m.lock_version AS identity_version,
                    e.status AS batch_status, v.status AS variant_status,
-                   m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route
+                   m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route,
+                   ARRAY(
+                       SELECT legacy.original_url FROM public.legacy_qr_routes legacy
+                       WHERE legacy.brand_id = e.brand_id AND legacy.batch_id = e.id
+                       ORDER BY legacy.registered_at DESC, legacy.id
+                   ) AS legacy_urls
             FROM public.production_batches e
             JOIN public.brand_workspaces b ON b.id = e.brand_id
             JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
@@ -57,7 +63,7 @@ def link_view(target: dict, route: dict | None) -> dict:
         "state": route["state"] if route else "unassigned",
         "version": target["identity_version"] + (route["version"] if route else 0),
         "issued_at": route["issued_at"] if route else None,
-        "legacy_urls": [],
+        "legacy_urls": target["legacy_urls"],
         "publication_id": None,
         "verified_at": None,
         "verification_status": "not_checked",
@@ -76,7 +82,7 @@ async def reserve_batch_link(
     target = await route_target(connection, brand_id, batch_id, locked=True)
     existing = await current_route(connection, brand_id, batch_id)
     if existing:
-        return link_view(target, existing), False
+        return await read_batch_link(connection, brand_id, batch_id), False
 
     if any(target[key] != "active" for key in ("brand_status", "model_status", "variant_status", "batch_status")):
         raise ApiError(409, "STATE_CONFLICT", "只有启用品牌、型号和颜色下的有效批次可以分配固定链接。")
@@ -85,7 +91,7 @@ async def reserve_batch_link(
         SELECT id, brand_id, host FROM public.brand_domains
         WHERE brand_id = %s AND state = 'verified' AND active_for_new_routes
           AND tls_expires_at > CURRENT_TIMESTAMP
-        FOR SHARE
+        FOR NO KEY UPDATE
     """, (brand_id,))
     domain = await result.fetchone()
     if domain is None:
@@ -97,14 +103,19 @@ async def reserve_batch_link(
     except IdentityInputError as exc:
         raise ApiError(409, exc.code, "该品牌的正式域名暂时不能用于分配固定链接。") from exc
 
-    async with connection.cursor(row_factory=dict_row) as cursor:
-        await cursor.execute(f"""
-            INSERT INTO public.batch_routes (brand_id, domain_id, host, batch_id, exact_path, issued_query, kind)
-            VALUES (%s, %s, %s, %s, %s, 'source=qr', 'primary')
-            ON CONFLICT DO NOTHING
-            RETURNING {ROUTE_COLUMNS}
-        """, (brand_id, domain[0], address.host, batch_id, address.path))
-        route = await cursor.fetchone()
+    try:
+        async with connection.cursor(row_factory=dict_row) as cursor:
+            await cursor.execute(f"""
+                INSERT INTO public.batch_routes (brand_id, domain_id, host, batch_id, exact_path, issued_query, kind)
+                VALUES (%s, %s, %s, %s, %s, 'source=qr', 'primary')
+                ON CONFLICT DO NOTHING
+                RETURNING {ROUTE_COLUMNS}
+            """, (brand_id, domain[0], address.host, batch_id, address.path))
+            route = await cursor.fetchone()
+    except CheckViolation as exc:
+        if exc.diag.constraint_name == "batch_route_legacy_conflict":
+            raise ApiError(409, "BATCH_ROUTE_CONFLICT", "该路径已经登记为其他批次的历史地址。") from exc
+        raise
     if route is None:
         raise ApiError(409, "BATCH_ROUTE_CONFLICT", "该域名路径已被占用，请联系管理员核对记录。")
 

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.errors import ApiError
 from app.modules.catalog.brand_support import brand_not_found, match_version, validate_display_text, write_brand_audit
-from app.modules.catalog.identity import _canonical_public_host
+from app.modules.catalog.identity import canonical_public_host
 
 
 HEX_COLOR_PATTERN = re.compile(r"#[0-9A-Fa-f]{6}")
@@ -38,7 +38,7 @@ class BrandProfilePatch(BaseModel):
             url = urlsplit(value)
             if url.scheme != "https" or url.username is not None or url.port not in {None, 443}:
                 raise ValueError
-            host = _canonical_public_host((url.hostname or "").encode("idna").decode("ascii"))
+            host = canonical_public_host((url.hostname or "").encode("idna").decode("ascii"))
             if host.rsplit(".", 1)[-1] in {"localhost", "local", "internal"}:
                 raise ValueError
             return urlunsplit(("https", host, url.path, url.query, url.fragment))

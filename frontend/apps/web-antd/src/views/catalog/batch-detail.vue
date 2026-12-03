@@ -23,6 +23,7 @@ import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
+import BatchLegacyRoutes from './batch-legacy-routes.vue';
 import {
   describeDraftSource,
   draftStates,
@@ -39,6 +40,7 @@ import {
 
 const route = useRoute();
 const editor = useTemplateRef('editor');
+const legacyRoutes = useTemplateRef('legacyRoutes');
 const userStore = useUserStore();
 const { copied, copy } = useClipboard({ legacy: true });
 const workspace = useCatalogBrand('CatalogBatches');
@@ -82,6 +84,9 @@ const canAssignRoute = computed(
     brand.value?.status === 'active' &&
     batch.value?.status === 'active' &&
     !batch.value.route,
+);
+const canViewLegacyRoutes = computed(
+  () => isAdmin.value && Boolean(batch.value?.route),
 );
 
 watch(key, () => {
@@ -288,6 +293,14 @@ async function copyRoute() {
                     <template #icon><Copy class="size-3.5" /></template>
                     {{ $t('catalog.copyRoute') }}
                   </Button>
+                  <Button
+                    v-if="canViewLegacyRoutes"
+                    size="small"
+                    type="link"
+                    @click="legacyRoutes?.open()"
+                  >
+                    {{ $t('catalog.legacyRoutes') }}
+                  </Button>
                 </div>
                 <div class="flex flex-wrap gap-1">
                   <Tag v-if="batch.route.state === 'reserved'" color="blue">{{
@@ -404,5 +417,12 @@ async function copyRoute() {
         @saved="reload"
       />
     </div>
+    <BatchLegacyRoutes
+      v-if="canViewLegacyRoutes && brand && batch"
+      :key="`${brand.id}:${batch.id}`"
+      ref="legacyRoutes"
+      :batch-id="batch.id"
+      :brand-id="brand.id"
+    />
   </CatalogPage>
 </template>

@@ -14,7 +14,7 @@
 | 内网投递发布 | 管理后台 worker 主动出站，访问受限发布接收服务 | 拟新增，仅发布服务之间使用。内网与公开端同机时可复用同一清单校验与切换逻辑，通过本机受控接收端或进程入口执行。 |
 | 前端开发模拟 | `/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/codes`、`/api/user/info`、`/api/menu/all` | 仅开发模拟服务，使用临时口令及前端模板的 Bearer 令牌逻辑。切换真实 API 时按第 2 节适配。 |
 
-**设计清单共 175 个方法与路径组合。** 154 个为紧急版、完整一期或其运维所需，21 个属于独立选配。此计数另计当前已实现的两个健康检查路径，GET、HEAD 均已支持。共享接口供多个流程复用，按同一路径及方法计一次。
+**设计清单共 176 个方法与路径组合。** 155 个为紧急版、完整一期或其运维所需，21 个属于独立选配。此计数另计当前已实现的两个健康检查路径，GET、HEAD 均已支持。共享接口供多个流程复用，按同一路径及方法计一次。
 
 业务模块可在 FastAPI 内按领域拆分 router、请求/响应模型和事务服务。实现每个路由时，为其声明响应模型、权限、状态码和稳定的 operation_id，建议沿用本文件编号作为前缀。受控开发、测试环境可生成接口规范供联调，员工探针保留现有路径，品牌公开站仅提供本设计的公开路由。[现有 FastAPI 入口](../backend/app/main.py) · [开发模拟接口](../frontend/apps/backend-mock/api/)
 
@@ -29,7 +29,7 @@
 | M07 翻译与人工校对 | §4 T01–T08 |
 | M08 审核、发布与回滚 | §5 W01–W13、§7 S01–S06 |
 | M09 公开批次页、附件与 SEO | §7 P01–P07 |
-| M10 固定链接与二维码 | §6.2 Q01–Q05、Q02A |
+| M10 固定链接与二维码 | §6.2 Q01–Q05、Q02A、Q03A |
 | M11 批量交换与任务 | §6.3 B01–B08、J01–J02 |
 | M12 访问统计和运行提醒 | §8 O01–O16 |
 | M13 运维、教程与交接 | §1 健康探针、§8 O17–O21 |
@@ -89,7 +89,7 @@ ETag: "7"
 | 403 | ACCESS_DENIED、CSRF_INVALID、SELF_REVIEW_FORBIDDEN | 禁止当前动作，提示权限或换独立审核员。 |
 | 404 | RESOURCE_NOT_FOUND | 检查入口和品牌、型号、批次的归属关系。 |
 | 405 | METHOD_NOT_ALLOWED | 按 `Allow` 核对这个资源支持的方法。 |
-| 409 | STATE_CONFLICT、IDEMPOTENCY_CONFLICT、BATCH_DUPLICATE、ROUTE_PROTECTED、PUBLIC_DOMAIN_NOT_VERIFIED、BATCH_ROUTE_CONFLICT | 显示当前业务状态，刷新或修正请求。 |
+| 409 | STATE_CONFLICT、IDEMPOTENCY_CONFLICT、BATCH_DUPLICATE、ROUTE_PROTECTED、PUBLIC_DOMAIN_NOT_VERIFIED、BATCH_ROUTE_CONFLICT、BATCH_ROUTE_REQUIRED、LEGACY_DOMAIN_NOT_VERIFIED、LEGACY_ROUTE_CONFLICT | 显示当前业务状态，刷新或修正请求。 |
 | 412 / 428 | VERSION_MISMATCH / PRECONDITION_REQUIRED | 重新读资源并比较，保留员工尚未保存的修改。 |
 | 410 | ARTIFACT_EXPIRED | 提示产物已过保留期，可按当前权限重新创建导出。 |
 | 413 / 415 / 416 | FILE_TOO_LARGE / UNSUPPORTED_MEDIA_TYPE / INVALID_RANGE | 提示容量、格式或下载范围。 |
@@ -411,20 +411,21 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 
 ### 6.2 固定链接与二维码
 
-02.06 先交付固定地址占位：Q02A 首次登记一条 `reserved` 路由，Q02 读取同一资源；本阶段不发布线上页面、不生成二维码。历史旧码导入由 02.07 的 Q03 接入，公开页面、真实域名、发码和逐张核验分别由 03.05、04.01–04.04 交付。
+02.06 先交付固定地址占位：Q02A 首次登记一条 `reserved` 路由，Q02 读取同一资源；本阶段不发布线上页面、不生成二维码。02.07 的 Q03/Q03A 只登记已分发旧码的原始网址、身份键和证据；公开旧码解析、真实域名切换和回扫留到公开发布阶段。登记不会把 `reserved` 地址变成可访问页面，也不会改变 `canonical_url` 或 `qr_url`。
 
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | Q01 | GET | `/api/v1/batch-links` | 紧急 admin / 完整 staff | `brand_id`、`model_id`、`variant_id`、`q`、`state`、`verification_status`、公共分页。 | 200 分页 `BatchLink`。未正式可用的批次标示状态及无法量产导出的原因。 |
-| Q02 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 无。 | 200 `BatchRouteView`，附当前视图的强 ETag。未分配时 `state=unassigned`，`route_id,canonical_url,qr_url` 为 `null`。初次分配后 `state=reserved` 并返回规范地址。 |
+| Q02 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 无。 | 200 `BatchRouteView`，附当前视图的强 ETag `"<version>"`。未分配时 `state=unassigned`，`route_id,canonical_url,qr_url` 为 `null`。初次分配后 `state=reserved` 并返回规范地址。`legacy_urls` 返回旧码原文，按登记时间降序、ID 升序排列。登记旧码同时推进视图版本。 |
 | Q02A | PUT | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 正文为 JSON 空对象 `{}`，按管理端规则校验 CSRF。请求以批次资源路径天然幂等。 | 首次 201，`Location` 指向本路径，同时返回强 ETag 及 `state=reserved` 的 `BatchRouteView`。同一批次再次提交返回 200 和原地址，沿用既有登记。非空对象、缺失对象或未知字段返回 422。 |
-| Q03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 历史迁移或恢复时 | `legacy_url`、`evidence_ref`、`reason`，If-Match、幂等键。证据为已分发 URL 清单、打样或迁移记录。 | 202，`resource_id` 为兼容映射 ID。验证品牌域名、旧路径身份与已有归属，成功后记录历史解析映射。已占用地址和不受控域名返回 409。 |
+| Q03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 02.07 历史迁移或恢复 | JSON `{legacy_url,evidence_ref,reason,identity_keys?}`，`If-Match` 使用 Q02 的强 ETag，另传 `Idempotency-Key`。省略 `identity_keys` 时推断身份键，显式数组指定身份键，`[]` 表示仅按路径识别。 | 首次 201，`Location` 指向集合。相同请求重试 200。`data` 含 `{id,original_url,identity_keys,evidence_ref,reason,registered_at,status,version}`，`status=registered`，`version` 与响应 ETag 对应当前 Q02 视图。 |
+| Q03A | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 02.07 | `page` 默认 1，`page_size` 支持 10、20、50、100，默认 20。可用 `q` 对原始 URL 或证据引用做不区分大小写的包含查询。 | 200 `{items,total,page,page_size}`，每项省略 `version`，按登记时间降序、ID 升序排列。分页不合法时返回 422。 |
 | Q04 | POST | `/api/v1/bulk-runs/qr-exports` | 紧急 admin / 完整 staff | `selection` 和 `delivery=single/package`，幂等键必填。`single` 限 1 个批次。 | 202，`resource_id=run_id`。单码含 PNG/SVG 两份产物，批量为 ZIP、CSV 和验证结果。正式码只接受已生效真实 HTTPS 批次。 |
 | Q05 | GET | `/api/v1/bulk-runs/{run_id}/qr-items` | 紧急作业授权 admin / 完整作业授权 staff | `decode_status`、`sample_status`、公共分页。 | 200 分页 `QrItem`，列出逐批 PNG 与 SVG 解码、线上身份比对和错误。 |
 
-Q02/Q02A 的 `BatchRouteView` 为 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status,version}`。`product_label`、`color_label` 取当前型号和颜色展示名，改名后沿用已登记路径。02.06 的 `legacy_urls` 为 `[]`，`publication_id`、`issued_at`、`verified_at` 为 `null`，`verification_status` 为 `not_checked`。`version` 为批次、颜色、型号版本与主路由版本之和，未分配时主路由取零，ETag 使用该视图版本。
+Q02/Q02A 的 `BatchRouteView` 为 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status,version}`。`product_label` 和 `color_label` 取当前展示名。02.07 的 `publication_id`、`issued_at`、`verified_at` 为 `null`，`verification_status` 为 `not_checked`。`version` 是批次、型号、颜色及主路由版本之和。未分配时主路由版本按零计，Q03 每笔新登记递增主路由版本。
 
-首次分配只从本品牌 `brand_domains.state=verified`、`active_for_new_routes=true` 且 `tls_expires_at` 非空并晚于当前时间的域名中选择，不退回待验证、失败、停用或证书已过期的域名。地址为 `https://{host}/battery-info/m-{model_id.hex}/b-{batch_id.hex}`，`host` 取归一化小写 ASCII 主机名并随路由快照保存，`canonical_url` 由该 host 和 `exact_path` 拼接。`qr_url` 为 `canonical_url` 加 `?` 与已固定的 `issued_query=source=qr`，但 `issued_at=null`，02.06 不生成 PNG/SVG，也不代表已发码。每品牌最多一个启用新发码的域名；首次登记后再次请求直接读取原地址，新增发码域名或证书变化都不触发换址。`legacy_urls` 在 02.07 前保持空数组；`publication_id` 在 03.05 前为 `null`；`verified_at` 和 `verification_status` 直到 04.04 完成真实地址与独立解码核验才更新。
+首次分配只从本品牌 `brand_domains.state=verified`、`active_for_new_routes=true` 且 `tls_expires_at` 非空并晚于当前时间的域名中选择，不退回待验证、失败、停用或证书已过期的域名。地址为 `https://{host}/battery-info/m-{model_id.hex}/b-{batch_id.hex}`，`host` 取归一化小写 ASCII 主机名并随路由快照保存，`canonical_url` 由该 host 和 `exact_path` 拼接。`qr_url` 为 `canonical_url` 加 `?` 与已固定的 `issued_query=source=qr`，但 `issued_at=null`，02.06 不生成 PNG/SVG，也不代表已发码。每品牌最多一个启用新发码的域名；首次登记后再次请求直接读取原地址，新增发码域名或证书变化都不触发换址。`legacy_urls` 在 02.06 保持空数组，02.07 Q03 登记后按原文追加；`publication_id` 在 03.05 前为 `null`；`verified_at` 和 `verification_status` 直到 04.04 完成真实地址与独立解码核验才更新。
 
 首次占位在单一事务内写入一条 `kind=primary`、`state=reserved` 路由，把批次聚合版本加一，并写一条 `batch_route_reserve` 审计。并发的相同请求由唯一约束收敛为一笔登记，后到请求读取原记录；重试不新增路由、版本或审计。员工不调用 Q02/Q02A，通过 D09/D11 读取已有 `{id,url,state}`，管理员专用接口也不改变 `published_state=unpublished`。
 
@@ -448,9 +449,59 @@ ETag: "1"
 
 同一请求重试返回 `200 OK` 和首次登记的地址；未发生后续状态更新时 `ETag` 与首次一致，不写入审计。
 
-`BatchLink` 含 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status}`，用于 Q01 的链接管理。Q02/Q02A 的 `BatchRouteView` 使用同一组身份和地址字段并增加 `version`。路由按品牌正式绑定的域名、路径和内部关联定位。Q02/Q02A 按 02.06 阶段返回 `reserved` 状态和由 `issued_query` 决定的固定二维码候选地址。Q04 的逐张独立解码与导出清单以实际签发后的登记地址为准。首次分配后型号、颜色或标题改名均沿用旧地址，同一个物理批次再次申请仍使用同一固定链接。测试同名重建的记录须拥有不同内部 ID 和分配路径。已分发旧地址在 02.07 只可保留或映射回原批次。公开版本和路由均不存在时，返回可解释的状态；仅有 `reserved` 路由而尚无生效快照时，公开端仍按未上线处理。
+`BatchLink` 含 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status}`，用于 Q01 的链接管理。Q02/Q02A 的 `BatchRouteView` 使用同一组身份和地址字段并增加 `version`。路由按品牌正式绑定的域名、路径和内部关联定位。Q02/Q02A 按 02.06 阶段返回 `reserved` 状态和由 `issued_query` 决定的固定二维码候选地址。`legacy_urls` 同样是逐字符保留的原始旧 URL 数组；Q01 只展示登记归属，不应把仅有旧码登记的批次显示为已上线。Q04 的逐张独立解码与导出清单以实际签发后的登记地址为准。首次分配后型号、颜色或标题改名均沿用旧地址，同一个物理批次再次申请仍使用同一固定链接。测试同名重建的记录须拥有不同内部 ID 和分配路径。已分发旧地址在 02.07 只可保留或映射回原批次。公开版本和路由均不存在时，返回可解释的状态；仅有 `reserved` 路由而尚无生效快照时，公开端仍按未上线处理。
 
-02.06 只完成占位。02.07 才导入旧码和兼容路径；03.05 才让公开页按当前激活快照提供内容并在 Q02 中返回 `publication_id`；04.01 完成首批真实域名、DNS 和 HTTPS 发布；04.02 实际签发二维码并写 `issued_at`；04.03 生成批量码包；04.04 完成独立解码与线上身份核验，更新链接响应和核验记录中的 `verified_at`、`verification_status`。后续段落保留这些完整设计，不在 02.06 提前执行。
+02.06 只完成占位。02.07 的 Q03/Q03A 只登记旧码和兼容路径，不解析公开旧码、不切换真实域名、不做回扫；03.05 才让公开页按当前激活快照提供内容并在 Q02 中返回 `publication_id`；04.01 完成首批真实域名、DNS 和 HTTPS 发布；04.02 实际签发二维码并写 `issued_at`；04.03 生成批量码包；04.04 完成独立解码与线上身份核验，更新链接响应和核验记录中的 `verified_at`、`verification_status`。后续段落保留这些完整设计，不在 02.06 提前执行。
+
+#### 历史旧码登记（Q03/Q03A，02.07）
+
+Q03 只把已分发旧码的原始网址、身份键和证据绑定到已有主路由，不把 `legacy_url` 当作外部访问指令：服务端不请求、探测、截图或跳转该地址；不生成公开页面、不切换真实域名、不触发回扫，也不把 `reserved` 路由变成已上线。`evidence_ref` 是交接清单、码样或迁移记录的引用，不是可执行链接。
+
+请求字段为 `legacy_url`、`evidence_ref`、`reason` 和可选 `identity_keys`。匹配键和幂等摘要由服务端生成，未知字段返回 422。绝对 HTTPS URL 原样保存，最多 2048 字节，拒绝空白、控制字符、账户信息、IP 主机、非 443 端口和片段。证据引用与原因去除首尾空白后分别为 1–200 和 1–500 字符，不允许控制字符。`Idempotency-Key` 匹配 `[A-Za-z0-9._:-]{1,128}`。缺失返回 400 `IDEMPOTENCY_KEY_REQUIRED`。
+
+主机归一为小写 ASCII DNS 名称并去掉一个末尾点。登记使用本品牌已验证、证书尚有效的域名，允许停用新发码的旧域名。`exact_path` 保留原始路径，`path_key` 按 UTF-8 解码一次、折叠连续斜线并去掉末尾斜线，保留大小写。拒绝根路径、`.`、`..`、含反斜线的路径、二次编码及管理系统保留路径。以 `/battery-info` 开头的路径须带完整型号和批次两段。
+
+最多接受 32 个查询字段。查询键和值按表单规则解码一次，`+` 表示空格，非法转义、非法 UTF-8 或非法键名返回 422。省略 `identity_keys` 时，排除 `lang`、`source`、`fallback` 及 `utm_*` 后推断身份键。显式身份键也不能选择上述参数，最多 16 个，不可重复，每个键匹配 `[A-Za-z0-9._-]{1,64}`。选中键在 URL 中须恰好出现一次，值须含非空白字符。身份键排序后用表单规则生成 `identity_query`，最长 2048 字节。`[]` 仅按路径识别。
+
+同一 `(domain_id,path_key)` 采用同一组身份键，否则返回 409 `LEGACY_ROUTE_CONFLICT`。同一选择器的不同原文可登记到同一批次。不同批次争用同一选择器，或标准路径与其他批次历史路径重叠时拒绝。相同完整原文换一个幂等键也冲突。数据库通过域名行锁和触发器保护两种地址的写入，历史登记只允许追加。
+
+首次登记要求已有主路由，并使用当前 Q02 的强 ETag。缺少主路由为 409 `BATCH_ROUTE_REQUIRED`，域名未验证或证书过期为 409 `LEGACY_DOMAIN_NOT_VERIFIED`，跨品牌或未知批次为 404。`If-Match` 缺失返回 428 `PRECONDITION_REQUIRED`，格式不合法返回 400 `BAD_REQUEST`，新请求版本过期返回 412 `VERSION_MISMATCH`，可从 412 响应的 ETag 和 `details.current_version` 读取当前版本。
+
+新登记、主路由版本递增及 `batch_legacy_route_register` 审计在同一事务完成。幂等范围为操作者、品牌和批次，请求摘要由校验后的请求字段生成。同键同输入返回原记录及当前视图版本，即使有效格式的 `If-Match` 已过期。同键异输入返回 409 `IDEMPOTENCY_CONFLICT`。尚无主路由时，Q03A 对有效批次返回空页。
+
+~~~http
+POST /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches/614a89c9-deab-446b-8f9d-71103cdbdf5f/route/aliases
+Content-Type: application/json
+If-Match: "4"
+Idempotency-Key: legacy-2026-02-001
+X-CSRF-Token: example
+
+{
+  "legacy_url": "https://service.charmast.com/legacy//qr/?lang=en&batch=0001-A&utm_source=qr",
+  "evidence_ref": "handover-2026-02",
+  "reason": "已分发旧码登记",
+  "identity_keys": ["batch"]
+}
+
+HTTP/1.1 201 Created
+ETag: "5"
+Location: /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches/614a89c9-deab-446b-8f9d-71103cdbdf5f/route/aliases
+
+{
+  "data": {
+    "id": "b6727d0c-9d9d-4b90-9a0e-72e33d9c0c47",
+    "original_url": "https://service.charmast.com/legacy//qr/?lang=en&batch=0001-A&utm_source=qr",
+    "identity_keys": ["batch"],
+    "evidence_ref": "handover-2026-02",
+    "reason": "已分发旧码登记",
+    "registered_at": "2026-02-18T09:30:00Z",
+    "status": "registered",
+    "version": 5
+  }
+}
+~~~
+
+同一键重试返回 200、原登记记录及当前视图版本。Q02 的 `legacy_urls` 增加旧 URL 原文。内部解析先匹配同 Host 的标准路径，再按同 Host、历史路径和身份查询匹配一个批次。未知来源或不明确的身份参数返回无匹配。公开访问接入见 03.05。
 
 `selection` 二选一。显式选择使用 `{batch_ids:[...]}`；筛选快照使用 `{brand_ids:[...],model_ids:[...],from_month,to_month,states:[...]}`，跨品牌导出显示各自域名。筛选至少有一个明确限制。创建作业时去重并固化选择及当期发布版本，执行前和签发前复核域名、路由、发布版本和公开状态，版本变化时重新核验或返回 `409 QR_PUBLICATION_CHANGED`。编码地址由服务端从固定路由读取，包括已保留的规范参数；请求模型拒绝客户端传入任意 URL。准备产物但确认失败时，结果保留在私有诊断区。签发/下载时登记谁在何时获取了哪批实际生产二维码及作业清单，持久标记受保护地址并写入审计。
 
@@ -551,7 +602,7 @@ Q04 使用已存在批次的选择集。返回作业后，依次通过 J02、B03
 | P06 | GET | `/api/v1/brands/{brand_id}/seo-settings` | staff / 一期 | 品牌 UUID | `200 {brand_id,batch_noindex,support_enabled,verified_hosts,search_console_guide_url,version}` |
 | P07 | PATCH | `/api/v1/brands/{brand_id}/seo-settings` | admin / 一期 | `If-Match`；`verification_status?` 与 `verification_note?` 用于登记接入进度和证据，正式批次一期保持默认 `noindex` | `200` 更新设置、版本及审计记录；若二期未获准，开启收录返回 `409 FEATURE_NOT_ENABLED` |
 
-- 使用已验证的 Host、固定路径和此批次当前激活清单定位内容。`model_key`、`batch_key` 取已有永久地址，型号／颜色区分落实在分配记录；调整展示名、版式或内部域名策略时保留原固定地址的映射。官方域名首页、批次上级及未知组合返回 `404`。旧码别名在同品牌明确登记，正常同路径直达；确需迁移时按登记目标转接并逐码验收。入口无法切换其它品牌。旧码和 `source=qr` 在选择语言后仍保留归因上下文。02.06 的 `reserved` 路由只登记地址，不产生可访问页面；尚未生成并激活快照时仍按未上线处理，03.05 才接入本入口。
+- 使用已验证的 Host、固定路径和此批次当前激活清单定位内容。`model_key`、`batch_key` 取已有永久地址，型号／颜色区分落实在分配记录；调整展示名、版式或内部域名策略时保留原固定地址的映射。官方域名首页、批次上级及未知组合返回 `404`。旧码别名在同品牌明确登记后，公开发布阶段才按登记内容解析或转接并逐码验收；02.07 只登记，不产生公开响应。入口无法切换其它品牌。旧码和 `source=qr` 在选择语言后仍保留归因上下文。02.06 的 `reserved` 路由只登记地址，不产生可访问页面；尚未生成并激活快照时仍按未上线处理，03.05 才接入本入口。
 - `lang` 接受已配置语言标签。异常缺译按已批准英语和明确提示展示，并可用指向同批次 `?lang=en` 的同源临时跳转实现。跳转保持合法归因参数，原二维码仍命中同一批次。页面和语言在发布时固化，页面访问和语言切换在源站直接完成。按品牌、永久路径、语言和发布代数隔离缓存；根路径、后台、预览、样例及批次禁止误收录，保留 §7 选配支持中心的单独收录能力。
 - `entry_key` 是该品牌及批次当前清单内的引用键，媒资字节由经批准的 `file_version_id`、`sha256` 和源站内部键读取。存储桶和历史目录保持私有；经当前清单授权后返回 `Content-Type`、`Content-Disposition`、`Accept-Ranges: bytes`，可用文件内容哈希作强 ETag。授权检查先于返回 `304` 或处理 Range，撤下后对应入口和缓存同时失效，另一批次仍可凭自己的当前有效条目读取。文件同名时始终校验版本和摘要，外链不得携带管理凭据。PDF、图片预览分别使用对应的响应类型；禁止上传内容借公开报告路径以内联 HTML 或脚本执行。
 

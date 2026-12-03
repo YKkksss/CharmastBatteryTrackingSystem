@@ -127,6 +127,27 @@ export interface CatalogBatchRoute {
   version: number;
 }
 
+export interface BatchLegacyAlias {
+  evidence_ref: string;
+  id: string;
+  identity_keys: string[];
+  original_url: string;
+  reason: string;
+  registered_at: string;
+  status: 'registered';
+}
+
+export interface BatchLegacyAliasInput {
+  evidence_ref: string;
+  identity_keys?: string[];
+  legacy_url: string;
+  reason: string;
+}
+
+export interface BatchLegacyRegistration extends BatchLegacyAlias {
+  version: number;
+}
+
 export interface ModelWrite {
   brand_model: string;
   factory_model: string;
@@ -260,6 +281,41 @@ export const catalogApi = {
       `${batchPath(brand, batch)}/route`,
       {},
       { signal },
+    );
+  },
+  batchRoute(brand: string, batch: string, signal?: AbortSignal) {
+    return get<CatalogBatchRoute>(`${batchPath(brand, batch)}/route`, signal);
+  },
+  batchLegacyAliases(
+    brand: string,
+    batch: string,
+    params: CatalogQuery,
+    signal?: AbortSignal,
+  ) {
+    return list<BatchLegacyAlias>(
+      `${batchPath(brand, batch)}/route/aliases`,
+      params,
+      signal,
+    );
+  },
+  registerBatchLegacyAlias(
+    brand: string,
+    batch: string,
+    data: BatchLegacyAliasInput,
+    version: number,
+    key: string,
+    signal?: AbortSignal,
+  ) {
+    return requestClient.post<BatchLegacyRegistration>(
+      `${batchPath(brand, batch)}/route/aliases`,
+      data,
+      {
+        headers: {
+          'Idempotency-Key': key,
+          'If-Match': `"${version}"`,
+        },
+        signal,
+      },
     );
   },
   batchDefaults(
