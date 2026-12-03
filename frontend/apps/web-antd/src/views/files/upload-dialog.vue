@@ -12,6 +12,8 @@ import {
   watch,
 } from 'vue';
 
+import { Inbox } from '@vben/icons';
+
 import {
   Alert,
   Button,
@@ -23,7 +25,7 @@ import {
   Modal,
   Progress,
   Select,
-  Upload,
+  UploadDragger,
 } from 'ant-design-vue';
 
 import { libraryApi } from '#/api/core/files';
@@ -304,17 +306,27 @@ async function submit() {
               />
             </FormItem>
           </div>
-          <Upload
-            :accept="'.pdf,.png,.jpg,.jpeg,.webp,.gif'"
+          <UploadDragger
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif"
+            class="focus-within:ring-2 focus-within:ring-ring"
             :before-upload="selectFile"
             :disabled="running"
+            :height="144"
+            :multiple="false"
             :show-upload-list="false"
+            @dragover.prevent
+            @drop.prevent
+            @reject="error = $t('files.unsupported')"
           >
-            <Button :disabled="running">{{ $t('files.choose') }}</Button>
-          </Upload>
-          <span v-if="file" class="ml-3 break-all text-sm">{{
-            file.name
-          }}</span>
+            <p class="ant-upload-drag-icon">
+              <Inbox aria-hidden="true" class="mx-auto size-8 text-primary" />
+            </p>
+            <p class="ant-upload-text">{{ $t('files.dropFile') }}</p>
+            <p class="ant-upload-hint">{{ $t('files.dropFileHint') }}</p>
+          </UploadDragger>
+          <p v-if="file" class="mt-3 break-all text-sm" role="status">
+            {{ $t('files.selectedFile', { name: file.name }) }}
+          </p>
         </Form>
       </section>
       <section
