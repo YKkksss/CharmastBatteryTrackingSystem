@@ -27,6 +27,17 @@ const coreRoutes: RouteRecordRaw[] = [
     children: [],
   },
   {
+    component: () => import('#/views/_core/fallback/session-unavailable.vue'),
+    meta: {
+      hideInBreadcrumb: true,
+      hideInMenu: true,
+      hideInTab: true,
+      title: 'page.auth.sessionUnavailableTitle',
+    },
+    name: 'SessionUnavailable',
+    path: '/auth/session-unavailable',
+  },
+  {
     component: () => import('#/layouts/auth.vue'),
     meta: { hideInTab: true, title: 'Authentication' },
     name: 'Authentication',

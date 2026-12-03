@@ -33,20 +33,34 @@ function setupCommonGuard(router: Router) {
 
 function setupAccessGuard(router: Router) {
   router.beforeEach(async (to) => {
-    const authStore = useAuthStore();
     const defaultPath = preferences.app.defaultHomePath;
-
-    if (to.name === 'Login') {
-      const session = await authStore.restoreSession();
-      return session ? safeReturnPath(to.query.redirect, defaultPath) : true;
-    }
-    if (coreRouteNames.includes(to.name) || to.meta.ignoreAccess) {
+    const isLogin = to.name === 'Login';
+    if (
+      !isLogin &&
+      (coreRouteNames.includes(to.name) || to.meta.ignoreAccess)
+    ) {
       return true;
     }
 
-    const session = await authStore.restoreSession();
-    if (!session) {
-      const next = safeReturnPath(to.fullPath, defaultPath);
+    const authStore = useAuthStore();
+    const result = await authStore.restoreSession();
+    const next = safeReturnPath(
+      isLogin ? to.query.redirect : to.fullPath,
+      defaultPath,
+    );
+    if (result.status === 'unavailable') {
+      return {
+        name: 'SessionUnavailable',
+        query: { redirect: next },
+        replace: true,
+      };
+    }
+
+    if (isLogin) {
+      return result.status === 'authenticated' ? next : true;
+    }
+
+    if (result.status === 'anonymous') {
       return {
         path: LOGIN_PATH,
         query: next === defaultPath ? {} : { redirect: next },
@@ -54,6 +68,7 @@ function setupAccessGuard(router: Router) {
       };
     }
 
+    const { session } = result;
     const accessStore = useAccessStore();
     if (accessStore.isAccessChecked) {
       return true;

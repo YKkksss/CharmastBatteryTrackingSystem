@@ -7,7 +7,9 @@
     "displayName": "Display name",
     "loginFailed": "Sign-in did not complete. Check your connection and try again.",
     "logoutFailed": "Sign-out could not be confirmed. Try again shortly.",
+    "retryConnection": "Retry connection",
     "sessionUnavailable": "The sign-in service is temporarily unavailable. Try again shortly.",
+    "sessionUnavailableTitle": "Could not connect to the admin service",
     "usernameFormat": "Use 3–64 English letters, digits, periods, underscores, or hyphens, starting with a letter or digit."
   },
   "brand": {

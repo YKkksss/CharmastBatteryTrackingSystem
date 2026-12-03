@@ -17,6 +17,11 @@ import { $t } from '#/locales';
 import { safeReturnPath } from '#/router/return-path';
 import { routes } from '#/router/routes';
 
+type SessionRestoreResult =
+  | { session: StaffSession; status: 'authenticated' }
+  | { status: 'anonymous' }
+  | { status: 'unavailable' };
+
 export const useAuthStore = defineStore('auth', () => {
   const accessStore = useAccessStore();
   const userStore = useUserStore();
@@ -26,12 +31,12 @@ export const useAuthStore = defineStore('auth', () => {
   const sessionError = ref('');
   const loginLoading = ref(false);
   const logoutLoading = ref(false);
-  let pendingSession: Promise<null | StaffSession> | undefined;
+  let pendingSession: Promise<SessionRestoreResult> | undefined;
   let sessionRevision = 0;
 
   accessStore.$reset();
 
-  function restoreSession(force = false): Promise<null | StaffSession> {
+  function restoreSession(force = false): Promise<SessionRestoreResult> {
     if (pendingSession) {
       return pendingSession;
     }
@@ -40,16 +45,21 @@ export const useAuthStore = defineStore('auth', () => {
       sessionChecked.value &&
       (!session.value || Date.parse(session.value.expires_at) > Date.now())
     ) {
-      return Promise.resolve(session.value);
+      return Promise.resolve(
+        session.value
+          ? { session: session.value, status: 'authenticated' }
+          : { status: 'anonymous' },
+      );
     }
 
     const revision = sessionRevision;
     pendingSession = getSessionApi()
-      .then((result) => {
+      .then<SessionRestoreResult>((result) => {
         if (revision !== sessionRevision) {
-          return null;
+          return { status: 'anonymous' };
         }
         session.value = result;
+        sessionChecked.value = true;
         sessionError.value = '';
         userStore.setUserInfo({
           avatar: '',
@@ -58,30 +68,34 @@ export const useAuthStore = defineStore('auth', () => {
           userId: result.user.id,
           username: result.user.username,
         });
-        return result;
+        return { session: result, status: 'authenticated' };
       })
-      .catch((error: unknown) => {
-        if (revision === sessionRevision) {
-          const hadSession = session.value !== null;
-          session.value = null;
-          if (hadSession) {
-            userStore.$reset();
-            accessStore.$reset();
-            resetStaticRoutes(router, routes);
-          }
-          sessionError.value = '';
-          if (getHttpStatus(error) !== 401) {
-            sessionError.value = $t('page.auth.sessionUnavailable');
-          } else if (hadSession) {
-            sessionError.value = $t('ui.fallback.http.unauthorized');
-          }
+      .catch<SessionRestoreResult>((error: unknown) => {
+        if (revision !== sessionRevision) {
+          return { status: 'anonymous' };
         }
-        return null;
+        if (getHttpStatus(error) !== 401) {
+          sessionChecked.value = false;
+          sessionError.value = $t('page.auth.sessionUnavailable');
+          return { status: 'unavailable' };
+        }
+
+        const hadSession = session.value !== null;
+        session.value = null;
+        sessionChecked.value = true;
+        if (hadSession) {
+          userStore.$reset();
+          accessStore.$reset();
+          resetStaticRoutes(router, routes);
+        }
+        sessionError.value = hadSession
+          ? $t('ui.fallback.http.unauthorized')
+          : '';
+        return { status: 'anonymous' };
       })
       .finally(() => {
         if (revision === sessionRevision) {
           pendingSession = undefined;
-          sessionChecked.value = true;
         }
       });
 
@@ -98,15 +112,21 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       await loginApi(params);
       const current = await restoreSession(true);
-      if (!current) {
-        sessionError.value = $t('page.auth.sessionUnavailable');
-        return;
-      }
       const next = safeReturnPath(
         router.currentRoute.value.query.redirect,
         preferences.app.defaultHomePath,
       );
-      await router.replace(next);
+      if (current.status === 'authenticated') {
+        await router.replace(next);
+      } else if (current.status === 'unavailable') {
+        await router.replace({
+          name: 'SessionUnavailable',
+          query: { redirect: next },
+          replace: true,
+        });
+      } else {
+        sessionError.value = $t('page.auth.loginFailed');
+      }
     } catch (error) {
       sessionError.value = getApiMessage(error, $t('page.auth.loginFailed'));
     } finally {
