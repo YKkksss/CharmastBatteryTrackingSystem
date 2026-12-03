@@ -63,6 +63,18 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'CatalogBatchIntake',
+    path: `${brandPath}/batches/intake`,
+    component: () => import('#/views/catalog/batch-intake.vue'),
+    meta: {
+      activePath: '/manage/batches',
+      authority: ['admin'],
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('batch-intake.entry'),
+    },
+  },
+  {
     name: 'CatalogBatch',
     path: `${brandPath}/batches/:batchId`,
     component: () => import('#/views/catalog/batch-detail.vue'),

@@ -21,6 +21,7 @@ from app.errors import (
     validation_error_handler,
 )
 from app.modules.auth.routes import router as auth_router
+from app.modules.catalog.bulk_routes import router as bulk_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.logos import router as logo_router
 from app.modules.catalog.routes import router as catalog_router
@@ -117,12 +118,13 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         app.add_middleware(
             Cors, allow_origins=config.cors_origins, allow_credentials=True,
             allow_methods=["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"],
-            allow_headers=["*"], expose_headers=["X-Request-Id"],
+            allow_headers=["*"], expose_headers=["Content-Disposition", "ETag", "Location", "X-Request-Id"],
         )
     app.add_middleware(RequestMetadata)
     app.include_router(auth_router)
     app.include_router(catalog_router)
     app.include_router(entry_router)
+    app.include_router(bulk_router)
     app.include_router(logo_router)
 
     @app.api_route("/health/live", methods=["GET", "HEAD"])

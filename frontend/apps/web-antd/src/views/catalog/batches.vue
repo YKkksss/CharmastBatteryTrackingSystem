@@ -7,6 +7,7 @@ import { computed, reactive, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { Search } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
@@ -49,6 +50,12 @@ const router = useRouter();
 const editor = useTemplateRef('editor');
 const workspace = useCatalogBrand('CatalogBatches');
 const { brand, brandError, brandLoading, brandOptions } = workspace;
+const userStore = useUserStore();
+const canIntake = computed(
+  () =>
+    brand.value?.status === 'active' &&
+    userStore.userInfo?.roles?.includes('admin'),
+);
 const more = ref(false);
 const validation = ref('');
 const page = computed(() => pageIn(route.query.page));
@@ -241,6 +248,15 @@ function getDraft(value: CatalogBatch['draft_state']) {
 function getPublication(value: CatalogBatch['published_state']) {
   return publicationOptions.value.find((item) => item.value === value);
 }
+
+function openIntake() {
+  if (!brand.value || !canIntake.value) return;
+  void router.push({
+    name: 'CatalogBatchIntake',
+    params: { brandKey: brand.value.code },
+    query: route.query,
+  });
+}
 </script>
 
 <template>
@@ -255,6 +271,9 @@ function getPublication(value: CatalogBatch['published_state']) {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
+      <Button v-if="canIntake" @click="openIntake">{{
+        $t('batch-intake.entry')
+      }}</Button>
       <Button
         v-if="brand?.status === 'active'"
         type="primary"
