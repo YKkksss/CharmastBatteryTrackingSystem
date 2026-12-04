@@ -44,6 +44,7 @@ const multiline = computed(
   color: #4b5563;
   -webkit-text-fill-color: #4b5563;
   background-color: #fff;
+  cursor: not-allowed;
   opacity: 1;
 }
 </style>
