@@ -37,14 +37,33 @@ import {
 const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
-const workspace = useCatalogBrand('CatalogModels');
-const {
-  brand,
-  brandError,
-  brandLoading,
-  brandOptions,
-  modelCreationBrandOptions,
-} = workspace;
+const workspace = useCatalogBrand('CatalogModels', { allowAllBrands: true });
+const { brand, brandError, brandLoading, brands, modelCreationBrandOptions } =
+  workspace;
+const brandKey = computed(() => paramText(route.query.brand));
+const allBrands = computed(() => !brandKey.value);
+const missingBrand = computed(
+  () =>
+    !allBrands.value &&
+    !brand.value &&
+    !brandLoading.value &&
+    !brandError.value,
+);
+const brandOptions = computed(() => [
+  { label: $t('catalog.all'), value: '' },
+  ...(brands.value ?? []).map((item) => ({
+    label: item.internal_name,
+    value: item.code,
+  })),
+]);
+const canCreate = computed(
+  () =>
+    !brandLoading.value &&
+    !brandError.value &&
+    (allBrands.value
+      ? modelCreationBrandOptions.value.some((option) => !option.disabled)
+      : brand.value?.status === 'active'),
+);
 const status = computed(() => paramText(route.query.status));
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
@@ -52,9 +71,9 @@ const appliedSearch = computed(() => paramText(route.query.q).slice(0, 120));
 const search = ref('');
 watch(appliedSearch, (value) => (search.value = value), { immediate: true });
 const key = computed(() =>
-  brand.value
+  !brandLoading.value && !brandError.value && !missingBrand.value
     ? ([
-        brand.value.id,
+        brand.value?.id,
         appliedSearch.value,
         status.value,
         page.value,
@@ -64,19 +83,20 @@ const key = computed(() =>
 );
 const { data, error, loading, reload } = useCatalogLoad(
   key,
-  ([id, q, state, current, size], signal) =>
-    catalogApi.models(
-      id,
-      {
-        q: q || undefined,
-        status: state || undefined,
-        page: current,
-        page_size: size,
-      },
-      signal,
-    ),
+  ([id, q, state, current, size], signal) => {
+    const params = {
+      q: q || undefined,
+      status: state || undefined,
+      page: current,
+      page_size: size,
+    };
+    return id
+      ? catalogApi.models(id, params, signal)
+      : catalogApi.allModels(params, signal);
+  },
 );
 const columns = computed<TableColumnsType<CatalogModel>>(() => [
+  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 140 },
   { title: $t('catalog.brandModel'), dataIndex: 'brand_model', width: 170 },
   { title: $t('catalog.factoryModel'), dataIndex: 'factory_model', width: 165 },
   { title: $t('catalog.color'), key: 'colors', width: 155 },
@@ -94,12 +114,12 @@ function navigate(
   state: string,
   current = 1,
   size = pageSize.value,
+  selectedBrand = brandKey.value,
 ) {
-  if (!brand.value) return;
   void router.replace({
-    name: 'CatalogModels',
-    params: { brandKey: brand.value.code },
+    name: 'CatalogModelsHome',
     query: queryValues({
+      brand: selectedBrand,
       q: q.trim(),
       status: state,
       page: current,
@@ -108,50 +128,52 @@ function navigate(
   });
 }
 
+function changeBrand(value: unknown) {
+  if (typeof value === 'string') {
+    navigate(search.value, status.value, 1, pageSize.value, value);
+  }
+}
+
 function changeStatus(value: unknown) {
   navigate(search.value, paramText(value));
 }
 
 function resetSearch() {
   search.value = '';
-  navigate('', '');
+  navigate('', '', 1, pageSize.value, '');
 }
 
 function openBatches() {
-  if (brand.value) {
-    void router.push({
-      name: 'CatalogBatches',
-      params: { brandKey: brand.value.code },
-    });
-  }
+  void router.push(
+    brand.value
+      ? {
+          name: 'CatalogBatches',
+          params: { brandKey: brand.value.code },
+        }
+      : { name: 'CatalogBatchesHome' },
+  );
 }
 
 function onModelSaved(brandId: string) {
-  if (brandId === brand.value?.id) reload();
+  if (allBrands.value || brandId === brand.value?.id) reload();
   else workspace.chooseBrand(brandId);
 }
 </script>
 
 <template>
   <CatalogPage
+    allow-all-brands
     :brand-error="brandError"
-    :brand-id="brand?.id"
     :brand-loading="brandLoading"
-    :brand-options="brandOptions"
     :description="$t('catalog.modelDescription')"
     :title="$t('catalog.models')"
-    @brand="workspace.chooseBrand"
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button v-if="brand" @click="openBatches">{{
+      <Button v-if="brands?.length" @click="openBatches">{{
         $t('catalog.openBatches')
       }}</Button>
-      <Button
-        v-if="brand?.status === 'active'"
-        type="primary"
-        @click="editor?.open()"
-      >
+      <Button v-if="canCreate" type="primary" @click="editor?.open()">
         <template #icon><Plus class="size-4" /></template>
         {{ $t('catalog.addModel') }}
       </Button>
@@ -166,6 +188,16 @@ function onModelSaved(brandId: string) {
         class="flex flex-wrap items-center gap-2 p-3"
         @submit.prevent="navigate(search, status)"
       >
+        <Select
+          class="w-36"
+          :aria-label="$t('catalog.brand')"
+          :options="brandOptions"
+          :placeholder="$t('catalog.brand')"
+          :value="allBrands ? '' : brand?.code"
+          option-filter-prop="label"
+          show-search
+          @change="changeBrand"
+        />
         <Input
           v-model:value="search"
           :aria-label="$t('catalog.modelSearch')"
@@ -190,8 +222,15 @@ function onModelSaved(brandId: string) {
         <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
         <Button @click="resetSearch">{{ $t('catalog.clear') }}</Button>
       </form>
+      <Alert
+        v-if="missingBrand"
+        class="mx-3 mb-3"
+        :message="$t('catalog.brandMissing')"
+        show-icon
+        type="warning"
+      />
       <Skeleton
-        v-if="loading && !data"
+        v-else-if="loading && !data"
         class="px-4 py-4"
         :paragraph="{ rows: 4 }"
         active
@@ -203,14 +242,16 @@ function onModelSaved(brandId: string) {
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: 840 }"
+        :scroll="{ x: 1000 }"
         row-key="id"
       >
         <template #emptyText>
           <Empty
             :description="
               $t(
-                appliedSearch || status ? 'catalog.noMatch' : 'catalog.noItems',
+                appliedSearch || status || !allBrands
+                  ? 'catalog.noMatch'
+                  : 'catalog.noItems',
               )
             "
             :image="Empty.PRESENTED_IMAGE_SIMPLE"
@@ -240,12 +281,12 @@ function onModelSaved(brandId: string) {
           <template v-else-if="column.key === 'updated_by'">{{
             record.updated_by_name ?? '—'
           }}</template>
-          <template v-else-if="column.key === 'action' && brand">
+          <template v-else-if="column.key === 'action'">
             <RouterLink
               class="font-medium text-primary hover:underline"
               :to="{
                 name: 'CatalogModel',
-                params: { brandKey: brand.code, modelId: record.id },
+                params: { brandKey: record.brand_code, modelId: record.id },
                 query: route.query,
               }"
               >{{ $t('catalog.details') }}</RouterLink
@@ -264,8 +305,8 @@ function onModelSaved(brandId: string) {
       />
     </div>
     <IdentityEditor
-      v-if="brand"
-      :key="brand.id"
+      v-if="canCreate"
+      :key="brand?.id"
       ref="editor"
       :brand="brand"
       :model-creation-brand-options="modelCreationBrandOptions"

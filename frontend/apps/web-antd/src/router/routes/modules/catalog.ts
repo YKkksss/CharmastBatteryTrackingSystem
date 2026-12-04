@@ -12,7 +12,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/models',
     component: modelList,
     meta: {
-      hideInTab: true,
+      fullPathKey: false,
       icon: 'lucide:boxes',
       order: 20,
       title: $t('catalog.modelsMenu'),
@@ -32,11 +32,20 @@ const routes: RouteRecordRaw[] = [
   {
     name: 'CatalogModels',
     path: `${brandPath}/models`,
-    component: modelList,
+    redirect: (to) => ({
+      name: 'CatalogModelsHome',
+      params: {},
+      query: {
+        ...to.query,
+        brand: to.params.brandKey,
+      },
+      hash: to.hash,
+    }),
     meta: {
       activePath: '/manage/models',
       fullPathKey: false,
       hideInMenu: true,
+      hideInTab: true,
       title: $t('catalog.models'),
     },
   },

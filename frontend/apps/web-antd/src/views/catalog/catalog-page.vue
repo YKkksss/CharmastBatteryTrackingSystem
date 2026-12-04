@@ -5,10 +5,11 @@ import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
 defineProps<{
+  allowAllBrands?: boolean;
   brandError: string;
   brandId?: string | undefined;
   brandLoading: boolean;
-  brandOptions: { label: string; value: string }[];
+  brandOptions?: { label: string; value: string }[];
   description: string;
   title: string;
 }>();
@@ -33,7 +34,7 @@ function selectBrand(value: unknown) {
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <Select
-            v-if="brandOptions.length"
+            v-if="brandOptions?.length"
             class="w-36"
             :aria-label="$t('catalog.brand')"
             :options="brandOptions"
@@ -59,7 +60,7 @@ function selectBrand(value: unknown) {
           }}</Button>
         </template>
       </Alert>
-      <slot v-else-if="brandId"></slot>
+      <slot v-else-if="brandId || allowAllBrands"></slot>
     </div>
   </StaffPage>
 </template>

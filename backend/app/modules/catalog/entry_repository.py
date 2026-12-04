@@ -37,6 +37,7 @@ COMMON_COLUMNS = """
 MODEL = Entry(
     "model", "product_models", "model_default", f"""
     {COMMON_COLUMNS}, e.model_key, e.factory_model, e.brand_model,
+    brand.code AS brand_code, brand.internal_name AS brand_name,
     s.id AS default_subject_id,
     ARRAY(SELECT v.color_name FROM public.model_variants v
           WHERE v.brand_id = e.brand_id AND v.model_id = e.id
@@ -44,6 +45,7 @@ MODEL = Entry(
     (SELECT count(*) FROM public.model_variants v WHERE v.brand_id = e.brand_id AND v.model_id = e.id) AS variant_count
     """, """
     FROM public.product_models e
+    JOIN public.brand_workspaces brand ON brand.id = e.brand_id
     JOIN public.app_users updater ON updater.id = e.updated_by
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.model_id = e.id
     """, ("e.factory_model", "e.brand_model", "e.model_key"), "brand_model",
@@ -291,17 +293,28 @@ async def list_entries(
     conditions, params = scoped(entry, brand_id, parent_id)
     if entry is VARIANT:
         await check_parent(connection, MODEL, brand_id, parent_id)
+    if isinstance(query, BatchQuery):
+        await add_batch_filters(connection, brand_id, query, conditions, params)
+    return await entry_page(connection, entry, query, conditions, params)
+
+
+async def list_models(connection, query: NamedQuery) -> dict:
+    return await entry_page(connection, MODEL, query, [], [])
+
+
+async def entry_page(
+    connection, entry: Entry, query: NamedQuery | BatchQuery, conditions: list[str], params: list,
+) -> dict:
     if query.status is not None:
         conditions.append("e.status = %s")
         params.append(query.status)
-    if isinstance(query, BatchQuery):
-        await add_batch_filters(connection, brand_id, query, conditions, params)
     add_search(conditions, params, entry.search_columns, query.q, model_colors=entry is MODEL)
     sort_field = query.sort.removeprefix("-")
     column = entry.name_column if sort_field == "name" else sort_field
     direction = "DESC" if query.sort.startswith("-") else "ASC"
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
     return await page_result(
-        connection, f"SELECT {entry.select} {entry.relations} WHERE {' AND '.join(conditions)}",
+        connection, f"SELECT {entry.select} {entry.relations}{where}",
         f"{column} {direction}, id", params, query,
     )
 

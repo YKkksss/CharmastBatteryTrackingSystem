@@ -87,7 +87,7 @@
   "keyRule": "以英文字母或数字开头，可以使用英文字母、数字、点、下划线和连字符。",
   "loadFailed": "暂时无法加载，请重试。",
   "model": "型号",
-  "modelDescription": "在当前品牌下维护产品型号、颜色和继承来源。",
+  "modelDescription": "按品牌查找产品型号，维护颜色和默认资料。",
   "modelDetail": "型号详情与颜色列表",
   "modelDetailDescription": "维护型号和颜色，保留稳定标识。",
   "modelIdentity": "型号身份",

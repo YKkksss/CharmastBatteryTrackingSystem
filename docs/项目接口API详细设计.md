@@ -186,6 +186,7 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | D01 | GET | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `q,status,sort,page,page_size` | 200 Model 列表，可按工厂或品牌型号搜索。 |
+| D01A | GET | `/api/v1/catalog/models` | staff / 紧急 | `q,status,sort,page,page_size` | 200 全部品牌的 Model 列表，统一排序和分页。与 D01 都返回 `brand_id,brand_code,brand_name`，支持按工厂型号、品牌型号、颜色搜索。 |
 | D02 | POST | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `factory_model,brand_model`，可选稳定 `model_key`，幂等键 | 201 Model，初始化型号默认资料，取本品牌有效模板。 |
 | D03 | GET | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急 | 路径 ID | 200 Model 及 ETag，附颜色数量和默认资料 ID。 |
 | D04 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急；归档 admin | `factory_model,brand_model,status`，If-Match，归档理由 | 200 Model。保持 `model_key`，展示变更纳入待审资料；归档复核经营及路由保护。 |

@@ -57,6 +57,21 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
             read_model = (await client.get(f"{brand_path}/models", params={"q": "银灰", "sort": "name"})).json()["data"]
             assert read_model["total"] == 1 and read_model["items"][0]["variant_count"] == 2
             assert set(read_model["items"][0]["color_names"]) == {"深灰", "银灰"}
+            all_models = "/api/v1/catalog/models"
+            result = await client.get(all_models, params={"page_size": 10})
+            assert result.status_code == 200, result.text
+            data = result.json()["data"]
+            assert data["total"] == 2
+            assert {(row["id"], row["brand_code"], row["brand_name"]) for row in data["items"]} == {
+                (model["id"], first["code"], first["internal_name"]),
+                (other_model["id"], second["code"], second["internal_name"]),
+            }
+            filtered = (await client.get(all_models, params={"q": "银灰", "status": "active"})).json()["data"]
+            assert filtered["total"] == 1 and filtered["items"][0]["id"] == model["id"]
+            next_page = (await client.get(all_models, params={"page": 2, "page_size": 10})).json()["data"]
+            assert next_page["total"] == 2 and next_page["items"] == []
+            other_models = (await client.get(f"{other_path}/models")).json()["data"]
+            assert [row["id"] for row in other_models["items"]] == [other_model["id"]]
 
             batches = f"{brand_path}/batches"
             initial = {"product_name": "测试型号", "rated_capacity": "2.6 Ah"}

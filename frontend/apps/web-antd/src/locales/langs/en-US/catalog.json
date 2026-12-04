@@ -87,7 +87,7 @@
   "keyRule": "Start with a letter or number. Letters, numbers, periods, underscores, and hyphens are allowed.",
   "loadFailed": "Unable to load. Please try again.",
   "model": "Model",
-  "modelDescription": "Maintain models, colors, and inheritance for the active brand.",
+  "modelDescription": "Find models by brand and manage their colors and default details.",
   "modelDetail": "Model details and colors",
   "modelDetailDescription": "Maintain model information and colors while keeping stable keys.",
   "modelIdentity": "Model identity",

@@ -139,8 +139,7 @@ function editVariant(id: string) {
         v-if="brand"
         class="mb-3 inline-block text-sm text-primary hover:underline"
         :to="{
-          name: 'CatalogModels',
-          params: { brandKey: brand.code },
+          name: 'CatalogModelsHome',
           query: route.query,
         }"
       >

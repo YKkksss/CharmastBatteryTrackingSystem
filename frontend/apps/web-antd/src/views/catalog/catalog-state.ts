@@ -48,11 +48,14 @@ export function useCatalogLoad<Key, Data>(
   return { data, error, loading, reload: () => refresh.value++ };
 }
 
-export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
+export function useCatalogBrand(
+  section: 'CatalogBatches' | 'CatalogModels',
+  { allowAllBrands = false } = {},
+) {
   const route = useRoute();
   const router = useRouter();
   const entryName = `${section}Home`;
-  const isEntryPage = route.name === entryName;
+  const isEntryPage = !allowAllBrands && route.name === entryName;
   const navigationError = ref('');
   const userStore = useUserStore();
   const accountId = computed(() => userStore.userInfo?.userId);
@@ -70,7 +73,9 @@ export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
     }
     return brands.sort((a, b) => a.code.localeCompare(b.code));
   });
-  const routeBrand = computed(() => paramText(route.params.brandKey));
+  const routeBrand = computed(() =>
+    paramText(allowAllBrands ? route.query.brand : route.params.brandKey),
+  );
   const resolvedBrand = computed(() => {
     if (routeBrand.value) {
       return result.data.value?.find(
@@ -78,6 +83,7 @@ export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
           item.code === routeBrand.value || item.id === routeBrand.value,
       );
     }
+    if (allowAllBrands) return undefined;
     return (
       result.data.value?.find((item) => item.id === selection.value) ??
       result.data.value?.find((item) => item.status === 'active') ??
@@ -103,7 +109,12 @@ export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
   const brandError = computed(() => {
     if (navigationError.value) return navigationError.value;
     if (result.error.value) return result.error.value;
-    if (!result.loading.value && result.data.value && !resolvedBrand.value) {
+    if (
+      !allowAllBrands &&
+      !result.loading.value &&
+      result.data.value &&
+      !resolvedBrand.value
+    ) {
       return $t(
         routeBrand.value ? 'catalog.brandMissing' : 'page.brand.noWorkspaces',
       );
@@ -152,6 +163,7 @@ export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
     brandError,
     brandLoading,
     brandOptions,
+    brands: result.data,
     chooseBrand,
     modelCreationBrandOptions,
     reloadBrands: () => {

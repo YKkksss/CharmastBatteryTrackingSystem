@@ -11,7 +11,7 @@ from app.modules.catalog.brand_support import (
     brand_connection, require_brand_admin, require_idempotency_key, require_version, version_response,
 )
 from app.modules.catalog.entry_repository import (
-    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, dashboard_summary, fetch_entry, list_entries, list_owners,
+    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, dashboard_summary, fetch_entry, list_entries, list_models, list_owners,
     read_batch_defaults, read_model_defaults, update_catalog_entry, update_model_defaults,
 )
 from app.modules.catalog.entry_schemas import (
@@ -91,6 +91,13 @@ async def get_owners(request: Request, query: Annotated[PageQuery, Query()]):
 @router.get(MODELS)
 async def get_models(request: Request, brand_id: UUID, query: Annotated[NamedQuery, Query()]):
     return await read_list(request, MODEL, brand_id, query)
+
+
+@router.get("/catalog/models")
+async def get_catalog_models(request: Request, query: Annotated[NamedQuery, Query()]):
+    async with brand_connection(request) as connection:
+        data = await list_models(connection, query)
+    return success(request, data)
 
 
 @router.post(MODELS, status_code=201)

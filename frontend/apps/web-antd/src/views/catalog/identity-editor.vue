@@ -25,7 +25,7 @@ import { useCatalogEditor } from './catalog-editor-state';
 type Item = CatalogModel | CatalogVariant;
 
 const props = defineProps<{
-  brand: BrandWorkspace;
+  brand?: BrandWorkspace | undefined;
   modelCreationBrandOptions?: {
     disabled: boolean;
     label: string;
@@ -37,7 +37,12 @@ const emit = defineEmits<{ saved: [brandId: string] }>();
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const editing = shallowRef<Item>();
-const fields = reactive({ brandId: '', key: '', name: '', factory: '' });
+const fields = reactive<{
+  brandId: string | undefined;
+  factory: string;
+  key: string;
+  name: string;
+}>({ brandId: undefined, factory: '', key: '', name: '' });
 const reading = ref(false);
 const choosingBrand = computed(() => !props.model && !editing.value);
 const title = computed(() =>
@@ -55,7 +60,7 @@ let controller: AbortController | undefined;
 
 function fill(item?: Item) {
   editing.value = item;
-  fields.brandId = props.brand.id;
+  fields.brandId = props.brand?.id;
   fields.key = item
     ? 'color_key' in item
       ? item.color_key
@@ -87,7 +92,8 @@ function open(item?: Item) {
 }
 
 async function reload() {
-  if (!editing.value || reading.value) return;
+  const brand = props.brand;
+  if (!brand || !editing.value || reading.value) return;
   const item = editing.value;
   controller?.abort();
   const request = new AbortController();
@@ -97,12 +103,12 @@ async function reload() {
     const updated =
       'model_id' in item
         ? await catalogApi.variant(
-            props.brand.id,
+            brand.id,
             item.model_id,
             item.id,
             request.signal,
           )
-        : await catalogApi.model(props.brand.id, item.id, request.signal);
+        : await catalogApi.model(brand.id, item.id, request.signal);
     if (request.signal.aborted) return;
     fill(updated);
     reset();
@@ -120,12 +126,13 @@ async function save() {
   const key = fields.key.trim();
   const model = props.model;
   const item = editing.value;
-  const brandId = choosingBrand.value ? fields.brandId : props.brand.id;
+  const brandId = choosingBrand.value ? fields.brandId : props.brand?.id;
   if (
-    choosingBrand.value &&
-    !props.modelCreationBrandOptions?.some(
-      (option) => option.value === brandId && !option.disabled,
-    )
+    !brandId ||
+    (choosingBrand.value &&
+      !props.modelCreationBrandOptions?.some(
+        (option) => option.value === brandId && !option.disabled,
+      ))
   ) {
     error.value = $t('catalog.modelBrandRequired');
     return;
@@ -146,9 +153,9 @@ async function save() {
           ...(key && !item ? { color_key: key } : {}),
         };
         return item && 'color_key' in item
-          ? catalogApi.updateVariant(props.brand.id, item, data)
+          ? catalogApi.updateVariant(brandId, item, data)
           : catalogApi.createVariant(
-              props.brand.id,
+              brandId,
               model.id,
               data,
               idempotencyKey(data),
@@ -222,11 +229,12 @@ defineExpose({ open });
               id="identity-brand"
               v-model:value="fields.brandId"
               :options="modelCreationBrandOptions"
+              :placeholder="$t('catalog.brand')"
             />
             <Input
               v-else
               id="identity-brand"
-              :value="brand.internal_name"
+              :value="brand?.internal_name"
               readonly
             />
           </FormItem>

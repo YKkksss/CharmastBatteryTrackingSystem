@@ -26,7 +26,9 @@ interface CatalogRecord {
 }
 
 export interface CatalogModel extends CatalogRecord {
+  brand_code: string;
   brand_model: string;
+  brand_name: string;
   color_names?: string[];
   default_subject_id: string;
   factory_model: string;
@@ -199,6 +201,9 @@ const batchPath = (brand: string, batch: string) =>
   `${batchesPath(brand)}/${batch}`;
 
 export const catalogApi = {
+  allModels(params: CatalogQuery, signal?: AbortSignal) {
+    return list<CatalogModel>('/catalog/models', params, signal);
+  },
   models(brand: string, params: CatalogQuery, signal?: AbortSignal) {
     return list<CatalogModel>(modelsPath(brand), params, signal);
   },
