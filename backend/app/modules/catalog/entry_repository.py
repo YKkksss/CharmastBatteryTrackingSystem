@@ -60,6 +60,13 @@ VARIANT = Entry(
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
     """, ("e.color_name", "e.color_key"), "color_name",
 )
+BATCH_PUBLICATION_STATE = """
+    CASE WHEN publication.verified_at IS NOT NULL THEN 'effective'
+         WHEN latest_job.state IN ('queued', 'running') THEN 'publishing'
+         WHEN latest_job.state = 'failed' THEN 'failed'
+         ELSE 'unpublished' END
+"""
+
 BATCH = Entry(
     "batch", "production_batches", "batch", f"""
     {COMMON_COLUMNS}, v.model_id, v.color_name, e.variant_id, m.factory_model, m.brand_model,
@@ -68,7 +75,7 @@ BATCH = Entry(
     s.id AS content_subject_id, s.draft_version,
     CASE WHEN link.id IS NOT NULL THEN jsonb_build_object(
         'id', link.id, 'url', 'https://' || link.host || link.exact_path, 'state', link.state
-    ) END AS route, 'unpublished'::text AS published_state, 'draft'::text AS draft_state,
+    ) END AS route, {BATCH_PUBLICATION_STATE} AS published_state, 'draft'::text AS draft_state,
     CASE WHEN inherited.id IS NOT NULL THEN jsonb_build_object(
         'kind', CASE WHEN revision.variant_source_revision_id IS NOT NULL THEN 'variant_default'
                      WHEN revision.model_source_revision_id IS NOT NULL THEN 'model_default'
@@ -102,6 +109,13 @@ BATCH = Entry(
                                   revision.template_revision_id)
     LEFT JOIN public.app_users owner ON owner.id = e.owner_id
     LEFT JOIN public.batch_routes link ON link.brand_id = e.brand_id AND link.batch_id = e.id AND link.kind = 'primary'
+    LEFT JOIN public.batch_publication_heads publication ON publication.brand_id = e.brand_id AND publication.batch_id = e.id
+    LEFT JOIN LATERAL (
+        SELECT j.state FROM public.emergency_publication_confirmations c
+        LEFT JOIN public.background_jobs j ON j.id = c.publication_job_id
+        WHERE c.brand_id = e.brand_id AND c.batch_id = e.id
+        ORDER BY c.confirmed_at DESC, c.id DESC LIMIT 1
+    ) latest_job ON true
     """, ("e.batch_code", "m.brand_model", "m.factory_model", "v.color_name"),
 )
 
@@ -310,7 +324,10 @@ async def add_batch_filters(
             params.append(value)
     if query.unassigned:
         conditions.append("e.owner_id IS NULL")
-    if query.published_state not in {None, "unpublished"} or query.draft_state not in {None, "draft"}:
+    if query.published_state is not None:
+        conditions.append(f"({BATCH_PUBLICATION_STATE}) = %s")
+        params.append(query.published_state)
+    if query.draft_state not in {None, "draft"}:
         conditions.append("false")
 
 

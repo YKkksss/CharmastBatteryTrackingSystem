@@ -41,6 +41,8 @@ class Settings:
     file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES
     emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
     publication_root: Path = DEFAULT_PUBLICATION_ROOT
+    publication_verify_port: int = 443
+    publication_verify_ca_file: Path | None = None
 
 
 def database_address(value: str, key: str) -> str:
@@ -141,6 +143,10 @@ def read_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("PORT", "3000")
     if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
         raise ConfigurationError("PORT 必须是 1 至 65535 的整数。")
+    verify_port = env.get("PBDMPS_PUBLICATION_VERIFY_HTTPS_PORT", "443")
+    if not re.fullmatch(r"[0-9]{1,5}", verify_port) or not 1 <= int(verify_port) <= 65535:
+        raise ConfigurationError("PBDMPS_PUBLICATION_VERIFY_HTTPS_PORT 必须是 1 至 65535 的整数。")
+    verify_ca = env.get("PBDMPS_PUBLICATION_VERIFY_CA_FILE")
     host = env.get("HOST", "127.0.0.1").strip()
     if not host or re.search(r"[\s/]", host):
         raise ConfigurationError("HOST 必须是有效的监听地址。")
@@ -169,6 +175,8 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         ),
         publication_root=Path(env["PBDMPS_PUBLICATION_ROOT"]).resolve()
         if env.get("PBDMPS_PUBLICATION_ROOT") else DEFAULT_PUBLICATION_ROOT,
+        publication_verify_port=int(verify_port),
+        publication_verify_ca_file=Path(verify_ca).resolve() if verify_ca else None,
     )
 
 

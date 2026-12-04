@@ -19,6 +19,7 @@ export interface PublicationProgress {
     confirmation_id: string;
     draft_version: number;
     generation: number;
+    verified_at: null | string;
   } | null;
   job: {
     confirmation_id: string;
@@ -30,7 +31,20 @@ export interface PublicationProgress {
       | 'queued'
       | 'running'
       | 'superseded'
+      | 'verified'
       | 'waiting';
+    verification: {
+      checked_at: string;
+      fallback?: 'previous' | 'unpublished';
+      file_count?: number;
+      http_status?: null | number;
+      languages?: string[];
+      resource?: {
+        kind: 'attachment' | 'language' | 'logo' | 'page';
+        language?: string;
+        slot_key?: string;
+      };
+    } | null;
   } | null;
 }
 

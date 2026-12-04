@@ -37,7 +37,7 @@ async def publication_progress(connection, brand_id: UUID, batch_id: UUID) -> di
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT c.id AS confirmation_id, j.id AS job_id, j.state, j.last_error,
-                   j.result->>'status' AS result_status
+                   j.result->>'status' AS result_status, j.result->'verification' AS verification
             FROM public.emergency_publication_confirmations c
             LEFT JOIN public.background_jobs j ON j.id = c.publication_job_id
             WHERE c.brand_id = %s AND c.batch_id = %s
@@ -45,7 +45,7 @@ async def publication_progress(connection, brand_id: UUID, batch_id: UUID) -> di
         """, (brand_id, batch_id))
         job = await cursor.fetchone()
         await cursor.execute("""
-            SELECT h.confirmation_id, h.generation, h.activated_at, c.draft_version
+            SELECT h.confirmation_id, h.generation, h.activated_at, h.verified_at, c.draft_version
             FROM public.batch_publication_heads h
             JOIN public.emergency_publication_confirmations c
                 ON c.brand_id = h.brand_id AND c.batch_id = h.batch_id AND c.id = h.confirmation_id
@@ -67,7 +67,7 @@ async def retry_publication(
     job = progress["job"]
     if job is None or job["confirmation_id"] != confirmation_id:
         raise ApiError(409, "PUBLICATION_SUPERSEDED", "请操作当前批次最新的发布确认。")
-    if job["state"] not in {"waiting", "failed"}:
+    if job["state"] not in {"waiting", "failed", "activated"}:
         return progress
     if job["state"] == "waiting":
         job_id = await enqueue_publication(connection, confirmation_id)
@@ -76,7 +76,8 @@ async def retry_publication(
         await connection.execute("""
             UPDATE public.background_jobs SET state = 'queued', attempts = 0, available_at = CURRENT_TIMESTAMP,
                 last_error = NULL, finished_at = NULL, result = NULL
-            WHERE id = %s AND kind = %s AND state = 'failed'
+            WHERE id = %s AND kind = %s
+                AND (state = 'failed' OR (state = 'succeeded' AND result->>'status' = 'activated'))
         """, (job_id, PUBLICATION_JOB))
         await connection.execute("NOTIFY pbdmps_jobs")
     await write_brand_audit(

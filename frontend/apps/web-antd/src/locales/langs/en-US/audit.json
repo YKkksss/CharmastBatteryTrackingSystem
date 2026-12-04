@@ -52,6 +52,7 @@
     "batch_attachment_update": "Update batch attachments",
     "batch_publication_confirm": "Confirm batch for publication",
     "batch_publication_activate": "Switch public batch snapshot",
+    "batch_publication_verify": "Verify live batch version",
     "batch_publication_retry": "Rebuild batch snapshot",
     "batch_delete_test": "Delete test batch",
     "bulk_import_confirm": "Confirm bulk intake",

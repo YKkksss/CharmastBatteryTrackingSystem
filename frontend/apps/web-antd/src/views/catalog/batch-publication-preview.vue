@@ -77,8 +77,38 @@ const activeRelease = computed(() => preview.value?.publication?.active);
 const canRetry = computed(
   () =>
     isAdmin.value &&
-    (job.value?.state === 'failed' || job.value?.state === 'waiting'),
+    (job.value?.state === 'failed' ||
+      job.value?.state === 'waiting' ||
+      job.value?.state === 'activated'),
 );
+const failureDetails = computed(() => {
+  const current = job.value;
+  if (current?.state !== 'failed') return [];
+  const code = current.last_error ?? '';
+  const result = current.verification;
+  const key = Object.hasOwn(publicationErrors, code) ? code : 'generic';
+  const details = [$t(`publication.errors.${key}`)];
+  if (result?.resource) {
+    const { kind, language, slot_key } = result.resource;
+    const file =
+      current.confirmation_id === preview.value?.confirmation?.id &&
+      preview.value.confirmation.matches_preview
+        ? preview.value?.attachments.find((item) => item.slot_key === slot_key)
+        : undefined;
+    details.push(
+      $t(`publication.checkResource.${kind}`, {
+        language,
+        name: file?.display_name || slot_key,
+      }),
+    );
+  }
+  if (result?.http_status)
+    details.push($t('publication.httpStatus', { status: result.http_status }));
+  if (result?.fallback)
+    details.push($t(`publication.fallback.${result.fallback}`));
+  if (code) details.push(code);
+  return details;
+});
 const readyForConfirmation = computed(
   () =>
     isAdmin.value &&
@@ -102,6 +132,19 @@ const accent = computed(() => {
   const color = preview.value?.brand_theme.primary_color;
   return color && /^#[\da-f]{6}$/i.test(color) ? color : undefined;
 });
+
+const publicationErrors: Record<string, true> = {
+  PUBLICATION_FILE_MISMATCH: true,
+  PUBLICATION_FILE_UNAVAILABLE: true,
+  PUBLICATION_ONLINE_CACHE_POLICY: true,
+  PUBLICATION_ONLINE_CONTENT_MISMATCH: true,
+  PUBLICATION_ONLINE_HTTP_STATUS: true,
+  PUBLICATION_ONLINE_TIMEOUT: true,
+  PUBLICATION_ONLINE_TLS: true,
+  PUBLICATION_ONLINE_UNREACHABLE: true,
+  PUBLICATION_PERMISSION_CHANGED: true,
+  PUBLICATION_ROUTE_INVALID: true,
+};
 
 watch(target, () => {
   request?.abort();
@@ -471,24 +514,48 @@ async function retryBuild() {
               <Alert
                 v-if="job"
                 :message="$t(`publication.buildState.${job.state}`)"
-                :description="job.state === 'failed' ? (job.last_error ?? undefined) : undefined"
-                :type="job.state === 'failed' ? 'error' : 'info'"
+                :type="
+                  job.state === 'failed'
+                    ? 'error'
+                    : job.state === 'verified'
+                      ? 'success'
+                      : 'info'
+                "
                 show-icon
-              />
+              >
+                <template v-if="failureDetails.length" #description>
+                  <p
+                    v-for="detail in failureDetails"
+                    :key="detail"
+                    class="break-words"
+                  >
+                    {{ detail }}
+                  </p>
+                </template>
+              </Alert>
               <div
                 v-if="activeRelease"
                 class="rounded-md border border-border p-3 text-sm"
               >
                 <p class="font-medium">
                   {{
-                    $t('publication.activeRelease', {
-                      version: activeRelease.draft_version,
-                      generation: activeRelease.generation,
-                    })
+                    $t(
+                      activeRelease.verified_at
+                        ? 'publication.activeRelease'
+                        : 'publication.unverifiedRelease',
+                      {
+                        version: activeRelease.draft_version,
+                        generation: activeRelease.generation,
+                      },
+                    )
                   }}
                 </p>
                 <p class="text-muted-foreground">
-                  {{ displayTime(activeRelease.activated_at) }}
+                  {{
+                    displayTime(
+                      activeRelease.verified_at ?? activeRelease.activated_at,
+                    )
+                  }}
                 </p>
               </div>
               <Button
@@ -501,7 +568,9 @@ async function retryBuild() {
                   $t(
                     job?.state === 'waiting'
                       ? 'publication.startBuild'
-                      : 'publication.retryBuild',
+                      : job?.state === 'activated'
+                        ? 'publication.verifyExisting'
+                        : 'publication.retryBuild',
                   )
                 }}
               </Button>

@@ -4,6 +4,8 @@ from hashlib import sha256
 from os import environ, name
 from pathlib import Path
 from re import search
+from ssl import create_default_context
+from time import monotonic
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -11,10 +13,10 @@ import httpx
 import psycopg
 import pytest
 
-from app.modules.catalog import publication_worker
+from app.modules.catalog import publication_verification, publication_worker
 from app.modules.catalog.publication_store import ReleaseRoute, current_release
 from app.modules.files.storage import storage_key
-from app.worker import run_one
+from app.worker import acquire_worker, run_one
 from test_batch_attachments import attachment, put_attachments, upload_file
 from test_batch_delete_and_audit import reserve_address
 from test_batch_links import audit_count, brand_row, verify_existing_domain
@@ -32,7 +34,34 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
     assert not any(root.iterdir())
     source = tmp_path / "files"
     settings = replace(config(source), emergency_publication_languages={"charmast": ("en",), "veger": ("en",)})
-    handler = partial(publication_worker.build_publication, file_root=source, publication_root=root)
+    tls_port = environ.get("PBDMPS_TEST_PUBLIC_HTTPS_PORT")
+    tls_ca = Path(environ["PBDMPS_TEST_PUBLIC_CA"]) if tls_port else None
+    handler = partial(publication_worker.build_publication, file_root=source, publication_root=root,
+                      verify_port=int(tls_port or 443), verify_ca_file=tls_ca)
+    original_response = publication_verification.verify_response
+    failure_mode = None
+
+    def verify_response(route, path, resource, media_type, size, expected_hash, **options):
+        fails = failure_mode == resource["kind"]
+        if not tls_port:
+            if fails:
+                code = "PUBLICATION_ONLINE_HTTP_STATUS" if failure_mode == "attachment" else "PUBLICATION_ONLINE_CONTENT_MISMATCH"
+                raise publication_verification.OnlineVerificationError(code, resource, 404 if failure_mode == "attachment" else None)
+            return
+        if not fails:
+            return original_response(route, path, resource, media_type, size, expected_hash, **options)
+        release = current_release(root, route)
+        target = release / ("index.html" if failure_mode == "page" else f"files/{Path(path).name}")
+        moved = target.with_name(".test-backup")
+        target.rename(moved)
+        try:
+            if failure_mode == "page":
+                target.write_bytes(b"x" * size)
+            return original_response(route, path, resource, media_type, size, expected_hash, **options)
+        finally:
+            moved.replace(target)
+
+    monkeypatch.setattr(publication_verification, "verify_response", verify_response)
 
     def work():
         with psycopg.connect(database_dsn, autocommit=True) as connection:
@@ -98,6 +127,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                 assert public.get(asset, headers={"Host": "service.vegerpower.com"}).status_code == 404
 
     async def check():
+        nonlocal failure_mode
         async with brand_client(database_dsn, settings=settings) as (client, _):
             routes = []
             for code, voltage in (("charmast", "111 V"), ("veger", "222 V")):
@@ -120,8 +150,25 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             uploaded = await upload_file(client, database_dsn, source, brand["id"], "first.pdf", "application/pdf", first_pdf)
             first_ref = attachment(uploaded, "Approved first report")
             await put_attachments(client, f"{path}/draft/attachments", 1, [first_ref])
-            await confirm(client, path)
+            first = await confirm(client, path)
+            assert (await client.get(path)).json()["data"]["published_state"] == "publishing"
+            failure_mode = "page"
             work()
+            progress = (await read_preview(client, path))["publication"]
+            assert progress["job"]["state"] == "failed"
+            assert progress["job"]["last_error"] == "PUBLICATION_ONLINE_CONTENT_MISMATCH"
+            assert progress["job"]["verification"]["fallback"] == "unpublished"
+            assert progress["active"] is None and current_release(root, route) is None
+            assert (await client.get(path)).json()["data"]["published_state"] == "failed"
+            if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
+                assert httpx.get(origin + route.path, headers={"Host": route.host}, trust_env=False).status_code == 404
+            failure_mode = None
+            await retry(client, path, first)
+            work()
+            progress = (await read_preview(client, path))["publication"]
+            assert progress["job"]["state"] == "verified"
+            assert progress["job"]["verification"]["file_count"] == 1
+            assert progress["active"]["verified_at"] is not None
             await put_attachments(client, f"{shared_path}/draft/attachments", 1, [first_ref])
             await confirm(client, shared_path)
             work()
@@ -170,29 +217,62 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
 
             private_file.write_bytes(next_pdf)
             await retry(client, path, second)
-            def interrupted(*_args):
-                raise OSError("模拟公开指针切换后，数据库记录前中断")
+            failure_mode = "attachment"
+            work()
+            progress = (await read_preview(client, path))["publication"]
+            assert progress["job"]["state"] == "failed"
+            assert progress["job"]["last_error"] == "PUBLICATION_ONLINE_HTTP_STATUS"
+            assert progress["job"]["verification"]["http_status"] == 404
+            assert progress["job"]["verification"]["resource"]["slot_key"] == first_ref["slot_key"]
+            assert progress["job"]["verification"]["fallback"] == "previous"
+            assert progress["active"]["generation"] == 1
+            assert read_page(route, "Approved first report") == old_asset
+
+            failure_mode = None
+            await retry(client, path, second)
+
+            def interrupted(*_args, **_kwargs):
+                raise SystemExit("模拟公开指针切换后，数据库记录前中断")
 
             with monkeypatch.context() as scoped:
                 scoped.setattr(publication_worker, "record_activation", interrupted)
-                work()
+                with pytest.raises(SystemExit):
+                    work()
             progress = (await read_preview(client, path))["publication"]
             assert progress["active"]["generation"] == 1
             new_asset = read_page(route, "Approved second report")
             assert new_asset != old_asset
             assert_asset(route, new_asset, next_pdf)
             assert_asset(route, old_asset, None)
+            with psycopg.connect(database_dsn, autocommit=True) as connection:
+                assert acquire_worker(connection, root)
+            assert read_page(route, "Approved first report") == old_asset
 
             await retry(client, path, second)
             work()
             progress = (await read_preview(client, path))["publication"]
             assert progress["active"]["generation"] == 2
-            assert progress["job"]["state"] == "activated"
+            assert progress["job"]["state"] == "verified"
             await retry(client, path, second)
             assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 3
-            assert audit_count(database_dsn, brand["id"], "batch_publication_retry") == 2
+            assert audit_count(database_dsn, brand["id"], "batch_publication_verify") == 5
+            assert audit_count(database_dsn, brand["id"], "batch_publication_retry") == 4
             assert read_page(other_route, "222 V") is None
+            assert (await client.get(path)).json()["data"]["published_state"] == "effective"
+
+            with psycopg.connect(database_dsn, autocommit=True) as connection:
+                connection.execute("UPDATE batch_publication_heads SET verified_at = NULL WHERE confirmation_id = %s",
+                                   (second["confirmation_id"],))
+                connection.execute("UPDATE background_jobs SET result = '{\"status\":\"activated\"}' WHERE id = %s",
+                                   (second["job_id"],))
+            progress = (await read_preview(client, path))["publication"]
+            assert progress["job"]["state"] == "activated" and progress["active"]["verified_at"] is None
             assert (await client.get(path)).json()["data"]["published_state"] == "unpublished"
+            await retry(client, path, second)
+            work()
+            progress = (await read_preview(client, path))["publication"]
+            assert progress["job"]["state"] == "verified" and progress["active"]["generation"] == 2
+            assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 3
 
             draft = await read_preview(client, path)
             await put_attachments(client, f"{path}/draft/attachments", draft["draft_version"], [
@@ -244,3 +324,15 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             assert yellow.parts()[1] != black.parts()[1]
 
     run(check())
+
+
+def test_online_verification_refuses_untrusted_tls():
+    port = environ.get("PBDMPS_TEST_PUBLIC_HTTPS_PORT")
+    if not port:
+        pytest.skip("需要隔离的 HTTPS 联调入口")
+    route = ReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}")
+    with pytest.raises(publication_verification.OnlineVerificationError, match="PUBLICATION_ONLINE_TLS"):
+        publication_verification.verify_response(
+            route, route.path, {"kind": "page"}, "text/html", 0, sha256(b"").hexdigest(),
+            port=int(port), tls=create_default_context(), deadline=monotonic() + 10,
+        )

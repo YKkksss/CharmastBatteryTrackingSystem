@@ -247,11 +247,14 @@ def current_release(root: Path, route: ReleaseRoute) -> Path | None:
     return target
 
 
-def activate_release(root: Path, route: ReleaseRoute, release: Path, receipt: dict) -> None:
+def point_to_release(root: Path, route: ReleaseRoute, release: Path | None) -> None:
     active = route.active(root)
+    if release is None:
+        active.unlink(missing_ok=True)
+        sync_directory(active.parent)
+        return
     active.parent.mkdir(parents=True, exist_ok=True)
     fsync_parents(active.parent, root)
-    atomic_bytes(release / "activation.json", encoded_json(receipt))
     pending = active.parent / f".{uuid4().hex}.next"
     try:
         pending.symlink_to(os.path.relpath(release, active.parent), target_is_directory=True)
@@ -259,3 +262,8 @@ def activate_release(root: Path, route: ReleaseRoute, release: Path, receipt: di
         sync_directory(active.parent)
     finally:
         pending.unlink(missing_ok=True)
+
+
+def activate_release(root: Path, route: ReleaseRoute, release: Path, receipt: dict) -> None:
+    atomic_bytes(release / "activation.json", encoded_json(receipt))
+    point_to_release(root, route, release)

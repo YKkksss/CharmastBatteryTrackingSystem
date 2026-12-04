@@ -101,6 +101,8 @@ services:
       <<: *app-environment
       TMPDIR: /var/lib/pbdmps/work
       PBDMPS_PUBLICATION_ROOT: /srv/published
+      PBDMPS_PUBLICATION_VERIFY_HTTPS_PORT: ${PBDMPS_PUBLICATION_VERIFY_HTTPS_PORT:-443}
+      PBDMPS_PUBLICATION_VERIFY_CA_FILE: ${PBDMPS_PUBLICATION_VERIFY_CA_FILE:-}
     command: ["python", "-m", "app.worker"]
     volumes:
       - ./volumes/${COMPOSE_PROJECT_NAME:-pbdmps}-worker-1/work:/var/lib/pbdmps/work

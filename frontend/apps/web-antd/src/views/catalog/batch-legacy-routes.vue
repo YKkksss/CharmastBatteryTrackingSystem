@@ -6,7 +6,7 @@ import type {
   BatchLegacyAliasInput,
 } from '#/api/core/catalog';
 
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 
 import {
   Alert,
@@ -43,7 +43,7 @@ const page = ref(1);
 const pageSize = ref(20);
 const pathOnly = ref(false);
 const identityKeys = ref<string[]>([]);
-const fields = reactive({ evidenceRef: '', legacyUrl: '', reason: '' });
+const fields = ref({ evidenceRef: '', legacyUrl: '', reason: '' });
 let submitController: AbortController | undefined;
 let pendingRegistration: { payload: string; key: string } | undefined;
 
@@ -142,7 +142,7 @@ function open() {
 
 function openForm() {
   if (!canSubmit.value) return;
-  Object.assign(fields, { evidenceRef: '', legacyUrl: '', reason: '' });
+  fields.value = { evidenceRef: '', legacyUrl: '', reason: '' };
   identityKeys.value = [];
   pathOnly.value = false;
   formError.value = '';
@@ -165,15 +165,15 @@ function idempotencyKey(payload: BatchLegacyAliasInput) {
 
 function validatedPayload(): BatchLegacyAliasInput | undefined {
   const keys = identityKeys.value.map((value) => value.trim()).filter(Boolean);
-  const evidence = fields.evidenceRef.trim();
-  const reason = fields.reason.trim();
-  if (!fields.legacyUrl || !evidence || !reason) {
+  const evidence = fields.value.evidenceRef.trim();
+  const reason = fields.value.reason.trim();
+  if (!fields.value.legacyUrl || !evidence || !reason) {
     formError.value = $t('catalog.legacyRequiredFields');
     return;
   }
   const payload: BatchLegacyAliasInput = {
     evidence_ref: evidence,
-    legacy_url: fields.legacyUrl,
+    legacy_url: fields.value.legacyUrl,
     reason,
   };
   if (pathOnly.value) payload.identity_keys = [];

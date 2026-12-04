@@ -324,7 +324,7 @@ C04 将修订、附件引用、参与者、草稿指针和审计放入同一事�
 | W02 | POST | `/api/v1/brands/{brand_id}/content-subjects/{subject_id}/submit` | staff / 一期 | `Idempotency-Key`、草稿 `If-Match`；`note` 可空；品牌模板必填 C09 核定的 `scope,impact_digest` | `201 ReviewDetail`，轮次进入 `submitted`；返回 `Location` 指向 W04 和轮次 `ETag`。同一轮草稿转为只读。 |
 | W03P | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/publication-preview` | staff / 紧急版 | 批次 ID | 200 返回品牌、型号、颜色、批次、当前草稿和品牌资料修订、正式地址、可见资料和附件、首发语言、阻塞原因、最新确认及 `publication`。 |
 | W03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/confirm-publish` | admin / 紧急版 | `Idempotency-Key`，预览草稿版本对应的 `If-Match` 和 `{preview_digest,reason,materials_confirmed:true}` | 首次记录确认并入队，返回 `201 {id,draft_version,confirmed_at,status:"confirmed"}`。相同请求重放返回 200，复用原任务。公开状态依实际 HTTPS 回读确定。 |
-| W03R | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/publication-confirmations/{confirmation_id}/retry` | admin / 紧急版 | 同品牌同批次的最新发布确认 ID，无请求体 | `202` 返回 `publication` 结构。恢复失败的构建任务，或为升级前的确认建立构建任务。进行中、已切换的请求重放返回当前状态，过时确认返回 `409 PUBLICATION_SUPERSEDED`。 |
+| W03R | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/publication-confirmations/{confirmation_id}/retry` | admin / 紧急版 | 同品牌同批次的最新发布确认 ID，无请求体 | `202` 返回 `publication` 结构。恢复失败任务、核验升级前已切换的版本，或为尚未入队的确认建立任务。进行中、已核验的请求重放返回当前状态，过时确认返回 `409 PUBLICATION_SUPERSEDED`。 |
 | W04 | GET | `/api/v1/brands/{brand_id}/reviews/{round_id}` | staff / 一期 | 已存在的轮次 ID | `200 ReviewDetail` 加轮次 `ETag`；返回提交人、参与者、决定、冻结版本、目标汇总及当前用户可执行动作。 |
 | W05 | GET | `/api/v1/brands/{brand_id}/reviews/{round_id}/targets` | staff / 一期 | 可选 `batch_id, publication_state`，分页 | `200`，按目标返回 `ReviewTarget`。默认资料单独审核时目标可以为零。 |
 | W06 | GET | `/api/v1/brands/{brand_id}/reviews/{round_id}/diff` | staff / 一期 | `target_id` 可空；选择模板影响批次时必填；可筛选 `locale, change_kind, block_id`，分页 | `200 {base_revision_id,submitted_revision_id,target_id,items}`。逐项返回差异类型、稳定键、字段路径、变更前后值、语言、显隐、顺序、文件版及关联人员。首发旧值为空。 |
@@ -340,7 +340,9 @@ C04 将修订、附件引用、参与者、草稿指针和审计放入同一事�
 
 W03 在事务内复核操作人的实时管理员权限、品牌与批次归属、草稿版本、正式固定地址与证书、批次为量产、有可展示基本资料、可见附件可读以及甲方确认的首发语言均具备内容。预览摘要覆盖品牌资料修订、具体型号颜色和批次、正式地址、语言、资料及文件版本，同一版本即使草稿号没变，核对范围有变也会返回 412。没有部署语言配置、已核对语言缺少草稿内容、演示地址或附件不可用时返回 409 和阻塞原因。同一确认只写一次确认审计，并在同一事务投递 `publication.activate`。
 
-`publication.job` 返回 `confirmation_id, job_id, state, last_error`，`state` 为 `waiting`、`queued`、`running`、`activated`、`failed` 或 `superseded`。`waiting` 表示升级前的确认未发起构建。`publication.active` 返回当前 `confirmation_id, generation, activated_at, draft_version`，首发切换前为空。无确认时 `job` 也为空。`activated` 表示同机共享卷已切换，W03P 仍提示等待线上核验。跨机部署使用下文 S01–S06，当前阶段的同机实现直接使用共享卷完成构建、切换和回执对账。
+`publication.job` 返回 `confirmation_id, job_id, state, last_error, verification`。`state` 可为未入队 `waiting`、排队 `queued`、构建与线上核验 `running`、生效 `verified`、失败 `failed` 或已被替代 `superseded`。历史 `activated` 表示升级前快照已切换、等待补核验。线上核验成功返回 `verification {checked_at,languages,file_count}`。线上核验失败返回错误码和 `verification {checked_at,resource,http_status,fallback}`，`resource.kind` 区别 `page`、`language`、`attachment` 和 `logo`，按需包含 `language` 或 `slot_key`。`fallback` 为继续服务上一个版本的 `previous` 或首发撤回的 `unpublished`。
+
+`publication.active` 返回当前已记录快照的 `confirmation_id, generation, activated_at, draft_version, verified_at`。首发核验成功前一般为空，历史快照的 `verified_at` 为空。批次列表和详情只有当前快照带核验时间才返回 `effective`。有旧版生效时，新任务的失败在预览和审核记录展示，批次当前线上状态仍为 `effective`。现有同机实现直接使用共享卷构建和恢复，跨机合同见 S01–S06。
 
 | 对象 | 合同字段及规则 |
 | --- | --- |

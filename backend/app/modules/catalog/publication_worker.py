@@ -9,8 +9,9 @@ from psycopg.types.json import Jsonb
 
 from app.config import PUBLICATION_LOCALES
 from app.modules.catalog.publication_store import (
-    PublicationError, ReleaseRoute, activate_release, current_release, ensure_object, prepare_release,
+    PublicationError, ReleaseRoute, activate_release, current_release, ensure_object, point_to_release, prepare_release,
 )
+from app.modules.catalog.publication_verification import OnlineVerificationError, verify_release
 from app.modules.files.storage import FORMATS
 
 
@@ -90,7 +91,7 @@ def approved_files(connection, candidate: dict, approved: dict, *, locked: bool 
 def current_head(connection, candidate: dict) -> dict | None:
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute("""
-            SELECT confirmation_id, generation, manifest_sha256, activated_at
+            SELECT confirmation_id, generation, manifest_sha256, verified_at
             FROM public.batch_publication_heads WHERE brand_id = %s AND batch_id = %s FOR UPDATE
         """, (candidate["brand_id"], candidate["batch_id"]))
         return cursor.fetchone()
@@ -107,7 +108,7 @@ def read_receipt(directory: Path) -> dict:
         raise PublicationError("PUBLICATION_RECEIPT_INVALID") from error
 
 
-def record_activation(connection, candidate: dict, receipt: dict) -> dict:
+def record_activation(connection, candidate: dict, receipt: dict, verification: dict, *, already_active: bool) -> dict:
     current_id = UUID(receipt["confirmation_id"])
     scope = candidate["brand_id"], candidate["batch_id"]
     row = connection.execute("""
@@ -119,24 +120,35 @@ def record_activation(connection, candidate: dict, receipt: dict) -> dict:
         raise PublicationError("PUBLICATION_RECEIPT_INVALID")
     connection.execute("""
         INSERT INTO public.batch_publication_heads
-            (brand_id, batch_id, confirmation_id, generation, manifest_sha256, activated_at)
-        VALUES (%s, %s, %s, %s, %s, %s)
+            (brand_id, batch_id, confirmation_id, generation, manifest_sha256, activated_at, verified_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (brand_id, batch_id) DO UPDATE SET confirmation_id = EXCLUDED.confirmation_id,
             generation = EXCLUDED.generation, manifest_sha256 = EXCLUDED.manifest_sha256,
-            activated_at = EXCLUDED.activated_at
-    """, (*scope, current_id, receipt["generation"], receipt["manifest_sha256"], receipt["activated_at"]))
+            activated_at = EXCLUDED.activated_at, verified_at = EXCLUDED.verified_at
+    """, (*scope, current_id, receipt["generation"], receipt["manifest_sha256"],
+          receipt["activated_at"], verification["checked_at"]))
     connection.execute("""
         UPDATE public.batch_routes SET ever_served = true WHERE brand_id = %s AND batch_id = %s AND id = %s
     """, (*scope, row[0]))
+    if not already_active:
+        publication_audit(connection, row[1], "batch_publication_activate", "success", receipt)
+    publication_audit(connection, row[1], "batch_publication_verify", "success", {**receipt, **verification})
+    return {"status": "verified", "confirmation_id": str(current_id), "generation": receipt["generation"],
+            "verification": verification}
+
+
+def publication_audit(connection, job_id: UUID, action: str, outcome: str, changes: dict) -> None:
     connection.execute("""
         INSERT INTO public.audit_events
             (actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome, changes, correlation_id)
-        VALUES ('worker', '发布任务进程', %s, 'production_batches', %s, 'batch_publication_activate', 'success', %s, %s)
-    """, (candidate["brand_id"], str(candidate["batch_id"]), Jsonb(receipt), row[1]))
-    return {"confirmation_id": receipt["confirmation_id"], "generation": receipt["generation"]}
+        SELECT 'worker', '发布任务进程', c.brand_id, 'production_batches', c.batch_id::text, %s, %s,
+            jsonb_build_object('confirmation_id', c.id, 'confirmed_by', c.confirmed_by,
+                               'draft_version', c.draft_version) || %s, c.publication_job_id
+        FROM public.emergency_publication_confirmations c WHERE c.publication_job_id = %s
+    """, (action, outcome, Jsonb(changes), job_id))
 
 
-def reconcile(connection, candidate: dict, root: Path, route: ReleaseRoute) -> tuple[int, str | None]:
+def reconcile(connection, candidate: dict, root: Path, route: ReleaseRoute) -> tuple[dict | None, Path | None]:
     head = current_head(connection, candidate)
     generation = head["generation"] if head else 0
     previous = str(head["confirmation_id"]) if head else None
@@ -144,19 +156,33 @@ def reconcile(connection, candidate: dict, root: Path, route: ReleaseRoute) -> t
     if pointer is None:
         if head is not None:
             raise PublicationError("PUBLICATION_POINTER_MISSING")
-        return generation, previous
+        return None, None
     receipt = read_receipt(pointer)
     if receipt["confirmation_id"] == previous:
         if receipt["generation"] != generation or receipt["manifest_sha256"] != head["manifest_sha256"]:
             raise PublicationError("PUBLICATION_GENERATION_CONFLICT")
-        return generation, previous
+        return head, pointer
     if receipt["generation"] != generation + 1 or receipt["previous_confirmation_id"] != previous:
         raise PublicationError("PUBLICATION_GENERATION_CONFLICT")
-    reconciled = record_activation(connection, candidate, receipt)
-    return reconciled["generation"], reconciled["confirmation_id"]
+    previous_release = route.releases(root) / UUID(previous).hex if previous else None
+    if previous_release is not None:
+        old_receipt = read_receipt(previous_release)
+        if old_receipt["generation"] != generation or old_receipt["manifest_sha256"] != head["manifest_sha256"]:
+            raise PublicationError("PUBLICATION_GENERATION_CONFLICT")
+    point_to_release(root, route, previous_release)
+    return head, previous_release
 
 
-def build_publication(connection, job_id: UUID, payload: dict, *, file_root: Path, publication_root: Path) -> dict:
+def recover_interrupted_publication(connection, confirmation_id: UUID, root: Path) -> None:
+    with connection.transaction():
+        candidate = read_candidate(connection, confirmation_id, locked=True)
+        reconcile(connection, candidate, root, ReleaseRoute(candidate["host"], candidate["exact_path"]))
+
+
+def build_publication(
+    connection, job_id: UUID, payload: dict, *, file_root: Path, publication_root: Path,
+    verify_port: int = 443, verify_ca_file: Path | None = None,
+) -> dict:
     if not publication_root.is_dir():
         raise PublicationError("PUBLICATION_STORAGE_UNAVAILABLE")
     confirmation_id = UUID(payload["confirmation_id"])
@@ -164,14 +190,6 @@ def build_publication(connection, job_id: UUID, payload: dict, *, file_root: Pat
     if candidate["publication_job_id"] != job_id:
         raise PublicationError("PUBLICATION_CONFIRMATION_MISSING")
     route = ReleaseRoute(candidate["host"], candidate["exact_path"])
-    pointer = current_release(publication_root, route)
-    if pointer is not None and pointer.name == confirmation_id.hex:
-        read_candidate(connection, confirmation_id, locked=True)
-        generation, current = reconcile(connection, candidate, publication_root, route)
-        if current != str(confirmation_id):
-            raise PublicationError("PUBLICATION_GENERATION_CONFLICT")
-        return {"status": "activated", "confirmation_id": current, "generation": generation}
-
     approved = validate_candidate(candidate, route)
     sources = approved_files(connection, candidate, approved)
     objects = {
@@ -188,9 +206,7 @@ def build_publication(connection, job_id: UUID, payload: dict, *, file_root: Pat
     )
 
     locked = read_candidate(connection, confirmation_id, locked=True)
-    generation, previous = reconcile(connection, locked, publication_root, route)
-    if previous == str(confirmation_id):
-        return {"status": "activated", "confirmation_id": previous, "generation": generation}
+    head, previous_release = reconcile(connection, locked, publication_root, route)
     latest = connection.execute("""
         SELECT id FROM public.emergency_publication_confirmations
         WHERE brand_id = %s AND batch_id = %s ORDER BY confirmed_at DESC, id DESC LIMIT 1
@@ -199,10 +215,23 @@ def build_publication(connection, job_id: UUID, payload: dict, *, file_root: Pat
         return {"status": "superseded", "confirmation_id": str(confirmation_id)}
     validate_candidate(locked, route)
     approved_files(connection, locked, approved, locked=True)
-    receipt = {
-        "confirmation_id": str(confirmation_id), "previous_confirmation_id": previous,
-        "generation": generation + 1, "manifest_sha256": manifest_sha256,
-        "activated_at": datetime.now(timezone.utc).isoformat(),
+    already_active = head is not None and head["confirmation_id"] == confirmation_id
+    if already_active and head["verified_at"] is not None:
+        return {"status": "verified", "confirmation_id": str(confirmation_id), "generation": head["generation"]}
+    receipt = read_receipt(release) if already_active else {
+        "confirmation_id": str(confirmation_id),
+        "previous_confirmation_id": str(head["confirmation_id"]) if head else None,
+        "generation": (head["generation"] if head else 0) + 1,
+        "manifest_sha256": manifest_sha256, "activated_at": datetime.now(timezone.utc).isoformat(),
     }
-    activate_release(publication_root, route, release, receipt)
-    return {"status": "activated", **record_activation(connection, locked, receipt)}
+    try:
+        if not already_active:
+            activate_release(publication_root, route, release, receipt)
+        verification = verify_release(route, release, approved, manifest_sha256, port=verify_port, ca_file=verify_ca_file)
+        return record_activation(connection, locked, receipt, verification, already_active=already_active)
+    except Exception as error:
+        if not already_active and current_release(publication_root, route) == release.resolve():
+            point_to_release(publication_root, route, previous_release)
+        if isinstance(error, OnlineVerificationError):
+            error.result["fallback"] = "previous" if previous_release is not None else "unpublished"
+        raise

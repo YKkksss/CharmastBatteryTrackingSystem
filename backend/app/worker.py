@@ -17,7 +17,10 @@ from psycopg.types.json import Jsonb
 
 from app.config import get_settings
 from app.modules.catalog.publication_store import PublicationError
-from app.modules.catalog.publication_worker import PUBLICATION_JOB, build_publication
+from app.modules.catalog.publication_verification import OnlineVerificationError
+from app.modules.catalog.publication_worker import (
+    PUBLICATION_JOB, build_publication, publication_audit, recover_interrupted_publication,
+)
 from app.modules.files.storage import UPLOAD_JOB
 from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
 
@@ -65,9 +68,23 @@ def check_runtime(connection: psycopg.Connection, job_id: UUID, payload: dict) -
 HANDLERS: dict[str, Handler] = {"system.check": check_runtime}
 
 
-def acquire_worker(connection: psycopg.Connection) -> bool:
+def acquire_worker(connection: psycopg.Connection, publication_root: Path | None = None) -> bool:
     acquired = connection.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_LOCK,)).fetchone()[0]
     if acquired:
+        if publication_root is not None:
+            interrupted = connection.execute("""
+                SELECT c.id, j.id FROM public.background_jobs j
+                JOIN public.emergency_publication_confirmations c ON c.publication_job_id = j.id
+                WHERE j.state = 'running' AND j.kind = %s
+            """, (PUBLICATION_JOB,)).fetchall()
+            for confirmation_id, job_id in interrupted:
+                try:
+                    recover_interrupted_publication(connection, confirmation_id, publication_root)
+                except (PublicationError, OSError) as error:
+                    connection.execute("""
+                        UPDATE public.background_jobs SET state = 'failed', last_error = %s, finished_at = now()
+                        WHERE id = %s
+                    """, (getattr(error, "code", "PUBLICATION_POINTER_RECOVERY_FAILED"), job_id))
         connection.execute("""
             UPDATE public.background_jobs
             SET state = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
@@ -106,6 +123,14 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
                 UPDATE public.background_jobs SET state = 'succeeded', result = %s, finished_at = now(), last_error = NULL
                 WHERE id = %s
             """, (Jsonb(result), job_id))
+    except OnlineVerificationError as error:
+        with connection.transaction():
+            connection.execute("""
+                UPDATE public.background_jobs SET state = 'failed', last_error = %s, result = %s, finished_at = now()
+                WHERE id = %s
+            """, (error.code, Jsonb({"verification": error.result}), job_id))
+            publication_audit(connection, job_id, "batch_publication_verify", "failure",
+                              {**error.result, "code": error.code})
     except Exception as error:
         if connection.closed:
             raise
@@ -123,15 +148,19 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
     return True
 
 
-def serve(dsn: str, stop: Event, *, file_root: Path | None = None, publication_root: Path | None = None) -> None:
+def serve(
+    dsn: str, stop: Event, *, file_root: Path | None = None, publication_root: Path | None = None,
+    verify_port: int = 443, verify_ca_file: Path | None = None,
+) -> None:
     handlers = HANDLERS if file_root is None else {**HANDLERS, UPLOAD_JOB: partial(verify_file_upload, root=file_root)}
     if file_root is not None and publication_root is not None:
-        handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root)
+        handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root,
+                                            verify_port=verify_port, verify_ca_file=verify_ca_file)
     next_cleanup = 0.0
     while not stop.is_set():
         try:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker") as connection:
-                if acquire_worker(connection):
+                if acquire_worker(connection, publication_root):
                     connection.execute("LISTEN pbdmps_jobs")
                     print("后台任务进程已就绪", flush=True)
                     while not stop.is_set():
@@ -164,7 +193,8 @@ def main() -> int:
             stop = Event()
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signal.signal(sig, lambda *_: stop.set())
-            serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root)
+            serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root,
+                  verify_port=settings.publication_verify_port, verify_ca_file=settings.publication_verify_ca_file)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":
