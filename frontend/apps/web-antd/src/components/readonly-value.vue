@@ -19,7 +19,7 @@ const multiline = computed(
 </script>
 
 <template>
-  <div
+  <span
     class="readonly-value"
     :title="multiline ? undefined : text"
     @mousedown.prevent
@@ -32,11 +32,14 @@ const multiline = computed(
       auto-size
     />
     <Input v-else :aria-label="label" :disabled="true" :value="text" />
-  </div>
+  </span>
 </template>
 
 <style scoped>
 .readonly-value {
+  display: block;
+  width: 100%;
+  min-width: 0;
   cursor: not-allowed;
   user-select: none;
 }
