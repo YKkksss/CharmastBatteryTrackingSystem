@@ -96,6 +96,20 @@ watch(
 </template>
 
 <style scoped>
+.pbdmps-admin {
+  --admin-workspace-background: hsl(var(--background-deep));
+
+  background-color: var(--admin-workspace-background);
+}
+
+:global(html:not(.dark) .pbdmps-admin) {
+  --admin-workspace-background: #f3f6fb;
+}
+
+.pbdmps-admin :deep([data-layout-region='scroll']) {
+  background-color: var(--admin-workspace-background);
+}
+
 .platform-sidebar-brand {
   display: flex;
   height: 100%;
@@ -165,9 +179,5 @@ watch(
   --menu-item-padding-y: 0px;
 
   padding-block-start: 6px;
-}
-
-:global(html:not(.dark) .pbdmps-admin [data-layout-region='scroll']) {
-  background-color: #f3f6fb;
 }
 </style>
