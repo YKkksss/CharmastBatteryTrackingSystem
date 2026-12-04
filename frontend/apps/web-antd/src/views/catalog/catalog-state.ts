@@ -1,5 +1,5 @@
-import type { ComputedRef } from 'vue';
 import type { LocationQueryRaw } from 'vue-router';
+import type { Ref } from 'vue';
 
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -14,7 +14,7 @@ import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
 export function useCatalogLoad<Key, Data>(
-  key: ComputedRef<Key | undefined>,
+  key: Readonly<Ref<Key | undefined>>,
   load: (key: Key, signal: AbortSignal) => Promise<Data>,
 ) {
   const data = shallowRef<Data>();

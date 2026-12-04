@@ -24,6 +24,7 @@ import { $t } from '#/locales';
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import IdentityEditor from './identity-editor.vue';
+import ModelDetailsDialog from './model-details-dialog.vue';
 import {
   displayTime,
   pageIn,
@@ -37,6 +38,7 @@ import {
 const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
+const modelDetails = useTemplateRef('modelDetails');
 const workspace = useCatalogBrand('CatalogModels', { allowAllBrands: true });
 const { brand, brandError, brandLoading, brands, modelCreationBrandOptions } =
   workspace;
@@ -70,6 +72,24 @@ const pageSize = computed(() => pageSizeIn(route.query.page_size));
 const appliedSearch = computed(() => paramText(route.query.q).slice(0, 120));
 const search = ref('');
 watch(appliedSearch, (value) => (search.value = value), { immediate: true });
+watch(
+  [modelDetails, brand, () => paramText(route.query.model)],
+  ([dialog, selectedBrand, modelId]) => {
+    if (
+      route.name !== 'CatalogModelsHome' ||
+      !dialog ||
+      !selectedBrand ||
+      !modelId
+    ) {
+      return;
+    }
+    dialog.open(selectedBrand.id, modelId);
+    const query = { ...route.query };
+    delete query.model;
+    void router.replace({ name: 'CatalogModelsHome', query, hash: route.hash });
+  },
+  { flush: 'post', immediate: true },
+);
 const key = computed(() =>
   !brandLoading.value && !brandError.value && !missingBrand.value
     ? ([
@@ -157,6 +177,14 @@ function openBatches() {
 function onModelSaved(brandId: string) {
   if (allBrands.value || brandId === brand.value?.id) reload();
   else workspace.chooseBrand(brandId);
+}
+
+function openDetails(brandId: string, modelId: string, event: MouseEvent) {
+  const opener =
+    event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : undefined;
+  modelDetails.value?.open(brandId, modelId, opener);
 }
 </script>
 
@@ -282,15 +310,13 @@ function onModelSaved(brandId: string) {
             record.updated_by_name ?? '—'
           }}</template>
           <template v-else-if="column.key === 'action'">
-            <RouterLink
-              class="font-medium text-primary hover:underline"
-              :to="{
-                name: 'CatalogModel',
-                params: { brandKey: record.brand_code, modelId: record.id },
-                query: route.query,
-              }"
-              >{{ $t('catalog.details') }}</RouterLink
+            <Button
+              type="link"
+              size="small"
+              @click="openDetails(record.brand_id, record.id, $event)"
             >
+              {{ $t('catalog.details') }}
+            </Button>
           </template>
         </template>
       </Table>
@@ -312,5 +338,6 @@ function onModelSaved(brandId: string) {
       :model-creation-brand-options="modelCreationBrandOptions"
       @saved="onModelSaved"
     />
+    <ModelDetailsDialog ref="modelDetails" @change="reload" />
   </CatalogPage>
 </template>

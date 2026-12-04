@@ -52,11 +52,21 @@ const routes: RouteRecordRaw[] = [
   {
     name: 'CatalogModel',
     path: `${brandPath}/models/:modelId`,
-    component: () => import('#/views/catalog/model-detail.vue'),
+    redirect: (to) => ({
+      name: 'CatalogModelsHome',
+      params: {},
+      query: {
+        ...to.query,
+        brand: to.params.brandKey,
+        model: to.params.modelId,
+      },
+      hash: to.hash,
+    }),
     meta: {
       activePath: '/manage/models',
       fullPathKey: false,
       hideInMenu: true,
+      hideInTab: true,
       title: $t('catalog.modelDetail'),
     },
   },

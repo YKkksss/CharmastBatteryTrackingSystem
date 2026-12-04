@@ -1,0 +1,455 @@
+<script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
+import type { CatalogVariant } from '#/api/core/catalog';
+
+import { computed, ref, shallowRef, useTemplateRef } from 'vue';
+import { useRouter } from 'vue-router';
+
+import { useVbenModal } from '@vben/common-ui';
+import { Plus, Search } from '@vben/icons';
+
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  DescriptionsItem,
+  Empty,
+  Input,
+  Skeleton,
+  Table,
+  TabPane,
+  Tabs,
+  Tag,
+} from 'ant-design-vue';
+
+import { getBrandApi } from '#/api/core/brands';
+import { catalogApi } from '#/api/core/catalog';
+import { $t } from '#/locales';
+
+import CatalogPagination from './catalog-pagination.vue';
+import IdentityEditor from './identity-editor.vue';
+import ModelDefaultEditor from './model-default-editor.vue';
+import { basicFields, displayTime, useCatalogLoad } from './catalog-state';
+
+const emit = defineEmits<{ change: [] }>();
+const router = useRouter();
+const modelEditor = useTemplateRef('modelEditor');
+const variantEditor = useTemplateRef('variantEditor');
+const defaultsEditor = useTemplateRef('defaultsEditor');
+const selection = shallowRef<readonly [brandId: string, modelId: string]>();
+const activeTab = ref('colors');
+const page = ref(1);
+const pageSize = ref(20);
+const term = ref('');
+const search = ref('');
+let trigger: HTMLElement | undefined;
+
+const [Modal, modalApi] = useVbenModal({
+  onClosed() {
+    selection.value = undefined;
+    if (trigger?.isConnected && trigger.getClientRects().length) {
+      trigger.focus({ preventScroll: true });
+    }
+    trigger = undefined;
+  },
+});
+
+const {
+  data: details,
+  error: detailsError,
+  loading: detailsLoading,
+  reload: reloadDetails,
+} = useCatalogLoad(selection, async ([brandId, modelId], signal) => {
+  const [brand, model] = await Promise.all([
+    getBrandApi(brandId, signal),
+    catalogApi.model(brandId, modelId, signal),
+  ]);
+  return { brand, model };
+});
+const {
+  data: defaults,
+  error: defaultsError,
+  loading: defaultsLoading,
+  reload: reloadDefaults,
+} = useCatalogLoad(selection, ([brandId, modelId], signal) =>
+  catalogApi.modelDefaults(brandId, modelId, signal),
+);
+const brand = computed(() => details.value?.brand);
+const model = computed(() => details.value?.model);
+const canEdit = computed(
+  () => brand.value?.status === 'active' && model.value?.status === 'active',
+);
+const defaultRows = computed(() =>
+  basicFields.flatMap((field) => {
+    const value = defaults.value?.basic_info[field];
+    return value ? [{ field, value }] : [];
+  }),
+);
+const tableKey = computed(() =>
+  selection.value
+    ? ([selection.value, term.value, page.value, pageSize.value] as const)
+    : undefined,
+);
+const {
+  data: variants,
+  error: variantsError,
+  loading: variantsLoading,
+  reload: reloadVariants,
+} = useCatalogLoad(tableKey, ([[brandId, modelId], q, current, size], signal) =>
+  catalogApi.variants(
+    brandId,
+    modelId,
+    { q: q || undefined, page: current, page_size: size },
+    signal,
+  ),
+);
+const columns = computed<TableColumnsType<CatalogVariant>>(() => [
+  { title: $t('catalog.colorName'), dataIndex: 'color_name', width: 160 },
+  { title: $t('catalog.colorKey'), dataIndex: 'color_key', width: 165 },
+  { title: $t('catalog.relatedBatches'), dataIndex: 'batch_count', width: 100 },
+  { title: $t('catalog.status'), key: 'status', width: 90 },
+  { title: $t('catalog.operations'), key: 'action', width: 105 },
+]);
+
+function open(brandId: string, modelId: string, opener?: HTMLElement) {
+  trigger = opener;
+  selection.value = [brandId, modelId];
+  activeTab.value = 'colors';
+  page.value = 1;
+  pageSize.value = 20;
+  term.value = '';
+  search.value = '';
+  modalApi.open();
+}
+
+function filter() {
+  term.value = search.value.trim();
+  page.value = 1;
+}
+
+function paginate(current: number, size: number) {
+  page.value = current;
+  pageSize.value = size;
+}
+
+async function openBatches() {
+  const current = details.value;
+  if (!current) return;
+  const failure = await router.push({
+    name: 'CatalogBatches',
+    params: { brandKey: current.brand.code },
+    query: { model_id: current.model.id },
+  });
+  if (!failure) {
+    trigger = undefined;
+    await modalApi.close();
+  }
+}
+
+function onModelSaved() {
+  reloadDetails();
+  emit('change');
+}
+
+function onVariantSaved() {
+  reloadVariants();
+  onModelSaved();
+}
+
+function editVariant(id: string) {
+  const variant = variants.value?.items.find((item) => item.id === id);
+  if (variant) variantEditor.value?.open(variant);
+}
+
+defineExpose({ open });
+</script>
+
+<template>
+  <Modal
+    class="w-[960px]"
+    centered
+    open-auto-focus
+    :fullscreen-button="false"
+    :show-confirm-button="false"
+    :z-index="990"
+    :cancel-text="$t('catalog.closeDetails')"
+    content-class="px-4 py-5 sm:px-6"
+    :title="$t('catalog.modelDetail')"
+  >
+    <Alert v-if="detailsError" :message="detailsError" show-icon type="error">
+      <template #action>
+        <Button size="small" @click="reloadDetails">{{
+          $t('catalog.reload')
+        }}</Button>
+      </template>
+    </Alert>
+    <Skeleton v-else-if="detailsLoading && !details" active />
+    <template v-else-if="model && brand">
+      <section
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/45 px-5 py-4"
+      >
+        <div class="min-w-0">
+          <p class="break-words text-sm text-muted-foreground">
+            {{ brand.internal_name }}
+          </p>
+          <h2 class="mt-1 break-words text-xl font-semibold">
+            {{ model.brand_model }}
+          </h2>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="text-sm text-muted-foreground">{{
+            $t('catalog.variantsCount', { count: model.variant_count })
+          }}</span>
+          <Tag :color="canEdit ? 'blue' : undefined" class="!m-0">
+            {{ $t(canEdit ? 'catalog.active' : 'catalog.archivedReadonly') }}
+          </Tag>
+        </div>
+      </section>
+      <Tabs v-model:active-key="activeTab" class="mt-3">
+        <TabPane key="colors" :tab="$t('catalog.colorList')">
+          <section
+            class="overflow-hidden rounded-lg border border-border bg-card"
+          >
+            <header
+              class="flex flex-wrap items-center justify-between gap-3 p-3"
+            >
+              <form
+                class="flex flex-wrap items-center gap-2"
+                @submit.prevent="filter"
+              >
+                <Input
+                  v-model:value="search"
+                  class="!w-56"
+                  :aria-label="$t('catalog.colorSearch')"
+                  :maxlength="120"
+                  :placeholder="$t('catalog.colorSearch')"
+                  allow-clear
+                >
+                  <template #prefix>
+                    <Search class="size-4 text-muted-foreground" />
+                  </template>
+                </Input>
+                <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+              </form>
+              <Button
+                v-if="canEdit"
+                type="primary"
+                @click="variantEditor?.open()"
+              >
+                <template #icon><Plus class="size-4" /></template>
+                {{ $t('catalog.addColor') }}
+              </Button>
+            </header>
+            <Alert
+              v-if="variantsError"
+              class="m-3"
+              :message="variantsError"
+              show-icon
+              type="error"
+            >
+              <template #action>
+                <Button size="small" @click="reloadVariants">{{
+                  $t('catalog.reload')
+                }}</Button>
+              </template>
+            </Alert>
+            <Skeleton
+              v-else-if="variantsLoading && !variants"
+              class="p-4"
+              :paragraph="{ rows: 3 }"
+              active
+            />
+            <Table
+              v-else-if="variants"
+              class="model-variant-table"
+              :columns="columns"
+              :data-source="variants.items"
+              :loading="{ spinning: variantsLoading, delay: 200 }"
+              :pagination="false"
+              :scroll="{ x: 620 }"
+              row-key="id"
+              size="middle"
+            >
+              <template #emptyText>
+                <Empty
+                  :description="
+                    $t(term ? 'catalog.noMatch' : 'catalog.noItems')
+                  "
+                  :image="Empty.PRESENTED_IMAGE_SIMPLE"
+                />
+              </template>
+              <template #bodyCell="{ column, record }">
+                <Tag
+                  v-if="column.key === 'status'"
+                  :color="record.status === 'active' ? 'blue' : undefined"
+                >
+                  {{
+                    $t(
+                      record.status === 'active'
+                        ? 'catalog.active'
+                        : 'catalog.archived',
+                    )
+                  }}
+                </Tag>
+                <Button
+                  v-else-if="
+                    column.key === 'action' &&
+                    canEdit &&
+                    record.status === 'active'
+                  "
+                  type="link"
+                  size="small"
+                  @click="editVariant(record.id)"
+                >
+                  {{ $t('catalog.editColor') }}
+                </Button>
+              </template>
+            </Table>
+            <CatalogPagination
+              v-if="variants"
+              :current="page"
+              :page-size="pageSize"
+              :total="variants.total"
+              @change="paginate"
+            />
+          </section>
+        </TabPane>
+        <TabPane key="identity" :tab="$t('catalog.modelIdentity')">
+          <Card
+            size="small"
+            :title="$t('catalog.modelIdentity')"
+            class="dialog-form-section"
+          >
+            <template v-if="canEdit" #extra>
+              <Button @click="modelEditor?.open(model)">{{
+                $t('catalog.editModel')
+              }}</Button>
+            </template>
+            <Descriptions
+              :column="{ xs: 1, sm: 2 }"
+              layout="vertical"
+              size="small"
+            >
+              <DescriptionsItem :label="$t('catalog.factoryModel')">{{
+                model.factory_model
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.brandModel')">{{
+                model.brand_model
+              }}</DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.modelKey')">
+                <code class="break-all">{{ model.model_key }}</code>
+              </DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.recentChange')">
+                {{ model.updated_by_name ?? '—' }} ·
+                {{ displayTime(model.updated_at) }}
+              </DescriptionsItem>
+            </Descriptions>
+          </Card>
+        </TabPane>
+        <TabPane key="defaults" :tab="$t('catalog.modelDefaults')">
+          <Card
+            size="small"
+            :title="$t('catalog.defaultVersions')"
+            class="dialog-form-section"
+          >
+            <template v-if="canEdit" #extra>
+              <Button @click="defaultsEditor?.open()">{{
+                $t('catalog.editModelDefaults')
+              }}</Button>
+            </template>
+            <Alert
+              v-if="defaultsError"
+              :message="defaultsError"
+              show-icon
+              type="error"
+            >
+              <template #action>
+                <Button size="small" @click="reloadDefaults">{{
+                  $t('catalog.reload')
+                }}</Button>
+              </template>
+            </Alert>
+            <Skeleton
+              v-else-if="defaultsLoading && !defaults"
+              :paragraph="false"
+              active
+            />
+            <Descriptions
+              v-else-if="defaults"
+              :column="{ xs: 1, sm: 3 }"
+              layout="vertical"
+              size="small"
+            >
+              <DescriptionsItem :label="$t('catalog.modelDefaultVersion')">
+                {{ defaults.version }}
+              </DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.adoptedVersion')">
+                <Tag v-if="defaults.adopted_version !== null" color="blue">{{
+                  defaults.adopted_version
+                }}</Tag>
+                <template v-else>{{ $t('catalog.noAdoptedVersion') }}</template>
+              </DescriptionsItem>
+              <DescriptionsItem :label="$t('catalog.inherit')">
+                {{ $t('catalog.brandTemplate') }} · {{ brand.internal_name }}
+              </DescriptionsItem>
+            </Descriptions>
+          </Card>
+          <Card
+            v-if="defaultRows.length"
+            size="small"
+            :title="$t('catalog.modelDefaults')"
+            class="dialog-form-section mt-4"
+          >
+            <Descriptions
+              :column="{ xs: 1, sm: 2 }"
+              layout="vertical"
+              size="small"
+            >
+              <DescriptionsItem
+                v-for="{ field, value } in defaultRows"
+                :key="field"
+                :label="$t(`catalog.${field}`)"
+              >
+                <span class="whitespace-pre-wrap break-words">{{ value }}</span>
+              </DescriptionsItem>
+            </Descriptions>
+          </Card>
+        </TabPane>
+      </Tabs>
+      <IdentityEditor
+        :key="`model-${model.id}`"
+        ref="modelEditor"
+        :brand="brand"
+        @saved="onModelSaved"
+      />
+      <IdentityEditor
+        :key="`color-${model.id}`"
+        ref="variantEditor"
+        :brand="brand"
+        :model="model"
+        @saved="onVariantSaved"
+      />
+      <ModelDefaultEditor
+        v-if="canEdit"
+        :key="model.id"
+        ref="defaultsEditor"
+        :brand-id="brand.id"
+        :model="model"
+        @saved="reloadDefaults"
+      />
+    </template>
+    <template #prepend-footer>
+      <Button v-if="model" @click="openBatches">{{
+        $t('catalog.relatedBatches')
+      }}</Button>
+    </template>
+  </Modal>
+</template>
+
+<style scoped>
+.model-variant-table :deep(.ant-table-cell) {
+  overflow-wrap: anywhere;
+}
+</style>
