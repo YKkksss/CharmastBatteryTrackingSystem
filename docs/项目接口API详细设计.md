@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | FastAPI 技术探针 | 内部 `/health/live`、`/health/ready`，每条支持 GET、HEAD | 已实现。存活为 200 和 `{"status":"ok"}`。可读品牌和会话结构时就绪为 200 和 `{"status":"ready"}`，不可用为 503 和 `{"status":"unavailable"}`。HEAD 保留状态及响应头，正文为空。 |
 | 员工管理端 | 受控管理入口，同源 `/api/v1/…` | 已支持管理员开户、登录、退出、查询当前会话和品牌工作区。开发 Vite 转发 /api，正式环境的管理入口可经受控 IP 与端口转发 FastAPI。 |
-| 公开读 | 经验证的品牌 HTTPS 域名，`/battery-info/{model_key}/{batch_key}` 及公开文件 | 基础 Nginx 已按 Host 和路径读静态 HTML，最终附件授权、发布快照语义和真实域名验收待开发。公共响应可以继续由独立源站提供。 |
+| 公开读 | 经验证的品牌 HTTPS 域名，`/battery-info/{model_key}/{batch_key}` 及公开文件 | 独立 Nginx 按 Host、批次路径和当前快照提供获准页面及附件。真实域名验收随 03.07、04.01 接续。 |
 | 内网投递发布 | 管理后台 worker 主动出站，访问受限发布接收服务 | 拟新增，仅发布服务之间使用。内网与公开端同机时可复用同一清单校验与切换逻辑，通过本机受控接收端或进程入口执行。 |
 | 前端开发模拟 | `/api/auth/login`、`/api/auth/refresh`、`/api/auth/logout`、`/api/auth/codes`、`/api/user/info`、`/api/menu/all` | 仅开发模拟服务，使用临时口令及前端模板的 Bearer 令牌逻辑。切换真实 API 时按第 2 节适配。 |
 
@@ -622,17 +622,17 @@ Q04 使用已存在批次的选择集。返回作业后，依次通过 J02、B03
 
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
-| P01 | GET | `/battery-info/{model_key}/{batch_key}` | 匿名 / 紧急、一期 | 可信边缘确定有效 HTTPS Host；查询 `lang` 可选，默认 `en`；`source=qr` 和已有归因参数可选 | `200 text/html`，输出当前已生效快照和所选审核语言。首次验收按当期约定语言集，一期为 25 语。实际展示语言写 `Content-Language`。资源不可用、品牌或路由不匹配、未上线返回 404 |
+| P01 | GET | `/battery-info/{model_key}/{batch_key}` | 匿名 / 紧急、一期 | 使用品牌 HTTPS Host。`lang` 可选，默认读取本次发布的默认语言。`source=qr` 可选 | `200 text/html`，输出当前激活快照及相应审核语言，HTML 标注实际语言。首次验收按当期约定语言集，一期为 25 语。资源不可用、品牌或路由不匹配、未上线返回 `404` |
 | P02 | HEAD | `/battery-info/{model_key}/{batch_key}` | 匿名 / 紧急、一期 | 与 P01 相同 | 状态与 GET 相同，返回头无正文，也适用于可用性探测 |
-| P03 | GET | `/battery-info/{model_key}/{batch_key}/reports/{entry_key}` | 匿名 / 紧急、一期 | `download=1` 可选，默认内联预览；单一合法 `Range` 可选。路径键指同一已激活批次内的可见条目 | `200` 或 `206`，按获准版本返回 PDF、图片或其他允许格式，与当前 `entry_key` 绑定。批准的外部 HTTPS 资源返回 `302`，`Location` 取已冻结条目；无有效引用返回 404 |
-| P04 | HEAD | `/battery-info/{model_key}/{batch_key}/reports/{entry_key}` | 匿名 / 紧急、一期 | 与 P03 同一可见性和指向校验，无范围正文 | 返回类型、大小、ETag、附件名称或外链跳转头，无正文 |
+| P03 | GET | `/battery-info/{model_key}/{batch_key}/files/{asset_name}` | 匿名 / 紧急、一期 | 路径中的附件名取自当前批次页面，支持 `Range`。页面的下载链接指定保存文件名 | `200` 或 `206`，按当前发布引用提供 PDF、图片及其 MIME 类型，返回 `Cache-Control: no-store`。无有效引用返回 `404`。完整一期的批准外链按冻结条目提供 |
+| P04 | HEAD | `/battery-info/{model_key}/{batch_key}/files/{asset_name}` | 匿名 / 紧急、一期 | 与 P03 共用当前版本和可见性检查 | 返回状态、类型、大小和缓存策略，无正文 |
 | P05 | GET | `/assets/{asset_key}` | 匿名 / 紧急、一期 | 仅接受当前 Host 已配置静态资源类别的安全键 | `200` 公共样式、脚本或通用素材。业务 PDF、隐藏附件和未生效预览使用 P03 或受保护预览入口 |
 | P06 | GET | `/api/v1/brands/{brand_id}/seo-settings` | staff / 一期 | 品牌 UUID | `200 {brand_id,batch_noindex,support_enabled,verified_hosts,search_console_guide_url,version}` |
 | P07 | PATCH | `/api/v1/brands/{brand_id}/seo-settings` | admin / 一期 | `If-Match`；`verification_status?` 与 `verification_note?` 用于登记接入进度和证据，正式批次一期保持默认 `noindex` | `200` 更新设置、版本及审计记录；若二期未获准，开启收录返回 `409 FEATURE_NOT_ENABLED` |
 
 - 使用已验证的 Host、固定路径和此批次当前激活清单定位内容。`model_key`、`batch_key` 取已有永久地址，型号／颜色区分落实在分配记录；调整展示名、版式或内部域名策略时保留原固定地址的映射。官方域名首页、批次上级及未知组合返回 `404`。旧码别名在同品牌明确登记后，公开发布阶段才按登记内容解析或转接并逐码验收；02.07 只登记，不产生公开响应。入口无法切换其它品牌。旧码和 `source=qr` 在选择语言后仍保留归因上下文。02.06 的 `reserved` 路由只登记地址，不产生可访问页面；尚未生成并激活快照时仍按未上线处理，03.05 才接入本入口。
-- `lang` 接受已配置语言标签。异常缺译按已批准英语和明确提示展示，并可用指向同批次 `?lang=en` 的同源临时跳转实现。跳转保持合法归因参数，原二维码仍命中同一批次。页面和语言在发布时固化，页面访问和语言切换在源站直接完成。按品牌、永久路径、语言和发布代数隔离缓存；根路径、后台、预览、样例及批次禁止误收录，保留 §7 选配支持中心的单独收录能力。
-- `entry_key` 是该品牌及批次当前清单内的引用键，媒资字节由经批准的 `file_version_id`、`sha256` 和源站内部键读取。存储桶和历史目录保持私有；经当前清单授权后返回 `Content-Type`、`Content-Disposition`、`Accept-Ranges: bytes`，可用文件内容哈希作强 ETag。授权检查先于返回 `304` 或处理 Range，撤下后对应入口和缓存同时失效，另一批次仍可凭自己的当前有效条目读取。文件同名时始终校验版本和摘要，外链不得携带管理凭据。PDF、图片预览分别使用对应的响应类型；禁止上传内容借公开报告路径以内联 HTML 或脚本执行。
+- `lang` 接受已配置语言标签。所选语言缺失时，源站同源跳转到已发布的英语，或读取快照的默认语言，保留 `source=qr`。页面和语言在发布时固化。页面、附件、语言跳转及 `404` 返回 `Cache-Control: no-store`，公网网关旁路缓存。继续按品牌域名和批次路径读取当前快照，保留 §7 选配支持中心的独立收录能力。
+- `asset_name` 对应当前发布快照内的条目，新生成的附件名绑定引用、`file_version_id`、品牌授权和内容 SHA-256。源站允许从当前快照读取这些文件，并按类型返回。历史目录和原始对象键保持私有。撤下后，使用旧地址发起的 GET、HEAD 或 Range 请求返回 `404`。同一原件的其他批次引用继续有效。外链与统一文件库的其他访问方式按对应模块接入。
 
 ### 7.2 内向外发布接收协议
 

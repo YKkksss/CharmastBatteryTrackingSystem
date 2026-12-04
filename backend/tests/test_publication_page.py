@@ -1,10 +1,14 @@
 from hashlib import sha256
+from json import loads
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from app.modules.catalog.publication_page import render_page
-from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, encoded_json, prepare_release
+from app.modules.catalog.publication_store import (
+    RELEASE_LAYOUT, PublicationError, ReleaseRoute, attachment_name, encoded_json, prepare_release,
+)
 
 
 def approved_page(locale="en"):
@@ -57,6 +61,18 @@ def test_consumer_language_and_empty_attachment_section():
     assert 'unapproved.example' not in html
 
 
+def test_attachment_name_tracks_visible_reference_and_exact_file_version():
+    slot, version, grant = [uuid4() for _ in range(3)]
+    item = {"slot_key": str(slot), "file_version_id": str(version), "grant_id": str(grant), "media_type": "application/pdf"}
+    content = Path(sha256(b"same PDF bytes").hexdigest())
+    name = attachment_name(item, content, RELEASE_LAYOUT)
+    assert name.endswith(f"-{content.name}.pdf")
+    assert name != attachment_name({**item, "file_version_id": str(uuid4())}, content, RELEASE_LAYOUT)
+    assert name != attachment_name({**item, "grant_id": str(uuid4())}, content, RELEASE_LAYOUT)
+    assert name != attachment_name({**item, "slot_key": str(uuid4())}, content, RELEASE_LAYOUT)
+    assert attachment_name(item, content, 2) == f"{slot.hex}-{content.name}.pdf"
+
+
 def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_release(tmp_path):
     route = ReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}")
     confirmation = uuid4()
@@ -64,6 +80,13 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
     assert (release / "index.html").read_bytes() == (release / "zh-CN.html").read_bytes()
     assert not (release / "en.html").exists()
     assert sha256((release / "manifest.json").read_bytes()).hexdigest() == digest
+    old_layout = loads((release / "manifest.json").read_bytes())
+    old_layout["layout_version"] = 2
+    version_two = encoded_json(old_layout)
+    (release / "manifest.json").write_bytes(version_two)
+    assert prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None) == (
+        release, sha256(version_two).hexdigest(),
+    )
 
     previous_id = uuid4()
     previous_release = route.releases(tmp_path) / previous_id.hex

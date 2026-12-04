@@ -17,6 +17,7 @@ MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
 }
+RELEASE_LAYOUT = 3
 
 
 class PublicationError(RuntimeError):
@@ -124,10 +125,34 @@ def ensure_object(root: Path, source: Path, info: dict) -> Path:
     return path
 
 
+def release_layout(release: Path) -> int:
+    if not release.exists():
+        return RELEASE_LAYOUT
+    try:
+        layout = json.loads((release / "manifest.json").read_bytes()).get("layout_version", 1)
+        if type(layout) is not int or layout not in {1, 2, RELEASE_LAYOUT}:
+            raise ValueError
+    except (OSError, ValueError, TypeError, AttributeError) as error:
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH") from error
+    return layout
+
+
+def attachment_name(item: dict, blob: Path, layout: int) -> str:
+    slot = UUID(item["slot_key"])
+    reference = slot.hex
+    if layout == RELEASE_LAYOUT:
+        version = UUID(item["file_version_id"])
+        grant = UUID(item["grant_id"])
+        reference = sha256(slot.bytes + version.bytes + grant.bytes).hexdigest()[:32]
+    return f"{reference}-{blob.name}.{MEDIA_EXTENSIONS[item['media_type']]}"
+
+
 def check_manifest(release: Path, manifest: dict, locale: str) -> str:
     stored = (release / "manifest.json").read_bytes()
     expected = encoded_json(manifest)
     if stored != expected:
+        if manifest["layout_version"] != 1:
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
         try:
             previous = json.loads(stored)
             pages = previous.pop("pages")
@@ -158,10 +183,11 @@ def prepare_release(
     folder = route.releases(root)
     folder.mkdir(parents=True, exist_ok=True)
     release = folder / confirmation_id.hex
+    layout = release_layout(release)
     assets = {}
     for item in approved["attachments"]:
         slot = item["slot_key"]
-        name = f"{UUID(slot).hex}-{objects[slot].name}.{MEDIA_EXTENSIONS[item['media_type']]}"
+        name = attachment_name(item, objects[slot], layout)
         assets[slot] = f"{route.path}/files/{name}"
     if logo:
         assets["logo"] = f"{route.path}/files/logo-{sha256(logo).hexdigest()}.png"
@@ -170,7 +196,7 @@ def prepare_release(
     page_hash = sha256(page).hexdigest()
     pages = {"index.html": page_hash, f"{locale}.html": page_hash}
     manifest = {
-        "layout_version": 2, "confirmation_id": str(confirmation_id), "host": route.host, "path": route.path,
+        "layout_version": layout, "confirmation_id": str(confirmation_id), "host": route.host, "path": route.path,
         "pages": pages, "files": {Path(assets[slot]).name: blob.name for slot, blob in objects.items()},
         "logo_sha256": sha256(logo).hexdigest() if logo else None,
     }

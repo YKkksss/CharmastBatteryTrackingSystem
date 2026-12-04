@@ -5,6 +5,7 @@ from os import environ, name
 from pathlib import Path
 from re import search
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import httpx
 import psycopg
@@ -65,10 +66,15 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             with httpx.Client(base_url=origin, trust_env=False) as public:
                 page = public.get(route.path, headers={"Host": route.host})
                 assert (page.status_code, page.text) == (200, html)
+                assert page.headers["cache-control"] == "no-store" and "etag" not in page.headers
+                cached = public.get(route.path, headers={
+                    "Host": route.host, "If-Modified-Since": page.headers["last-modified"],
+                })
+                assert (cached.status_code, cached.text) == (200, html)
                 assert public.get(route.path + "?lang=en", headers={"Host": route.host}).text == html
-                assert public.get(route.path + "?lang=de&source=qr", headers={"Host": route.host}).headers[
-                    "location"
-                ] == f"{route.path}?lang=en&fallback=de&source=qr"
+                fallback = public.get(route.path + "?lang=de&source=qr", headers={"Host": route.host})
+                assert fallback.headers["location"] == f"{route.path}?lang=en&fallback=de&source=qr"
+                assert fallback.headers["cache-control"] == "no-store"
                 assert public.get(route.path, headers={"Host": "wrong.example.test"}).status_code == 404
                 assert public.get(route.path + "/manifest.json", headers={"Host": route.host}).status_code == 404
         return asset
@@ -78,9 +84,17 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             with httpx.Client(base_url=origin, trust_env=False) as public:
                 response = public.get(asset, headers={"Host": route.host})
                 assert response.status_code == (200 if expected else 404)
+                assert response.headers["cache-control"] == "no-store" and "etag" not in response.headers
+                headers = {"Host": route.host, "Range": "bytes=0-4"}
                 if expected:
                     assert response.headers["content-type"] == "application/pdf"
                     assert response.content == expected
+                    headers["If-Modified-Since"] = response.headers["last-modified"]
+                ranged = public.get(asset, headers=headers)
+                assert ranged.headers["cache-control"] == "no-store"
+                assert ranged.status_code == (206 if expected else 404)
+                if expected:
+                    assert ranged.content == expected[:5]
                 assert public.get(asset, headers={"Host": "service.vegerpower.com"}).status_code == 404
 
     async def check():
@@ -93,8 +107,14 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                 verify_existing_domain(database_dsn, brand["id"])
                 fixed, _ = await reserve_address(client, brand, batch)
                 url = urlsplit(fixed["canonical_url"])
-                routes.append((brand, path, ReleaseRoute(url.netloc, url.path)))
-            (brand, path, route), (_, other_path, other_route) = routes
+                routes.append((brand, variant, path, ReleaseRoute(url.netloc, url.path)))
+            (brand, variant, path, route), (other_brand, _, other_path, other_route) = routes
+            shared_batch, shared_path = await publication_batch(client, brand, variant, "PUB-QA-SHARED", basic={
+                "rated_voltage": "112 V",
+            })
+            shared_fixed, _ = await reserve_address(client, brand, shared_batch)
+            shared_url = urlsplit(shared_fixed["canonical_url"])
+            shared_route = ReleaseRoute(shared_url.netloc, shared_url.path)
             first_pdf = pdf_bytes()
             next_pdf = first_pdf.replace(b"0 0 200 200", b"0 0 201 201")
             uploaded = await upload_file(client, database_dsn, source, brand["id"], "first.pdf", "application/pdf", first_pdf)
@@ -102,11 +122,35 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             await put_attachments(client, f"{path}/draft/attachments", 1, [first_ref])
             await confirm(client, path)
             work()
+            await put_attachments(client, f"{shared_path}/draft/attachments", 1, [first_ref])
+            await confirm(client, shared_path)
+            work()
             await confirm(client, other_path)
             work()
             old_asset = read_page(route, "111 V")
+            shared_asset = read_page(shared_route, "112 V")
+            assert old_asset != shared_asset and Path(old_asset).name == Path(shared_asset).name
             assert_asset(route, old_asset, first_pdf)
+            assert_asset(shared_route, shared_asset, first_pdf)
             assert read_page(other_route, "222 V") is None
+            if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
+                with httpx.Client(base_url=origin, trust_env=False) as public:
+                    branded = public.get(route.path + "?brand=veger", headers={"Host": route.host})
+                    assert "111 V" in branded.text and "222 V" not in branded.text
+                    wrong = public.get(route.path + "?brand=charmast", headers={"Host": other_route.host})
+                    assert wrong.status_code == 404 and wrong.headers["cache-control"] == "no-store"
+                    assert public.get("/objects/" + sha256(first_pdf).hexdigest(), headers={"Host": route.host}).status_code == 404
+                    reserved = f"/battery-info/{route.parts()[0]}/b-{uuid4().hex}"
+                    reserved_static = root / "charmast" / reserved.lstrip("/")
+                    reserved_static.mkdir(parents=True)
+                    (reserved_static / "index.html").write_text("Inactive managed batch", encoding="utf-8")
+                    legacy = "/battery-info/legacy-model/legacy-batch"
+                    legacy_static = root / "charmast" / legacy.lstrip("/")
+                    legacy_static.mkdir(parents=True)
+                    (legacy_static / "index.html").write_text("Legacy batch", encoding="utf-8")
+                    assert public.get(reserved, headers={"Host": route.host}).status_code == 404
+                    previous = public.get(legacy, headers={"Host": route.host})
+                    assert (previous.status_code, previous.text) == (200, "Legacy batch")
 
             uploaded = await upload_file(client, database_dsn, source, brand["id"], "second.pdf", "application/pdf", next_pdf)
             replacement = {**attachment(uploaded, "Approved second report"), "slot_key": first_ref["slot_key"]}
@@ -145,12 +189,24 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             assert progress["active"]["generation"] == 2
             assert progress["job"]["state"] == "activated"
             await retry(client, path, second)
-            assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 2
+            assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 3
             assert audit_count(database_dsn, brand["id"], "batch_publication_retry") == 2
             assert read_page(other_route, "222 V") is None
             assert (await client.get(path)).json()["data"]["published_state"] == "unpublished"
 
-            other_brand = routes[1][0]
+            draft = await read_preview(client, path)
+            await put_attachments(client, f"{path}/draft/attachments", draft["draft_version"], [
+                {**replacement, "visible": False},
+            ])
+            assert read_page(route, "Approved second report") == new_asset
+            assert_asset(route, new_asset, next_pdf)
+            await confirm(client, path)
+            work()
+            assert read_page(route, "111 V") is None
+            assert_asset(route, new_asset, None)
+            assert_asset(route, old_asset, None)
+            assert_asset(shared_route, shared_asset, first_pdf)
+
             model = await create(
                 client, f"{BRANDS}/{other_brand['id']}/models", factory_model="QA-PB100", brand_model="PB100", model_key="pb100",
             )
