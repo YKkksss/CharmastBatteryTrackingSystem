@@ -214,7 +214,7 @@ function retry(item: UploadItem) {
       >
         <section
           v-if="pending.length > 1"
-          class="admin-form-section rounded-lg border border-border px-4 pt-4"
+          class="rounded-lg border border-border px-4 pt-4"
         >
           <p class="mb-3 text-sm text-muted-foreground">
             {{ $t('files.defaultsHint') }}
@@ -251,7 +251,7 @@ function retry(item: UploadItem) {
         <section
           v-for="item in items"
           :key="item.id"
-          class="admin-form-section grid min-w-0 gap-3 rounded-lg border border-border p-4"
+          class="grid min-w-0 gap-3 rounded-lg border border-border p-4"
         >
           <div class="flex items-start justify-between gap-3">
             <h3 class="min-w-0 break-all font-medium">

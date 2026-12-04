@@ -208,7 +208,6 @@ defineExpose({ open });
     >
       <Card
         :title="$t(model ? 'catalog.colorAssignment' : 'catalog.modelIdentity')"
-        class="admin-form-section"
         size="small"
       >
         <div class="grid gap-x-4 sm:grid-cols-2">
@@ -273,11 +272,7 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card
-        :title="$t('catalog.inherit')"
-        class="admin-form-section"
-        size="small"
-      >
+      <Card :title="$t('catalog.inherit')" size="small">
         <span class="text-muted-foreground">
           {{ model?.brand_model ?? $t('catalog.brandTemplate') }}
         </span>

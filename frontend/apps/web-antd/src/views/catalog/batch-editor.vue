@@ -377,11 +377,7 @@ defineExpose({ open });
       layout="vertical"
       @finish="save"
     >
-      <Card
-        :title="$t('catalog.ownership')"
-        class="admin-form-section"
-        size="small"
-      >
+      <Card :title="$t('catalog.ownership')" size="small">
         <div class="grid gap-x-4 sm:grid-cols-2">
           <FormItem html-for="batch-brand" :label="$t('catalog.brand')">
             <Input id="batch-brand" :value="brand.internal_name" readonly />
@@ -423,11 +419,7 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card
-        :title="$t('catalog.batchIdentity')"
-        class="admin-form-section"
-        size="small"
-      >
+      <Card :title="$t('catalog.batchIdentity')" size="small">
         <div class="grid gap-x-4 sm:grid-cols-2">
           <FormItem
             html-for="batch-month"
@@ -478,12 +470,7 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card
-        v-if="!editing"
-        :title="$t('catalog.batchDefaults')"
-        class="admin-form-section"
-        size="small"
-      >
+      <Card v-if="!editing" :title="$t('catalog.batchDefaults')" size="small">
         <p v-if="!defaultsKey" class="text-sm text-muted-foreground">
           {{ $t('catalog.chooseDefaultsScope') }}
         </p>
@@ -559,11 +546,7 @@ defineExpose({ open });
           </template>
         </template>
       </Card>
-      <Card
-        :title="$t('catalog.basics')"
-        class="admin-form-section"
-        size="small"
-      >
+      <Card :title="$t('catalog.basics')" size="small">
         <p class="mb-3 text-sm text-muted-foreground">
           {{ $t('catalog.initialBasicsHelp') }}
         </p>

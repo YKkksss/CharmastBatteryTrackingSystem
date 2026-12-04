@@ -330,7 +330,7 @@ async function save() {
             <section
               v-for="(item, index) in items"
               :key="item.slot_key"
-              class="admin-form-section grid gap-3 rounded-lg border border-border p-4"
+              class="grid gap-3 rounded-lg border border-border p-4"
             >
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 break-all">
