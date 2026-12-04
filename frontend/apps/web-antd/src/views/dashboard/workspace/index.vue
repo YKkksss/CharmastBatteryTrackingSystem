@@ -1,11 +1,17 @@
 <script lang="ts" setup>
 import type { BrandWorkspace } from '#/api/core/brands';
 
-import { computed, ref, shallowRef, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import {
+  computed,
+  nextTick,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue';
+import { RouterLink, useRoute } from 'vue-router';
 
-import { WorkbenchHeader } from '@vben/common-ui';
-import { ChevronRight, LayoutGrid, Search } from '@vben/icons';
+import { ChevronRight, Search, UserRoundPen } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { useSessionStorage } from '@vueuse/core';
@@ -14,16 +20,9 @@ import {
   Avatar,
   Button,
   Card,
-  Descriptions,
-  DescriptionsItem,
   Empty,
   Input,
-  Menu,
-  MenuItem,
-  Select,
   Skeleton,
-  TabPane,
-  Tabs,
   Tag,
 } from 'ant-design-vue';
 
@@ -31,7 +30,7 @@ import { getBrandsApi } from '#/api/core/brands';
 import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
-import BrandProfile from './brand-profile.vue';
+import { displayTime } from '../../catalog/catalog-state';
 import WorkspaceEditor from './workspace-editor.vue';
 
 const userStore = useUserStore();
@@ -48,9 +47,8 @@ const savedBrandId = useSessionStorage(
   '',
   { writeDefaults: false },
 );
+const editDialog = useTemplateRef('editDialog');
 const brands = shallowRef<BrandWorkspace[]>([]);
-const selectedBrandId = ref<string>();
-const activeTab = ref('overview');
 const search = ref('');
 const loading = ref(false);
 const failed = ref(false);
@@ -59,22 +57,21 @@ const loadRequest = ref(0);
 const orderedBrands = computed(() =>
   [...brands.value].sort((a, b) => a.code.localeCompare(b.code)),
 );
-const selectedBrand = computed(() =>
-  brands.value.find((brand) => brand.id === selectedBrandId.value),
-);
 const visibleBrands = computed(() => {
   const term = search.value.trim().toLowerCase();
   return orderedBrands.value.filter((brand) =>
-    brandSearchText(brand).toLowerCase().includes(term),
+    [
+      brand.internal_name,
+      brand.code,
+      brand.public_name,
+      brand.planned_domain,
+      brand.primary_domain,
+    ]
+      .join(' ')
+      .toLowerCase()
+      .includes(term),
   );
 });
-const options = computed(() =>
-  orderedBrands.value.map((brand) => ({
-    label: brand.internal_name,
-    searchText: brandSearchText(brand),
-    value: brand.id,
-  })),
-);
 
 const domainLabels = {
   failed: { color: 'error', key: 'page.brand.domainFailed' },
@@ -82,57 +79,41 @@ const domainLabels = {
   retired: { color: 'default', key: 'page.brand.domainRetired' },
   verified: { color: 'success', key: 'page.brand.domainVerified' },
 };
-const domainStatus = computed(() => {
-  const state = selectedBrand.value?.domain_state;
-  return state ? domainLabels[state] : undefined;
-});
 
-function brandSearchText(brand: BrandWorkspace) {
-  return [
-    brand.internal_name,
-    brand.code,
-    brand.public_name,
-    brand.planned_domain,
-  ].join(' ');
+function selectBrand(brand: BrandWorkspace) {
+  if (userId.value) savedBrandId.value = brand.id;
 }
 
-function selectBrand(value: unknown) {
-  const id =
-    typeof value === 'string' &&
-    brands.value.some((brand) => brand.id === value)
-      ? value
-      : undefined;
-  selectedBrandId.value = id;
-
-  if (userId.value) savedBrandId.value = id ?? '';
+function editBrand(brand: BrandWorkspace) {
+  selectBrand(brand);
+  editDialog.value?.openEditor(brand);
 }
 
-function selectMenuBrand({ key }: { key: unknown }) {
-  selectBrand(key);
+async function focusBrand(brand: BrandWorkspace) {
+  selectBrand(brand);
+  search.value = '';
+  await nextTick();
+  document
+    .getElementById(`brand-card-${brand.id}`)
+    ?.scrollIntoView({ block: 'nearest' });
 }
 
 function saveWorkspace(brand: BrandWorkspace, select: boolean) {
   brands.value = brands.value.some((entry) => entry.id === brand.id)
     ? brands.value.map((entry) => (entry.id === brand.id ? brand : entry))
-    : [brand, ...brands.value];
-  if (select) {
-    search.value = '';
-    activeTab.value = 'overview';
-    selectBrand(brand.id);
-  }
+    : [...brands.value, brand];
+  if (select) void focusBrand(brand);
 }
 
 watch(requestedBrand, (code) => {
   const match = brands.value.find((brand) => brand.code === code);
-  if (match) selectBrand(match.id);
+  if (match) void focusBrand(match);
 });
 
 watch(
   [userId, loadRequest],
   async ([accountId], _previous, onCleanup) => {
     brands.value = [];
-    selectedBrandId.value = undefined;
-    activeTab.value = 'overview';
     search.value = '';
     failed.value = false;
     loading.value = Boolean(accountId);
@@ -158,12 +139,15 @@ watch(
       const match = orderedBrands.value.find(
         (brand) => brand.code === requestedBrand.value,
       );
-      selectBrand(
-        match?.id ??
-          (collected.has(savedBrandId.value)
-            ? savedBrandId.value
-            : orderedBrands.value[0]?.id),
-      );
+      if (match) {
+        loading.value = false;
+        void focusBrand(match);
+      } else if (!collected.has(savedBrandId.value)) {
+        const fallback =
+          orderedBrands.value.find((brand) => brand.status === 'active') ??
+          orderedBrands.value[0];
+        if (fallback) selectBrand(fallback);
+      }
     } catch {
       if (!controller.signal.aborted) failed.value = true;
     } finally {
@@ -176,259 +160,240 @@ watch(
 
 <template>
   <StaffPage>
-    <div>
-      <WorkbenchHeader
-        class="workspace-heading items-center !border-0 !bg-transparent !p-0 !shadow-none"
-      >
-        <template #title>{{ $t('page.brand.workspaceTitle') }}</template>
-        <template #description>
+    <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
+      <div class="min-w-0">
+        <h1 class="text-[26px] font-semibold leading-tight">
+          {{ $t('page.brand.workspaceTitle') }}
+        </h1>
+        <p class="mt-2 text-sm text-muted-foreground">
           {{ $t('page.brand.workspaceDescription') }}
-        </template>
-        <template #actions>
-          <WorkspaceEditor
-            v-if="isAdmin && !loading"
-            mode="create"
-            @saved="saveWorkspace"
-          />
-        </template>
-      </WorkbenchHeader>
-
-      <Card v-if="loading" class="mt-4">
-        <Skeleton active :paragraph="{ rows: 5 }" />
-      </Card>
-      <Alert
-        v-else-if="failed"
-        class="mt-4"
-        :message="$t('page.brand.loadFailed')"
-        show-icon
-        type="error"
-      >
-        <template #action>
-          <Button size="small" @click="loadRequest += 1">
-            {{ $t('page.brand.reload') }}
-          </Button>
-        </template>
-      </Alert>
-      <Card v-else-if="!brands.length" class="mt-4">
-        <Empty :description="$t('page.brand.noWorkspaces')" />
-      </Card>
-      <div
-        v-else
-        class="mt-4 grid items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]"
-      >
-        <Card
-          class="min-w-0"
-          :body-style="{ padding: '12px' }"
-          size="small"
-          :title="$t('page.brand.workspaceList')"
-        >
-          <template #extra>
-            <span class="text-xs tabular-nums text-muted-foreground">
-              {{ brands.length }}
-            </span>
-          </template>
-          <label class="sr-only lg:hidden" for="workspace-brand">
-            {{ $t('page.brand.workspaceList') }}
-          </label>
-          <Select
-            id="workspace-brand"
-            class="w-full lg:!hidden"
-            :not-found-content="$t('page.brand.noMatches')"
-            option-filter-prop="searchText"
-            :options="options"
-            :value="selectedBrandId"
-            show-search
-            @change="selectBrand"
-          />
-          <div class="hidden lg:block">
-            <Input
-              v-model:value="search"
-              allow-clear
-              :aria-label="$t('page.brand.searchWorkspaces')"
-              :placeholder="$t('page.brand.searchWorkspaces')"
-            >
-              <template #prefix>
-                <Search
-                  aria-hidden="true"
-                  class="size-4 text-muted-foreground"
-                />
-              </template>
-            </Input>
-            <Menu
-              v-if="visibleBrands.length"
-              :aria-label="$t('page.brand.workspaceList')"
-              class="workspace-menu mt-2 !border-e-0"
-              :selected-keys="selectedBrandId ? [selectedBrandId] : []"
-              @select="selectMenuBrand"
-            >
-              <MenuItem v-for="brand in visibleBrands" :key="brand.id">
-                <div class="flex h-full min-w-0 items-center gap-2.5">
-                  <Avatar
-                    aria-hidden="true"
-                    class="!shrink-0 !bg-muted !text-muted-foreground"
-                    shape="square"
-                    :size="32"
-                  >
-                    {{ brand.code.slice(0, 2).toUpperCase() }}
-                  </Avatar>
-                  <div class="min-w-0 grow leading-tight">
-                    <div
-                      class="truncate font-medium"
-                      :title="brand.internal_name"
-                    >
-                      {{ brand.internal_name }}
-                    </div>
-                    <div
-                      class="mt-0.5 truncate text-xs text-muted-foreground"
-                      :title="brand.planned_domain ?? brand.code"
-                    >
-                      {{ brand.planned_domain ?? brand.code }}
-                    </div>
-                  </div>
-                  <ChevronRight
-                    v-if="brand.id === selectedBrandId"
-                    aria-hidden="true"
-                    class="size-4 shrink-0 text-primary"
-                  />
-                </div>
-              </MenuItem>
-            </Menu>
-            <Empty
-              v-else
-              class="!mx-0 !my-5"
-              :description="$t('page.brand.noMatches')"
-              :image="Empty.PRESENTED_IMAGE_SIMPLE"
-            />
-          </div>
-        </Card>
-
-        <Card
-          v-if="selectedBrand"
-          class="min-w-0 overflow-hidden"
-          :body-style="{ padding: 0 }"
-        >
-          <header
-            class="flex items-center gap-3 border-b border-border bg-gradient-to-r from-primary/10 via-card to-card px-4 py-4 sm:gap-4 sm:px-6 sm:py-5"
-          >
-            <span
-              aria-hidden="true"
-              class="flex size-11 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary sm:size-12"
-            >
-              <LayoutGrid class="size-5 sm:size-6" />
-            </span>
-            <div class="flex min-w-0 flex-wrap items-center gap-2">
-              <h2
-                class="min-w-0 break-words text-xl font-semibold leading-tight"
-              >
-                {{ selectedBrand.internal_name }}
-              </h2>
-              <Tag v-if="selectedBrand.status === 'archived'" class="!m-0">
-                {{ $t('page.brand.archived') }}
-              </Tag>
-            </div>
-          </header>
-
-          <Tabs v-model:active-key="activeTab" class="workspace-tabs">
-            <TabPane key="overview" :tab="$t('page.brand.overview')">
-              <section
-                class="flex flex-wrap items-center justify-between gap-2"
-              >
-                <h3 class="font-semibold">
-                  {{ $t('page.brand.workspaceInfo') }}
-                </h3>
-                <WorkspaceEditor
-                  v-if="isAdmin"
-                  :brand="selectedBrand"
-                  mode="edit"
-                  @saved="saveWorkspace"
-                />
-              </section>
-              <Descriptions
-                class="mt-4"
-                :column="{ xs: 1, sm: 2, md: 2, lg: 2, xl: 2, xxl: 2 }"
-                layout="vertical"
-                size="small"
-              >
-                <DescriptionsItem :label="$t('page.brand.code')">
-                  <code class="break-all">{{ selectedBrand.code }}</code>
-                </DescriptionsItem>
-                <DescriptionsItem :label="$t('page.brand.publishedName')">
-                  {{
-                    selectedBrand.public_name ?? $t('page.brand.notPublished')
-                  }}
-                </DescriptionsItem>
-                <DescriptionsItem :label="$t('page.brand.plannedDomain')">
-                  <div
-                    v-if="selectedBrand.planned_domain"
-                    class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"
-                  >
-                    <span class="break-all">
-                      {{ selectedBrand.planned_domain }}
-                    </span>
-                    <Tag
-                      v-if="domainStatus"
-                      class="!m-0"
-                      :color="domainStatus.color"
-                    >
-                      {{ $t(domainStatus.key) }}
-                    </Tag>
-                  </div>
-                  <span v-else>{{ $t('page.brand.notConfigured') }}</span>
-                </DescriptionsItem>
-                <DescriptionsItem
-                  v-if="
-                    selectedBrand.primary_domain &&
-                    selectedBrand.primary_domain !==
-                      selectedBrand.planned_domain
-                  "
-                  :label="$t('page.brand.primaryDomain')"
-                >
-                  <span class="break-all">{{
-                    selectedBrand.primary_domain
-                  }}</span>
-                </DescriptionsItem>
-                <DescriptionsItem :label="$t('page.brand.description')">
-                  <span class="whitespace-pre-wrap break-words">
-                    {{
-                      selectedBrand.description ??
-                      $t('page.brand.notConfigured')
-                    }}
-                  </span>
-                </DescriptionsItem>
-              </Descriptions>
-            </TabPane>
-            <TabPane key="profile" :tab="$t('page.brand.profileDraft')">
-              <BrandProfile
-                :key="selectedBrand.id"
-                :brand="selectedBrand"
-                :can-edit="isAdmin && selectedBrand.status === 'active'"
-              />
-            </TabPane>
-          </Tabs>
-        </Card>
+        </p>
       </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <div v-if="brands.length" class="w-64">
+          <Input
+            v-model:value="search"
+            allow-clear
+            :aria-label="$t('page.brand.searchWorkspaces')"
+            :placeholder="$t('page.brand.searchWorkspaces')"
+          >
+            <template #prefix>
+              <Search class="size-4 text-muted-foreground" aria-hidden="true" />
+            </template>
+          </Input>
+        </div>
+        <WorkspaceEditor
+          v-if="isAdmin && !loading"
+          mode="create"
+          @saved="saveWorkspace"
+        />
+      </div>
+    </header>
+
+    <div v-if="loading" class="brand-grid">
+      <Card v-for="index in 3" :key="index" class="brand-card">
+        <Skeleton active avatar :paragraph="{ rows: 3 }" />
+      </Card>
     </div>
+    <Alert
+      v-else-if="failed"
+      :message="$t('page.brand.loadFailed')"
+      show-icon
+      type="error"
+    >
+      <template #action>
+        <Button size="small" @click="loadRequest += 1">{{
+          $t('page.brand.reload')
+        }}</Button>
+      </template>
+    </Alert>
+    <Card v-else-if="!visibleBrands.length">
+      <Empty
+        :description="
+          $t(brands.length ? 'page.brand.noMatches' : 'page.brand.noWorkspaces')
+        "
+        :image="Empty.PRESENTED_IMAGE_SIMPLE"
+      />
+    </Card>
+    <div v-else class="brand-grid">
+      <Card
+        v-for="brand in visibleBrands"
+        :id="`brand-card-${brand.id}`"
+        :key="brand.id"
+        :class="{ 'is-current': brand.id === savedBrandId }"
+        class="brand-card"
+      >
+        <div class="flex items-start justify-between gap-2">
+          <Avatar
+            aria-hidden="true"
+            class="!shrink-0 !bg-primary/10 !font-semibold !text-primary"
+            shape="square"
+            :size="44"
+            >{{ brand.code.slice(0, 2).toUpperCase() }}</Avatar
+          >
+          <div class="flex flex-wrap justify-end gap-1.5">
+            <Tag v-if="brand.status === 'archived'" class="!m-0">{{
+              $t('page.brand.archived')
+            }}</Tag>
+            <Tag v-if="brand.id === savedBrandId" class="!m-0" color="blue">{{
+              $t('page.brand.currentBrand')
+            }}</Tag>
+          </div>
+        </div>
+
+        <h2 class="mt-4 min-w-0 text-lg font-semibold leading-tight">
+          <button
+            type="button"
+            class="block max-w-full truncate text-left hover:text-primary"
+            :aria-pressed="brand.id === savedBrandId"
+            :title="brand.internal_name"
+            @click="selectBrand(brand)"
+          >
+            {{ brand.internal_name }}
+          </button>
+        </h2>
+        <p
+          v-if="brand.code !== brand.internal_name"
+          class="mt-1 truncate text-xs text-muted-foreground"
+          :title="brand.code"
+        >
+          {{ brand.code }}
+        </p>
+        <p
+          v-if="brand.description"
+          class="mt-2 line-clamp-2 break-words text-sm text-muted-foreground"
+          :title="brand.description"
+        >
+          {{ brand.description }}
+        </p>
+
+        <dl class="brand-facts">
+          <div class="min-w-0">
+            <dt class="text-xs text-muted-foreground">
+              {{ $t('page.brand.plannedDomain') }}
+            </dt>
+            <dd class="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-sm">
+              <span class="min-w-0 break-all">{{
+                brand.planned_domain ?? $t('page.brand.notConfigured')
+              }}</span>
+              <Tag
+                v-if="brand.domain_state"
+                :color="domainLabels[brand.domain_state].color"
+                class="!m-0"
+              >
+                {{ $t(domainLabels[brand.domain_state].key) }}
+              </Tag>
+            </dd>
+          </div>
+          <div
+            v-if="
+              brand.primary_domain &&
+              brand.primary_domain !== brand.planned_domain
+            "
+            class="col-span-full min-w-0"
+          >
+            <dt class="text-xs text-muted-foreground">
+              {{ $t('page.brand.primaryDomain') }}
+            </dt>
+            <dd class="mt-1 break-all text-sm">{{ brand.primary_domain }}</dd>
+          </div>
+          <div class="min-w-0">
+            <dt class="text-xs text-muted-foreground">
+              {{ $t('page.brand.publishedName') }}
+            </dt>
+            <dd
+              class="mt-1 truncate text-sm"
+              :class="{ 'text-muted-foreground': !brand.public_name }"
+              :title="brand.public_name ?? undefined"
+            >
+              {{ brand.public_name ?? $t('page.brand.notPublished') }}
+            </dd>
+          </div>
+        </dl>
+
+        <footer class="brand-footer">
+          <div
+            class="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground"
+          >
+            <span>{{ $t('page.brand.updatedAt') }}</span>
+            <time :datetime="brand.updated_at" class="tabular-nums">{{
+              displayTime(brand.updated_at)
+            }}</time>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              v-if="isAdmin && brand.status === 'active'"
+              :aria-label="
+                $t('page.brand.editNamed', { brand: brand.internal_name })
+              "
+              @click="editBrand(brand)"
+            >
+              <template #icon><UserRoundPen class="size-4" /></template>
+              {{ $t('page.brand.editCard') }}
+            </Button>
+            <RouterLink
+              :to="{
+                name: 'BrandPublicProfile',
+                params: { brandId: brand.id },
+              }"
+              class="inline-flex min-h-8 items-center gap-1 rounded-md px-2.5 text-sm text-primary hover:bg-primary/10"
+              @click="selectBrand(brand)"
+            >
+              {{ $t('page.brand.viewPublicProfile') }}
+              <ChevronRight class="size-4" aria-hidden="true" />
+            </RouterLink>
+          </div>
+        </footer>
+      </Card>
+    </div>
+
+    <WorkspaceEditor
+      v-if="isAdmin"
+      ref="editDialog"
+      mode="edit"
+      @saved="saveWorkspace"
+    />
   </StaffPage>
 </template>
 
 <style scoped>
-.workspace-heading :deep(div:first-child) {
-  margin-inline-start: 0;
+.brand-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 18px;
 }
 
-.workspace-menu :deep(.ant-menu-item) {
-  height: 52px;
-  margin-inline: 0;
-  padding-inline: 8px !important;
-  width: 100%;
+.brand-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  scroll-margin-block: 24px;
+  border-radius: 12px;
+  transition: border-color 150ms ease;
 }
 
-.workspace-tabs :deep(.ant-tabs-nav) {
-  margin: 0;
-  padding-inline: clamp(16px, 2vw, 24px);
+.brand-card:hover,
+.brand-card.is-current {
+  border-color: hsl(var(--primary) / 55%);
 }
 
-.workspace-tabs :deep(.ant-tabs-content-holder) {
-  padding: clamp(16px, 2vw, 24px);
+.brand-card :deep(.ant-card-body) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: 22px;
+}
+
+.brand-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: 10px 14px;
+  margin-block: 16px 18px;
+}
+
+.brand-footer {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 1px solid hsl(var(--border));
 }
 </style>

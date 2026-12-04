@@ -4,7 +4,7 @@ import type { BrandWorkspace } from '#/api/core/brands';
 import { computed, onBeforeUnmount, reactive, ref, shallowRef } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Plus, Settings } from '@vben/icons';
+import { Plus } from '@vben/icons';
 
 import {
   Alert,
@@ -21,7 +21,6 @@ import { getApiMessage, getHttpStatus } from '#/api/request';
 import { $t } from '#/locales';
 
 const props = defineProps<{
-  brand?: BrandWorkspace | undefined;
   mode: 'create' | 'edit';
 }>();
 const emit = defineEmits<{ saved: [brand: BrandWorkspace, select: boolean] }>();
@@ -34,11 +33,9 @@ const saving = ref(false);
 const needsReload = ref(false);
 const fieldPrefix = computed(() => `brand-workspace-${props.mode}`);
 const title = computed(() =>
-  $t(
-    props.mode === 'edit'
-      ? 'page.brand.editWorkspace'
-      : 'page.brand.addWorkspace',
-  ),
+  editing.value
+    ? $t('page.brand.editNamed', { brand: editing.value.internal_name })
+    : $t('page.brand.addWorkspace'),
 );
 let readController: AbortController | undefined;
 let pendingCreate: { key: string; payload: string } | undefined;
@@ -69,6 +66,8 @@ function openEditor(brand?: BrandWorkspace) {
   modalApi.open();
   if (brand) void reload();
 }
+
+defineExpose({ openEditor });
 
 async function reload() {
   const current = editing.value;
@@ -145,13 +144,6 @@ async function save() {
   <Button v-if="props.mode === 'create'" type="primary" @click="openEditor()">
     <template #icon><Plus class="size-4" /></template>
     {{ $t('page.brand.addWorkspace') }}
-  </Button>
-  <Button
-    v-else-if="props.brand?.status === 'active'"
-    @click="openEditor(props.brand)"
-  >
-    <template #icon><Settings class="size-4" /></template>
-    {{ $t('page.brand.editWorkspace') }}
   </Button>
   <Modal
     class="w-[560px]"

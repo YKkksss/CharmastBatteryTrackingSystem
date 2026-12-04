@@ -15,6 +15,17 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'BrandPublicProfile',
+    path: '/manage/brands/:brandId/profile',
+    component: () => import('#/views/dashboard/workspace/profile-page.vue'),
+    meta: {
+      activePath: '/manage/brands',
+      fullPathKey: false,
+      hideInMenu: true,
+      title: $t('page.brand.profileDraft'),
+    },
+  },
+  {
     name: 'BrandManagement',
     path: '/manage/brands',
     component: () => import('#/views/dashboard/workspace/index.vue'),

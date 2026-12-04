@@ -49,7 +49,7 @@ function getBrandsApi(page: number, signal: AbortSignal) {
 }
 
 function getBrandApi(id: string, signal?: AbortSignal) {
-  return requestClient.get<BrandWorkspace>(`/brands/${id}`, { signal });
+  return requestClient.get<BrandWorkspace>(`/brands/${encodeURIComponent(id)}`, { signal });
 }
 
 function createBrandApi(
