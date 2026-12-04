@@ -27,7 +27,6 @@ import {
 } from 'ant-design-vue';
 
 import { getBrandsApi } from '#/api/core/brands';
-import ReadonlyValue from '#/components/readonly-value.vue';
 import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
@@ -274,10 +273,9 @@ watch(
               {{ $t('page.brand.plannedDomain') }}
             </dt>
             <dd class="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-sm">
-              <ReadonlyValue
-                :label="$t('page.brand.plannedDomain')"
-                :value="brand.planned_domain ?? $t('page.brand.notConfigured')"
-              />
+              <span class="min-w-0 break-all">{{
+                brand.planned_domain ?? $t('page.brand.notConfigured')
+              }}</span>
               <Tag
                 v-if="brand.domain_state"
                 :color="domainLabels[brand.domain_state].color"
@@ -297,22 +295,18 @@ watch(
             <dt class="text-xs text-muted-foreground">
               {{ $t('page.brand.primaryDomain') }}
             </dt>
-            <dd class="mt-1 min-w-0">
-              <ReadonlyValue
-                :label="$t('page.brand.primaryDomain')"
-                :value="brand.primary_domain"
-              />
-            </dd>
+            <dd class="mt-1 break-all text-sm">{{ brand.primary_domain }}</dd>
           </div>
           <div class="min-w-0">
             <dt class="text-xs text-muted-foreground">
               {{ $t('page.brand.publishedName') }}
             </dt>
-            <dd class="mt-1 min-w-0">
-              <ReadonlyValue
-                :label="$t('page.brand.publishedName')"
-                :value="brand.public_name ?? $t('page.brand.notPublished')"
-              />
+            <dd
+              class="mt-1 truncate text-sm"
+              :class="{ 'text-muted-foreground': !brand.public_name }"
+              :title="brand.public_name ?? undefined"
+            >
+              {{ brand.public_name ?? $t('page.brand.notPublished') }}
             </dd>
           </div>
         </dl>

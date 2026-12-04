@@ -22,10 +22,10 @@ const multiline = computed(
   <Input.TextArea
     v-if="multiline"
     :aria-label="label"
-    :auto-size="{ minRows: 1, maxRows: 5 }"
     :value="text"
+    auto-size
     class="readonly-value"
-    readonly
+    disabled
   />
   <Input
     v-else
@@ -33,15 +33,18 @@ const multiline = computed(
     :title="text"
     :value="text"
     class="readonly-value"
-    readonly
+    disabled
   />
 </template>
 
 <style scoped>
-.readonly-value.ant-input {
+.readonly-value.ant-input:disabled {
   width: 100%;
   min-width: 0;
-  background-color: hsl(var(--muted) / 55%);
+  color: #4b5563;
+  -webkit-text-fill-color: #4b5563;
+  background-color: #fff;
+  opacity: 1;
 }
 </style>
 
