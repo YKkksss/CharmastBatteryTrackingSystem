@@ -24,7 +24,6 @@ import {
   message,
   Popconfirm,
   Skeleton,
-  Space,
   Upload,
 } from 'ant-design-vue';
 
@@ -35,6 +34,7 @@ import {
   uploadBrandLogoApi,
 } from '#/api/core/brands';
 import { getApiMessage, getHttpStatus } from '#/api/request';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 const props = defineProps<{ brand: BrandWorkspace; canEdit: boolean }>();
@@ -207,45 +207,47 @@ function removeLogo() {
       <div class="min-w-0">
         <Descriptions :column="1" :colon="false" layout="vertical" size="small">
           <DescriptionsItem :label="$t('page.brand.publicName')">
-            <span
-              v-if="draft.public_name"
-              class="text-base font-semibold break-all"
-            >
-              {{ draft.public_name }}
-            </span>
-            <span v-else class="text-muted-foreground">
-              {{ $t('page.brand.notConfigured') }}
-            </span>
+            <ReadonlyValue
+              :label="$t('page.brand.publicName')"
+              :value="draft.public_name ?? $t('page.brand.notConfigured')"
+            />
           </DescriptionsItem>
           <DescriptionsItem :label="$t('page.brand.officialWebsite')">
-            <a
-              v-if="draft.official_website_url"
-              class="inline-flex max-w-full items-center gap-1.5 text-primary hover:underline"
-              :href="draft.official_website_url"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              <span class="min-w-0 break-all">{{
-                draft.official_website_url
-              }}</span>
-              <ExternalLink aria-hidden="true" class="size-3.5 shrink-0" />
-            </a>
-            <span v-else class="text-muted-foreground">
-              {{ $t('page.brand.notConfigured') }}
-            </span>
+            <div class="flex w-full min-w-0 items-center gap-2">
+              <ReadonlyValue
+                :label="$t('page.brand.officialWebsite')"
+                :value="
+                  draft.official_website_url ?? $t('page.brand.notConfigured')
+                "
+              />
+              <Button
+                v-if="draft.official_website_url"
+                :aria-label="$t('page.brand.officialWebsite')"
+                :title="$t('page.brand.officialWebsite')"
+                :href="draft.official_website_url"
+                rel="noopener noreferrer"
+                target="_blank"
+                class="shrink-0"
+              >
+                <template #icon
+                  ><ExternalLink aria-hidden="true" class="size-4"
+                /></template>
+              </Button>
+            </div>
           </DescriptionsItem>
           <DescriptionsItem :label="$t('page.brand.color')">
-            <Space v-if="draft.primary_color" :size="8">
+            <div class="flex w-full min-w-0 items-center gap-2">
               <span
+                v-if="draft.primary_color"
                 aria-hidden="true"
-                class="inline-block size-5 rounded border align-middle"
+                class="size-5 shrink-0 rounded border"
                 :style="{ backgroundColor: draft.primary_color }"
               ></span>
-              <span class="font-mono text-xs">{{ draft.primary_color }}</span>
-            </Space>
-            <span v-else class="text-muted-foreground">
-              {{ $t('page.brand.notConfigured') }}
-            </span>
+              <ReadonlyValue
+                :label="$t('page.brand.color')"
+                :value="draft.primary_color ?? $t('page.brand.notConfigured')"
+              />
+            </div>
           </DescriptionsItem>
         </Descriptions>
         <Button

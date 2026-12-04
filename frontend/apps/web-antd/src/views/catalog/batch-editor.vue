@@ -36,6 +36,7 @@ import {
 
 import { catalogApi } from '#/api/core/catalog';
 import { getApiErrorCode, getApiMessage } from '#/api/request';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import BasicInfoFields from './basic-info-fields.vue';
@@ -543,7 +544,7 @@ defineExpose({ open });
             </div>
             <Descriptions
               v-if="showDefaults"
-              class="mt-3"
+              class="readonly-descriptions mt-3"
               :column="{ xs: 1, sm: 2 }"
               layout="vertical"
               size="small"
@@ -553,7 +554,7 @@ defineExpose({ open });
                 :key="field"
                 :label="$t(`catalog.${field}`)"
               >
-                <span class="whitespace-pre-wrap break-words">{{ value }}</span>
+                <ReadonlyValue :label="$t(`catalog.${field}`)" :value="value" />
               </DescriptionsItem>
             </Descriptions>
           </template>

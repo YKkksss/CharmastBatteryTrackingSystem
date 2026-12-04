@@ -33,6 +33,7 @@ import { publicationApi } from '#/api/core/batch-publication';
 import { brandLogoUrl } from '#/api/core/brands';
 import { fileContentUrl } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -168,7 +169,12 @@ onDeactivated(() => {
 watch(
   [pageActive, () => job.value?.state, loading, error],
   ([visible, state, busy, problem], _, cleanup) => {
-    if (!visible || busy || problem || (state !== 'queued' && state !== 'running'))
+    if (
+      !visible ||
+      busy ||
+      problem ||
+      (state !== 'queued' && state !== 'running')
+    )
       return;
     const timer = window.setTimeout(reload, 3000);
     cleanup(() => window.clearTimeout(timer));
@@ -259,7 +265,13 @@ async function confirm() {
 async function retryBuild() {
   const scope = target.value;
   const candidate = job.value;
-  if (!scope || !candidate || retrying.value || reviewing.value || !canRetry.value)
+  if (
+    !scope ||
+    !candidate ||
+    retrying.value ||
+    reviewing.value ||
+    !canRetry.value
+  )
     return;
   const ticket = new AbortController();
   request = ticket;
@@ -272,7 +284,8 @@ async function retryBuild() {
       ticket.signal,
     );
     if (ticket.signal.aborted) return;
-    if (preview.value) preview.value = { ...preview.value, publication: progress };
+    if (preview.value)
+      preview.value = { ...preview.value, publication: progress };
     reload();
   } catch (problem) {
     if (ticket.signal.aborted) return;
@@ -360,19 +373,27 @@ async function retryBuild() {
                   ?.value ?? $t('publication.batteryInformation')
               }}
             </h2>
-            <Descriptions :column="2" layout="vertical" size="small">
-              <DescriptionsItem :label="$t('catalog.brandModel')">{{
-                preview.identity.model
-              }}</DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.color')">{{
-                preview.identity.color
-              }}</DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.batchCode')">{{
-                preview.identity.batch_code
-              }}</DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.batchMonth')">{{
-                preview.identity.manufacture_month
-              }}</DescriptionsItem>
+            <Descriptions
+              :column="2"
+              class="readonly-descriptions"
+              layout="vertical"
+              size="small"
+            >
+              <DescriptionsItem
+                v-for="{ key, value } in [
+                  { key: 'brandModel', value: preview.identity.model },
+                  { key: 'color', value: preview.identity.color },
+                  { key: 'batchCode', value: preview.identity.batch_code },
+                  {
+                    key: 'batchMonth',
+                    value: preview.identity.manufacture_month,
+                  },
+                ]"
+                :key="key"
+                :label="$t(`catalog.${key}`)"
+              >
+                <ReadonlyValue :label="$t(`catalog.${key}`)" :value="value" />
+              </DescriptionsItem>
             </Descriptions>
           </section>
           <div class="grid items-start gap-4 lg:grid-cols-2">
@@ -388,9 +409,10 @@ async function retryBuild() {
                   :key="field.key"
                   :label="$t(`catalog.${field.key}`)"
                 >
-                  <span class="whitespace-pre-wrap break-words">{{
-                    field.value
-                  }}</span>
+                  <ReadonlyValue
+                    :label="$t(`catalog.${field.key}`)"
+                    :value="field.value"
+                  />
                 </DescriptionsItem>
               </Descriptions>
               <p v-else class="text-sm text-muted-foreground">
@@ -442,12 +464,18 @@ async function retryBuild() {
           <Card :title="$t('publication.checklist')" size="small">
             <div class="grid gap-4">
               <Descriptions :column="1" layout="vertical" size="small">
-                <DescriptionsItem :label="$t('catalog.draftVersion')"
-                  >V{{ preview.draft_version }}</DescriptionsItem
-                >
-                <DescriptionsItem :label="$t('publication.sourceLanguage')">{{
-                  preview.locale
-                }}</DescriptionsItem>
+                <DescriptionsItem :label="$t('catalog.draftVersion')">
+                  <ReadonlyValue
+                    :label="$t('catalog.draftVersion')"
+                    :value="`V${preview.draft_version}`"
+                  />
+                </DescriptionsItem>
+                <DescriptionsItem :label="$t('publication.sourceLanguage')">
+                  <ReadonlyValue
+                    :label="$t('publication.sourceLanguage')"
+                    :value="preview.locale"
+                  />
+                </DescriptionsItem>
                 <DescriptionsItem :label="$t('publication.approvedLanguages')">
                   <div
                     v-if="preview.required_languages.length"
@@ -462,13 +490,19 @@ async function retryBuild() {
                   <span v-else>—</span>
                 </DescriptionsItem>
                 <DescriptionsItem :label="$t('catalog.route')">
-                  <span class="break-all">{{ preview.public_url ?? '—' }}</span>
+                  <ReadonlyValue
+                    :label="$t('catalog.route')"
+                    :value="preview.public_url"
+                  />
                 </DescriptionsItem>
                 <DescriptionsItem
                   v-if="preview.tls_expires_at"
                   :label="$t('publication.certificateExpiry')"
                 >
-                  {{ displayTime(preview.tls_expires_at) }}
+                  <ReadonlyValue
+                    :label="$t('publication.certificateExpiry')"
+                    :value="displayTime(preview.tls_expires_at)"
+                  />
                 </DescriptionsItem>
               </Descriptions>
               <Alert

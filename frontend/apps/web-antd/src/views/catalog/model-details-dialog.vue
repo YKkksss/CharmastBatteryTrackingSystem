@@ -26,6 +26,7 @@ import {
 
 import { getBrandApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -329,21 +330,24 @@ defineExpose({ open });
             </template>
             <Descriptions
               :column="{ xs: 1, sm: 2 }"
+              class="readonly-descriptions"
               layout="vertical"
               size="small"
             >
-              <DescriptionsItem :label="$t('catalog.factoryModel')">{{
-                model.factory_model
-              }}</DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.brandModel')">{{
-                model.brand_model
-              }}</DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.modelKey')">
-                <code class="break-all">{{ model.model_key }}</code>
-              </DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.recentChange')">
-                {{ model.updated_by_name ?? '—' }} ·
-                {{ displayTime(model.updated_at) }}
+              <DescriptionsItem
+                v-for="{ key, value } in [
+                  { key: 'factoryModel', value: model.factory_model },
+                  { key: 'brandModel', value: model.brand_model },
+                  { key: 'modelKey', value: model.model_key },
+                  {
+                    key: 'recentChange',
+                    value: `${model.updated_by_name ?? '—'} · ${displayTime(model.updated_at)}`,
+                  },
+                ]"
+                :key="key"
+                :label="$t(`catalog.${key}`)"
+              >
+                <ReadonlyValue :label="$t(`catalog.${key}`)" :value="value" />
               </DescriptionsItem>
             </Descriptions>
           </Card>
@@ -379,20 +383,28 @@ defineExpose({ open });
             <Descriptions
               v-else-if="defaults"
               :column="{ xs: 1, sm: 3 }"
+              class="readonly-descriptions"
               layout="vertical"
               size="small"
             >
-              <DescriptionsItem :label="$t('catalog.modelDefaultVersion')">
-                {{ defaults.version }}
-              </DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.adoptedVersion')">
-                <Tag v-if="defaults.adopted_version !== null" color="blue">{{
-                  defaults.adopted_version
-                }}</Tag>
-                <template v-else>{{ $t('catalog.noAdoptedVersion') }}</template>
-              </DescriptionsItem>
-              <DescriptionsItem :label="$t('catalog.inherit')">
-                {{ $t('catalog.brandTemplate') }} · {{ brand.internal_name }}
+              <DescriptionsItem
+                v-for="{ key, value } in [
+                  { key: 'modelDefaultVersion', value: defaults.version },
+                  {
+                    key: 'adoptedVersion',
+                    value:
+                      defaults.adopted_version ??
+                      $t('catalog.noAdoptedVersion'),
+                  },
+                  {
+                    key: 'inherit',
+                    value: `${$t('catalog.brandTemplate')} · ${brand.internal_name}`,
+                  },
+                ]"
+                :key="key"
+                :label="$t(`catalog.${key}`)"
+              >
+                <ReadonlyValue :label="$t(`catalog.${key}`)" :value="value" />
               </DescriptionsItem>
             </Descriptions>
           </Card>
@@ -404,6 +416,7 @@ defineExpose({ open });
           >
             <Descriptions
               :column="{ xs: 1, sm: 2 }"
+              class="readonly-descriptions"
               layout="vertical"
               size="small"
             >
@@ -412,7 +425,7 @@ defineExpose({ open });
                 :key="field"
                 :label="$t(`catalog.${field}`)"
               >
-                <span class="whitespace-pre-wrap break-words">{{ value }}</span>
+                <ReadonlyValue :label="$t(`catalog.${field}`)" :value="value" />
               </DescriptionsItem>
             </Descriptions>
           </Card>

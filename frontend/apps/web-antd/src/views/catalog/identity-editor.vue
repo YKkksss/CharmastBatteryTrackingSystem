@@ -18,6 +18,7 @@ import {
 
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
@@ -286,9 +287,10 @@ defineExpose({ open });
         class="dialog-form-section"
         size="small"
       >
-        <span class="text-muted-foreground">
-          {{ model?.brand_model ?? $t('catalog.brandTemplate') }}
-        </span>
+        <ReadonlyValue
+          :label="$t('catalog.inherit')"
+          :value="model?.brand_model ?? $t('catalog.brandTemplate')"
+        />
       </Card>
     </Form>
   </Modal>

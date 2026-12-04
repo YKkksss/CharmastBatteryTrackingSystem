@@ -27,6 +27,7 @@ import dayjs from 'dayjs';
 
 import { queryAudit, readAudit } from '#/api/core/audit';
 import { getBrandsApi } from '#/api/core/brands';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
@@ -231,24 +232,27 @@ function reload() {
         class="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"
       >
         <Card :title="$t('audit.record')" size="small">
-          <Descriptions :column="2" size="small" layout="vertical">
-            <DescriptionsItem :label="$t('audit.time')">{{
-              displayTime(event.occurred_at)
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('audit.brand')">{{
-              brandName(event.brand_id)
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('audit.operator')">{{
-              event.actor.name
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('audit.action')">{{
-              label('actions', event.action)
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('audit.object')">
-              {{ label('objects', event.object.kind) }}
-              <div class="break-all font-mono text-xs text-muted-foreground">
-                {{ event.object.id }}
-              </div>
+          <Descriptions
+            :column="2"
+            class="readonly-descriptions"
+            size="small"
+            layout="vertical"
+          >
+            <DescriptionsItem
+              v-for="{ key, value } in [
+                { key: 'time', value: displayTime(event.occurred_at) },
+                { key: 'brand', value: brandName(event.brand_id) },
+                { key: 'operator', value: event.actor.name },
+                { key: 'action', value: label('actions', event.action) },
+                {
+                  key: 'object',
+                  value: `${label('objects', event.object.kind)} · ${event.object.id}`,
+                },
+              ]"
+              :key="key"
+              :label="$t(`audit.${key}`)"
+            >
+              <ReadonlyValue :label="$t(`audit.${key}`)" :value="value" />
             </DescriptionsItem>
             <DescriptionsItem :label="$t('audit.outcome')">
               <Tag :color="event.outcome === 'success' ? 'green' : 'orange'">{{
@@ -260,14 +264,16 @@ function reload() {
         <Card :title="$t('audit.related')" size="small">
           <Descriptions :column="1" size="small" layout="vertical">
             <DescriptionsItem v-if="event.reason" :label="$t('audit.reason')">
-              <span class="whitespace-pre-wrap break-words">{{
-                event.reason
-              }}</span>
+              <ReadonlyValue
+                :label="$t('audit.reason')"
+                :value="event.reason"
+              />
             </DescriptionsItem>
             <DescriptionsItem :label="$t('audit.correlation')">
-              <span class="break-all font-mono text-xs">{{
-                event.correlation_id
-              }}</span>
+              <ReadonlyValue
+                :label="$t('audit.correlation')"
+                :value="event.correlation_id"
+              />
             </DescriptionsItem>
           </Descriptions>
         </Card>

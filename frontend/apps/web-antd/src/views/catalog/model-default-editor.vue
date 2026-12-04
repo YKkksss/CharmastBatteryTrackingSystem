@@ -20,6 +20,7 @@ import {
 
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import BasicInfoFields from './basic-info-fields.vue';
@@ -142,12 +143,25 @@ defineExpose({ open });
         class="dialog-form-section"
         size="small"
       >
-        <Descriptions :column="{ xs: 1, sm: 2 }" layout="vertical" size="small">
+        <Descriptions
+          :column="{ xs: 1, sm: 2 }"
+          class="readonly-descriptions"
+          layout="vertical"
+          size="small"
+        >
           <DescriptionsItem :label="$t('catalog.brandModel')">
-            {{ model.brand_model }}
+            <ReadonlyValue
+              :label="$t('catalog.brandModel')"
+              :value="model.brand_model"
+            />
           </DescriptionsItem>
           <DescriptionsItem :label="$t('catalog.adoptedVersion')">
-            {{ snapshot.adopted_version ?? $t('catalog.noAdoptedVersion') }}
+            <ReadonlyValue
+              :label="$t('catalog.adoptedVersion')"
+              :value="
+                snapshot.adopted_version ?? $t('catalog.noAdoptedVersion')
+              "
+            />
           </DescriptionsItem>
         </Descriptions>
       </Card>

@@ -20,6 +20,7 @@ import {
 
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
+import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import BatchAttachments from './batch-attachments.vue';
@@ -255,42 +256,42 @@ function finishDeletion() {
         <Card :title="$t('catalog.batchIdentity')" size="small">
           <Descriptions
             :column="{ xs: 1, sm: 2 }"
+            class="readonly-descriptions"
             layout="vertical"
             size="small"
           >
-            <DescriptionsItem :label="$t('catalog.brand')">{{
-              brand.internal_name
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.factoryModel')">{{
-              batch.factory_model
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.brandModel')">{{
-              batch.brand_model
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.color')">{{
-              batch.color_name
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.batchMonth')">{{
-              batch.manufacture_month
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.batchCode')">{{
-              batch.batch_code
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.batchOwner')">{{
-              batch.owner?.display_name ?? $t('catalog.unassigned')
-            }}</DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.usage')">{{
-              $t(
-                batch.usage_class === 'test'
-                  ? 'catalog.test'
-                  : 'catalog.production',
-              )
-            }}</DescriptionsItem>
+            <DescriptionsItem
+              v-for="{ key, value } in [
+                { key: 'brand', value: brand.internal_name },
+                { key: 'factoryModel', value: batch.factory_model },
+                { key: 'brandModel', value: batch.brand_model },
+                { key: 'color', value: batch.color_name },
+                { key: 'batchMonth', value: batch.manufacture_month },
+                { key: 'batchCode', value: batch.batch_code },
+                {
+                  key: 'batchOwner',
+                  value: batch.owner?.display_name ?? $t('catalog.unassigned'),
+                },
+                {
+                  key: 'usage',
+                  value: $t(
+                    batch.usage_class === 'test'
+                      ? 'catalog.test'
+                      : 'catalog.production',
+                  ),
+                },
+              ]"
+              :key="key"
+              :label="$t(`catalog.${key}`)"
+            >
+              <ReadonlyValue :label="$t(`catalog.${key}`)" :value="value" />
+            </DescriptionsItem>
           </Descriptions>
         </Card>
         <Card :title="$t('catalog.versionStatus')" size="small">
           <Descriptions
             :column="{ xs: 1, sm: 2 }"
+            class="readonly-descriptions"
             layout="vertical"
             size="small"
           >
@@ -302,21 +303,29 @@ function finishDeletion() {
                 publication?.label ?? '—'
               }}</Tag>
             </DescriptionsItem>
-            <DescriptionsItem :label="$t('catalog.draftVersion')">{{
-              batch.draft_version
-            }}</DescriptionsItem>
+            <DescriptionsItem :label="$t('catalog.draftVersion')">
+              <ReadonlyValue
+                :label="$t('catalog.draftVersion')"
+                :value="batch.draft_version"
+              />
+            </DescriptionsItem>
             <DescriptionsItem :label="$t('catalog.basicSource')">
-              <Tag v-if="batch.source" color="blue">{{
-                describeDraftSource(batch.source)
-              }}</Tag>
-              <template v-else>{{ $t('catalog.noBasicSource') }}</template>
+              <ReadonlyValue
+                :label="$t('catalog.basicSource')"
+                :value="
+                  batch.source
+                    ? describeDraftSource(batch.source)
+                    : $t('catalog.noBasicSource')
+                "
+              />
             </DescriptionsItem>
             <DescriptionsItem :label="$t('catalog.route')">
-              <div v-if="batch.route" class="min-w-0 space-y-1.5">
+              <div v-if="batch.route" class="w-full min-w-0 space-y-1.5">
+                <ReadonlyValue
+                  :label="$t('catalog.route')"
+                  :value="batch.route.url"
+                />
                 <div class="flex min-w-0 flex-wrap items-start gap-x-2">
-                  <span class="min-w-0 break-all font-mono text-xs">{{
-                    batch.route.url
-                  }}</span>
                   <Button
                     v-if="isAdmin"
                     size="small"
@@ -344,14 +353,17 @@ function finishDeletion() {
               <Tag v-else color="orange">{{ $t('catalog.noPublicRoute') }}</Tag>
             </DescriptionsItem>
             <DescriptionsItem :label="$t('catalog.recentChange')">
-              {{ batch.updated_by_name ?? '—' }} ·
-              {{ displayTime(batch.updated_at) }}
+              <ReadonlyValue
+                :label="$t('catalog.recentChange')"
+                :value="`${batch.updated_by_name ?? '—'} · ${displayTime(batch.updated_at)}`"
+              />
             </DescriptionsItem>
           </Descriptions>
         </Card>
         <Card :title="$t('catalog.basics')" size="small">
           <Descriptions
             :column="{ xs: 1, sm: 2 }"
+            class="readonly-descriptions"
             layout="vertical"
             size="small"
           >
@@ -360,9 +372,10 @@ function finishDeletion() {
               :key="field"
               :label="$t(`catalog.${field}`)"
             >
-              <span class="whitespace-pre-wrap break-words">{{
-                batch.basic_info[field] ?? '—'
-              }}</span>
+              <ReadonlyValue
+                :label="$t(`catalog.${field}`)"
+                :value="batch.basic_info[field]"
+              />
             </DescriptionsItem>
           </Descriptions>
         </Card>
