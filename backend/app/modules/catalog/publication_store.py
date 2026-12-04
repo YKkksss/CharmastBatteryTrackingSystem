@@ -5,23 +5,17 @@ import shutil
 import tempfile
 from dataclasses import dataclass
 from hashlib import file_digest, sha256
-from html import escape
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from app.modules.catalog.entry_content import BASIC_FIELDS
 from app.modules.catalog.identity import canonical_public_host
+from app.modules.catalog.publication_page import render_page
 
 
 ROUTE_PATTERN = re.compile(r"/battery-info/(m-[a-f0-9]{32})/(b-[a-f0-9]{32})")
 MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
-}
-FIELD_NAMES_ZH = {
-    "product_name": "电池名称", "battery_category": "电池类别", "chemistry": "化学体系",
-    "rated_voltage": "额定电压", "rated_capacity": "额定容量", "nominal_energy": "标称能量",
-    "approximate_weight": "近似重量", "manufacture_location": "制造地点", "country_of_origin": "原产国",
 }
 
 
@@ -130,57 +124,31 @@ def ensure_object(root: Path, source: Path, info: dict) -> Path:
     return path
 
 
-def render_page(approved: dict, assets: dict[str, str], has_logo: bool) -> bytes:
-    identity = approved["identity"]
-    locale = approved["locale"]
-    chinese = locale == "zh-CN"
-    heading, information, documents = (
-        ("电池资料", "基本资料", "附件") if chinese else ("Battery information", "Product information", "Documents")
-    )
-    labels = ("型号", "颜色", "批次", "制造年月") if chinese else ("Model", "Colour", "Batch", "Manufactured")
-    summary = "".join(
-        f"<div><dt>{label}</dt><dd>{escape(identity[key])}</dd></div>"
-        for label, key in zip(labels, ("model", "color", "batch_code", "manufacture_month"), strict=True)
-    )
-    field_names = FIELD_NAMES_ZH if chinese else BASIC_FIELDS
-    fields = "".join(
-        f'<div><dt>{escape(field_names[item["key"]])}</dt><dd>{escape(item["value"])}</dd></div>'
-        for item in approved["basic_info"]
-    )
-    attachments = "".join(
-        f'<li><a href="{assets[item["slot_key"]]}">{escape(item["display_name"])}</a>'
-        f'<p>{escape(item["description"])}</p></li>'
-        for item in approved["attachments"]
-    )
-    brand = escape(identity["brand_name"])
-    logo = f'<img src="{assets["logo"]}" alt="{brand}" width="110"> ' if has_logo else ""
-    color = approved["brand_theme"]["primary_color"] or ""
-    if not re.fullmatch(r"#[\da-fA-F]{6}", color):
-        color = "#2563eb"
-    sections = f"<section><h2>{information}</h2><dl>{fields}</dl></section>" if fields else ""
-    if attachments:
-        sections += f"<section><h2>{documents}</h2><ul>{attachments}</ul></section>"
-    return f"""<!doctype html>
-<html lang="{escape(locale)}">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="robots" content="noindex">
-<title>{heading} · {brand}</title>
-<style>
-body{{font:16px system-ui,sans-serif;margin:0;color:#19263b;background:#f2f5fa}}
-header{{border-bottom:3px solid {color};background:white;padding:1.2rem max(1rem,calc((100vw - 72rem)/2));font-weight:600}}
-main{{max-width:72rem;margin:2rem auto;padding:0 1rem}}
-section{{padding:1.2rem 1.5rem;background:white;border:1px solid #d5deeb;border-radius:.6rem;margin-bottom:1rem;min-width:0}}
-.summary{{background:#eaf0fc}}
-dl{{margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.8rem}}
-dt{{font-size:.85rem;color:#415574}}dd{{margin:.2rem 0 0;overflow-wrap:anywhere;white-space:pre-wrap}}
-.details{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));gap:1rem}}
-a{{color:#174db6;overflow-wrap:anywhere}}li p{{color:#415574;white-space:pre-wrap}}
-img{{vertical-align:middle;max-height:3rem;object-fit:contain}}
-</style></head>
-<body><header>{logo}{brand}</header><main>
-<section class="summary"><h1>{heading}</h1><dl>{summary}</dl></section>
-<div class="details">{sections}</div></main></body></html>
-""".encode()
+def check_manifest(release: Path, manifest: dict, locale: str) -> str:
+    stored = (release / "manifest.json").read_bytes()
+    expected = encoded_json(manifest)
+    if stored != expected:
+        try:
+            previous = json.loads(stored)
+            pages = previous.pop("pages")
+            old_names = {"index.html"} if locale == "en" else {"index.html", f"{locale}.html"}
+            if previous != {key: value for key, value in manifest.items() if key not in {"pages", "layout_version"}}:
+                raise ValueError
+            if set(pages) != old_names or len(set(pages.values())) != 1:
+                raise ValueError
+        except (TypeError, ValueError, KeyError, AttributeError) as error:
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH") from error
+    else:
+        pages = manifest["pages"]
+    for name, checksum in pages.items():
+        try:
+            with (release / name).open("rb") as page:
+                actual = file_digest(page, "sha256").hexdigest()
+        except OSError as error:
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH") from error
+        if actual != checksum:
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    return sha256(stored).hexdigest()
 
 
 def prepare_release(
@@ -197,13 +165,12 @@ def prepare_release(
         assets[slot] = f"{route.path}/files/{name}"
     if logo:
         assets["logo"] = f"{route.path}/files/logo-{sha256(logo).hexdigest()}.png"
-    page = render_page(approved, assets, bool(logo))
-    pages = {"index.html": sha256(page).hexdigest()}
     locale = approved["locale"]
-    if locale != "en":
-        pages[f"{locale}.html"] = pages["index.html"]
+    page = render_page(approved, assets)
+    page_hash = sha256(page).hexdigest()
+    pages = {"index.html": page_hash, f"{locale}.html": page_hash}
     manifest = {
-        "confirmation_id": str(confirmation_id), "host": route.host, "path": route.path,
+        "layout_version": 2, "confirmation_id": str(confirmation_id), "host": route.host, "path": route.path,
         "pages": pages, "files": {Path(assets[slot]).name: blob.name for slot, blob in objects.items()},
         "logo_sha256": sha256(logo).hexdigest() if logo else None,
     }
@@ -229,18 +196,14 @@ def prepare_release(
         finally:
             if scratch.exists():
                 shutil.rmtree(scratch)
-    if (release / "manifest.json").read_bytes() != encoded:
-        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
-    for name, checksum in pages.items():
-        if not matches_file(release / name, len(page), checksum):
-            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    manifest_hash = check_manifest(release, manifest, locale)
     for slot, blob in objects.items():
         stored = release / "files" / Path(assets[slot]).name
         if not stored.is_symlink() or stored.resolve() != blob.resolve():
             raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
     if logo and not matches_file(release / "files" / Path(assets["logo"]).name, len(logo), manifest["logo_sha256"]):
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
-    return release, sha256(encoded).hexdigest()
+    return release, manifest_hash
 
 
 def current_release(root: Path, route: ReleaseRoute) -> Path | None:

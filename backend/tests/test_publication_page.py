@@ -1,0 +1,84 @@
+from hashlib import sha256
+from uuid import uuid4
+
+import pytest
+
+from app.modules.catalog.publication_page import render_page
+from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, encoded_json, prepare_release
+
+
+def approved_page(locale="en"):
+    return {
+        "locale": locale,
+        "identity": {
+            "brand_name": "charmast", "model": "PB100", "color": "Yellow",
+            "batch_code": "0001", "manufacture_month": "2026-12",
+        },
+        "brand_theme": {"primary_color": "#46BDCB", "official_website_url": "https://charmast.com/"},
+        "basic_info": [
+            {"key": "product_name", "value": "Battery pack <12 Wh>"},
+            {"key": "rated_voltage", "value": "3.7 V"},
+        ],
+        "attachments": [],
+    }
+
+
+def test_consumer_layout_escapes_approved_content_and_links_only_public_files():
+    approved = approved_page()
+    approved["attachments"] = [{
+        "slot_key": "report", "media_type": "application/pdf", "version_label": "V1",
+        "display_name": 'Test "A" / PDF', "description": "<strong>Published</strong>",
+        "original_filename": "internal-path.pdf", "file_id": "private-file-id",
+    }]
+    html = render_page(approved, {"report": "/batch/files/file.pdf", "logo": "/batch/files/logo.png"}).decode()
+    assert '<html lang="en">' in html
+    assert 'href="https://charmast.com/"' in html
+    assert '<img src="/batch/files/logo.png" alt="charmast"' in html
+    assert '<h1>Battery pack &lt;12 Wh&gt;</h1>' in html
+    assert '<dt>Colour</dt><dd>Yellow</dd>' in html
+    assert '<dt>Batch number</dt><dd>0001</dd>' in html
+    assert '<nav class="contents"' in html and '<a href="#documents">Documents</a>' in html
+    assert 'class="field-row"><dt>Rated voltage</dt>' in html
+    assert '<a class="file-view" href="/batch/files/file.pdf"' in html
+    assert 'download="Test &quot;A&quot; _ PDF.pdf"' in html
+    assert 'PDF · V1' in html
+    assert '&lt;strong&gt;Published&lt;/strong&gt;' in html
+    assert 'internal-path.pdf' not in html and 'private-file-id' not in html
+
+
+def test_consumer_language_and_empty_attachment_section():
+    approved = approved_page("zh-CN")
+    approved["brand_theme"]["official_website_url"] = "http://unapproved.example/"
+    html = render_page(approved, {}).decode()
+    assert '<html lang="zh-CN">' in html
+    assert '当前语言' in html and '简体中文' in html and '2026年12月' in html
+    assert '额定电压' in html and '基本信息' in html
+    assert 'href="#documents"' not in html and 'id="documents"' not in html
+    assert 'unapproved.example' not in html
+
+
+def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_release(tmp_path):
+    route = ReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}")
+    confirmation = uuid4()
+    release, digest = prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None)
+    assert (release / "index.html").read_bytes() == (release / "zh-CN.html").read_bytes()
+    assert not (release / "en.html").exists()
+    assert sha256((release / "manifest.json").read_bytes()).hexdigest() == digest
+
+    previous_id = uuid4()
+    previous_release = route.releases(tmp_path) / previous_id.hex
+    previous_release.mkdir()
+    old_html = b"<!doctype html><html lang='en'>Previously prepared page</html>"
+    (previous_release / "index.html").write_bytes(old_html)
+    stored = encoded_json({
+        "confirmation_id": str(previous_id), "host": route.host, "path": route.path,
+        "pages": {"index.html": sha256(old_html).hexdigest()}, "files": {}, "logo_sha256": None,
+    })
+    (previous_release / "manifest.json").write_bytes(stored)
+    assert prepare_release(tmp_path, route, previous_id, approved_page(), {}, None) == (
+        previous_release, sha256(stored).hexdigest(),
+    )
+    assert (previous_release / "index.html").read_bytes() == old_html
+    (previous_release / "index.html").write_bytes(b"corrupt")
+    with pytest.raises(PublicationError, match="PUBLICATION_RELEASE_MISMATCH"):
+        prepare_release(tmp_path, route, previous_id, approved_page(), {}, None)

@@ -19,8 +19,8 @@ from test_batch_delete_and_audit import reserve_address
 from test_batch_links import audit_count, brand_row, verify_existing_domain
 from test_batch_publication import publication_batch, read_preview, submit
 from test_brand_configuration import BRANDS, brand_client
-from test_catalog_entries import sample
-from test_file_library import config, pdf_bytes
+from test_catalog_entries import create, sample
+from test_file_library import config, pdf_bytes, png_bytes
 from test_staff_authentication import database_dsn, run
 
 
@@ -59,12 +59,13 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
         path = current_release(root, route)
         html = (path / "index.html").read_text(encoding="utf-8")
         assert expected in html
-        link = search(r'<a href="([^"]+)">', html)
+        link = search(r'<a class="file-view" href="([^"]+)"', html)
         asset = link[1] if link else None
         if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
             with httpx.Client(base_url=origin, trust_env=False) as public:
                 page = public.get(route.path, headers={"Host": route.host})
                 assert (page.status_code, page.text) == (200, html)
+                assert public.get(route.path + "?lang=en", headers={"Host": route.host}).text == html
                 assert public.get(route.path + "?lang=de&source=qr", headers={"Host": route.host}).headers[
                     "location"
                 ] == f"{route.path}?lang=en&fallback=de&source=qr"
@@ -148,5 +149,42 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             assert audit_count(database_dsn, brand["id"], "batch_publication_retry") == 2
             assert read_page(other_route, "222 V") is None
             assert (await client.get(path)).json()["data"]["published_state"] == "unpublished"
+
+            other_brand = routes[1][0]
+            model = await create(
+                client, f"{BRANDS}/{other_brand['id']}/models", factory_model="QA-PB100", brand_model="PB100", model_key="pb100",
+            )
+            model_path = f"{BRANDS}/{other_brand['id']}/models/{model['id']}"
+            colour_routes = []
+            for label in ("Yellow", "Black"):
+                variant = await create(client, f"{model_path}/variants", color_name=label, color_key=label.lower())
+                batch, batch_path = await publication_batch(client, other_brand, variant, "0001", basic={
+                    "product_name": "Rechargeable lithium-ion battery pack", "battery_category": "Portable battery",
+                    "rated_capacity": "5.0 Ah", "rated_voltage": "7.4 V", "nominal_energy": "37 Wh",
+                })
+                fixed, _ = await reserve_address(client, other_brand, batch)
+                url = urlsplit(fixed["canonical_url"])
+                colour_route = ReleaseRoute(url.netloc, url.path)
+                colour_routes.append(colour_route)
+                image_bytes = png_bytes(label.lower())
+                image = await upload_file(client, database_dsn, source, other_brand["id"], f"{label}.png", "image/png", image_bytes)
+                await put_attachments(client, f"{batch_path}/draft/attachments", 1, [attachment(image, f"{label} product photo")])
+                await confirm(client, batch_path)
+                work()
+                image_path = read_page(colour_route, f"<dt>Colour</dt><dd>{label}</dd>")
+                html = (current_release(root, colour_route) / "index.html").read_text(encoding="utf-8")
+                assert "<dt>Model</dt><dd>PB100</dd>" in html
+                assert "<dt>Batch number</dt><dd>0001</dd>" in html
+                assert f'download="{label} product photo.png"' in html
+                if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
+                    with httpx.Client(base_url=origin, trust_env=False) as public:
+                        photo = public.get(image_path, headers={"Host": colour_route.host})
+                        assert photo.status_code == 200 and photo.content == image_bytes
+                        assert photo.headers["content-type"] == "image/png"
+                        changed_host = public.get(image_path, headers={"Host": route.host})
+                        assert changed_host.status_code == 404
+            yellow, black = colour_routes
+            assert yellow.parts()[0] == black.parts()[0]
+            assert yellow.parts()[1] != black.parts()[1]
 
     run(check())
