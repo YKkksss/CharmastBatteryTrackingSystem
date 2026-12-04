@@ -12,24 +12,48 @@ const pageSizeOptions = pageSizes.map(String);
 
 <template>
   <div
-    class="catalog-pagination flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5"
+    class="catalog-pagination flex min-h-[60px] items-center justify-end border-t border-border bg-card px-4 py-3"
   >
-    <span class="text-sm text-muted-foreground">{{
-      $t('catalog.resultCount', { total })
-    }}</span>
     <Pagination
       :current="current"
       :page-size="pageSize"
       :page-size-options="pageSizeOptions"
+      :show-total="(count) => $t('catalog.resultCount', { total: count })"
       :total="total"
       show-size-changer
-      size="small"
+      size="default"
       @change="(page, size) => emit('change', Math.max(1, page), size)"
     />
   </div>
 </template>
 
 <style scoped>
+.catalog-pagination :deep(.ant-pagination) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  row-gap: 0.5rem;
+}
+
+.catalog-pagination :deep(.ant-pagination-total-text) {
+  color: hsl(var(--muted-foreground));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.catalog-pagination :deep(.ant-pagination-item-active) {
+  background-color: hsl(var(--primary) / 6%);
+}
+
+.catalog-pagination :deep(.ant-pagination-item-disabled) {
+  border-color: hsl(var(--border));
+}
+
+.catalog-pagination :deep(.ant-pagination-options) {
+  margin-inline-start: 0.75rem;
+}
+
 .catalog-pagination :deep(.ant-pagination-options-size-changer) {
   min-inline-size: 7rem;
 }
