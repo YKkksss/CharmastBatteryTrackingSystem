@@ -1,7 +1,6 @@
 {
   "auth": {
     "coverDescription": "Manage battery documentation and production batches across brands.",
-    "coverTitle": "Brand workspace",
     "login": "Staff sign-in",
     "currentUser": "Current account",
     "displayName": "Display name",

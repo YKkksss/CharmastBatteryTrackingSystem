@@ -144,6 +144,7 @@ interface VbenLayoutProps {
    * 侧边栏 Logo 区域是否显示
    */
   sidebarLogoVisible: boolean;
+  sidebarLogoHeight?: number;
   /**
    * 混合侧边栏宽度
    * @default 80

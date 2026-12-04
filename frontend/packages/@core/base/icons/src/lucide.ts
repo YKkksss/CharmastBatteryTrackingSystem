@@ -9,6 +9,7 @@ export {
   ArrowRightToLine,
   ArrowUp,
   ArrowUpToLine,
+  BatteryCharging,
   Bell,
   Bold,
   BookOpenText,

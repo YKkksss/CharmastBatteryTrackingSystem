@@ -1,13 +1,18 @@
 <script lang="ts" setup>
 import { computed, watch } from 'vue';
+import { RouterLink } from 'vue-router';
 
 import { useWatermark } from '@vben/hooks';
 import { BasicLayout, UserDropdown } from '@vben/layouts';
 import { preferences } from '@vben/preferences';
 import { useUserStore } from '@vben/stores';
 
+import PlatformMark from '#/components/platform-mark.vue';
+import { $t } from '#/locales';
 import { useAuthStore } from '#/store';
 
+const shortName = '电池资料与追溯';
+const serviceName = '电池资料与追溯服务';
 const userStore = useUserStore();
 const authStore = useAuthStore();
 const { destroyWatermark, updateWatermark } = useWatermark();
@@ -42,16 +47,41 @@ watch(
 <template>
   <BasicLayout
     :avatar
+    :logo-text="shortName"
+    :sidebar-logo-height="112"
     :text="userStore.userInfo?.realName"
     class="pbdmps-admin"
     @clear-preferences-and-logout="handleLogout"
     @logout="handleLogout"
   >
+    <template #sidebar-logo="{ collapsed }">
+      <RouterLink
+        :to="preferences.app.defaultHomePath"
+        :aria-label="$t('page.dashboard.workspace')"
+        class="platform-sidebar-brand"
+        :class="{ 'is-collapsed': collapsed }"
+      >
+        <span class="platform-sidebar-line">
+          <PlatformMark />
+          <span
+            v-if="!collapsed"
+            class="platform-sidebar-title"
+            :title="shortName"
+          >
+            {{ shortName }}
+          </span>
+        </span>
+        <span v-if="!collapsed" class="platform-sidebar-service">{{
+          serviceName
+        }}</span>
+      </RouterLink>
+    </template>
     <template #logo-text>
       <span
-        class="pbdmps-brand-title text-foreground truncate font-semibold text-nowrap"
+        class="inline-flex items-center gap-2 font-semibold text-foreground"
       >
-        {{ preferences.app.name }}
+        <PlatformMark />
+        {{ shortName }}
       </span>
     </template>
     <template #user-dropdown>
@@ -66,8 +96,47 @@ watch(
 </template>
 
 <style scoped>
-.pbdmps-admin :deep([data-layout-region='sidebar'] .pbdmps-brand-title) {
+.platform-sidebar-brand {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  gap: 16px;
+  padding: 22px clamp(12px, calc((100% - 158px) / 2), 24px) 12px;
   color: #fff;
+}
+
+.platform-sidebar-brand.is-collapsed {
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.platform-sidebar-brand:focus-visible {
+  outline: 2px solid #95baff;
+  outline-offset: -4px;
+}
+
+.platform-sidebar-line {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+}
+
+.platform-sidebar-title {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.platform-sidebar-service {
+  color: #b1c3dc;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
 }
 
 .pbdmps-admin :deep([data-layout-region='sidebar']),
@@ -95,7 +164,7 @@ watch(
   --menu-item-margin-y: 6px;
   --menu-item-padding-y: 0px;
 
-  padding-block-start: 28px;
+  padding-block-start: 6px;
 }
 
 :global(html:not(.dark) .pbdmps-admin [data-layout-region='scroll']) {

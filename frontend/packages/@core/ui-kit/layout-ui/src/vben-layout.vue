@@ -438,7 +438,7 @@ const sidebarHeaderHeight = computed(() => {
     return 0;
   }
 
-  return props.headerHeight;
+  return props.sidebarLogoHeight ?? props.headerHeight;
 });
 
 const showHeaderToggleButton = computed(() => {
@@ -618,7 +618,9 @@ const layoutStaticHeaderTarget = `#${idLayoutStaticHeader}`;
       @update:width="(val) => emit('update:sidebarWidth', val)"
     >
       <template v-if="isSideMode && !isMixedNav && sidebarLogoVisible" #logo>
-        <slot name="logo"></slot>
+        <slot name="sidebar-logo">
+          <slot name="logo"></slot>
+        </slot>
       </template>
 
       <template v-if="isSidebarMixedNav || isHeaderMixedNav">

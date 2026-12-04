@@ -57,6 +57,7 @@ interface Props {
   logoSrcDark?: string;
   /** 自定义 Logo 文本，不传则使用偏好设置默认值 */
   logoText?: string;
+  sidebarLogoHeight?: number;
   /** 用户头像图片地址 */
   avatar?: string;
   /** 用户文本（如用户名） */
@@ -291,6 +292,7 @@ const headerSlots = computed(() => {
     :sidebar-width="preferences.sidebar.width"
     :side-collapse-width="preferences.sidebar.collapseWidth"
     :sidebar-logo-visible="preferences.logo.enable"
+    :sidebar-logo-height="logoCollapsed ? undefined : sidebarLogoHeight"
     :tabbar-enable="preferences.tabbar.enable"
     :tabbar-height="preferences.tabbar.height"
     :z-index="preferences.app.zIndex"
@@ -314,6 +316,9 @@ const headerSlots = computed(() => {
       (value: number) => updatePreferences({ sidebar: { width: value } })
     "
   >
+    <template v-if="$slots['sidebar-logo']" #sidebar-logo>
+      <slot name="sidebar-logo" :collapsed="logoCollapsed"></slot>
+    </template>
     <!-- logo -->
     <template #logo>
       <VbenLogo

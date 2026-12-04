@@ -1,7 +1,6 @@
 {
   "auth": {
     "coverDescription": "集中维护各品牌的电池资料和生产批次。",
-    "coverTitle": "品牌资料工作台",
     "login": "员工登录",
     "currentUser": "当前账号",
     "displayName": "显示名称",

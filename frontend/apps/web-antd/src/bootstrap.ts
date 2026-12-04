@@ -65,13 +65,16 @@ async function bootstrap(namespace: string) {
   app.use(MotionPlugin);
 
   // 动态更新标题
+  const documentTitle = useTitle();
   watchEffect(() => {
-    if (preferences.app.dynamicTitle) {
-      const routeTitle = router.currentRoute.value.meta?.title;
-      const pageTitle =
-        (routeTitle ? `${$t(routeTitle)} - ` : '') + preferences.app.name;
-      useTitle(pageTitle);
-    }
+    const route = router.currentRoute.value;
+    const routeTitle =
+      preferences.app.dynamicTitle && route.name !== 'Login'
+        ? route.meta.title
+        : undefined;
+    documentTitle.value = routeTitle
+      ? `${$t(routeTitle)} - ${preferences.app.name}`
+      : preferences.app.name;
   });
 
   app.mount('#app');
