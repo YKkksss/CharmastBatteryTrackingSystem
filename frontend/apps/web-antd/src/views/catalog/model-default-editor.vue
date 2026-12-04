@@ -137,7 +137,11 @@ defineExpose({ open });
       type="info"
     />
     <template v-if="snapshot">
-      <Card :title="$t('catalog.defaultVersions')" size="small">
+      <Card
+        :title="$t('catalog.defaultVersions')"
+        class="admin-form-section"
+        size="small"
+      >
         <Descriptions :column="{ xs: 1, sm: 2 }" layout="vertical" size="small">
           <DescriptionsItem :label="$t('catalog.brandModel')">
             {{ model.brand_model }}
@@ -152,7 +156,11 @@ defineExpose({ open });
         layout="vertical"
         @finish="save"
       >
-        <Card :title="$t('catalog.modelDefaults')" size="small">
+        <Card
+          :title="$t('catalog.modelDefaults')"
+          class="admin-form-section"
+          size="small"
+        >
           <p class="mb-3 text-sm text-muted-foreground">
             {{ $t('catalog.modelDefaultsHelp') }}
           </p>

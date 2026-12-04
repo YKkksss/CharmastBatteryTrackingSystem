@@ -1,0 +1,41 @@
+.admin-form-section,
+.admin-form-section.ant-card {
+  --form-section-text: #f2f4f8;
+  --form-section-muted: #c3cad5;
+  --form-section-error: #ffabb4;
+
+  color: var(--form-section-text);
+  background-color: #2c3139;
+}
+
+.admin-form-section.ant-card > .ant-card-head {
+  color: var(--form-section-text);
+  background-color: #24282f;
+}
+
+.admin-form-section .ant-form-item .ant-form-item-label > label,
+.admin-form-section .ant-descriptions .ant-descriptions-item-content,
+.admin-form-section .ant-checkbox-wrapper,
+.admin-form-section .ant-progress .ant-progress-text,
+.admin-form-section .ant-btn-text:not(.ant-btn-dangerous):not(:disabled) {
+  color: var(--form-section-text);
+}
+
+.admin-form-section .text-muted-foreground,
+.admin-form-section .ant-form-item .ant-form-item-extra,
+.admin-form-section .ant-descriptions .ant-descriptions-item-label,
+.admin-form-section .ant-checkbox-wrapper .ant-checkbox-disabled + span,
+.admin-form-section .ant-btn-text:disabled {
+  color: var(--form-section-muted);
+}
+
+.admin-form-section .ant-form-item .ant-form-item-explain-error,
+.admin-form-section
+  .ant-form-item
+  .ant-form-item-label
+  > label.ant-form-item-required:not(
+    .ant-form-item-required-mark-optional
+  )::before,
+.admin-form-section .ant-btn-text.ant-btn-dangerous:not(:disabled) {
+  color: var(--form-section-error);
+}
