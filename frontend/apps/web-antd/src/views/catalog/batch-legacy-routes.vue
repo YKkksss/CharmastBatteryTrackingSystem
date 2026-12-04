@@ -380,7 +380,12 @@ defineExpose({ open });
         </Button>
       </template>
     </Alert>
-    <Form :disabled="submitting" layout="vertical" @finish="submit">
+    <Form
+      :disabled="submitting"
+      class="dialog-form-fields"
+      layout="vertical"
+      @finish="submit"
+    >
       <FormItem
         :extra="$t('catalog.legacyUrlHint')"
         html-for="legacy-url"

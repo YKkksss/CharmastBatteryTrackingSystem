@@ -110,13 +110,13 @@ defineExpose({ open });
 
 <template>
   <Modal
-    class="w-[680px]"
+    class="w-[720px]"
     animation-type="scale"
     centered
     open-auto-focus
     :fullscreen-button="false"
     :z-index="1000"
-    content-class="grid content-start gap-4 px-5 py-5"
+    content-class="grid content-start gap-4 px-4 py-5 sm:px-6"
     :confirm-text="$t('catalog.saveModelDefaults')"
     :loading="reading"
     :show-confirm-button="Boolean(snapshot) && !stale"
@@ -137,7 +137,11 @@ defineExpose({ open });
       type="info"
     />
     <template v-if="snapshot">
-      <Card :title="$t('catalog.defaultVersions')" size="small">
+      <Card
+        :title="$t('catalog.defaultVersions')"
+        class="dialog-form-section"
+        size="small"
+      >
         <Descriptions :column="{ xs: 1, sm: 2 }" layout="vertical" size="small">
           <DescriptionsItem :label="$t('catalog.brandModel')">
             {{ model.brand_model }}
@@ -152,7 +156,11 @@ defineExpose({ open });
         layout="vertical"
         @finish="save"
       >
-        <Card :title="$t('catalog.modelDefaults')" size="small">
+        <Card
+          :title="$t('catalog.modelDefaults')"
+          class="dialog-form-section"
+          size="small"
+        >
           <p class="mb-3 text-sm text-muted-foreground">
             {{ $t('catalog.modelDefaultsHelp') }}
           </p>

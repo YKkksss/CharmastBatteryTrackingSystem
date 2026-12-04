@@ -179,13 +179,13 @@ defineExpose({ open });
 
 <template>
   <Modal
-    class="w-[560px]"
+    class="w-[640px]"
     animation-type="scale"
     centered
     open-auto-focus
     :fullscreen-button="false"
     :z-index="1000"
-    content-class="space-y-3 px-5 py-5"
+    content-class="space-y-3 px-4 py-5 sm:px-6"
     :confirm-text="$t(model ? 'catalog.saveColor' : 'catalog.saveModel')"
     :loading="reading"
     :show-confirm-button="!stale"
@@ -208,9 +208,10 @@ defineExpose({ open });
     >
       <Card
         :title="$t(model ? 'catalog.colorAssignment' : 'catalog.modelIdentity')"
+        class="dialog-form-section"
         size="small"
       >
-        <div class="grid gap-x-4 sm:grid-cols-2">
+        <div class="dialog-form-fields sm:grid-cols-2">
           <FormItem
             html-for="identity-brand"
             :label="$t('catalog.brand')"
@@ -272,7 +273,11 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card :title="$t('catalog.inherit')" size="small">
+      <Card
+        :title="$t('catalog.inherit')"
+        class="dialog-form-section"
+        size="small"
+      >
         <span class="text-muted-foreground">
           {{ model?.brand_model ?? $t('catalog.brandTemplate') }}
         </span>

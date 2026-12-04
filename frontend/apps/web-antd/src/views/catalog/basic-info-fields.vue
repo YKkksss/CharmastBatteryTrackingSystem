@@ -18,7 +18,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="grid gap-x-4 sm:grid-cols-2">
+  <div class="dialog-form-fields sm:grid-cols-2">
     <FormItem
       v-for="field in basicFields"
       :key="field"

@@ -338,13 +338,13 @@ defineExpose({ open });
 
 <template>
   <Modal
-    class="w-[860px]"
+    class="w-[900px]"
     animation-type="scale"
     centered
     open-auto-focus
     :fullscreen-button="false"
     :z-index="1000"
-    content-class="space-y-3 px-5 py-5"
+    content-class="space-y-3 px-4 py-5 sm:px-6"
     :confirm-text="$t('catalog.saveDraft')"
     :loading="reading"
     :confirm-loading="defaultsLoading"
@@ -377,8 +377,12 @@ defineExpose({ open });
       layout="vertical"
       @finish="save"
     >
-      <Card :title="$t('catalog.ownership')" size="small">
-        <div class="grid gap-x-4 sm:grid-cols-2">
+      <Card
+        :title="$t('catalog.ownership')"
+        class="dialog-form-section"
+        size="small"
+      >
+        <div class="dialog-form-fields sm:grid-cols-2">
           <FormItem html-for="batch-brand" :label="$t('catalog.brand')">
             <Input id="batch-brand" :value="brand.internal_name" readonly />
           </FormItem>
@@ -419,8 +423,12 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card :title="$t('catalog.batchIdentity')" size="small">
-        <div class="grid gap-x-4 sm:grid-cols-2">
+      <Card
+        :title="$t('catalog.batchIdentity')"
+        class="dialog-form-section"
+        size="small"
+      >
+        <div class="dialog-form-fields sm:grid-cols-2">
           <FormItem
             html-for="batch-month"
             :label="$t('catalog.batchMonth')"
@@ -470,7 +478,12 @@ defineExpose({ open });
           </FormItem>
         </div>
       </Card>
-      <Card v-if="!editing" :title="$t('catalog.batchDefaults')" size="small">
+      <Card
+        v-if="!editing"
+        :title="$t('catalog.batchDefaults')"
+        class="dialog-form-section"
+        size="small"
+      >
         <p v-if="!defaultsKey" class="text-sm text-muted-foreground">
           {{ $t('catalog.chooseDefaultsScope') }}
         </p>
@@ -546,7 +559,11 @@ defineExpose({ open });
           </template>
         </template>
       </Card>
-      <Card :title="$t('catalog.basics')" size="small">
+      <Card
+        :title="$t('catalog.basics')"
+        class="dialog-form-section"
+        size="small"
+      >
         <p class="mb-3 text-sm text-muted-foreground">
           {{ $t('catalog.initialBasicsHelp') }}
         </p>

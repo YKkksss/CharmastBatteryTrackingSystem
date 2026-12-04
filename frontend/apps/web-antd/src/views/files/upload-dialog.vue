@@ -214,12 +214,12 @@ function retry(item: UploadItem) {
       >
         <section
           v-if="pending.length > 1"
-          class="rounded-lg border border-border px-4 pt-4"
+          class="rounded-lg border border-border px-5 py-4"
         >
           <p class="mb-3 text-sm text-muted-foreground">
             {{ $t('files.defaultsHint') }}
           </p>
-          <div class="grid gap-x-4 sm:grid-cols-2">
+          <div class="dialog-form-fields sm:grid-cols-2">
             <FormItem
               :label="$t('files.defaultBrand')"
               html-for="upload-default-brand"
@@ -251,7 +251,7 @@ function retry(item: UploadItem) {
         <section
           v-for="item in items"
           :key="item.id"
-          class="grid min-w-0 gap-3 rounded-lg border border-border p-4"
+          class="grid min-w-0 gap-4 rounded-lg border border-border px-5 py-4"
         >
           <div class="flex items-start justify-between gap-3">
             <h3 class="min-w-0 break-all font-medium">
@@ -295,7 +295,7 @@ function retry(item: UploadItem) {
           </div>
           <div
             v-if="item.stage !== 'saved'"
-            class="grid gap-x-4 sm:grid-cols-2"
+            class="dialog-form-fields sm:grid-cols-2"
           >
             <FormItem
               :label="$t('files.brand')"

@@ -168,6 +168,7 @@ async function save() {
     </Alert>
     <Form
       :disabled="loading || saving || needsReload"
+      class="dialog-form-fields"
       layout="vertical"
       @finish="save"
     >

@@ -1,0 +1,22 @@
+.dialog-form-fields {
+  display: grid;
+  gap: 1.625rem 1.5rem;
+}
+
+.dialog-form-fields > .ant-form-item {
+  min-inline-size: 0;
+  margin-block-end: 0;
+}
+
+.ant-form-vertical .dialog-form-fields > .ant-form-item .ant-form-item-label,
+.ant-form-vertical.dialog-form-fields > .ant-form-item .ant-form-item-label {
+  padding-block-end: 0.625rem;
+}
+
+.dialog-form-section.ant-card > .ant-card-head {
+  padding-inline: 1.25rem;
+}
+
+.dialog-form-section.ant-card > .ant-card-body {
+  padding: 1rem 1.25rem;
+}

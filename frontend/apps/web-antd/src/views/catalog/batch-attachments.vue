@@ -330,7 +330,7 @@ async function save() {
             <section
               v-for="(item, index) in items"
               :key="item.slot_key"
-              class="grid gap-3 rounded-lg border border-border p-4"
+              class="grid gap-4 rounded-lg border border-border px-5 py-4"
             >
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 break-all">
@@ -378,7 +378,7 @@ async function save() {
                 show-icon
                 type="warning"
               />
-              <div class="grid gap-x-4 sm:grid-cols-2">
+              <div class="dialog-form-fields sm:grid-cols-2">
                 <FormItem
                   :label="$t('files.displayName')"
                   :html-for="`attachment-name-${item.slot_key}`"
