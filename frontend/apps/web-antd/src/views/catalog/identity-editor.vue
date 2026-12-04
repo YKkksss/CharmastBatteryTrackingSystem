@@ -6,7 +6,15 @@ import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { Alert, Button, Card, Form, FormItem, Input } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Card,
+  Form,
+  FormItem,
+  Input,
+  Select,
+} from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
@@ -18,14 +26,20 @@ type Item = CatalogModel | CatalogVariant;
 
 const props = defineProps<{
   brand: BrandWorkspace;
+  modelCreationBrandOptions?: {
+    disabled: boolean;
+    label: string;
+    value: string;
+  }[];
   model?: CatalogModel | undefined;
 }>();
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: [brandId: string] }>();
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const editing = shallowRef<Item>();
-const fields = reactive({ key: '', name: '', factory: '' });
+const fields = reactive({ brandId: '', key: '', name: '', factory: '' });
 const reading = ref(false);
+const choosingBrand = computed(() => !props.model && !editing.value);
 const title = computed(() =>
   $t(
     props.model
@@ -41,6 +55,7 @@ let controller: AbortController | undefined;
 
 function fill(item?: Item) {
   editing.value = item;
+  fields.brandId = props.brand.id;
   fields.key = item
     ? 'color_key' in item
       ? item.color_key
@@ -105,6 +120,16 @@ async function save() {
   const key = fields.key.trim();
   const model = props.model;
   const item = editing.value;
+  const brandId = choosingBrand.value ? fields.brandId : props.brand.id;
+  if (
+    choosingBrand.value &&
+    !props.modelCreationBrandOptions?.some(
+      (option) => option.value === brandId && !option.disabled,
+    )
+  ) {
+    error.value = $t('catalog.modelBrandRequired');
+    return;
+  }
   if (!name || (!model && !factory)) {
     error.value = $t(model ? 'catalog.requiredColor' : 'catalog.modelRequired');
     return;
@@ -113,35 +138,40 @@ async function save() {
     error.value = $t('catalog.keyRule');
     return;
   }
-  await persist<Item>(() => {
-    if (model) {
+  await persist<Item>(
+    () => {
+      if (model) {
+        const data = {
+          color_name: name,
+          ...(key && !item ? { color_key: key } : {}),
+        };
+        return item && 'color_key' in item
+          ? catalogApi.updateVariant(props.brand.id, item, data)
+          : catalogApi.createVariant(
+              props.brand.id,
+              model.id,
+              data,
+              idempotencyKey(data),
+            );
+      }
       const data = {
-        color_name: name,
-        ...(key && !item ? { color_key: key } : {}),
+        brand_model: name,
+        factory_model: factory,
+        ...(key && !item ? { model_key: key } : {}),
       };
-      return item && 'color_key' in item
-        ? catalogApi.updateVariant(props.brand.id, item, data)
-        : catalogApi.createVariant(
-            props.brand.id,
-            model.id,
+      return item && 'model_key' in item
+        ? catalogApi.updateModel(brandId, item, data)
+        : catalogApi.createModel(
+            brandId,
             data,
-            idempotencyKey(data),
+            idempotencyKey({ brandId, ...data }),
           );
-    }
-    const data = {
-      brand_model: name,
-      factory_model: factory,
-      ...(key && !item ? { model_key: key } : {}),
-    };
-    return item && 'model_key' in item
-      ? catalogApi.updateModel(props.brand.id, item, data)
-      : catalogApi.createModel(props.brand.id, data, idempotencyKey(data));
-  }, emitSaved);
-}
-
-function emitSaved() {
-  emit('saved');
-  modalApi.close();
+    },
+    () => {
+      modalApi.close();
+      emit('saved', brandId);
+    },
+  );
 }
 
 defineExpose({ open });
@@ -181,8 +211,23 @@ defineExpose({ open });
         size="small"
       >
         <div class="grid gap-x-4 sm:grid-cols-2">
-          <FormItem html-for="identity-brand" :label="$t('catalog.brand')">
-            <Input id="identity-brand" :value="brand.internal_name" readonly />
+          <FormItem
+            html-for="identity-brand"
+            :label="$t('catalog.brand')"
+            :required="choosingBrand"
+          >
+            <Select
+              v-if="choosingBrand"
+              id="identity-brand"
+              v-model:value="fields.brandId"
+              :options="modelCreationBrandOptions"
+            />
+            <Input
+              v-else
+              id="identity-brand"
+              :value="brand.internal_name"
+              readonly
+            />
           </FormItem>
           <FormItem
             html-for="identity-parent"

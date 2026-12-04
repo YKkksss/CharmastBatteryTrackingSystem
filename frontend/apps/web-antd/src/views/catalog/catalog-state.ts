@@ -93,6 +93,13 @@ export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
           value: item.id,
         })),
   );
+  const modelCreationBrandOptions = computed(() =>
+    (result.data.value ?? []).map((item) => ({
+      disabled: item.status !== 'active',
+      label: item.internal_name,
+      value: item.id,
+    })),
+  );
   const brandError = computed(() => {
     if (navigationError.value) return navigationError.value;
     if (result.error.value) return result.error.value;
@@ -146,6 +153,7 @@ export function useCatalogBrand(section: 'CatalogBatches' | 'CatalogModels') {
     brandLoading,
     brandOptions,
     chooseBrand,
+    modelCreationBrandOptions,
     reloadBrands: () => {
       navigationError.value = '';
       result.reload();

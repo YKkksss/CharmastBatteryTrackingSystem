@@ -91,6 +91,7 @@
   "modelDetail": "Model details and colors",
   "modelDetailDescription": "Maintain model information and colors while keeping stable keys.",
   "modelIdentity": "Model identity",
+  "modelBrandRequired": "Select an active brand.",
   "modelKey": "Stable model key",
   "modelRequired": "Enter both the factory model and brand model.",
   "modelSearch": "Search factory model, brand model, or color",

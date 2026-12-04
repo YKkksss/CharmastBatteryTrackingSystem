@@ -38,7 +38,13 @@ const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
 const workspace = useCatalogBrand('CatalogModels');
-const { brand, brandError, brandLoading, brandOptions } = workspace;
+const {
+  brand,
+  brandError,
+  brandLoading,
+  brandOptions,
+  modelCreationBrandOptions,
+} = workspace;
 const status = computed(() => paramText(route.query.status));
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
@@ -118,6 +124,11 @@ function openBatches() {
       params: { brandKey: brand.value.code },
     });
   }
+}
+
+function onModelSaved(brandId: string) {
+  if (brandId === brand.value?.id) reload();
+  else workspace.chooseBrand(brandId);
 }
 </script>
 
@@ -257,7 +268,8 @@ function openBatches() {
       :key="brand.id"
       ref="editor"
       :brand="brand"
-      @saved="reload"
+      :model-creation-brand-options="modelCreationBrandOptions"
+      @saved="onModelSaved"
     />
   </CatalogPage>
 </template>

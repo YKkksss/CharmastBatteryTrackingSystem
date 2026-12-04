@@ -91,6 +91,7 @@
   "modelDetail": "型号详情与颜色列表",
   "modelDetailDescription": "维护型号和颜色，保留稳定标识。",
   "modelIdentity": "型号身份",
+  "modelBrandRequired": "请选择已启用的品牌。",
   "modelKey": "稳定型号标识",
   "modelRequired": "请填写工厂型号和品牌型号。",
   "modelSearch": "搜索工厂型号、品牌型号或颜色",
