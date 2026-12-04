@@ -139,6 +139,7 @@ class BatchQuery(PageQuery):
     usage_class: UsageClass | None = None
     status: EntryStatus | None = None
     published_state: PublishedState | None = None
+    publication_job_state: Literal["failed", "publishing"] | None = None
     draft_state: Literal["draft", "pending_review", "returned"] | None = None
     sort: BatchSort = "-updated_at"
 

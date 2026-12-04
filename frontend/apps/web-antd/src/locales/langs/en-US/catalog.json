@@ -109,6 +109,7 @@
   "production": "Production",
   "published": "Live",
   "publishedState": "Public status",
+  "publicationJobState": "Latest publication job",
   "publishing": "Publishing",
   "publicationFailed": "Publication failed",
   "recentChange": "Last changed",

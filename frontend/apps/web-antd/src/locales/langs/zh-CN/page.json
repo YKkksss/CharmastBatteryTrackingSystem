@@ -57,9 +57,19 @@
     "workspaceInfo": "工作区信息",
     "workspaceList": "品牌列表",
     "workspaceName": "工作区名称",
-    "workspaceTitle": "品牌工作台"
+    "workspaceTitle": "品牌管理"
   },
   "dashboard": {
+    "allActivity": "查看全部",
+    "brandCount": "品牌数",
+    "brandStatus": "各品牌发布状态",
+    "byBrand": "按品牌查看",
+    "description": "查看各品牌的批次发布情况和最近操作。",
+    "effective": "已生效批次",
+    "noActivity": "暂无业务操作记录",
+    "recentActivity": "最近动态",
+    "shortcuts": "常用入口",
+    "viewBatches": "查看批次",
     "workspace": "工作台"
   }
 }

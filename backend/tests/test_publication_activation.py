@@ -139,6 +139,14 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                 url = urlsplit(fixed["canonical_url"])
                 routes.append((brand, variant, path, ReleaseRoute(url.netloc, url.path)))
             (brand, variant, path, route), (other_brand, _, other_path, other_route) = routes
+            async def assert_dashboard(expected):
+                response = await client.get('/api/v1/dashboard/summary')
+                assert response.status_code == 200
+                assert response.headers['cache-control'] == 'no-store'
+                items = {entry['id']: entry for entry in response.json()['data']['brands']}
+                assert {state: items[brand['id']][state] for state in expected} == expected
+                assert items[other_brand['id']]['failed'] == 0
+
             shared_batch, shared_path = await publication_batch(client, brand, variant, "PUB-QA-SHARED", basic={
                 "rated_voltage": "112 V",
             })
@@ -152,12 +160,14 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             await put_attachments(client, f"{path}/draft/attachments", 1, [first_ref])
             first = await confirm(client, path)
             assert (await client.get(path)).json()["data"]["published_state"] == "publishing"
+            await assert_dashboard({"effective": 0, "publishing": 1, "failed": 0})
             failure_mode = "page"
             work()
             progress = (await read_preview(client, path))["publication"]
             assert progress["job"]["state"] == "failed"
             assert progress["job"]["last_error"] == "PUBLICATION_ONLINE_CONTENT_MISMATCH"
             assert progress["job"]["verification"]["fallback"] == "unpublished"
+            await assert_dashboard({"effective": 0, "publishing": 0, "failed": 1})
             assert progress["active"] is None and current_release(root, route) is None
             assert (await client.get(path)).json()["data"]["published_state"] == "failed"
             if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
@@ -227,6 +237,12 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             assert progress["job"]["verification"]["fallback"] == "previous"
             assert progress["active"]["generation"] == 1
             assert read_page(route, "Approved first report") == old_asset
+            await assert_dashboard({"effective": 2, "publishing": 0, "failed": 1})
+            filtered = await client.get(path.rsplit('/', 1)[0], params={"publication_job_state": "failed"})
+            assert filtered.status_code == 200
+            records = filtered.json()["data"]["items"]
+            assert [entry["batch_code"] for entry in records] == ["PUB-QA"]
+            assert records[0]["published_state"] == "effective"
 
             failure_mode = None
             await retry(client, path, second)

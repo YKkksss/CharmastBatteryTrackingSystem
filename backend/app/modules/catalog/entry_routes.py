@@ -11,7 +11,7 @@ from app.modules.catalog.brand_support import (
     brand_connection, require_brand_admin, require_idempotency_key, require_version, version_response,
 )
 from app.modules.catalog.entry_repository import (
-    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, fetch_entry, list_entries, list_owners,
+    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, dashboard_summary, fetch_entry, list_entries, list_owners,
     read_batch_defaults, read_model_defaults, update_catalog_entry, update_model_defaults,
 )
 from app.modules.catalog.entry_schemas import (
@@ -72,6 +72,13 @@ async def edit_entry(
             connection, entry, brand_id, entry_id, body, expected, session, request.state.request_id, parent_id,
         )
     return version_response(request, data)
+
+
+@router.get("/dashboard/summary")
+async def get_dashboard_summary(request: Request):
+    async with brand_connection(request) as connection:
+        data = await dashboard_summary(connection)
+    return success(request, data)
 
 
 @router.get("/catalog/owners")

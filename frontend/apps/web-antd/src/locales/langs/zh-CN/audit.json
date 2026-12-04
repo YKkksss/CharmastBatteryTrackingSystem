@@ -24,6 +24,7 @@
   "empty": "没有符合条件的操作记录",
   "outcomes": {
     "success": "成功",
+    "failure": "失败",
     "blocked": "已拦截"
   },
   "objects": {

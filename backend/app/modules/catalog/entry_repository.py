@@ -60,11 +60,23 @@ VARIANT = Entry(
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
     """, ("e.color_name", "e.color_key"), "color_name",
 )
-BATCH_PUBLICATION_STATE = """
-    CASE WHEN publication.verified_at IS NOT NULL THEN 'effective'
-         WHEN latest_job.state IN ('queued', 'running') THEN 'publishing'
+BATCH_PUBLICATION_JOB_STATE = """
+    CASE WHEN latest_job.state IN ('queued', 'running') THEN 'publishing'
          WHEN latest_job.state = 'failed' THEN 'failed'
-         ELSE 'unpublished' END
+    END
+"""
+BATCH_PUBLICATION_STATE = f"""
+    CASE WHEN publication.verified_at IS NOT NULL THEN 'effective'
+         ELSE COALESCE(({BATCH_PUBLICATION_JOB_STATE}), 'unpublished') END
+"""
+BATCH_PUBLICATION_RELATIONS = """
+    LEFT JOIN public.batch_publication_heads publication ON publication.brand_id = e.brand_id AND publication.batch_id = e.id
+    LEFT JOIN LATERAL (
+        SELECT j.state FROM public.emergency_publication_confirmations c
+        LEFT JOIN public.background_jobs j ON j.id = c.publication_job_id
+        WHERE c.brand_id = e.brand_id AND c.batch_id = e.id
+        ORDER BY c.confirmed_at DESC, c.id DESC LIMIT 1
+    ) latest_job ON true
 """
 
 BATCH = Entry(
@@ -95,7 +107,7 @@ BATCH = Entry(
               LIMIT 1
           )
     ), '{{}}'::jsonb) AS basic_info
-    """, """
+    """, f"""
     FROM public.production_batches e
     JOIN public.app_users updater ON updater.id = e.updated_by
     JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
@@ -109,13 +121,7 @@ BATCH = Entry(
                                   revision.template_revision_id)
     LEFT JOIN public.app_users owner ON owner.id = e.owner_id
     LEFT JOIN public.batch_routes link ON link.brand_id = e.brand_id AND link.batch_id = e.id AND link.kind = 'primary'
-    LEFT JOIN public.batch_publication_heads publication ON publication.brand_id = e.brand_id AND publication.batch_id = e.id
-    LEFT JOIN LATERAL (
-        SELECT j.state FROM public.emergency_publication_confirmations c
-        LEFT JOIN public.background_jobs j ON j.id = c.publication_job_id
-        WHERE c.brand_id = e.brand_id AND c.batch_id = e.id
-        ORDER BY c.confirmed_at DESC, c.id DESC LIMIT 1
-    ) latest_job ON true
+    {BATCH_PUBLICATION_RELATIONS}
     """, ("e.batch_code", "m.brand_model", "m.factory_model", "v.color_name"),
 )
 
@@ -327,8 +333,35 @@ async def add_batch_filters(
     if query.published_state is not None:
         conditions.append(f"({BATCH_PUBLICATION_STATE}) = %s")
         params.append(query.published_state)
+    if query.publication_job_state is not None:
+        conditions.append(f"({BATCH_PUBLICATION_JOB_STATE}) = %s")
+        params.append(query.publication_job_state)
     if query.draft_state not in {None, "draft"}:
         conditions.append("false")
+
+
+async def dashboard_summary(connection) -> dict:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            WITH batch_states AS (
+                SELECT e.brand_id, ({BATCH_PUBLICATION_STATE}) AS published_state,
+                       ({BATCH_PUBLICATION_JOB_STATE}) AS job_state
+                FROM public.production_batches e
+                {BATCH_PUBLICATION_RELATIONS}
+                WHERE e.status <> 'deleted_test'
+            ), counts AS (
+                SELECT brand_id, count(*) FILTER (WHERE published_state = 'effective') AS effective,
+                       count(*) FILTER (WHERE job_state = 'publishing') AS publishing,
+                       count(*) FILTER (WHERE job_state = 'failed') AS failed
+                FROM batch_states GROUP BY brand_id
+            )
+            SELECT b.id, b.code, b.internal_name,
+                   COALESCE(c.effective, 0) AS effective, COALESCE(c.publishing, 0) AS publishing,
+                   COALESCE(c.failed, 0) AS failed
+            FROM public.brand_workspaces b LEFT JOIN counts c ON c.brand_id = b.id
+            ORDER BY b.code, b.id
+        """)
+        return {"brands": await cursor.fetchall()}
 
 
 async def list_owners(connection, query: PageQuery) -> dict:

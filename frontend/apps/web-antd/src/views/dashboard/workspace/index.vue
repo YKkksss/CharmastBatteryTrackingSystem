@@ -2,6 +2,7 @@
 import type { BrandWorkspace } from '#/api/core/brands';
 
 import { computed, ref, shallowRef, watch } from 'vue';
+import { useRoute } from 'vue-router';
 
 import { WorkbenchHeader } from '@vben/common-ui';
 import { ChevronRight, LayoutGrid, Search } from '@vben/icons';
@@ -34,6 +35,10 @@ import BrandProfile from './brand-profile.vue';
 import WorkspaceEditor from './workspace-editor.vue';
 
 const userStore = useUserStore();
+const route = useRoute();
+const requestedBrand = computed(() =>
+  route.name === 'BrandManagement' ? route.query.brand : undefined,
+);
 const userId = computed(() => userStore.userInfo?.userId);
 const isAdmin = computed(
   () => userStore.userInfo?.roles?.includes('admin') === true,
@@ -117,6 +122,11 @@ function saveWorkspace(brand: BrandWorkspace, select: boolean) {
   }
 }
 
+watch(requestedBrand, (code) => {
+  const match = brands.value.find((brand) => brand.code === code);
+  if (match) selectBrand(match.id);
+});
+
 watch(
   [userId, loadRequest],
   async ([accountId], _previous, onCleanup) => {
@@ -145,10 +155,14 @@ watch(
       }
 
       brands.value = [...collected.values()];
+      const match = orderedBrands.value.find(
+        (brand) => brand.code === requestedBrand.value,
+      );
       selectBrand(
-        collected.has(savedBrandId.value)
-          ? savedBrandId.value
-          : orderedBrands.value[0]?.id,
+        match?.id ??
+          (collected.has(savedBrandId.value)
+            ? savedBrandId.value
+            : orderedBrands.value[0]?.id),
       );
     } catch {
       if (!controller.signal.aborted) failed.value = true;

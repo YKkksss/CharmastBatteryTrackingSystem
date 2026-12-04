@@ -6,12 +6,22 @@ const routes: RouteRecordRaw[] = [
   {
     name: 'Workspace',
     path: '/dashboard/workspace',
-    component: () => import('#/views/dashboard/workspace/index.vue'),
+    component: () => import('#/views/dashboard/overview.vue'),
     meta: {
       affixTab: true,
       icon: 'lucide:layout-dashboard',
       order: 10,
       title: $t('page.dashboard.workspace'),
+    },
+  },
+  {
+    name: 'BrandManagement',
+    path: '/manage/brands',
+    component: () => import('#/views/dashboard/workspace/index.vue'),
+    meta: {
+      icon: 'lucide:building-2',
+      order: 12,
+      title: $t('page.brand.workspaceTitle'),
     },
   },
   {

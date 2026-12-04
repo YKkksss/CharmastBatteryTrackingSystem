@@ -24,7 +24,8 @@
   "empty": "No matching audit events",
   "outcomes": {
     "success": "Succeeded",
-    "blocked": "Blocked"
+    "blocked": "Blocked",
+    "failure": "Failed"
   },
   "objects": {
     "brand_workspace": "Brand workspace",

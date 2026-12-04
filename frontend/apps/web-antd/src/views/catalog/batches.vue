@@ -74,6 +74,7 @@ const filters = computed(() => {
     owner_id: unassigned ? undefined : paramText(query.owner_id) || undefined,
     draft_state: paramText(query.draft_state) || undefined,
     published_state: paramText(query.published_state) || undefined,
+    publication_job_state: paramText(query.publication_job_state) || undefined,
     usage_class: paramText(query.usage_class) || undefined,
     status: paramText(query.status) || undefined,
     unassigned,
@@ -87,6 +88,7 @@ watch(
     validation.value = '';
     if (
       applied.published_state ||
+      applied.publication_job_state ||
       applied.usage_class ||
       applied.status ||
       applied.unassigned ||
@@ -234,6 +236,7 @@ function reset() {
     owner_id: undefined,
     draft_state: undefined,
     published_state: undefined,
+    publication_job_state: undefined,
     usage_class: undefined,
     status: undefined,
     unassigned: false,
@@ -366,6 +369,17 @@ function openIntake() {
             :aria-label="$t('catalog.publishedState')"
             :options="publicationOptions"
             :placeholder="$t('catalog.publishedState')"
+            allow-clear
+          />
+          <Select
+            v-model:value="form.publication_job_state"
+            class="w-36"
+            :aria-label="$t('catalog.publicationJobState')"
+            :options="[
+              { label: $t('catalog.publishing'), value: 'publishing' },
+              { label: $t('catalog.publicationFailed'), value: 'failed' },
+            ]"
+            :placeholder="$t('catalog.publicationJobState')"
             allow-clear
           />
           <Select

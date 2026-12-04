@@ -193,7 +193,7 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | D06 | POST | `/api/v1/brands/{brand_id}/models/{model_id}/variants` | staff / 紧急 | `color_name`，可选稳定 `color_key`，幂等键 | 201 Variant；同型号内 color_key 唯一。 |
 | D07 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}` | staff / 紧急 | 核对品牌和型号关系 | 200 Variant 及 ETag。 |
 | D08 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}` | staff / 紧急；归档 admin | `color_name,status`，If-Match，归档理由 | 200 Variant，展示名变更随审批后生效，固定路由维持绑定。 |
-| D09 | GET | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `q,model_id,variant_id,month_from,month_to,owner_id,unassigned,usage_class,status,published_state,sort,page,page_size` | 200 Batch 列表，型号与颜色筛选须匹配；每页 10、20、50、100 条。条目中的 `route` 为 `{id,url,state}` 或 `null`。 |
+| D09 | GET | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `q,model_id,variant_id,month_from,month_to,owner_id,unassigned,usage_class,status,published_state,publication_job_state,sort,page,page_size` | 200 Batch 列表，型号与颜色筛选须匹配；每页 10、20、50、100 条。条目中的 `route` 为 `{id,url,state}` 或 `null`。`publication_job_state` 按最近任务筛 `publishing` 或 `failed`。 |
 | D10 | POST | `/api/v1/brands/{brand_id}/batches` | staff / 紧急 | `variant_id,batch_code,manufacture_month,usage_class`，可选 `owner_id,basic_info,expected_source_revision_id`，幂等键 | 201 Batch。服务端取真实型号、品牌，从选定的模板或默认资料形成独立草稿。 |
 | D11 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急 | 路径 ID | 200 Batch、草稿 ID、固定地址摘要 `{id,url,state}` 或 `null`、当前公开状态和 ETag。首次通过 Q02A 占位后批次聚合 `version` 加一，ETag 随新版本返回。 |
 | D12 | PATCH | `/api/v1/brands/{brand_id}/batches/{batch_id}` | staff / 紧急；归档 admin | `owner_id,batch_code,manufacture_month,usage_class,status`，If-Match；受保护改动需理由 | 200 Batch 及新版本。分工元数据可独立更新；影响公开结果的改动进入草稿并登记操作者。存在待审轮时拒绝影响已冻结内容的修改。 |
@@ -202,6 +202,8 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | D14 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/default-basics` | staff / 紧急 | 路径 ID | 200 型号基本默认资料，含工作稿版本及已经采用的版本，ETag 为工作稿版本。 |
 | D15 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}/default-basics` | staff / 紧急 | `basic_info`，If-Match 使用 D14 的版本 | 200 更新后的默认资料。紧急版保存后供以后建档复制。 |
 | D16 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}/batch-defaults` | staff / 紧急 | 核对同品牌及型号、颜色关系 | 200 `basic_info,source`，预览该颜色新建批次时采用的来源。 |
+
+工作台调用 `GET /api/v1/dashboard/summary`，需有效员工会话，返回 `brands[]`，每项包含品牌 `id,code,internal_name` 与批次数 `effective,publishing,failed`。生效按当前已通过核验的版本计算，发布中与失败按最新确认对应的任务计算，与 D09 的相应筛选一致。一个批次可以已有生效版本，同时最近一次发布失败。最近动态沿用 A22，按总览所选品牌筛选。
 
 产品标识和实际批号按文本处理。研发候选唯一范围为品牌、颜色变体、制造年月、原始批号，最终范围由甲方真实样本确认后作为数据库约束。实际批号保持原样。首次固定地址由 02.06 的管理员占位请求以稳定型号、批次 UUID 生成并登记，D09/D11 读取 `{id,url,state}`；未登记为 `null`，登记后 `state=reserved`、`published_state=unpublished`。颜色身份通过变体及独立的批次路径明确。已出货对象的品牌、型号、颜色归属受保护。原入口、别名及试用地址占位的管理见第 6 节。并发创建撞车返回 409 `BATCH_DUPLICATE`，错误详情只返回该员工有权限读的冲突项目。[批次身份与永久地址数据字典](./批次身份与永久地址数据字典.md)
 

@@ -22,7 +22,7 @@
     "workspaceDescription": "Switch brands to manage workspace information and public drafts.",
     "workspaceInfo": "Workspace information",
     "workspaceList": "Brands",
-    "workspaceTitle": "Brand workspace",
+    "workspaceTitle": "Brand management",
     "addWorkspace": "Add brand",
     "code": "Brand code",
     "codeRule": "Start with a lowercase letter. Use lowercase letters, digits and hyphens.",
@@ -60,6 +60,16 @@
     "workspaceName": "Workspace name"
   },
   "dashboard": {
-    "workspace": "Workspace"
+    "allActivity": "View all",
+    "brandCount": "Brands",
+    "brandStatus": "Publication status by brand",
+    "byBrand": "View by brand",
+    "description": "See publication status and recent activity across brands.",
+    "effective": "Live batches",
+    "noActivity": "No business activity yet",
+    "recentActivity": "Recent activity",
+    "shortcuts": "Shortcuts",
+    "viewBatches": "View batches",
+    "workspace": "Dashboard"
   }
 }

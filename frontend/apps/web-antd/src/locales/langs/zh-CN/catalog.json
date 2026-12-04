@@ -109,6 +109,7 @@
   "production": "量产",
   "published": "线上已生效",
   "publishedState": "线上状态",
+  "publicationJobState": "最近发布任务",
   "publishing": "正在发布",
   "publicationFailed": "发布失败",
   "recentChange": "更改时间",
