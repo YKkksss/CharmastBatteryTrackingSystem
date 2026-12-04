@@ -19,33 +19,37 @@ const multiline = computed(
 </script>
 
 <template>
-  <Input.TextArea
-    v-if="multiline"
-    :aria-label="label"
-    :disabled="true"
-    :value="text"
-    auto-size
+  <div
     class="readonly-value"
-  />
-  <Input
-    v-else
-    :aria-label="label"
-    :disabled="true"
-    :title="text"
-    :value="text"
-    class="readonly-value"
-  />
+    :title="multiline ? undefined : text"
+    @mousedown.prevent
+  >
+    <Input.TextArea
+      v-if="multiline"
+      :aria-label="label"
+      :disabled="true"
+      :value="text"
+      auto-size
+    />
+    <Input v-else :aria-label="label" :disabled="true" :value="text" />
+  </div>
 </template>
 
 <style scoped>
-.readonly-value.ant-input:disabled {
+.readonly-value {
+  cursor: not-allowed;
+  user-select: none;
+}
+
+.readonly-value .ant-input:disabled {
   width: 100%;
   min-width: 0;
   color: #4b5563;
   -webkit-text-fill-color: #4b5563;
   background-color: #fff;
-  cursor: not-allowed;
+  caret-color: transparent;
   opacity: 1;
+  pointer-events: none;
 }
 </style>
 
