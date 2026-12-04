@@ -22,18 +22,18 @@ const multiline = computed(
   <Input.TextArea
     v-if="multiline"
     :aria-label="label"
+    :disabled="true"
     :value="text"
     auto-size
     class="readonly-value"
-    disabled
   />
   <Input
     v-else
     :aria-label="label"
+    :disabled="true"
     :title="text"
     :value="text"
     class="readonly-value"
-    disabled
   />
 </template>
 
