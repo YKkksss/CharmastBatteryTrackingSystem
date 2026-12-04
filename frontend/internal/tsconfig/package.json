@@ -19,7 +19,7 @@
     "web.json"
   ],
   "dependencies": {
-    "@vben/types": "workspace:*",
-    "vite": "catalog:"
+    "@vben/types": "5.8.0",
+    "vite": "8.3.8"
   }
 }

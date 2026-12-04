@@ -13,14 +13,7 @@
 ## 安装
 
 ```bash
-# 使用 pnpm 安装
-pnpm add -D @vben/vsh
-
-# 或者使用 npm
 npm install -D @vben/vsh
-
-# 或者使用 yarn
-yarn add -D @vben/vsh
 ```
 
 ## 使用方法
@@ -29,7 +22,7 @@ yarn add -D @vben/vsh
 
 ```bash
 # 全局安装
-pnpm add -g @vben/vsh
+npm install -g @vben/vsh
 
 # 使用 vsh 命令
 vsh [command]
@@ -46,7 +39,7 @@ vsh [command]
 }
 
 # 运行命令
-pnpm vsh [command]
+npm run vsh -- [command]
 ```
 
 ## 命令列表

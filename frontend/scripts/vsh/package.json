@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "stub": "pnpm exec tsdown",
+    "stub": "tsdown",
     "typecheck": "vue-tsc --noEmit"
   },
   "files": [
@@ -23,10 +23,10 @@
     "./package.json": "./package.json"
   },
   "dependencies": {
-    "@vben/node-utils": "workspace:*",
-    "cac": "catalog:",
-    "circular-dependency-scanner": "catalog:",
-    "knip": "catalog:",
-    "publint": "catalog:"
+    "@vben/node-utils": "5.8.0",
+    "cac": "^7.0.0",
+    "circular-dependency-scanner": "^3.0.1",
+    "knip": "^6.29.0",
+    "publint": "^0.3.22"
   }
 }

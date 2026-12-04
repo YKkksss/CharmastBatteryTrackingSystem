@@ -11,8 +11,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "pnpm exec tsdown",
-    "stub": "pnpm run build",
+    "build": "tsdown",
+    "stub": "npm run build",
     "typecheck": "vue-tsc --noEmit"
   },
   "files": [
@@ -86,20 +86,20 @@
     }
   },
   "dependencies": {
-    "@ctrl/tinycolor": "catalog:",
-    "@tanstack/vue-store": "catalog:",
-    "@vue/shared": "catalog:",
-    "clsx": "catalog:",
-    "dayjs": "catalog:",
-    "defu": "catalog:",
-    "es-toolkit": "catalog:",
-    "lodash.clonedeep": "catalog:",
-    "nprogress": "catalog:",
-    "tailwind-merge": "catalog:",
-    "theme-colors": "catalog:"
+    "@ctrl/tinycolor": "^4.2.1",
+    "@tanstack/vue-store": "^0.11.2",
+    "@vue/shared": "^3.5.44",
+    "clsx": "^2.1.1",
+    "dayjs": "^1.11.21",
+    "defu": "^6.1.7",
+    "es-toolkit": "^1.51.0",
+    "lodash.clonedeep": "^4.5.0",
+    "nprogress": "^0.2.0",
+    "tailwind-merge": "^3.7.0",
+    "theme-colors": "^0.1.0"
   },
   "devDependencies": {
-    "@types/lodash.clonedeep": "catalog:",
-    "@types/nprogress": "catalog:"
+    "@types/lodash.clonedeep": "^4.5.9",
+    "@types/nprogress": "^0.2.3"
   }
 }

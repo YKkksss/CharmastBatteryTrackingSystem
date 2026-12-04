@@ -12,7 +12,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "stub": "pnpm exec tsdown",
+    "stub": "tsdown",
     "typecheck": "vue-tsc --noEmit"
   },
   "files": [
@@ -28,20 +28,19 @@
     }
   },
   "dependencies": {
-    "@eslint/js": "catalog:",
-    "@typescript-eslint/parser": "catalog:",
-    "@vben/oxlint-config": "workspace:*",
-    "eslint": "catalog:",
-    "eslint-plugin-jsonc": "catalog:",
-    "eslint-plugin-n": "catalog:",
-    "eslint-plugin-oxlint": "catalog:",
-    "eslint-plugin-perfectionist": "catalog:",
-    "eslint-plugin-pnpm": "catalog:",
-    "eslint-plugin-unused-imports": "catalog:",
-    "eslint-plugin-vue": "catalog:",
-    "eslint-plugin-yml": "catalog:",
-    "globals": "catalog:",
-    "vue-eslint-parser": "catalog:",
-    "yaml-eslint-parser": "catalog:"
+    "@eslint/js": "^10.0.1",
+    "@typescript-eslint/parser": "^8.72.0",
+    "@vben/oxlint-config": "5.8.0",
+    "eslint": "^10.10.0",
+    "eslint-plugin-jsonc": "^3.4.2",
+    "eslint-plugin-n": "^18.2.2",
+    "eslint-plugin-oxlint": "^1.90.0",
+    "eslint-plugin-perfectionist": "^5.10.0",
+    "eslint-plugin-unused-imports": "^4.4.1",
+    "eslint-plugin-vue": "^10.10.0",
+    "eslint-plugin-yml": "^3.6.0",
+    "globals": "^17.7.0",
+    "vue-eslint-parser": "^10.4.1",
+    "yaml-eslint-parser": "^2.1.0"
   }
 }

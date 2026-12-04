@@ -54,11 +54,6 @@ const oxfmtConfig: OxfmtConfig = defineOxfmtConfig({
    * Default：always
    */
   arrowParens: 'always',
-  /**
-   * 配置 package.json 排序，但是 oxfmt 不支持 pnpm-workspace
-   * 现使用 eslint 搭配 eslint-plugin-pnpm eslint-plugin-yml 支持 package.json 和 pnpm-workspace.yaml 但排序风格不太一致
-   * Default：true
-   */
   sortPackageJson: false,
   /**
    * 配置 import 排序，现在 使用 eslint-plugin-perfectionist，但是 oxfmt 不支持 export 等

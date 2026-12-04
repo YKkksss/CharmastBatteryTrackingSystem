@@ -28,6 +28,6 @@
     }
   },
   "dependencies": {
-    "@vben-core/design": "workspace:*"
+    "@vben-core/design": "5.8.0"
   }
 }

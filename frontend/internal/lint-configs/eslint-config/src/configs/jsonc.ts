@@ -55,7 +55,7 @@ function sortPackageJson(): Linter.Config {
         'error',
         {
           order: { type: 'asc' },
-          pathPattern: '^files$|^pnpm.neverBuiltDependencies$',
+          pathPattern: '^files$',
         },
       ],
       'jsonc/sort-keys': [
@@ -99,7 +99,7 @@ function sortPackageJson(): Linter.Config {
             'devDependencies',
             'engines',
             'packageManager',
-            'pnpm',
+            'workspaces',
             'overrides',
             'resolutions',
             'husky',
@@ -115,7 +115,7 @@ function sortPackageJson(): Linter.Config {
         },
         {
           order: { type: 'asc' },
-          pathPattern: '^(?:resolutions|overrides|pnpm.overrides)$',
+          pathPattern: '^(?:resolutions|overrides)$',
         },
         {
           order: ['types', 'import', 'require', 'default'],

@@ -11,11 +11,11 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "jsonwebtoken": "catalog:",
-    "nitropack": "catalog:"
+    "jsonwebtoken": "^9.0.3",
+    "nitropack": "^2.13.4"
   },
   "devDependencies": {
-    "@types/jsonwebtoken": "catalog:",
-    "h3": "catalog:"
+    "@types/jsonwebtoken": "^9.0.10",
+    "h3": "^1.15.11"
   }
 }

@@ -15,7 +15,7 @@ function findMonorepoRoot(cwd: string = process.cwd()) {
   let currentDir = resolve(cwd);
 
   while (true) {
-    if (existsSync(join(currentDir, 'pnpm-lock.yaml'))) {
+    if (existsSync(join(currentDir, 'package-lock.json'))) {
       return currentDir;
     }
 

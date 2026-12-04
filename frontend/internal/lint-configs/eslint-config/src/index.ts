@@ -7,7 +7,6 @@ import {
   node,
   oxcCompat,
   perfectionist,
-  pnpm,
   typescript,
   vue,
   yaml,
@@ -29,7 +28,6 @@ async function defineConfig(config: FlatConfig[] = []): Promise<FlatConfig[]> {
       node(),
       perfectionist(),
       yaml(),
-      pnpm(),
     ]),
     oxcCompat(),
   ]);

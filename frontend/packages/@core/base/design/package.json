@@ -11,7 +11,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "pnpm vite build",
+    "build": "vite build",
     "prepublishOnly": "npm run build",
     "typecheck": "vue-tsc --noEmit"
   },
@@ -42,6 +42,6 @@
     }
   },
   "devDependencies": {
-    "@vben/tailwind-config": "workspace:*"
+    "@vben/tailwind-config": "5.8.0"
   }
 }

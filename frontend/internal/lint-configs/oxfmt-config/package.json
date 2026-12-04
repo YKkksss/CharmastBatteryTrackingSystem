@@ -12,7 +12,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "stub": "pnpm exec tsdown",
+    "stub": "tsdown",
     "typecheck": "vue-tsc --noEmit"
   },
   "files": [
@@ -28,6 +28,6 @@
     }
   },
   "dependencies": {
-    "oxfmt": "catalog:"
+    "oxfmt": "^0.75.0"
   }
 }

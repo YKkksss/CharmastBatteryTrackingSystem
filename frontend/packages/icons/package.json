@@ -20,6 +20,6 @@
     }
   },
   "dependencies": {
-    "@vben-core/icons": "workspace:*"
+    "@vben-core/icons": "5.8.0"
   }
 }

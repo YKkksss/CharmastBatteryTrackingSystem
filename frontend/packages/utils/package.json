@@ -23,8 +23,8 @@
     }
   },
   "dependencies": {
-    "@vben-core/shared": "workspace:*",
-    "@vben-core/typings": "workspace:*",
-    "vue-router": "catalog:"
+    "@vben-core/shared": "5.8.0",
+    "@vben-core/typings": "5.8.0",
+    "vue-router": "5.2.0"
   }
 }

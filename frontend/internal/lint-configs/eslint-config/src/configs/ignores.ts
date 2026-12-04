@@ -14,7 +14,6 @@ export async function ignores(): Promise<Linter.Config[]> {
         '**/Dockerfile',
         '**/package-lock.json',
         '**/yarn.lock',
-        '**/pnpm-lock.yaml',
         '**/bun.lockb',
         '**/output',
         '**/coverage',

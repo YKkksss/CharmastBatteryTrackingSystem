@@ -4,6 +4,7 @@ import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [Vue(), VueJsx()],
+  resolve: { dedupe: ['vue-router'] },
   test: {
     environment: 'happy-dom',
     environmentOptions: {

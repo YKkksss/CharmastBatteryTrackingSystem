@@ -23,13 +23,13 @@
     }
   },
   "dependencies": {
-    "@vben/locales": "workspace:*",
-    "@vben/utils": "workspace:*",
-    "axios": "catalog:",
-    "qs": "catalog:"
+    "@vben/locales": "5.8.0",
+    "@vben/utils": "5.8.0",
+    "axios": "^1.18.1",
+    "qs": "^6.15.3"
   },
   "devDependencies": {
-    "@types/qs": "catalog:",
-    "axios-mock-adapter": "catalog:"
+    "@types/qs": "^6.15.1",
+    "axios-mock-adapter": "^2.1.0"
   }
 }

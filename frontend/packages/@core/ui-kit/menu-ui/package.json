@@ -11,7 +11,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "pnpm exec tsdown",
+    "build": "tsdown",
     "prepublishOnly": "npm run build",
     "typecheck": "vue-tsc --noEmit"
   },
@@ -41,18 +41,18 @@
     }
   },
   "dependencies": {
-    "@vben-core/composables": "workspace:*",
-    "@vben-core/design": "workspace:*",
-    "@vben-core/icons": "workspace:*",
-    "@vben-core/shadcn-ui": "workspace:*",
-    "@vben-core/shared": "workspace:*",
-    "@vben-core/typings": "workspace:*",
-    "@vueuse/core": "catalog:",
-    "qs": "catalog:",
-    "vue": "catalog:"
+    "@vben-core/composables": "5.8.0",
+    "@vben-core/design": "5.8.0",
+    "@vben-core/icons": "5.8.0",
+    "@vben-core/shadcn-ui": "5.8.0",
+    "@vben-core/shared": "5.8.0",
+    "@vben-core/typings": "5.8.0",
+    "@vueuse/core": "^15.0.0",
+    "qs": "^6.15.3",
+    "vue": "3.5.41"
   },
   "devDependencies": {
-    "@types/qs": "catalog:",
-    "unplugin-vue": "catalog:"
+    "@types/qs": "^6.15.1",
+    "unplugin-vue": "^7.2.0"
   }
 }

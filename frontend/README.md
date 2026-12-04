@@ -4,12 +4,14 @@
 
 ## 本机启动
 
-使用 Node.js 22.18 及以上的 22.x 或 24.12 及以上的 24.x 版本，包管理器为 `pnpm@11.16.0`。先按后端说明启动 FastAPI、应用数据库迁移和创建本机管理员，再在 `frontend/` 目录执行以下 PowerShell 命令。[后端启动与开户](../backend/README.md#本机开发)
+使用 Node.js 22.18 及以上的 22.x 或 24.12 及以上的 24.x 版本和 npm 11 或更新版本。先按后端说明启动 FastAPI、应用数据库迁移和创建本机管理员，再在 `frontend/` 目录执行以下 PowerShell 命令。[后端启动与开户](../backend/README.md#本机开发)
 
 ```powershell
-pnpm install --frozen-lockfile
-pnpm dev
+npm ci
+npm run dev
 ```
+
+项目使用 npm 11.21.3 生成 `package-lock.json`。npm 12 可用 `npm ci` 安装已锁定的版本。调整依赖并重算锁文件时使用 npm 11.21.3。
 
 打开 `http://127.0.0.1:5666`，填写员工用户名和密码，按提示拖动 Vben 滑块，再提交登录。登录后从列表选择品牌。浏览器刷新时，通过服务端会话恢复登录，当前标签页恢复已选的品牌。结束调试时按 `Ctrl+C`。
 
@@ -47,9 +49,9 @@ pnpm dev
 
 | 命令 | 用途 |
 | --- | --- |
-| `pnpm build` | 生成 Antdv 生产静态资源，输出到 `apps/web-antd/dist/`。生产环境由员工入口将同源 `/api/` 请求转发给 FastAPI。 |
-| `pnpm preview` | 本机预览已构建的静态资源。登录联调使用开发代理或带 API 的部署环境。 |
-| `pnpm check:type` | 检查工作区的 TypeScript 类型。 |
+| `npm run build` | 生成 Antdv 生产静态资源，输出到 `apps/web-antd/dist/`。生产环境由员工入口将同源 `/api/` 请求转发给 FastAPI。 |
+| `npm run preview` | 本机预览已构建的静态资源。登录联调使用开发代理或带 API 的部署环境。 |
+| `npm run check:type` | 检查工作区的 TypeScript 类型。 |
 
 第三方文件保留原始许可和版权声明，见[模板许可证](./LICENSE)和[项目第三方开源许可清单](../docs/第三方开源许可清单.md)。
 

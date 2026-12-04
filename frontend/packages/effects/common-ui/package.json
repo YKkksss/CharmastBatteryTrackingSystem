@@ -31,29 +31,29 @@
     }
   },
   "dependencies": {
-    "@vben-core/design": "workspace:*",
-    "@vben-core/form-ui": "workspace:*",
-    "@vben-core/popup-ui": "workspace:*",
-    "@vben-core/preferences": "workspace:*",
-    "@vben-core/shadcn-ui": "workspace:*",
-    "@vben-core/shared": "workspace:*",
-    "@vben/hooks": "workspace:*",
-    "@vben/icons": "workspace:*",
-    "@vben/locales": "workspace:*",
-    "@vben/types": "workspace:*",
-    "@vueuse/core": "catalog:",
-    "@vueuse/integrations": "catalog:",
-    "json-bigint": "catalog:",
-    "qrcode": "catalog:",
-    "tippy.js": "catalog:",
-    "vue": "catalog:",
-    "vue-json-pretty": "catalog:",
-    "vue-router": "catalog:",
-    "vue-tippy": "catalog:"
+    "@vben-core/design": "5.8.0",
+    "@vben-core/form-ui": "5.8.0",
+    "@vben-core/popup-ui": "5.8.0",
+    "@vben-core/preferences": "5.8.0",
+    "@vben-core/shadcn-ui": "5.8.0",
+    "@vben-core/shared": "5.8.0",
+    "@vben/hooks": "5.8.0",
+    "@vben/icons": "5.8.0",
+    "@vben/locales": "5.8.0",
+    "@vben/types": "5.8.0",
+    "@vueuse/core": "^15.0.0",
+    "@vueuse/integrations": "^15.0.0",
+    "json-bigint": "^1.0.0",
+    "qrcode": "^1.5.4",
+    "tippy.js": "^6.3.7",
+    "vue": "3.5.41",
+    "vue-json-pretty": "^2.6.0",
+    "vue-router": "5.2.0",
+    "vue-tippy": "^6.7.1"
   },
   "devDependencies": {
-    "@types/json-bigint": "catalog:",
-    "@types/qrcode": "catalog:",
-    "@vue/test-utils": "catalog:"
+    "@types/json-bigint": "^1.0.4",
+    "@types/qrcode": "^1.5.6",
+    "@vue/test-utils": "2.5.1"
   }
 }

@@ -162,7 +162,7 @@ describe('viteCssLayerPlugin', () => {
   );
 
   it.each([
-    '/node_modules/.pnpm/vxe-table@4/node_modules/vxe-table/es/table/style.css',
+    '/node_modules/example-theme/node_modules/vxe-table/es/table/style.css',
     String.raw`C:\project\node_modules\vxe-table\es\table\style.css`,
     '/node_modules/vxe-table/es/table/style.css?inline',
   ])(

@@ -145,13 +145,13 @@
     "dist": true,
     "node_modules": true,
     "CHANGELOG.md": true,
-    "**/pnpm-lock.yaml": true,
+    "**/package-lock.json": true,
     "**/yarn.lock": true
   },
 
   "debug.onTaskErrors": "debugAnyway",
   "diffEditor.ignoreTrimWhitespace": false,
-  "npm.packageManager": "pnpm",
+  "npm.packageManager": "npm",
 
   "css.validate": false,
   "less.validate": false,
@@ -164,7 +164,7 @@
   "errorLens.excludeBySource": ["cSpell", "Grammarly"],
 
   "stylelint.enable": true,
-  "stylelint.packageManager": "pnpm",
+  "stylelint.packageManager": "npm",
   "stylelint.validate": ["css", "less", "postcss", "scss", "vue"],
   "stylelint.customSyntax": "postcss-html",
   "stylelint.snippet": ["css", "less", "postcss", "scss", "vue"],
@@ -221,7 +221,7 @@
     "*.tsx": "$(capture).test.ts, $(capture).test.tsx, $(capture).spec.ts, $(capture).spec.tsx,$(capture).d.ts",
     "*.env": "$(capture).env.*",
     "README.md": "README*,CHANGELOG*,LICENSE,CNAME",
-    "package.json": "pnpm-lock.yaml,pnpm-workspace.yaml,.gitattributes,.gitignore,.npmrc,.browserslistrc,.node-version,.git*,.tazerc.json",
+    "package.json": "package-lock.json,.gitattributes,.gitignore,.npmrc,.browserslistrc,.node-version,.git*,.tazerc.json",
     "oxlint.config.ts": ".stylelintignore,.commitlintrc.*,stylelint.config.*,cspell.json,lefthook.yml,oxfmt.config.*,eslint.config.*"
   },
   "commentTranslate.hover.enabled": false,

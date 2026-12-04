@@ -113,7 +113,7 @@ await (async function startCleanup() {
   const cleanupTargets = [...targets];
 
   if (deleteLockFile) {
-    cleanupTargets.push('pnpm-lock.yaml');
+    cleanupTargets.push('package-lock.json');
   }
 
   console.log(

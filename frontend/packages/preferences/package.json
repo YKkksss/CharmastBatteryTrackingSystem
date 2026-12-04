@@ -23,7 +23,7 @@
     }
   },
   "dependencies": {
-    "@vben-core/preferences": "workspace:*",
-    "@vben-core/typings": "workspace:*"
+    "@vben-core/preferences": "5.8.0",
+    "@vben-core/typings": "5.8.0"
   }
 }

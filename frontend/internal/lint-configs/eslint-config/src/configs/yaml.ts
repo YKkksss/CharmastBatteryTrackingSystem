@@ -48,46 +48,5 @@ export async function yaml(): Promise<Linter.Config[]> {
         'yaml/spaced-comment': 'error',
       },
     },
-    {
-      files: ['pnpm-workspace.yaml'],
-      rules: {
-        'yaml/sort-keys': [
-          'error',
-          {
-            order: [
-              'packages',
-              'publicHoistPattern',
-              'strictPeerDependencies',
-              'autoInstallPeers',
-              'dedupePeerDependents',
-              'verifyDepsBeforeRun',
-              'overrides',
-              'patchedDependencies',
-              'hoistPattern',
-              'catalog',
-              'catalogs',
-
-              'allowedDeprecatedVersions',
-              'allowBuilds',
-              'allowNonAppliedPatches',
-              'configDependencies',
-              'ignoredBuiltDependencies',
-              'ignoredOptionalDependencies',
-              'neverBuiltDependencies',
-              'onlyBuiltDependencies',
-              'onlyBuiltDependenciesFile',
-              'packageExtensions',
-              'peerDependencyRules',
-              'supportedArchitectures',
-            ],
-            pathPattern: '^$',
-          },
-          {
-            order: { type: 'asc' },
-            pathPattern: '^.+$',
-          },
-        ],
-      },
-    },
   ];
 }

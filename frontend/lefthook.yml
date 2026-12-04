@@ -2,32 +2,32 @@ pre-commit:
   jobs:
     - name: oxlint
       glob: '*.{js,jsx,ts,tsx,vue,cjs,mjs,cts,mts}'
-      run: pnpm exec oxlint --fix --threads=4 --no-error-on-unmatched-pattern {staged_files}
+      run: npm exec -- oxlint --fix --threads=4 --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     - name: oxfmt
       glob: '*.{js,jsx,ts,tsx,vue,cjs,mjs,cts,mts,json,jsonc,md}'
-      run: pnpm exec oxfmt --threads=4 --no-error-on-unmatched-pattern {staged_files}
+      run: npm exec -- oxfmt --threads=4 --no-error-on-unmatched-pattern {staged_files}
       stage_fixed: true
     - name: eslint
       glob: '*.{js,jsx,ts,tsx,vue,cjs,mjs,cts,mts}'
-      run: pnpm exec eslint --fix {staged_files}
+      run: npm exec -- eslint --fix {staged_files}
       stage_fixed: true
     - name: stylelint
       glob: '*.{vue,css,less,scss}'
-      run: pnpm exec stylelint --fix {staged_files}
+      run: npm exec -- stylelint --fix {staged_files}
       stage_fixed: true
 
 pre-push:
   jobs:
     - name: typecheck
-      run: pnpm check:type
+      run: npm run check:type
 
 post-merge:
   commands:
     install:
-      run: pnpm install
+      run: npm ci
 
 commit-msg:
   commands:
     commitlint:
-      run: pnpm exec commitlint --edit $1
+      run: npm exec -- commitlint --edit $1

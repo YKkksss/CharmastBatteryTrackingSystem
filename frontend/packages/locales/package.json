@@ -23,11 +23,11 @@
     }
   },
   "dependencies": {
-    "@intlify/core-base": "catalog:",
-    "@vben-core/composables": "workspace:*",
-    "@vben-core/shared": "workspace:*",
-    "@vben-core/typings": "workspace:*",
-    "vue": "catalog:",
-    "vue-i18n": "catalog:"
+    "@intlify/core-base": "^11.4.16",
+    "@vben-core/composables": "5.8.0",
+    "@vben-core/shared": "5.8.0",
+    "@vben-core/typings": "5.8.0",
+    "vue": "3.5.41",
+    "vue-i18n": "11.4.10"
   }
 }
