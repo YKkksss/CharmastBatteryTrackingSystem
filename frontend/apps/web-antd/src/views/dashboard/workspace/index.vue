@@ -350,7 +350,7 @@ watch(
           <div class="flex flex-wrap items-center gap-2">
             <Button
               aria-haspopup="dialog"
-              type="link"
+              type="default"
               @click="openProfile($event, brand)"
             >
               {{ $t('page.brand.details') }}
