@@ -285,6 +285,7 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
       :title="$t('content-editor.selectTemplateBrand')"
       :confirm-text="$t('content-editor.newTemplate')"
       :confirm-disabled="creationBrand?.status !== 'active'"
+      centered
       class="w-[min(440px,calc(100vw-2rem))]"
     >
       <Form layout="vertical">
