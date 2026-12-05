@@ -23,7 +23,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/batches',
     component: batchList,
     meta: {
-      hideInTab: true,
+      fullPathKey: false,
       icon: 'lucide:layers-3',
       order: 21,
       title: $t('catalog.batches'),
@@ -117,11 +117,16 @@ const routes: RouteRecordRaw[] = [
   {
     name: 'CatalogBatches',
     path: `${brandPath}/batches`,
-    component: batchList,
+    redirect: (to) => ({
+      name: 'CatalogBatchesHome',
+      query: { ...to.query, brand: to.params.brandKey },
+      hash: to.hash,
+    }),
     meta: {
       activePath: '/manage/batches',
       fullPathKey: false,
       hideInMenu: true,
+      hideInTab: true,
       title: $t('catalog.batches'),
     },
   },

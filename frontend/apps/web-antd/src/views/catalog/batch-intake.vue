@@ -49,7 +49,7 @@ import {
 } from './batch-intake-format';
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
-import { useCatalogBrand } from './catalog-state';
+import { batchListBackLocation, useCatalogBrand } from './catalog-state';
 
 const route = useRoute();
 const userStore = useUserStore();
@@ -98,11 +98,7 @@ const available = computed(() => {
     ? $t('batch-intake.brandArchived')
     : '';
 });
-const listLocation = computed(() => ({
-  name: 'CatalogBatches',
-  params: { brandKey: brand.value?.code ?? route.params.brandKey },
-  query: route.query,
-}));
+const listLocation = computed(() => batchListBackLocation(route));
 const step = computed(() =>
   !run.value ? 0 : run.value.status === 'succeeded' ? 2 : 1,
 );
@@ -408,9 +404,12 @@ function outcome(result: BatchIntakeResult['outcome']) {
 
 function batchLocation(id: string) {
   return {
-    ...listLocation.value,
     name: 'CatalogBatch',
-    params: { ...listLocation.value.params, batchId: id },
+    params: {
+      brandKey: brand.value?.code ?? route.params.brandKey,
+      batchId: id,
+    },
+    query: route.query,
   };
 }
 </script>

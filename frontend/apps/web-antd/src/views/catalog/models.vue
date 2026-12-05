@@ -53,7 +53,7 @@ const missingBrand = computed(
     !brandError.value,
 );
 const brandOptions = computed(() => [
-  { label: $t('catalog.all'), value: '' },
+  { label: $t('catalog.allBrands'), value: '' },
   ...(brands.value ?? []).map((item) => ({
     label: item.internal_name,
     value: item.code,

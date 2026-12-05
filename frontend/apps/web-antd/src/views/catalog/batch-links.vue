@@ -76,7 +76,7 @@ const verificationOptions = ['passed', 'not_checked'].map((value) => ({
   value,
 }));
 const brandOptions = computed(() => [
-  { label: $t('catalog.all'), value: '' },
+  { label: $t('catalog.allBrands'), value: '' },
   ...(brands.value ?? []).map((item) => ({
     label: item.internal_name,
     value: item.code,

@@ -48,6 +48,7 @@ import CatalogPage from './catalog-page.vue';
 import ContentEditorDrawer from './content-editor-drawer.vue';
 import {
   basicFields,
+  batchListBackLocation,
   displayTime,
   paramText,
   useCatalogBrand,
@@ -226,11 +227,7 @@ async function copyRoute() {
 
 function finishDeletion() {
   if (!brand.value) return;
-  void router.replace({
-    name: 'CatalogBatches',
-    params: { brandKey: brand.value.code },
-    query: route.query,
-  });
+  void router.replace(batchListBackLocation(route));
 }
 </script>
 
@@ -249,11 +246,7 @@ function finishDeletion() {
       <RouterLink
         v-if="brand"
         class="mb-3 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
-        :to="{
-          name: 'CatalogBatches',
-          params: { brandKey: brand.code },
-          query: route.query,
-        }"
+        :to="batchListBackLocation(route)"
       >
         <ArrowLeft aria-hidden="true" class="size-4" />
         {{ $t('catalog.resetSelection') }}

@@ -11,8 +11,8 @@ from app.modules.catalog.brand_support import (
     brand_connection, require_brand_admin, require_idempotency_key, require_version, version_response,
 )
 from app.modules.catalog.entry_repository import (
-    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, dashboard_summary, fetch_entry, list_entries, list_models, list_owners,
-    read_batch_defaults, read_model_defaults, update_catalog_entry, update_model_defaults,
+    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, dashboard_summary, fetch_entry, list_batches, list_entries,
+    list_models, list_owners, read_batch_defaults, read_model_defaults, update_catalog_entry, update_model_defaults,
 )
 from app.modules.catalog.entry_schemas import (
     BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelDefaultsPatch, ModelPatch, NamedQuery, PageQuery,
@@ -33,7 +33,7 @@ BATCH_DETAIL = f"{BATCHES}/{{batch_id}}"
 
 
 async def read_list(
-    request: Request, entry: Entry, brand_id: UUID, query: NamedQuery | BatchQuery, parent_id: UUID | None = None,
+    request: Request, entry: Entry, brand_id: UUID, query: NamedQuery, parent_id: UUID | None = None,
 ):
     async with brand_connection(request) as connection:
         data = await list_entries(connection, entry, brand_id, query, parent_id)
@@ -166,7 +166,16 @@ async def get_batch_defaults(request: Request, brand_id: UUID, model_id: UUID, v
 
 @router.get(BATCHES)
 async def get_batches(request: Request, brand_id: UUID, query: Annotated[BatchQuery, Query()]):
-    return await read_list(request, BATCH, brand_id, query)
+    async with brand_connection(request) as connection:
+        data = await list_batches(connection, query, brand_id)
+    return success(request, data)
+
+
+@router.get("/catalog/batches")
+async def get_catalog_batches(request: Request, query: Annotated[BatchQuery, Query()]):
+    async with brand_connection(request) as connection:
+        data = await list_batches(connection, query)
+    return success(request, data)
 
 
 @router.post(BATCHES, status_code=201)

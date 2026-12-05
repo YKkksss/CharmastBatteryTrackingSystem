@@ -1,4 +1,7 @@
-import type { LocationQueryRaw } from 'vue-router';
+import type {
+  LocationQueryRaw,
+  RouteLocationNormalizedLoaded,
+} from 'vue-router';
 import type { Ref } from 'vue';
 
 import {
@@ -201,6 +204,17 @@ export const pageSizes = [10, 20, 50, 100];
 
 export function paramText(value: unknown) {
   return typeof value === 'string' ? value : '';
+}
+
+export function batchListBackLocation(route: RouteLocationNormalizedLoaded) {
+  return {
+    name: 'CatalogBatchesHome',
+    query: {
+      ...route.query,
+      brand: paramText(route.query.brand ?? route.params.brandKey) || undefined,
+      edit: undefined,
+    },
+  };
 }
 
 export function pageIn(value: unknown) {

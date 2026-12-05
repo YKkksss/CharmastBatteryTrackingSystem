@@ -163,12 +163,17 @@ async def lock_actor(connection, session: StaffSession) -> None:
         raise ApiError(403, "ACCESS_DENIED", "员工权限已变更，请重新登录。")
 
 
-async def check_parent(connection, entry: Entry, brand_id: UUID, item_id: UUID, *, write: bool = False):
+async def check_parent(connection, entry: Entry, brand_id: UUID | None, item_id: UUID, *, write: bool = False):
     lock = "FOR SHARE" if write else ""
     columns = "status, model_id" if entry is VARIANT else "status"
+    conditions = ["id = %s"]
+    params = [item_id]
+    if brand_id is not None:
+        conditions.append("brand_id = %s")
+        params.append(brand_id)
     result = await connection.execute(
-        f"SELECT {columns} FROM public.{entry.table} WHERE brand_id = %s AND id = %s {lock}",
-        (brand_id, item_id),
+        f"SELECT {columns} FROM public.{entry.table} WHERE {' AND '.join(conditions)} {lock}",
+        params,
     )
     row = await result.fetchone()
     if row is None:
@@ -228,9 +233,12 @@ async def read_batch_defaults(connection, brand_id: UUID, model_id: UUID, varian
     }
 
 
-def scoped(entry: Entry, brand_id: UUID, parent_id: UUID | None = None) -> tuple[list[str], list]:
-    conditions = ["e.brand_id = %s"]
-    params = [brand_id]
+def scoped(entry: Entry, brand_id: UUID | None, parent_id: UUID | None = None) -> tuple[list[str], list]:
+    conditions = []
+    params = []
+    if brand_id is not None:
+        conditions.append("e.brand_id = %s")
+        params.append(brand_id)
     if entry is VARIANT:
         conditions.append("e.model_id = %s")
         params.append(parent_id)
@@ -290,16 +298,22 @@ def add_search(
 
 
 async def list_entries(
-    connection, entry: Entry, brand_id: UUID, query: NamedQuery | BatchQuery,
+    connection, entry: Entry, brand_id: UUID, query: NamedQuery,
     parent_id: UUID | None = None,
 ) -> dict:
     await read_brand_status(connection, brand_id)
     conditions, params = scoped(entry, brand_id, parent_id)
     if entry is VARIANT:
         await check_parent(connection, MODEL, brand_id, parent_id)
-    if isinstance(query, BatchQuery):
-        await add_batch_filters(connection, brand_id, query, conditions, params)
     return await entry_page(connection, entry, query, conditions, params)
+
+
+async def list_batches(connection, query: BatchQuery, brand_id: UUID | None = None) -> dict:
+    if brand_id is not None:
+        await read_brand_status(connection, brand_id)
+    conditions, params = scoped(BATCH, brand_id)
+    await add_batch_filters(connection, brand_id, query, conditions, params)
+    return await entry_page(connection, BATCH, query, conditions, params)
 
 
 async def list_models(connection, query: NamedQuery) -> dict:
@@ -324,7 +338,7 @@ async def entry_page(
 
 
 async def add_batch_filters(
-    connection, brand_id: UUID, query: BatchQuery, conditions: list[str], params: list,
+    connection, brand_id: UUID | None, query: BatchQuery, conditions: list[str], params: list,
 ) -> None:
     if query.model_id is not None:
         await check_parent(connection, MODEL, brand_id, query.model_id)

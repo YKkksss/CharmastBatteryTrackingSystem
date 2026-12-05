@@ -284,6 +284,9 @@ export const catalogApi = {
   batches(brand: string, params: CatalogQuery, signal?: AbortSignal) {
     return list<CatalogBatch>(batchesPath(brand), params, signal);
   },
+  allBatches(params: CatalogQuery, signal?: AbortSignal) {
+    return list<CatalogBatch>('/catalog/batches', params, signal);
+  },
   batch(brand: string, batch: string, signal?: AbortSignal) {
     return get<CatalogBatch>(batchPath(brand, batch), signal);
   },

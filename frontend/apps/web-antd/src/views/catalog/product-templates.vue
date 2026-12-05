@@ -41,7 +41,7 @@ const workspace = useCatalogBrand('CatalogProductTemplates', {
 });
 const brandId = ref('');
 const brandOptions = computed(() => [
-  { label: $t('catalog.all'), value: '' },
+  { label: $t('catalog.allBrands'), value: '' },
   ...workspace.brandOptions.value,
 ]);
 const brandById = computed(

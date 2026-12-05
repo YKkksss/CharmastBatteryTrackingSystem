@@ -6,6 +6,7 @@ import type { CatalogBatch } from '#/api/core/catalog';
 import { computed, reactive, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
+import { useVbenModal } from '@vben/common-ui';
 import {
   Eraser,
   Eye,
@@ -24,6 +25,8 @@ import {
   Checkbox,
   DatePicker,
   Empty,
+  Form,
+  FormItem,
   Input,
   Select,
   Skeleton,
@@ -60,20 +63,49 @@ const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
 const contentEditor = useTemplateRef('contentEditor');
-const workspace = useCatalogBrand('CatalogBatches');
+const workspace = useCatalogBrand('CatalogBatches', { allowAllBrands: true });
 const {
   brand,
   brandError,
   brandLoading,
-  brandOptions,
+  brands,
   modelCreationBrandOptions: creationBrandOptions,
 } = workspace;
+const brandKey = computed(() => paramText(route.query.brand));
+const brandById = computed(
+  () => new Map(brands.value?.map((item) => [item.id, item])),
+);
+const brandOptions = computed(() => [
+  { label: $t('catalog.allBrands'), value: '' },
+  ...(brands.value ?? []).map((item) => ({
+    label: item.internal_name,
+    value: item.code,
+  })),
+]);
+const missingBrand = computed(
+  () => Boolean(brandKey.value) && !brand.value && !brandLoading.value,
+);
+const canCreate = computed(() =>
+  brandKey.value
+    ? brand.value?.status === 'active'
+    : creationBrandOptions.value.some((item) => !item.disabled),
+);
 const userStore = useUserStore();
 const canIntake = computed(
-  () =>
-    brand.value?.status === 'active' &&
-    userStore.userInfo?.roles?.includes('admin'),
+  () => canCreate.value && userStore.userInfo?.roles?.includes('admin'),
 );
+const intakeBrandId = ref<string>();
+const intakeBrand = computed(() =>
+  brandById.value.get(intakeBrandId.value ?? ''),
+);
+const [IntakeBrandModal, intakeBrandModal] = useVbenModal({
+  onConfirm() {
+    if (intakeBrand.value?.status !== 'active') return;
+    intakeBrandModal.close();
+    goToIntake(intakeBrand.value.code);
+  },
+});
+const listQuery = computed(() => ({ ...route.query, brand: brandKey.value }));
 const more = ref(false);
 const validation = ref('');
 const page = computed(() => pageIn(route.query.page));
@@ -100,7 +132,7 @@ const filters = computed(() => {
 });
 const form = reactive({ ...filters.value });
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
-  if (route.name === 'CatalogBatches') apply();
+  if (route.name === 'CatalogBatchesHome') apply();
 });
 watch(
   filters,
@@ -130,25 +162,28 @@ const month = computed({
 });
 
 const key = computed(() =>
-  brand.value
+  route.name === 'CatalogBatchesHome' &&
+  brands.value &&
+  !brandError.value &&
+  !missingBrand.value
     ? ([
-        brand.value.id,
+        brand.value?.id,
         { ...filters.value, page: page.value, page_size: pageSize.value },
       ] as const)
     : undefined,
 );
 const { data, error, loading, reload } = useCatalogLoad(
   key,
-  ([brandId, query], signal) =>
-    catalogApi.batches(
-      brandId,
-      {
-        ...query,
-        q: query.q || undefined,
-        unassigned: query.unassigned || undefined,
-      },
-      signal,
-    ),
+  ([brandId, query], signal) => {
+    const params = {
+      ...query,
+      q: query.q || undefined,
+      unassigned: query.unassigned || undefined,
+    };
+    return brandId
+      ? catalogApi.batches(brandId, params, signal)
+      : catalogApi.allBatches(params, signal);
+  },
 );
 const selectedModelKey = computed(() =>
   brand.value && form.model_id
@@ -202,6 +237,7 @@ const visibilityOptions = computed(() => [
   { label: $t('catalog.archived'), value: 'archived' },
 ]);
 const columns = computed<TableColumnsType<CatalogBatch>>(() => [
+  { title: $t('catalog.brand'), key: 'brand', width: 125 },
   { title: $t('catalog.batchCode'), dataIndex: 'batch_code', width: 164 },
   { title: $t('catalog.brandModelColor'), key: 'model', width: 178 },
   {
@@ -221,25 +257,44 @@ function changeModel(id?: string) {
   applySearch();
 }
 
+async function loadModels(search: string, signal: AbortSignal) {
+  return brand.value ? modelOptions(brand.value.id, search, signal) : [];
+}
+
+async function loadVariants(search: string, signal: AbortSignal) {
+  return brand.value && form.model_id
+    ? variantOptions(brand.value.id, form.model_id, search, signal)
+    : [];
+}
+
 function allowUnassigned(checked: boolean) {
   form.unassigned = checked;
   if (checked) form.owner_id = undefined;
   applySearch();
 }
 
-function changeBrand(id: string) {
-  if (brand.value?.id === id) return;
+function changeBrand(value: unknown) {
+  if (typeof value !== 'string' || value === brandKey.value) return;
   scheduleSearch.cancel();
-  workspace.chooseBrand(id);
+  navigate(
+    { ...filters.value, q: form.q, model_id: undefined, variant_id: undefined },
+    1,
+    pageSize.value,
+    value,
+  );
 }
 
-function navigate(values: typeof form, current: number, size: number) {
-  if (!brand.value) return;
+function navigate(
+  values: typeof form,
+  current: number,
+  size: number,
+  brandFilter = brandKey.value,
+) {
   void router.replace({
-    name: 'CatalogBatches',
-    params: { brandKey: brand.value.code },
+    name: 'CatalogBatchesHome',
     query: queryValues({
       ...values,
+      brand: brandFilter,
       q: values.q.trim(),
       page: current,
       page_size: size,
@@ -266,6 +321,7 @@ function paginate(current: number, size: number) {
 }
 
 function reset() {
+  scheduleSearch.cancel();
   Object.assign(form, {
     q: '',
     model_id: undefined,
@@ -280,7 +336,8 @@ function reset() {
     status: undefined,
     unassigned: false,
   });
-  applySearch();
+  validation.value = '';
+  navigate(form, 1, pageSize.value, '');
 }
 
 function getDraft(value: CatalogBatch['draft_state']) {
@@ -292,38 +349,45 @@ function getPublication(value: CatalogBatch['published_state']) {
 }
 
 function openIntake() {
-  if (!brand.value || !canIntake.value) return;
+  if (!canIntake.value) return;
+  if (brand.value) {
+    goToIntake(brand.value.code);
+    return;
+  }
+  intakeBrandId.value = undefined;
+  intakeBrandModal.open();
+}
+
+function goToIntake(brandCode: string) {
   void router.push({
     name: 'CatalogBatchIntake',
-    params: { brandKey: brand.value.code },
-    query: route.query,
+    params: { brandKey: brandCode },
+    query: listQuery.value,
   });
 }
 
 function onBatchSaved(saved: CatalogBatch, editContent: boolean) {
-  const current = workspace.brands.value?.find(
-    (item) => item.id === saved.brand_id,
-  );
+  const current = brandById.value.get(saved.brand_id);
   if (editContent && current) {
-    if (current.id === brand.value?.id) {
+    if (!brand.value || current.id === brand.value.id) {
       reload();
       editScanPage(saved);
     } else {
       void router.push({
         name: 'CatalogBatch',
         params: { brandKey: current.code, batchId: saved.id },
-        query: { edit: 'scan' },
+        query: { ...listQuery.value, edit: 'scan' },
       });
     }
     return;
   }
-  if (saved.brand_id === brand.value?.id) reload();
-  else workspace.chooseBrand(saved.brand_id);
+  if (!brand.value || saved.brand_id === brand.value.id) reload();
+  else if (current) changeBrand(current.code);
 }
 
 function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
-  const current = brand.value;
-  if (!current || current.id !== batch.brand_id) return;
+  const current = brandById.value.get(batch.brand_id);
+  if (!current) return;
   contentEditor.value?.open(
     {
       mode: 'batch',
@@ -346,12 +410,10 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
 <template>
   <CatalogPage
     :brand-error="brandError"
-    :brand-id="brand?.id"
     :brand-loading="brandLoading"
-    :brand-options="brandOptions"
     :description="$t('catalog.batchDescription')"
     :title="$t('catalog.batches')"
-    @brand="changeBrand"
+    allow-all-brands
     @retry="workspace.reloadBrands"
   >
     <template #actions>
@@ -360,14 +422,18 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
           ><ListPlus aria-hidden="true" class="size-4" /></template
         >{{ $t('batch-intake.entry') }}</Button
       >
-      <Button
-        v-if="brand?.status === 'active'"
-        type="primary"
-        @click="editor?.open()"
+      <Button v-if="canCreate" type="primary" @click="editor?.open()"
         ><template #icon><Plus aria-hidden="true" class="size-4" /></template>
         {{ $t('catalog.createBatch') }}
       </Button>
     </template>
+    <Alert
+      v-if="missingBrand"
+      class="mb-3"
+      :message="$t('catalog.brandMissing')"
+      show-icon
+      type="warning"
+    />
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
         <Button size="small" @click="reload"
@@ -380,6 +446,16 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
     <div class="overflow-hidden rounded-lg border border-border bg-card">
       <form class="space-y-2 p-3" @submit.prevent="applySearch">
         <div class="flex flex-wrap items-center gap-2">
+          <Select
+            class="w-36"
+            :aria-label="$t('catalog.brand')"
+            :options="brandOptions"
+            :placeholder="$t('catalog.brand')"
+            :value="brand?.code ?? brandKey"
+            option-filter-prop="label"
+            show-search
+            @change="changeBrand"
+          />
           <Input
             v-model:value="form.q"
             class="!w-44"
@@ -395,26 +471,22 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             /></template>
           </Input>
           <CatalogPicker
-            v-if="brand"
             class="w-28"
+            :disabled="!brand"
             :initial="initialModel"
             :label="$t('catalog.model')"
-            :load="(q, signal) => modelOptions(brand!.id, q, signal)"
-            :scope="brand.id"
+            :load="loadModels"
+            :scope="brand?.id ?? ''"
             :value="form.model_id"
             @update:value="changeModel"
           />
           <CatalogPicker
-            v-if="brand"
             v-model:value="form.variant_id"
             class="w-28"
-            :disabled="!form.model_id"
+            :disabled="!brand || !form.model_id"
             :initial="initialVariant"
             :label="$t('catalog.color')"
-            :load="
-              (q, signal) =>
-                variantOptions(brand!.id, form.model_id ?? '', q, signal)
-            "
+            :load="loadVariants"
             :scope="form.model_id ?? ''"
             @update:value="applySearch"
           />
@@ -434,7 +506,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :initial="initialOwner"
             :label="$t('catalog.batchOwner')"
             :load="ownerOptions"
-            :scope="brand?.id ?? ''"
+            scope="batch-owners"
             @update:value="applySearch"
           />
           <Select
@@ -551,7 +623,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: 885 }"
+        :scroll="{ x: 1010 }"
         row-key="id"
       >
         <template #emptyText>
@@ -567,7 +639,10 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
           />
         </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'model'"
+          <template v-if="column.key === 'brand'">{{
+            brandById.get(record.brand_id)?.internal_name ?? '—'
+          }}</template>
+          <template v-else-if="column.key === 'model'"
             >{{ record.brand_model }} / {{ record.color_name }}</template
           >
           <template v-else-if="column.key === 'owner'">{{
@@ -586,15 +661,20 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             {{ getPublication(record.published_state)?.label ?? '—' }}
           </Tag>
           <div
-            v-else-if="column.key === 'action' && brand"
+            v-else-if="
+              column.key === 'action' && brandById.has(record.brand_id)
+            "
             class="flex flex-wrap items-center justify-center gap-2"
           >
             <RouterLink
               class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
               :to="{
                 name: 'CatalogBatch',
-                params: { brandKey: brand.code, batchId: record.id },
-                query: route.query,
+                params: {
+                  brandKey: brandById.get(record.brand_id)?.code,
+                  batchId: record.id,
+                },
+                query: listQuery,
               }"
             >
               <Eye aria-hidden="true" class="size-4" />
@@ -602,7 +682,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             </RouterLink>
             <Button
               v-if="
-                brand.status === 'active' &&
+                brandById.get(record.brand_id)?.status === 'active' &&
                 record.status === 'active' &&
                 record.draft_state !== 'pending_review'
               "
@@ -626,9 +706,29 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
         @change="paginate"
       />
     </div>
+    <IntakeBrandModal
+      :title="$t('catalog.chooseIntakeBrand')"
+      :confirm-text="$t('batch-intake.entry')"
+      :confirm-disabled="intakeBrand?.status !== 'active'"
+      class="w-[min(440px,calc(100vw-2rem))]"
+    >
+      <Form layout="vertical">
+        <FormItem :label="$t('catalog.brand')" class="!mb-0" required>
+          <Select
+            v-model:value="intakeBrandId"
+            :aria-label="$t('catalog.brand')"
+            :options="creationBrandOptions"
+            :placeholder="$t('catalog.brand')"
+            option-filter-prop="label"
+            show-search
+          />
+        </FormItem>
+      </Form>
+      <template #confirmIcon>
+        <ListPlus aria-hidden="true" class="size-4" />
+      </template>
+    </IntakeBrandModal>
     <BatchEditor
-      v-if="brand"
-      :key="brand.id"
       ref="editor"
       :brand="brand"
       :creation-brand-options="creationBrandOptions"

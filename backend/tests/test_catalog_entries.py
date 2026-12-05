@@ -111,6 +111,25 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
             assert (await client.get(batches, params={"model_id": model["id"], "variant_id": other_variant["id"]})).status_code == 404
             assert (await client.get(batches, params={"page_size": 17})).status_code == 422
             assert (await client.get(batches, params={"month_from": "2026-13"})).status_code == 422
+
+            all_batches = "/api/v1/catalog/batches"
+            response = await client.get(all_batches, params={"sort": "-manufacture_month", "page_size": 10})
+            assert response.status_code == 200, response.text
+            data = response.json()["data"]
+            assert data["total"] == 5 and data["items"][0]["id"] == across_month["id"]
+            assert {(row["id"], row["brand_id"]) for row in data["items"]} == {
+                (row["id"], first["id"]) for row in (item, same_month, other_color, across_month)
+            } | {(other["id"], second["id"])}
+            next_page = (await client.get(all_batches, params={"page": 2, "page_size": 10})).json()["data"]
+            assert next_page == {"items": [], "total": 5, "page": 2, "page_size": 10}
+            filtered = (await client.get(all_batches, params={
+                "q": "0001-r", "owner_id": str(user_id), "month_to": "2026-11", "published_state": "unpublished",
+            })).json()["data"]
+            assert {row["id"] for row in filtered["items"]} == {item["id"], other_color["id"], other["id"]}
+            model_color = (await client.get(all_batches, params={"model_id": model["id"], "variant_id": pale["id"]})).json()["data"]
+            assert [row["id"] for row in model_color["items"]] == [other_color["id"]]
+            assert (await client.get(all_batches, params={"model_id": model["id"], "variant_id": other_variant["id"]})).status_code == 422
+
             owners = (await client.get("/api/v1/catalog/owners", params={"q": "管理员"})).json()["data"]
             assert owners["items"] == [{"id": str(user_id), "display_name": "品牌管理员"}]
 

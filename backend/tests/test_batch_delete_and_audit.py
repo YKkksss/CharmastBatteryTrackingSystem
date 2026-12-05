@@ -104,6 +104,10 @@ def test_delete_confirmation_refresh_and_address_retention(database_dsn):
             assert (kept[0], str(kept[1]), kept[2]) == ("deleted_test", route["route_id"], "tombstone")
             assert kept[3] is not None
             fresh_batch = await make_batch(client, brand_path, variant, "DELETE-ME")
+            all_batches = await client.get("/api/v1/catalog/batches", params={"q": "delete-me"})
+            assert all_batches.status_code == 200, all_batches.text
+            data = all_batches.json()["data"]
+            assert data["total"] == 1 and data["items"][0]["id"] == fresh_batch["id"]
             fresh_route, _ = await reserve_address(client, brand, fresh_batch)
             assert fresh_route["canonical_url"] != route["canonical_url"]
 

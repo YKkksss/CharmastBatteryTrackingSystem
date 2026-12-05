@@ -45,7 +45,7 @@ import CatalogPicker from './catalog-picker.vue';
 import { basicFields, useCatalogLoad } from './catalog-state';
 
 const props = defineProps<{
-  brand: BrandWorkspace;
+  brand?: BrandWorkspace;
   creationBrandOptions?: { disabled: boolean; label: string; value: string }[];
 }>();
 const emit = defineEmits<{
@@ -156,7 +156,7 @@ onScopeDispose(() => controller?.abort());
 function fill(batch?: CatalogBatch) {
   editing.value = batch;
   fields.batchCode = batch?.batch_code ?? '';
-  fields.brandId = batch?.brand_id ?? props.brand.id;
+  fields.brandId = batch?.brand_id ?? props.brand?.id ?? '';
   fields.manufactureMonth = batch?.manufacture_month;
   fields.modelId = batch?.model_id;
   fields.ownerId = batch?.owner_id ?? undefined;
@@ -213,7 +213,7 @@ async function reload() {
   reading.value = true;
   try {
     const batch = await catalogApi.batch(
-      props.brand.id,
+      previous.brand_id,
       previous.id,
       request.signal,
     );
@@ -289,7 +289,7 @@ async function save(editContent = false) {
   if (batch) {
     const data: BatchWrite = identity;
     await persist(
-      () => catalogApi.updateBatch(props.brand.id, batch, data),
+      () => catalogApi.updateBatch(batch.brand_id, batch, data),
       onSaved,
     );
     return;
@@ -391,19 +391,20 @@ defineExpose({ open });
             <ReadonlyValue
               v-if="editing"
               :label="$t('catalog.brand')"
-              :value="brand.internal_name"
+              :value="brand?.internal_name"
             />
             <Select
               v-else
               id="batch-brand"
               :options="creationBrandOptions"
-              :value="fields.brandId"
+              :placeholder="$t('catalog.brand')"
+              :value="fields.brandId || undefined"
               @change="changeBrand"
             />
           </FormItem>
           <FormItem :label="$t('catalog.brandModel')" required>
             <CatalogPicker
-              :disabled="Boolean(editing)"
+              :disabled="!fields.brandId || Boolean(editing)"
               :initial="modelChoice"
               :label="$t('catalog.brandModel')"
               :load="(q, signal) => modelOptions(fields.brandId, q, signal)"
@@ -486,7 +487,7 @@ defineExpose({ open });
               :initial="ownerChoice"
               :label="$t('catalog.batchOwner')"
               :load="ownerOptions"
-              :scope="opened ? brand.id : ''"
+              :scope="opened ? 'batch-owners' : ''"
             />
           </FormItem>
           <FormItem
