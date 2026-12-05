@@ -39,6 +39,44 @@ def content_form():
     }
 
 
+def test_product_template_lists_search_and_paginate_across_brands(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            first_brand = await brand_row(client, "charmast")
+            second_brand = await brand_row(client, "veger")
+            catalog = "/api/v1/catalog/product-templates"
+            name = "Shared template name"
+            input_rows = [(first_brand, name, "Alpha"), (second_brand, name, "Beta")]
+            input_rows.extend((first_brand, f"Pagination example {index}", "") for index in range(9))
+            templates = []
+            for brand, template_name, description in input_rows:
+                response = await client.post(
+                    f"{BRANDS}/{brand['id']}/product-templates",
+                    json={**content_form(), "name": template_name, "description": description},
+                    headers={"Idempotency-Key": uuid4().hex},
+                )
+                templates.append(await response_data(response, 201))
+
+            page_one = await response_data(await client.get(catalog, params={"page_size": 10}))
+            page_two = await response_data(await client.get(catalog, params={"page_size": 10, "page": 2}))
+            assert page_one["total"] == page_two["total"] == 11
+            assert len(page_one["items"]) == 10 and len(page_two["items"]) == 1
+            assert [item["id"] for page in (page_one, page_two) for item in page["items"]] == [
+                item["id"] for item in reversed(templates)
+            ]
+            assert (await response_data(await client.get(catalog, params={"q": name})))["total"] == 2
+            matches = await response_data(await client.get(catalog, params={"q": "Beta"}))
+            assert [item["brand_id"] for item in matches["items"]] == [second_brand["id"]]
+            scoped = f"{BRANDS}/{first_brand['id']}/product-templates"
+            matches = await response_data(await client.get(scoped, params={"q": name}))
+            assert [item["id"] for item in matches["items"]] == [templates[0]["id"]]
+            assert (await response_data(await client.get(scoped, params={"q": "Beta"})))["total"] == 0
+            client.cookies.clear()
+            assert (await client.get(catalog)).status_code == 401
+
+    run(check())
+
+
 def test_product_template_versions_and_batch_editor_share_the_public_renderer(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)})

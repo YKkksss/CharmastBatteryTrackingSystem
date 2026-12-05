@@ -36,7 +36,14 @@ async def get_content_layout(request: Request):
 @router.get(TEMPLATES)
 async def get_templates(request: Request, brand_id: UUID, query: Annotated[PageQuery, Query()]):
     async with brand_connection(request) as connection:
-        data = await list_product_templates(connection, brand_id, query)
+        data = await list_product_templates(connection, query, brand_id)
+    return success(request, data)
+
+
+@router.get("/catalog/product-templates")
+async def get_catalog_templates(request: Request, query: Annotated[PageQuery, Query()]):
+    async with brand_connection(request) as connection:
+        data = await list_product_templates(connection, query)
     return success(request, data)
 
 

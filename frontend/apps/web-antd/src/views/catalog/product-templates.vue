@@ -1,17 +1,22 @@
 <script lang="ts" setup>
 import type { TableColumnsType } from 'ant-design-vue';
 
+import type { BrandWorkspace } from '#/api/core/brands';
 import type { ProductTemplate } from '#/api/core/product-content';
 
 import { computed, ref, useTemplateRef } from 'vue';
 
-import { Plus, RotateCw, Search, SquarePen } from '@vben/icons';
+import { useVbenModal } from '@vben/common-ui';
+import { Eye, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
 
 import {
   Alert,
   Button,
   Empty,
+  Form,
+  FormItem,
   Input,
+  Select,
   Skeleton,
   Table,
   Tag,
@@ -29,22 +34,48 @@ const editor = useTemplateRef('editor');
 const workspace = useCatalogBrand('CatalogProductTemplates', {
   allowAllBrands: true,
 });
-const brandId = ref<string>();
-const brand = computed(
-  () =>
-    workspace.brands.value?.find((item) => item.id === brandId.value) ??
-    workspace.brand.value ??
-    workspace.brands.value?.find((item) => item.status === 'active') ??
-    workspace.brands.value?.[0],
+const brandId = ref('');
+const brandOptions = computed(() => [
+  { label: $t('catalog.all'), value: '' },
+  ...workspace.brandOptions.value,
+]);
+const brandById = computed(
+  () => new Map(workspace.brands.value?.map((item) => [item.id, item])),
 );
+const canCreate = computed(() =>
+  brandId.value
+    ? brandById.value.get(brandId.value)?.status === 'active'
+    : workspace.modelCreationBrandOptions.value.some((item) => !item.disabled),
+);
+const creationBrandId = ref<string>();
+const creationBrand = computed(() =>
+  brandById.value.get(creationBrandId.value ?? ''),
+);
+let pendingBrand: BrandWorkspace | undefined;
+const [BrandModal, brandModal] = useVbenModal({
+  onConfirm() {
+    if (creationBrand.value?.status !== 'active') return;
+    pendingBrand = creationBrand.value;
+    brandModal.close();
+  },
+  onClosed() {
+    if (pendingBrand) open(pendingBrand);
+    pendingBrand = undefined;
+  },
+});
 const search = ref('');
 const term = ref('');
 const page = ref(1);
 const size = ref(20);
 const data = useCatalogLoad(
   computed(() =>
-    brand.value
-      ? ([brand.value.id, term.value, page.value, size.value] as const)
+    workspace.brands.value
+      ? ([
+          brandId.value || undefined,
+          term.value,
+          page.value,
+          size.value,
+        ] as const)
       : undefined,
   ),
   ([id, q, current, limit], signal) =>
@@ -52,6 +83,7 @@ const data = useCatalogLoad(
 );
 
 const columns = computed<TableColumnsType<ProductTemplate>>(() => [
+  { key: 'brand', title: $t('catalog.brand'), width: 145 },
   { dataIndex: 'name', title: $t('content-editor.templateName'), width: 220 },
   { dataIndex: 'description', title: $t('content-editor.templateDescription') },
   { key: 'version', title: $t('content-editor.templateVersion'), width: 130 },
@@ -59,11 +91,10 @@ const columns = computed<TableColumnsType<ProductTemplate>>(() => [
   { key: 'actions', title: $t('catalog.operations'), width: 180 },
 ]);
 
-function changeBrand(value: string) {
+function changeBrand(value: unknown) {
+  if (typeof value !== 'string') return;
   brandId.value = value;
-  page.value = 1;
-  search.value = '';
-  term.value = '';
+  searchTemplates();
 }
 
 function searchTemplates() {
@@ -71,9 +102,23 @@ function searchTemplates() {
   term.value = search.value.trim();
 }
 
-function open(item?: ProductTemplate) {
-  const current = brand.value;
-  if (!current) return;
+function createTemplate() {
+  if (!canCreate.value) return;
+  const filteredBrand = brandById.value.get(brandId.value);
+  if (filteredBrand) {
+    open(filteredBrand);
+    return;
+  }
+  creationBrandId.value = undefined;
+  brandModal.open();
+}
+
+function editTemplate(item: ProductTemplate) {
+  const current = brandById.value.get(item.brand_id);
+  if (current) open(current, item);
+}
+
+function open(current: BrandWorkspace, item?: ProductTemplate) {
   editor.value?.open({
     brandId: current.id,
     brandCode: current.code,
@@ -89,31 +134,31 @@ function open(item?: ProductTemplate) {
   <CatalogPage
     :title="$t('content-editor.templateList')"
     :description="$t('content-editor.templateHelp')"
-    :brand-options="workspace.brandOptions.value"
-    :brand-id="brand?.id"
     :brand-loading="workspace.brandLoading.value"
     :brand-error="workspace.brandError.value"
-    :allow-all-brands="true"
-    @brand="changeBrand"
+    allow-all-brands
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button
-        v-if="brand"
-        type="primary"
-        :disabled="brand.status !== 'active'"
-        @click="open()"
-      >
+      <Button type="primary" :disabled="!canCreate" @click="createTemplate">
         <template #icon><Plus aria-hidden="true" class="size-4" /></template>
         {{ $t('content-editor.newTemplate') }}
       </Button>
     </template>
     <div class="overflow-hidden rounded-lg border border-border bg-card">
       <form
-        v-if="brand"
         class="flex flex-wrap items-center gap-2 p-3"
         @submit.prevent="searchTemplates"
       >
+        <Select
+          :aria-label="$t('catalog.brand')"
+          :options="brandOptions"
+          :value="brandId"
+          class="w-36"
+          option-filter-prop="label"
+          show-search
+          @change="changeBrand"
+        />
         <Input
           v-model:value="search"
           class="!w-64 max-w-full"
@@ -159,7 +204,7 @@ function open(item?: ProductTemplate) {
         :data-source="data.data.value?.items ?? []"
         :loading="{ spinning: data.loading.value, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: 820 }"
+        :scroll="{ x: 965 }"
         row-key="id"
       >
         <template #emptyText>
@@ -169,8 +214,11 @@ function open(item?: ProductTemplate) {
           />
         </template>
         <template #bodyCell="{ column, record, text }">
+          <template v-if="column.key === 'brand'">{{
+            brandById.get(record.brand_id)?.internal_name ?? '—'
+          }}</template>
           <span
-            v-if="column.dataIndex === 'name'"
+            v-else-if="column.dataIndex === 'name'"
             class="break-words font-medium"
             >{{ text }}</span
           >
@@ -187,15 +235,23 @@ function open(item?: ProductTemplate) {
           }}</template>
           <Button
             v-else-if="column.key === 'actions'"
+            :disabled="!brandById.has(record.brand_id)"
             type="link"
             size="small"
-            @click="open(record as ProductTemplate)"
+            @click="editTemplate(record as ProductTemplate)"
             ><template #icon
-              ><SquarePen aria-hidden="true" class="size-4"
+              ><component
+                :is="
+                  brandById.get(record.brand_id)?.status === 'active'
+                    ? SquarePen
+                    : Eye
+                "
+                aria-hidden="true"
+                class="size-4"
             /></template>
             {{
               $t(
-                brand?.status === 'active'
+                brandById.get(record.brand_id)?.status === 'active'
                   ? 'content-editor.editTemplate'
                   : 'catalog.view',
               )
@@ -216,6 +272,28 @@ function open(item?: ProductTemplate) {
         "
       />
     </div>
+    <BrandModal
+      :title="$t('content-editor.selectTemplateBrand')"
+      :confirm-text="$t('content-editor.newTemplate')"
+      :confirm-disabled="creationBrand?.status !== 'active'"
+      class="w-[min(440px,calc(100vw-2rem))]"
+    >
+      <Form layout="vertical">
+        <FormItem :label="$t('catalog.brand')" class="!mb-0" required>
+          <Select
+            v-model:value="creationBrandId"
+            :aria-label="$t('catalog.brand')"
+            :options="workspace.modelCreationBrandOptions.value"
+            :placeholder="$t('content-editor.selectTemplateBrand')"
+            option-filter-prop="label"
+            show-search
+          />
+        </FormItem>
+      </Form>
+      <template #confirmIcon
+        ><Plus aria-hidden="true" class="size-4"
+      /></template>
+    </BrandModal>
     <ContentEditorDrawer ref="editor" @saved="data.reload()" />
   </CatalogPage>
 </template>

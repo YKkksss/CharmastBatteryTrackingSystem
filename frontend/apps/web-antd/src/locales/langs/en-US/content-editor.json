@@ -5,6 +5,7 @@
   "templateList": "Product data templates",
   "templateHelp": "Maintain shared data by brand. New batches copy the current version of the model's default template.",
   "newTemplate": "New product data template",
+  "selectTemplateBrand": "Select the template's brand",
   "editTemplate": "Edit product data template",
   "templateName": "Template name",
   "templateDescription": "Template description",

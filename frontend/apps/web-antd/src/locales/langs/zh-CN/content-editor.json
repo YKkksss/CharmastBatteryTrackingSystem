@@ -5,6 +5,7 @@
   "templateList": "产品资料模板",
   "templateHelp": "按品牌维护通用资料。型号选择默认模板后，新批次会复制模板的当前版本。",
   "newTemplate": "新建产品资料模板",
+  "selectTemplateBrand": "选择模板所属品牌",
   "editTemplate": "编辑产品资料模板",
   "templateName": "模板名称",
   "templateDescription": "模板说明",

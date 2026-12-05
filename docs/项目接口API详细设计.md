@@ -244,6 +244,7 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | 方法 | 路径 | 契约 |
 | --- | --- | --- |
 | GET | `/catalog/content-layout` | 读取摘要、01–12 栏字段及可重复条目定义。 |
+| GET | `/catalog/product-templates` | 按模板名称或说明跨品牌搜索及分页。结果包含每项的 `brand_id`。 |
 | GET / POST | `/brands/{brand}/product-templates` | 按品牌分页搜索或创建模板。创建需 `Idempotency-Key`。 |
 | GET / PUT | `/brands/{brand}/product-templates/{template}` | 读取或保存模板版本。保存需 `If-Match`。 |
 | PUT | `/brands/{brand}/models/{model}/product-template` | 设置默认模板，`template_id` 为 `null` 时恢复型号默认资料。仅接受同品牌模板，使用型号版本的 `If-Match`。 |

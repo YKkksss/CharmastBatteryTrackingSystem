@@ -102,14 +102,14 @@ export const contentApi = {
     });
   },
   templates(
-    brand: string,
+    brand: string | undefined,
     q: string,
     page: number,
     pageSize: number,
     signal: AbortSignal,
   ) {
     return requestClient.get<CatalogPage<ProductTemplate>>(
-      templatesPath(brand),
+      brand ? templatesPath(brand) : '/catalog/product-templates',
       {
         params: { page, page_size: pageSize, q: q || undefined },
         signal,

@@ -42,12 +42,16 @@ class TemplateBinding(EntryInput):
     template_id: UUID | None
 
 
-async def list_product_templates(connection, brand_id: UUID, query: PageQuery) -> dict:
-    await read_brand_status(connection, brand_id)
-    clauses = ["t.brand_id = %s"]
-    params = [brand_id]
+async def list_product_templates(connection, query: PageQuery, brand_id: UUID | None = None) -> dict:
+    clauses: list[str] = []
+    params: list = []
+    if brand_id is not None:
+        await read_brand_status(connection, brand_id)
+        clauses.append("t.brand_id = %s")
+        params.append(brand_id)
     add_search(clauses, params, ("t.name", "t.description"), query.q)
-    return await page_result(connection, f"{TEMPLATES} WHERE {' AND '.join(clauses)}", "updated_at DESC, id", params, query)
+    where = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    return await page_result(connection, TEMPLATES + where, "updated_at DESC, id", params, query)
 
 
 async def template_record(connection, brand_id: UUID, template_id: UUID, *, locked: bool = False) -> dict:
