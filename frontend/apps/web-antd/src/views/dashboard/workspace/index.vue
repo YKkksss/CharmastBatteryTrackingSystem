@@ -9,9 +9,10 @@ import {
   useTemplateRef,
   watch,
 } from 'vue';
-import { RouterLink, useRoute } from 'vue-router';
+import { useRoute } from 'vue-router';
 
-import { ChevronRight, Search, UserRoundPen } from '@vben/icons';
+import { useVbenModal } from '@vben/common-ui';
+import { Search, UserRoundPen } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { useSessionStorage } from '@vueuse/core';
@@ -31,6 +32,7 @@ import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
 import { displayTime } from '../../catalog/catalog-state';
+import BrandProfile from './brand-profile.vue';
 import WorkspaceEditor from './workspace-editor.vue';
 
 const userStore = useUserStore();
@@ -48,11 +50,25 @@ const savedBrandId = useSessionStorage(
   { writeDefaults: false },
 );
 const editDialog = useTemplateRef('editDialog');
+const profile = useTemplateRef('profile');
+const profileBrand = shallowRef<BrandWorkspace>();
 const brands = shallowRef<BrandWorkspace[]>([]);
 const search = ref('');
 const loading = ref(false);
 const failed = ref(false);
 const loadRequest = ref(0);
+let profileTrigger: HTMLElement | undefined;
+
+const [ProfileModal, profileModalApi] = useVbenModal({
+  onBeforeClose: () => profile.value?.canClose(),
+  onClosed() {
+    profileBrand.value = undefined;
+    if (profileTrigger?.isConnected && profileTrigger.getClientRects().length) {
+      profileTrigger.focus({ preventScroll: true });
+    }
+    profileTrigger = undefined;
+  },
+});
 
 const orderedBrands = computed(() =>
   [...brands.value].sort((a, b) => a.code.localeCompare(b.code)),
@@ -87,6 +103,16 @@ function selectBrand(brand: BrandWorkspace) {
 function editBrand(brand: BrandWorkspace) {
   selectBrand(brand);
   editDialog.value?.openEditor(brand);
+}
+
+function openProfile(brand: BrandWorkspace, event: MouseEvent) {
+  selectBrand(brand);
+  profileTrigger =
+    event.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : undefined;
+  profileBrand.value = brand;
+  profileModalApi.open();
 }
 
 async function focusBrand(brand: BrandWorkspace) {
@@ -331,17 +357,13 @@ watch(
               <template #icon><UserRoundPen class="size-4" /></template>
               {{ $t('page.brand.editCard') }}
             </Button>
-            <RouterLink
-              :to="{
-                name: 'BrandPublicProfile',
-                params: { brandId: brand.id },
-              }"
-              class="inline-flex min-h-8 items-center gap-1 rounded-md px-2.5 text-sm text-primary hover:bg-primary/10"
-              @click="selectBrand(brand)"
+            <Button
+              aria-haspopup="dialog"
+              type="link"
+              @click="openProfile(brand, $event)"
             >
               {{ $t('page.brand.viewPublicProfile') }}
-              <ChevronRight class="size-4" aria-hidden="true" />
-            </RouterLink>
+            </Button>
           </div>
         </footer>
       </Card>
@@ -353,6 +375,30 @@ watch(
       mode="edit"
       @saved="saveWorkspace"
     />
+    <ProfileModal
+      class="w-[960px]"
+      centered
+      open-auto-focus
+      :close-on-click-modal="false"
+      :fullscreen-button="false"
+      :show-confirm-button="false"
+      :z-index="990"
+      :cancel-text="$t('catalog.closeDetails')"
+      content-class="px-5 py-5 sm:px-6"
+      :title="
+        profileBrand
+          ? `${profileBrand.internal_name} · ${$t('page.brand.profileDraft')}`
+          : $t('page.brand.profileDraft')
+      "
+    >
+      <BrandProfile
+        v-if="profileBrand"
+        :key="profileBrand.id"
+        ref="profile"
+        :brand="profileBrand"
+        :can-edit="isAdmin && profileBrand.status === 'active'"
+      />
+    </ProfileModal>
   </StaffPage>
 </template>
 

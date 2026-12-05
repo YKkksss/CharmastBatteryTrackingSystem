@@ -24,6 +24,7 @@ import {
   message,
   Popconfirm,
   Skeleton,
+  Space,
   Upload,
 } from 'ant-design-vue';
 
@@ -182,6 +183,8 @@ function removeLogo() {
     updateBrandProfileApi(props.brand.id, { logo_file_id: null }, version),
   );
 }
+
+defineExpose({ canClose: () => !saving.value && !editorOpen.value });
 </script>
 
 <template>
