@@ -134,27 +134,45 @@ const editorDisabled = computed(() =>
 const source = computed(() =>
   batch.value?.source ? describeDraftSource(batch.value.source) : '',
 );
+const batchIdentity = computed(() => {
+  const record = batch.value;
+  if (!record) return;
+  return {
+    batch_code: record.batch_code,
+    brand_name: target.value?.brandName ?? '',
+    color: record.color_name,
+    factory_model: record.factory_model,
+    manufacture_month: record.manufacture_month,
+    model: record.brand_model,
+  };
+});
 const nav = computed(() => {
-  if (!form.value || !layout.value) return [];
+  const draft = form.value?.content;
+  if (!draft || !layout.value) return [];
   const labels = new Map(
     layout.value.sections.map((entry) => [
       entry.key,
       {
-        label: `${entry.number} ${displayLabel(entry)}`.trim(),
-        visible: form.value?.content.sections[entry.key]?.visible,
+        label: draft.sections[entry.key]?.title.trim() || displayLabel(entry),
+        visible: draft.sections[entry.key]?.visible,
       },
     ]),
   );
-  for (const item of form.value.content.custom_sections)
+  for (const item of draft.custom_sections)
     labels.set(item.id, {
-      label: item.title || $t('content-editor.addSection'),
+      label: item.title.trim() || $t('content-editor.addSection'),
       visible: item.visible,
     });
-  return ['summary', ...form.value.content.order].flatMap((key) => {
+  return ['summary', ...draft.order].flatMap((key, position) => {
     const item = labels.get(key);
-    return item ? [{ key, ...item }] : [];
+    const number =
+      position === 0 ? undefined : String(position).padStart(2, '0');
+    return item ? [{ key, number, ...item }] : [];
   });
 });
+const activeSection = computed(() =>
+  nav.value.find((item) => item.key === selectedSection.value),
+);
 
 const [Drawer, api] = useVbenDrawer({
   onBeforeClose() {
@@ -519,7 +537,7 @@ defineExpose({ open });
               :key="item.key"
               type="button"
               :aria-current="selectedSection === item.key ? 'true' : undefined"
-              class="rounded-md px-3 py-2 text-left text-sm"
+              class="flex items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
               :class="
                 selectedSection === item.key
                   ? 'bg-primary/10 font-semibold text-primary'
@@ -527,12 +545,17 @@ defineExpose({ open });
               "
               @click="selectedSection = item.key"
             >
-              {{ item.label
-              }}<span
-                v-if="item.visible === false"
-                class="ml-1 text-xs text-muted-foreground"
-                >{{ $t('content-editor.hidden') }}</span
-              >
+              <span v-if="item.number" class="w-5 shrink-0 tabular-nums">{{
+                item.number
+              }}</span>
+              <span class="min-w-0 break-words">
+                {{ item.label }}
+                <span
+                  v-if="item.visible === false"
+                  class="ml-1 text-xs text-muted-foreground"
+                  >{{ $t('content-editor.hidden') }}</span
+                >
+              </span>
             </button>
             <Button
               v-if="!editorDisabled"
@@ -580,8 +603,10 @@ defineExpose({ open });
               :brand-id="target.brandId"
               :brand-name="target.brandName"
               :disabled="editorDisabled"
+              :identity="batchIdentity"
               :layout="layout"
-              :template="target.mode === 'template'"
+              :number="activeSection?.number"
+              :title="activeSection?.label ?? ''"
             />
           </div>
         </div>
@@ -592,11 +617,9 @@ defineExpose({ open });
         <div
           class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-3"
         >
-          <div>
-            <strong>{{ $t('content-editor.preview') }}</strong
-            ><Tag class="ml-2" color="blue">{{
-              $t('content-editor.previewDraft')
-            }}</Tag>
+          <div class="inline-flex flex-wrap items-center gap-3">
+            <strong>{{ $t('content-editor.preview') }}</strong>
+            <Tag color="blue">{{ $t('content-editor.previewDraft') }}</Tag>
           </div>
           <Space>
             <Button

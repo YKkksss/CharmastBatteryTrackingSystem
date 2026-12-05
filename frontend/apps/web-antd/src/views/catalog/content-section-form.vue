@@ -28,8 +28,9 @@ import {
 
 import { $t } from '#/locales';
 
+import ReadonlyValue from '#/components/readonly-value.vue';
+
 import BasicInfoFields from './basic-info-fields.vue';
-import { basicFields } from './catalog-state';
 import ContentAttachments from './content-attachments.vue';
 
 const props = defineProps<{
@@ -38,8 +39,10 @@ const props = defineProps<{
   brandId: string;
   brandName: string;
   disabled: boolean;
+  identity?: Record<string, string>;
   layout: ContentLayout;
-  template: boolean;
+  number?: string;
+  title: string;
 }>();
 const content = defineModel<ProductContent>({ required: true });
 const attachments = defineModel<BatchAttachment[]>('attachments', {
@@ -110,15 +113,13 @@ function addField(block: ContentSection | CustomSection) {
 
 <template>
   <div v-if="selected" class="grid gap-4">
-    <Card
-      size="small"
-      :title="
-        descriptor
-          ? `${descriptor.number} ${label(descriptor)}`.trim()
-          : selected.title || $t('content-editor.addSection')
-      "
-      class="dialog-form-section"
-    >
+    <Card size="small" class="dialog-form-section">
+      <template #title>
+        <span class="inline-flex items-baseline gap-2">
+          <span v-if="number" class="tabular-nums">{{ number }}</span>
+          <span>{{ title }}</span>
+        </span>
+      </template>
       <Form layout="vertical" :disabled="disabled" class="dialog-form-fields">
         <div class="flex flex-wrap items-end gap-4">
           <FormItem
@@ -141,30 +142,39 @@ function addField(block: ContentSection | CustomSection) {
               id-prefix="scan-content"
               :values="basic"
               @change="(key, value) => (basic[key] = value)"
-            />
-            <div>
-              <p class="mb-2 font-medium">
-                {{ $t('content-editor.basicVisibility') }}
-              </p>
-              <div class="flex flex-wrap gap-x-3 gap-y-2">
+            >
+              <template #field-extra="{ field }">
                 <Checkbox
-                  v-for="key in basicFields"
-                  :key="key"
-                  :checked="!content.basic_hidden.includes(key)"
-                  @update:checked="hideBasic(key, !$event)"
-                  >{{ $t(`catalog.${key}`) }}</Checkbox
+                  :checked="!content.basic_hidden.includes(field)"
+                  class="mt-2"
+                  @update:checked="hideBasic(field, !$event)"
+                  >{{ $t('content-editor.visible') }}</Checkbox
                 >
-                <template v-if="!template">
+              </template>
+            </BasicInfoFields>
+            <fieldset v-if="identity" class="min-w-0 border-0 p-0">
+              <legend class="mb-3 text-sm font-medium">
+                {{ $t('catalog.batchIdentity') }}
+              </legend>
+              <div class="dialog-form-fields sm:grid-cols-2">
+                <FormItem
+                  v-for="item in layout.identity"
+                  :key="item.key"
+                  :label="label(item)"
+                >
+                  <ReadonlyValue
+                    :label="label(item)"
+                    :value="identity[item.key]"
+                  />
                   <Checkbox
-                    v-for="item in layout.identity"
-                    :key="item.key"
                     :checked="!content.basic_hidden.includes(item.key)"
+                    class="mt-2"
                     @update:checked="hideBasic(item.key, !$event)"
-                    >{{ label(item) }}</Checkbox
+                    >{{ $t('content-editor.visible') }}</Checkbox
                   >
-                </template>
+                </FormItem>
               </div>
-            </div>
+            </fieldset>
           </template>
           <Alert
             v-if="active === 'specifications'"

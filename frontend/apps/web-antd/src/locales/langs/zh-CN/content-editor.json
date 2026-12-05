@@ -65,6 +65,5 @@
   "requiredSection": "请给新增栏目和已填写的自定义字段命名。",
   "previewSkeleton": "正在加载扫码页预览",
   "layoutUnavailable": "未能读取资料栏目。",
-  "basicVisibility": "基本信息显示项",
   "inheritedSpecifications": "额定电压、容量、能量和重量取自基本信息。"
 }

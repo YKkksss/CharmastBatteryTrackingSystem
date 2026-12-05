@@ -65,6 +65,5 @@
   "requiredSection": "Name each added section and any custom field with content.",
   "previewSkeleton": "Loading scan page preview",
   "layoutUnavailable": "The content layout could not be loaded.",
-  "basicVisibility": "Visible basic information",
   "inheritedSpecifications": "Voltage, capacity, energy and weight come from Basic information."
 }

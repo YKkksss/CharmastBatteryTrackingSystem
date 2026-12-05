@@ -32,6 +32,7 @@ const emit = defineEmits<{
         :value="values[field]"
         @update:value="emit('change', field, $event)"
       />
+      <slot name="field-extra" :field="field" />
     </FormItem>
   </div>
 </template>
