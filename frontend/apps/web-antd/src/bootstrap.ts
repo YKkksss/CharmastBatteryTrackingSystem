@@ -16,6 +16,7 @@ import { initSetupVbenForm } from './adapter/form';
 import App from './app.vue';
 import { router } from './router';
 import './styles/dialog-forms.css';
+import './styles/staff-tables.css';
 
 async function bootstrap(namespace: string) {
   // 初始化组件适配器

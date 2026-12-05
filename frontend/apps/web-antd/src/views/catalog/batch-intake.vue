@@ -661,7 +661,7 @@ function batchLocation(id: string) {
             </template>
             <div
               v-else-if="column.key === 'actions'"
-              class="flex flex-wrap gap-x-3 gap-y-1"
+              class="flex flex-wrap justify-center gap-x-3 gap-y-1"
             >
               <Button
                 v-if="step === 1"
@@ -761,5 +761,10 @@ function batchLocation(id: string) {
 <style scoped>
 :deep(.intake-table .ant-table-cell) {
   padding-inline: 8px;
+}
+
+:deep(.intake-table .ant-table-row .ant-input),
+:deep(.intake-table .ant-table-row .ant-select-selection-search-input) {
+  text-align: center;
 }
 </style>

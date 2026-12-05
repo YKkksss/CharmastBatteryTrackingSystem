@@ -440,7 +440,7 @@ async function submitExport() {
             {{ record.verified_at ? displayTime(record.verified_at) : '—' }}
           </template>
           <template v-else-if="column.key === 'actions'">
-            <div class="flex whitespace-nowrap">
+            <div class="flex justify-center whitespace-nowrap">
               <Button
                 size="small"
                 type="link"

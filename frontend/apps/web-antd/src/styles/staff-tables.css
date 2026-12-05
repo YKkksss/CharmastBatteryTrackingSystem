@@ -1,0 +1,12 @@
+.ant-table-wrapper .ant-table-thead > tr > .ant-table-cell,
+.ant-table-wrapper .ant-table-tbody > .ant-table-row > .ant-table-cell {
+  text-align: center;
+}
+
+.ant-table-wrapper
+  .ant-table-tbody
+  > .ant-table-row
+  > .ant-table-cell
+  > .ant-tag:only-child {
+  margin-inline: 0;
+}

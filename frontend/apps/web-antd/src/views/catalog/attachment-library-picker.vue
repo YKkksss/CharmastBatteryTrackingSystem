@@ -151,7 +151,7 @@ function selectVersion(version: AuthorizedFileVersion) {
           }}</template>
           <div
             v-else-if="column.key === 'actions'"
-            class="flex flex-wrap items-center gap-3"
+            class="flex flex-wrap items-center justify-center gap-3"
           >
             <a
               :href="fileContentUrl(file.id, record.id)"
@@ -247,7 +247,7 @@ function selectVersion(version: AuthorizedFileVersion) {
           }}</template>
           <div
             v-else-if="column.key === 'actions'"
-            class="flex flex-wrap items-center gap-3"
+            class="flex flex-wrap items-center justify-center gap-3"
           >
             <a
               :href="fileContentUrl(record.id, record.current_version.id)"

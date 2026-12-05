@@ -268,7 +268,10 @@ function refreshOptions() {
           <template v-else-if="column.key === 'time'">{{
             displayTime(record.current_version.uploaded_at)
           }}</template>
-          <div v-else-if="column.key === 'actions'" class="flex gap-3">
+          <div
+            v-else-if="column.key === 'actions'"
+            class="flex justify-center gap-3"
+          >
             <a
               class="text-primary hover:underline"
               :href="fileContentUrl(record.id, record.current_version.id)"

@@ -310,9 +310,9 @@ defineExpose({ open });
             <template v-else-if="column.key === 'identity_keys'">
               <div
                 v-if="record.identity_keys.length"
-                class="flex flex-wrap gap-1"
+                class="flex flex-wrap justify-center gap-1"
               >
-                <Tag v-for="key in record.identity_keys" :key="key">
+                <Tag v-for="key in record.identity_keys" :key="key" class="m-0">
                   {{ key }}
                 </Tag>
               </div>
