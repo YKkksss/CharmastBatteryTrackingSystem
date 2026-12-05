@@ -1,4 +1,16 @@
 <script lang="ts" setup>
+import {
+  ArrowDown,
+  ArrowRightLeft,
+  ArrowUp,
+  Eye,
+  RotateCw,
+  Save,
+  SquarePen,
+  Trash2,
+  X,
+} from '@vben/icons';
+
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type {
@@ -9,7 +21,7 @@ import type {
   LibraryFile,
 } from '#/api/core/files';
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue';
 
 import {
   Alert,
@@ -227,13 +239,19 @@ async function save() {
 <template>
   <Card :title="$t('attachments.title')" size="small">
     <template v-if="editable" #extra>
-      <Button size="small" :disabled="!data || loading" @click="open">{{
-        $t('attachments.edit')
-      }}</Button>
+      <Button size="small" :disabled="!data || loading" @click="open"
+        ><template #icon
+          ><SquarePen aria-hidden="true" class="size-4" /></template
+        >{{ $t('attachments.edit') }}</Button
+      >
     </template>
     <Alert v-if="error" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <Skeleton v-else-if="!data && loading" active />
@@ -273,8 +291,8 @@ async function save() {
           :href="fileContentUrl(record.file_id, record.file_version_id)"
           target="_blank"
           rel="noopener noreferrer"
-          class="text-primary hover:underline"
-          >{{ $t('files.preview') }}</a
+          class="inline-flex items-center gap-1.5 text-primary hover:underline"
+          ><Eye aria-hidden="true" class="size-4" />{{ $t('files.preview') }}</a
         >
       </template>
     </Table>
@@ -285,12 +303,18 @@ async function save() {
     width="min(1040px, calc(100vw - 32px))"
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
     :cancel-text="$t('catalog.cancel')"
-    :cancel-button-props="{ disabled: working }"
+    :cancel-button-props="{
+      disabled: working,
+      icon: h(X, { class: 'size-4' }),
+    }"
     :closable="!working"
     :keyboard="!working"
     :mask-closable="false"
     :confirm-loading="working"
-    :ok-button-props="{ disabled: !canSave }"
+    :ok-button-props="{
+      disabled: !canSave,
+      icon: h(Save, { class: 'size-4' }),
+    }"
     :ok-text="$t('catalog.saveDraft')"
     centered
     destroy-on-close
@@ -305,9 +329,11 @@ async function save() {
         :type="conflict ? 'warning' : 'error'"
       >
         <template v-if="conflict" #action>
-          <Button size="small" :disabled="working" @click="loadLatest">{{
-            $t('attachments.reloadDiscard')
-          }}</Button>
+          <Button size="small" :disabled="working" @click="loadLatest"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('attachments.reloadDiscard') }}</Button
+          >
         </template>
       </Alert>
       <Tabs
@@ -346,6 +372,8 @@ async function save() {
                     type="text"
                     :disabled="working || index === 0"
                     @click="move(index, -1)"
+                    ><template #icon
+                      ><ArrowUp aria-hidden="true" class="size-4" /></template
                     >{{ $t('attachments.moveUp') }}</Button
                   >
                   <Button
@@ -353,6 +381,8 @@ async function save() {
                     type="text"
                     :disabled="working || index === items.length - 1"
                     @click="move(index, 1)"
+                    ><template #icon
+                      ><ArrowDown aria-hidden="true" class="size-4" /></template
                     >{{ $t('attachments.moveDown') }}</Button
                   >
                   <Button
@@ -360,6 +390,10 @@ async function save() {
                     type="text"
                     :disabled="working"
                     @click="replace(item)"
+                    ><template #icon
+                      ><ArrowRightLeft
+                        aria-hidden="true"
+                        class="size-4" /></template
                     >{{ $t('attachments.replace') }}</Button
                   >
                   <Button
@@ -368,6 +402,8 @@ async function save() {
                     danger
                     :disabled="working"
                     @click="items.splice(index, 1)"
+                    ><template #icon
+                      ><Trash2 aria-hidden="true" class="size-4" /></template
                     >{{ $t('files.remove') }}</Button
                   >
                 </div>

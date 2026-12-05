@@ -7,7 +7,7 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
-import { Plus, Search } from '@vben/icons';
+import { List, Plus, RotateCw, Save, Search, SquarePen } from '@vben/icons';
 
 import {
   Alert,
@@ -225,9 +225,11 @@ defineExpose({ open });
   >
     <Alert v-if="detailsError" :message="detailsError" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reloadDetails">{{
-          $t('catalog.reload')
-        }}</Button>
+        <Button size="small" @click="reloadDetails"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <Skeleton v-else-if="detailsLoading && !details" active />
@@ -276,7 +278,11 @@ defineExpose({ open });
                     <Search class="size-4 text-muted-foreground" />
                   </template>
                 </Input>
-                <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+                <Button html-type="submit"
+                  ><template #icon
+                    ><Search aria-hidden="true" class="size-4" /></template
+                  >{{ $t('catalog.filter') }}</Button
+                >
               </form>
               <Button
                 v-if="canEdit"
@@ -295,9 +301,11 @@ defineExpose({ open });
               type="error"
             >
               <template #action>
-                <Button size="small" @click="reloadVariants">{{
-                  $t('catalog.reload')
-                }}</Button>
+                <Button size="small" @click="reloadVariants"
+                  ><template #icon
+                    ><RotateCw aria-hidden="true" class="size-4" /></template
+                  >{{ $t('catalog.reload') }}</Button
+                >
               </template>
             </Alert>
             <Skeleton
@@ -347,7 +355,9 @@ defineExpose({ open });
                   type="link"
                   size="small"
                   @click="editVariant(record.id)"
-                >
+                  ><template #icon
+                    ><SquarePen aria-hidden="true" class="size-4"
+                  /></template>
                   {{ $t('catalog.editColor') }}
                 </Button>
               </template>
@@ -368,9 +378,11 @@ defineExpose({ open });
             class="dialog-form-section"
           >
             <template v-if="canEdit" #extra>
-              <Button @click="modelEditor?.open(model)">{{
-                $t('catalog.editModel')
-              }}</Button>
+              <Button @click="modelEditor?.open(model)"
+                ><template #icon
+                  ><SquarePen aria-hidden="true" class="size-4" /></template
+                >{{ $t('catalog.editModel') }}</Button
+              >
             </template>
             <Descriptions
               :column="{ xs: 1, sm: 2 }"
@@ -413,9 +425,11 @@ defineExpose({ open });
               class="mb-3"
             >
               <template v-if="binding.stale.value" #action
-                ><Button size="small" @click="reloadDetails">{{
-                  $t('catalog.reload')
-                }}</Button></template
+                ><Button size="small" @click="reloadDetails"
+                  ><template #icon
+                    ><RotateCw aria-hidden="true" class="size-4" /></template
+                  >{{ $t('catalog.reload') }}</Button
+                ></template
               >
             </Alert>
             <div class="flex flex-wrap items-center gap-3">
@@ -440,7 +454,9 @@ defineExpose({ open });
                     (model.product_template_id ?? null)
                 "
                 @click="saveTemplateBinding"
-              >
+                ><template #icon
+                  ><Save aria-hidden="true" class="size-4"
+                /></template>
                 {{ $t('catalog.saveDraft') }}
               </Button>
             </div>
@@ -451,9 +467,11 @@ defineExpose({ open });
             class="dialog-form-section"
           >
             <template v-if="canEdit" #extra>
-              <Button @click="defaultsEditor?.open()">{{
-                $t('catalog.editModelDefaults')
-              }}</Button>
+              <Button @click="defaultsEditor?.open()"
+                ><template #icon
+                  ><SquarePen aria-hidden="true" class="size-4" /></template
+                >{{ $t('catalog.editModelDefaults') }}</Button
+              >
             </template>
             <Alert
               v-if="defaultsError"
@@ -462,9 +480,11 @@ defineExpose({ open });
               type="error"
             >
               <template #action>
-                <Button size="small" @click="reloadDefaults">{{
-                  $t('catalog.reload')
-                }}</Button>
+                <Button size="small" @click="reloadDefaults"
+                  ><template #icon
+                    ><RotateCw aria-hidden="true" class="size-4" /></template
+                  >{{ $t('catalog.reload') }}</Button
+                >
               </template>
             </Alert>
             <Skeleton
@@ -546,9 +566,10 @@ defineExpose({ open });
       />
     </template>
     <template #prepend-footer>
-      <Button v-if="model" @click="openBatches">{{
-        $t('catalog.relatedBatches')
-      }}</Button>
+      <Button v-if="model" @click="openBatches"
+        ><template #icon><List aria-hidden="true" class="size-4" /></template
+        >{{ $t('catalog.relatedBatches') }}</Button
+      >
     </template>
   </Drawer>
 </template>

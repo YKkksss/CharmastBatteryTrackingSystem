@@ -6,7 +6,7 @@ import type { QrItem } from '#/api/core/qr';
 import { computed, onActivated, onDeactivated, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { ArrowLeft, Download } from '@vben/icons';
+import { ArrowLeft, Download, RotateCw } from '@vben/icons';
 import { Alert, Button, Card, Space, Spin, Table, Tag } from 'ant-design-vue';
 
 import { qrApi } from '#/api/core/qr';
@@ -136,7 +136,11 @@ async function retry() {
           {{ $t('qr.runTitle') }}
         </h1>
       </div>
-      <Button @click="reload">{{ $t('catalog.reload') }}</Button>
+      <Button @click="reload"
+        ><template #icon
+          ><RotateCw aria-hidden="true" class="size-4" /></template
+        >{{ $t('catalog.reload') }}</Button
+      >
     </div>
     <Alert v-if="error" :message="error" show-icon type="error" />
     <Spin v-else-if="loading && !job" />
@@ -202,7 +206,9 @@ async function retry() {
           class="mt-3"
           :loading="retrying"
           @click="retry"
-        >
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('qr.retry') }}
         </Button>
       </Card>

@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { Fallback } from '@vben/common-ui';
 import { preferences } from '@vben/preferences';
 
+import { RotateCw } from '@vben/icons';
 import { Button } from 'ant-design-vue';
 
 import { $t } from '#/locales';
@@ -48,7 +49,9 @@ onBeforeUnmount(() => window.clearTimeout(retryTimer));
           size="large"
           type="primary"
           @click="retryConnection"
-        >
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('page.auth.retryConnection') }}
         </Button>
       </template>

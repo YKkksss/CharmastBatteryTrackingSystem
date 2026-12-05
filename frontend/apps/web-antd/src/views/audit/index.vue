@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { ArrowLeft, Eraser, ListFilter, RotateCw, Search } from '@vben/icons';
+
 import type { Dayjs } from 'dayjs';
 import type { TableColumnsType } from 'ant-design-vue';
 
@@ -217,19 +219,31 @@ function reload() {
       <Button
         v-if="id"
         @click="router.push({ name: 'AuditEvents', query: route.query })"
-      >
+        ><template #icon
+          ><ArrowLeft aria-hidden="true" class="size-4"
+        /></template>
         {{ $t('audit.back') }}
       </Button>
       <div v-else class="flex gap-2">
-        <Button @click="reset">{{ $t('audit.reset') }}</Button>
-        <Button type="primary" @click="navigate()">{{
-          $t('audit.apply')
-        }}</Button>
+        <Button @click="reset"
+          ><template #icon
+            ><Eraser aria-hidden="true" class="size-4" /></template
+          >{{ $t('audit.reset') }}</Button
+        >
+        <Button type="primary" @click="navigate()"
+          ><template #icon
+            ><Search aria-hidden="true" class="size-4" /></template
+          >{{ $t('audit.apply') }}</Button
+        >
       </div>
     </header>
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <template v-if="id">
@@ -379,7 +393,9 @@ function reload() {
               type="link"
               :title="$t('audit.filterActor')"
               @click="navigate({ ...filters, actor_id: record.actor.id })"
-            >
+              ><template #icon
+                ><ListFilter aria-hidden="true" class="size-4"
+              /></template>
               {{ record.actor.name }}
             </Button>
             <span v-else>{{ record.actor.name }}</span>

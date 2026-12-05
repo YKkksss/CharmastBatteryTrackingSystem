@@ -3,6 +3,7 @@ import type { PublicationBlocker } from '#/api/core/batch-publication';
 
 import {
   computed,
+  h,
   onActivated,
   onBeforeUnmount,
   onDeactivated,
@@ -13,6 +14,7 @@ import { useRoute } from 'vue-router';
 
 import { useUserStore } from '@vben/stores';
 
+import { ArrowLeft, Play, RotateCw, SquareCheckBig, X } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -315,21 +317,26 @@ async function retryBuild() {
       <RouterLink
         v-if="brand"
         :to="backLink"
-        class="mb-3 inline-block text-sm text-primary hover:underline"
+        class="mb-3 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
       >
+        <ArrowLeft aria-hidden="true" class="size-4" />
         {{ $t('publication.backToBatch') }}
       </RouterLink>
     </template>
     <template #actions>
-      <Button :loading="loading" @click="reload">{{
-        $t('catalog.reload')
-      }}</Button>
+      <Button :loading="loading" @click="reload"
+        ><template #icon
+          ><RotateCw aria-hidden="true" class="size-4" /></template
+        >{{ $t('catalog.reload') }}</Button
+      >
       <Button
         v-if="isAdmin && preview"
         type="primary"
         :disabled="!readyForConfirmation"
         @click="openConfirmation"
-      >
+        ><template #icon
+          ><SquareCheckBig aria-hidden="true" class="size-4"
+        /></template>
         {{ $t('publication.confirm') }}
       </Button>
     </template>
@@ -652,7 +659,9 @@ async function retryBuild() {
                 :loading="retrying"
                 class="w-fit"
                 @click="retryBuild"
-              >
+                ><template #icon
+                  ><Play aria-hidden="true" class="size-4"
+                /></template>
                 {{
                   $t(
                     job?.state === 'waiting'
@@ -677,10 +686,14 @@ async function retryBuild() {
       :keyboard="!reviewing"
       :mask-closable="false"
       :cancel-text="$t('catalog.cancel')"
-      :cancel-button-props="{ disabled: reviewing }"
+      :cancel-button-props="{
+        disabled: reviewing,
+        icon: h(X, { class: 'size-4' }),
+      }"
       :ok-text="$t('publication.confirmAction')"
       :ok-button-props="{
         disabled: !readyForConfirmation || !attested || !reason.trim(),
+        icon: h(SquareCheckBig, { class: 'size-4' }),
       }"
       :confirm-loading="reviewing"
       centered

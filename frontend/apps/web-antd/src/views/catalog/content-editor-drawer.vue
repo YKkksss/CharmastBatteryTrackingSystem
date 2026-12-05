@@ -12,6 +12,7 @@ import type {
 
 import {
   computed,
+  h,
   nextTick,
   ref,
   shallowRef,
@@ -21,7 +22,18 @@ import {
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
-import { ArrowDown, ArrowUp } from '@vben/icons';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  Monitor,
+  Plus,
+  RotateCw,
+  Save,
+  Smartphone,
+  Trash2,
+  X,
+} from '@vben/icons';
 import { useI18n } from '@vben/locales';
 
 import { useElementSize } from '@vueuse/core';
@@ -44,6 +56,7 @@ import { $t } from '#/locales';
 import { describeDraftSource } from './catalog-choices';
 import { useCatalogEditor } from './catalog-editor-state';
 import { useCatalogLoad } from './catalog-state';
+import { contentLanguageOptions } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
 
 interface Target {
@@ -179,9 +192,6 @@ const nav = computed(() => {
     return item ? [{ key, number, ...item }] : [];
   });
 });
-const activeSection = computed(() =>
-  nav.value.find((item) => item.key === selectedSection.value),
-);
 const sectionMoveActions = computed(() => {
   const order = form.value?.content.order ?? [];
   const index = order.indexOf(selectedSection.value);
@@ -322,7 +332,8 @@ function confirmDiscard(): Promise<boolean> {
       title: $t('content-editor.discardTitle'),
       okText: $t('content-editor.discard'),
       cancelText: $t('catalog.cancel'),
-      okButtonProps: { danger: true },
+      okButtonProps: { danger: true, icon: h(Trash2, { class: 'size-4' }) },
+      cancelButtonProps: { icon: h(X, { class: 'size-4' }) },
       zIndex: 1200,
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
@@ -488,9 +499,11 @@ defineExpose({ open });
     <div v-if="resources.error.value && !form" class="p-5">
       <Alert :message="resources.error.value" type="error" show-icon
         ><template #action
-          ><Button size="small" @click="resources.reload()">{{
-            $t('catalog.reload')
-          }}</Button></template
+          ><Button size="small" @click="resources.reload()"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          ></template
         ></Alert
       >
     </div>
@@ -535,18 +548,24 @@ defineExpose({ open });
                 :maxlength="500"
             /></label>
           </div>
-          <label class="flex items-center gap-3"
-            >{{ $t('content-editor.sourceLanguage') }}
-            <Select
-              v-model:value="form.locale"
-              :disabled="editorDisabled"
-              class="w-36"
-              :options="[
-                { label: 'English', value: 'en' },
-                { label: '简体中文', value: 'zh-CN' },
-              ]"
-            />
-          </label>
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <label class="flex items-center gap-3">
+              {{ $t('content-editor.sourceLanguage') }}
+              <Select
+                v-model:value="form.locale"
+                :aria-label="$t('content-editor.sourceLanguage')"
+                :disabled="editorDisabled"
+                :options="contentLanguageOptions"
+                :virtual="false"
+                class="w-56"
+                option-filter-prop="label"
+                show-search
+              />
+            </label>
+            <span class="text-xs text-muted-foreground">{{
+              $t('content-editor.sourceLanguageAvailability')
+            }}</span>
+          </div>
         </div>
         <Alert
           v-if="error || stale || target.readonly"
@@ -560,9 +579,11 @@ defineExpose({ open });
           "
         >
           <template v-if="stale" #action
-            ><Button size="small" @click="loadLatest">{{
-              $t('content-editor.reloadDraft')
-            }}</Button></template
+            ><Button size="small" @click="loadLatest"
+              ><template #icon
+                ><RotateCw aria-hidden="true" class="size-4" /></template
+              >{{ $t('content-editor.reloadDraft') }}</Button
+            ></template
           >
         </Alert>
         <div class="content-fields-layout grid items-start gap-4 p-5">
@@ -644,6 +665,8 @@ defineExpose({ open });
               class="mt-2"
               :disabled="form.content.custom_sections.length >= 20"
               @click="addSection"
+              ><template #icon
+                ><Plus aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.addSection') }}</Button
             >
           </nav>
@@ -658,6 +681,8 @@ defineExpose({ open });
               size="small"
               danger
               @click="removeSection"
+              ><template #icon
+                ><Trash2 aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.removeSection') }}</Button
             >
             <ContentSectionForm
@@ -670,8 +695,6 @@ defineExpose({ open });
               :disabled="editorDisabled"
               :identity="batchIdentity"
               :layout="layout"
-              :number="activeSection?.number"
-              :title="activeSection?.label ?? ''"
             />
           </div>
         </div>
@@ -691,12 +714,16 @@ defineExpose({ open });
               size="small"
               :type="mode === 'mobile' ? 'primary' : 'default'"
               @click="mode = 'mobile'"
+              ><template #icon
+                ><Smartphone aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.mobile') }}</Button
             >
             <Button
               size="small"
               :type="mode === 'desktop' ? 'primary' : 'default'"
               @click="mode = 'desktop'"
+              ><template #icon
+                ><Monitor aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.desktop') }}</Button
             >
           </Space>
@@ -708,9 +735,11 @@ defineExpose({ open });
           show-icon
           class="m-3"
           ><template #action
-            ><Button size="small" @click="previewRefresh++">{{
-              $t('content-editor.previewRetry')
-            }}</Button></template
+            ><Button size="small" @click="previewRefresh++"
+              ><template #icon
+                ><RotateCw aria-hidden="true" class="size-4" /></template
+              >{{ $t('content-editor.previewRetry') }}</Button
+            ></template
           ></Alert
         >
         <p
@@ -753,9 +782,11 @@ defineExpose({ open });
         v-if="batch"
         :disabled="saving || (changed && editorDisabled)"
         @click="goToPublication"
+        ><template #icon><Eye aria-hidden="true" class="size-4" /></template
         >{{ $t('publication.preview') }}</Button
       >
     </template>
+    <template #confirmIcon><Save aria-hidden="true" class="size-4" /></template>
   </Drawer>
 </template>
 

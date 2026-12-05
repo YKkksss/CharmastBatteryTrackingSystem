@@ -13,6 +13,7 @@ import {
 
 import { useVbenModal } from '@vben/common-ui';
 
+import { Eye, RotateCw, SquarePen } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -357,7 +358,11 @@ defineExpose({ open });
       type="error"
     >
       <template v-if="stale" #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <Alert
@@ -514,9 +519,11 @@ defineExpose({ open });
           :type="defaultsError ? 'error' : 'warning'"
         >
           <template #action>
-            <Button size="small" @click="reloadDefaults">{{
-              $t('catalog.reload')
-            }}</Button>
+            <Button size="small" @click="reloadDefaults"
+              ><template #icon
+                ><RotateCw aria-hidden="true" class="size-4" /></template
+              >{{ $t('catalog.reload') }}</Button
+            >
           </template>
         </Alert>
         <template v-else-if="previewDefaults">
@@ -534,7 +541,9 @@ defineExpose({ open });
                 size="small"
                 :aria-expanded="showDefaults"
                 @click="showDefaults = !showDefaults"
-              >
+                ><template #icon
+                  ><Eye aria-hidden="true" class="size-4"
+                /></template>
                 {{
                   $t(
                     showDefaults
@@ -568,7 +577,9 @@ defineExpose({ open });
         v-if="!editing"
         :disabled="saving || defaultsLoading || stale || sourceChanged"
         @click="save(true)"
-      >
+        ><template #icon
+          ><SquarePen aria-hidden="true" class="size-4"
+        /></template>
         {{ $t('content-editor.afterCreate') }}
       </Button>
     </template>

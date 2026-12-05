@@ -11,9 +11,10 @@ import type {
   ProductContent,
 } from '#/api/core/product-content';
 
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useI18n } from '@vben/locales';
 
+import { ArrowDown, ArrowUp, Plus, Trash2 } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -41,8 +42,6 @@ const props = defineProps<{
   disabled: boolean;
   identity?: Record<string, string>;
   layout: ContentLayout;
-  number?: string;
-  title: string;
 }>();
 const content = defineModel<ProductContent>({ required: true });
 const attachments = defineModel<BatchAttachment[]>('attachments', {
@@ -60,6 +59,17 @@ const customSection = computed(() =>
   content.value.custom_sections.find((item) => item.id === props.active),
 );
 const selected = computed(() => section.value ?? customSection.value);
+const titleInput = ref<string>();
+const titleValue = computed(() => {
+  return (
+    titleInput.value ??
+    (selected.value?.title.trim() ||
+      (descriptor.value ? label(descriptor.value) : ''))
+  );
+});
+watch(selected, () => {
+  titleInput.value = undefined;
+});
 const customFields = computed(
   () => section.value?.custom ?? customSection.value?.fields ?? [],
 );
@@ -79,6 +89,12 @@ const fieldKinds = computed(() =>
 
 function label(item: Labelled) {
   return locale.value === 'zh-CN' ? item.zh : item.en;
+}
+
+function editTitle(value: string) {
+  if (!selected.value) return;
+  titleInput.value = value;
+  selected.value.title = value;
 }
 
 function orderedMove<T>(items: T[], index: number, offset: number) {
@@ -114,28 +130,19 @@ function addField(block: ContentSection | CustomSection) {
 <template>
   <div v-if="selected" class="grid gap-4">
     <Card size="small" class="dialog-form-section">
-      <template #title>
-        <span class="inline-flex items-baseline gap-2">
-          <span v-if="number" class="tabular-nums">{{ number }}</span>
-          <span>{{ title }}</span>
-        </span>
-      </template>
       <Form layout="vertical" :disabled="disabled" class="dialog-form-fields">
-        <div class="flex flex-wrap items-end gap-4">
-          <FormItem
-            :label="$t('content-editor.sectionTitle')"
-            class="min-w-44 flex-1"
-          >
-            <Input
-              v-model:value="selected.title"
-              :maxlength="120"
-              :placeholder="descriptor ? label(descriptor) : undefined"
-            />
-          </FormItem>
-          <Checkbox v-model:checked="selected.visible" class="mb-1.5">{{
+        <FormItem :label="$t('content-editor.sectionTitle')">
+          <Input
+            :aria-label="$t('content-editor.sectionTitle')"
+            :value="titleValue"
+            :maxlength="120"
+            @blur="titleInput = undefined"
+            @update:value="editTitle"
+          />
+          <Checkbox v-model:checked="selected.visible" class="mt-2">{{
             $t('content-editor.visible')
           }}</Checkbox>
-        </div>
+        </FormItem>
         <template v-if="descriptor && section">
           <template v-if="active === 'basic'">
             <BasicInfoFields
@@ -233,7 +240,9 @@ function addField(block: ContentSection | CustomSection) {
               disabled || (section.groups[group.key]?.length ?? 0) >= 100
             "
             @click="addRow(section.groups[group.key]!)"
-          >
+            ><template #icon
+              ><Plus aria-hidden="true" class="size-4"
+            /></template>
             {{ $t('content-editor.addRow') }}
           </Button>
         </template>
@@ -279,18 +288,24 @@ function addField(block: ContentSection | CustomSection) {
                     size="small"
                     :disabled="index === 0"
                     @click="orderedMove(section.groups[group.key]!, index, -1)"
+                    ><template #icon
+                      ><ArrowUp aria-hidden="true" class="size-4" /></template
                     >{{ $t('content-editor.moveUp') }}</Button
                   >
                   <Button
                     size="small"
                     :disabled="index === section.groups[group.key]!.length - 1"
                     @click="orderedMove(section.groups[group.key]!, index, 1)"
+                    ><template #icon
+                      ><ArrowDown aria-hidden="true" class="size-4" /></template
                     >{{ $t('content-editor.moveDown') }}</Button
                   >
                   <Button
                     size="small"
                     danger
                     @click="section.groups[group.key]!.splice(index, 1)"
+                    ><template #icon
+                      ><Trash2 aria-hidden="true" class="size-4" /></template
                     >{{ $t('content-editor.remove') }}</Button
                   >
                 </Space>
@@ -320,6 +335,7 @@ function addField(block: ContentSection | CustomSection) {
           size="small"
           :disabled="disabled || customFields.length >= 40"
           @click="addField(selected)"
+          ><template #icon><Plus aria-hidden="true" class="size-4" /></template
           >{{ $t('content-editor.addField') }}</Button
         ></template
       >
@@ -363,18 +379,21 @@ function addField(block: ContentSection | CustomSection) {
                 size="small"
                 :disabled="index === 0"
                 @click="orderedMove(customFields, index, -1)"
+                ><template #icon
+                  ><ArrowUp aria-hidden="true" class="size-4" /></template
                 >{{ $t('content-editor.moveUp') }}</Button
               >
               <Button
                 size="small"
                 :disabled="index === customFields.length - 1"
                 @click="orderedMove(customFields, index, 1)"
+                ><template #icon
+                  ><ArrowDown aria-hidden="true" class="size-4" /></template
                 >{{ $t('content-editor.moveDown') }}</Button
               >
-              <Button
-                size="small"
-                danger
-                @click="customFields.splice(index, 1)"
+              <Button size="small" danger @click="customFields.splice(index, 1)"
+                ><template #icon
+                  ><Trash2 aria-hidden="true" class="size-4" /></template
                 >{{ $t('content-editor.remove') }}</Button
               >
             </Space>

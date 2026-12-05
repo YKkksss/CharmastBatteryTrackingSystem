@@ -12,7 +12,7 @@ import {
 import { useRoute } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Plus, Search } from '@vben/icons';
+import { Building2, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { useSessionStorage } from '@vueuse/core';
@@ -229,9 +229,11 @@ watch(
       type="error"
     >
       <template #action>
-        <Button size="small" @click="loadRequest += 1">{{
-          $t('page.brand.reload')
-        }}</Button>
+        <Button size="small" @click="loadRequest += 1"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('page.brand.reload') }}</Button
+        >
       </template>
     </Alert>
     <Card v-else-if="!visibleBrands.length">
@@ -271,12 +273,13 @@ watch(
         <h2 class="mt-4 min-w-0 text-lg font-semibold leading-tight">
           <button
             type="button"
-            class="block max-w-full truncate text-left hover:text-primary"
+            class="inline-flex max-w-full items-center gap-2 text-left hover:text-primary"
             :aria-pressed="brand.id === savedBrandId"
             :title="brand.internal_name"
             @click="selectBrand(brand)"
           >
-            {{ brand.internal_name }}
+            <Building2 aria-hidden="true" class="size-4 shrink-0" />
+            <span class="truncate">{{ brand.internal_name }}</span>
           </button>
         </h2>
         <p
@@ -352,7 +355,9 @@ watch(
               aria-haspopup="dialog"
               type="default"
               @click="openProfile($event, brand)"
-            >
+              ><template #icon
+                ><SquarePen aria-hidden="true" class="size-4"
+              /></template>
               {{
                 $t(
                   isAdmin && brand.status === 'active'

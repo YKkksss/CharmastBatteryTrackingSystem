@@ -6,7 +6,7 @@ import type { CatalogModel } from '#/api/core/catalog';
 import { computed, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { Plus, Search } from '@vben/icons';
+import { Eraser, Eye, List, Plus, RotateCw, Search } from '@vben/icons';
 
 import {
   Alert,
@@ -198,9 +198,10 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button v-if="brands?.length" @click="openBatches">{{
-        $t('catalog.openBatches')
-      }}</Button>
+      <Button v-if="brands?.length" @click="openBatches"
+        ><template #icon><List aria-hidden="true" class="size-4" /></template
+        >{{ $t('catalog.openBatches') }}</Button
+      >
       <Button v-if="canCreate" type="primary" @click="editor?.open()">
         <template #icon><Plus class="size-4" /></template>
         {{ $t('catalog.addModel') }}
@@ -208,7 +209,11 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
     </template>
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <div class="overflow-hidden rounded-lg border border-border bg-card">
@@ -247,8 +252,16 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
           allow-clear
           @change="changeStatus"
         />
-        <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
-        <Button @click="resetSearch">{{ $t('catalog.clear') }}</Button>
+        <Button html-type="submit"
+          ><template #icon
+            ><Search aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.filter') }}</Button
+        >
+        <Button @click="resetSearch"
+          ><template #icon
+            ><Eraser aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.clear') }}</Button
+        >
       </form>
       <Alert
         v-if="missingBrand"
@@ -301,7 +314,9 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
               type="link"
               size="small"
               @click="openDetails(record.brand_id, record.id, $event)"
-            >
+              ><template #icon
+                ><Eye aria-hidden="true" class="size-4"
+              /></template>
               {{ $t('catalog.details') }}
             </Button>
           </template>

@@ -7,9 +7,23 @@ import type {
   BatchIntakeRun,
 } from '#/api/core/batch-intake';
 
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import { computed, h, nextTick, ref, shallowRef, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 
+import {
+  ArrowLeft,
+  Check,
+  ClipboardPaste,
+  Download,
+  Eye,
+  LocateFixed,
+  Plus,
+  RotateCw,
+  SquareCheckBig,
+  SquarePen,
+  Trash2,
+  X,
+} from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import {
@@ -417,23 +431,33 @@ function batchLocation(id: string) {
           :disabled="validating"
           :loading="downloading"
           @click="downloadTemplate"
-        >
+          ><template #icon
+            ><Download aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('batch-intake.downloadTemplate') }}
         </Button>
-        <Button :disabled="validating" @click="showPaste">{{
-          $t('batch-intake.paste')
-        }}</Button>
-        <Button :loading="validating" type="primary" @click="validateRows">{{
-          $t('batch-intake.validate')
-        }}</Button>
+        <Button :disabled="validating" @click="showPaste"
+          ><template #icon
+            ><ClipboardPaste aria-hidden="true" class="size-4" /></template
+          >{{ $t('batch-intake.paste') }}</Button
+        >
+        <Button :loading="validating" type="primary" @click="validateRows"
+          ><template #icon
+            ><SquareCheckBig aria-hidden="true" class="size-4" /></template
+          >{{ $t('batch-intake.validate') }}</Button
+        >
       </template>
       <template v-else-if="step === 1">
-        <Button :disabled="!canContinueEditing" @click="editRows()">{{
-          $t('batch-intake.edit')
-        }}</Button>
+        <Button :disabled="!canContinueEditing" @click="editRows()"
+          ><template #icon
+            ><SquarePen aria-hidden="true" class="size-4" /></template
+          >{{ $t('batch-intake.edit') }}</Button
+        >
         <Button
           :disabled="!problemRows.length || confirming"
           @click="downloadErrors"
+          ><template #icon
+            ><Download aria-hidden="true" class="size-4" /></template
           >{{ $t('batch-intake.downloadErrors') }}</Button
         >
         <Button
@@ -441,7 +465,9 @@ function batchLocation(id: string) {
           :loading="confirming"
           type="primary"
           @click="confirmDrafts"
-        >
+          ><template #icon
+            ><Check aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('batch-intake.confirm') }}
         </Button>
       </template>
@@ -452,6 +478,8 @@ function batchLocation(id: string) {
         <Button
           :disabled="validating"
           :type="step === 2 ? 'primary' : 'default'"
+          ><template #icon
+            ><ArrowLeft aria-hidden="true" class="size-4" /></template
           >{{ $t('batch-intake.backToList') }}</Button
         >
       </RouterLink>
@@ -485,9 +513,11 @@ function batchLocation(id: string) {
         type="warning"
       >
         <template #action>
-          <Button size="small" @click="choices.reloadChoices">{{
-            $t('catalog.reload')
-          }}</Button>
+          <Button size="small" @click="choices.reloadChoices"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          >
         </template>
       </Alert>
       <div class="overflow-hidden rounded-lg border border-border bg-card">
@@ -577,6 +607,8 @@ function batchLocation(id: string) {
               size="small"
               type="link"
               @click="removeRow(record.row_no)"
+              ><template #icon
+                ><Trash2 aria-hidden="true" class="size-4" /></template
               >{{ $t('batch-intake.remove') }}</Button
             >
           </template>
@@ -591,6 +623,8 @@ function batchLocation(id: string) {
           <Button
             :disabled="rows.length >= intakeRowLimit || validating"
             @click="addRow"
+            ><template #icon
+              ><Plus aria-hidden="true" class="size-4" /></template
             >{{ $t('batch-intake.add') }}</Button
           >
           <span class="text-sm text-muted-foreground">{{
@@ -617,9 +651,11 @@ function batchLocation(id: string) {
         type="error"
       >
         <template #action>
-          <Button size="small" @click="loadResults">{{
-            $t('catalog.reload')
-          }}</Button>
+          <Button size="small" @click="loadResults"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          >
         </template>
       </Alert>
       <div class="overflow-hidden rounded-lg border border-border bg-card">
@@ -670,17 +706,20 @@ function batchLocation(id: string) {
                 size="small"
                 type="link"
                 @click="editRows(record.source_row)"
-              >
+                ><template #icon
+                  ><LocateFixed aria-hidden="true" class="size-4"
+                /></template>
                 {{ $t('batch-intake.locate') }}
               </Button>
               <RouterLink
                 v-if="record.batch_id || record.existing_batch_id"
-                class="text-primary"
+                class="inline-flex items-center gap-1.5 text-primary"
                 :target="record.existing_batch_id ? '_blank' : undefined"
                 :to="
                   batchLocation(record.batch_id ?? record.existing_batch_id!)
                 "
               >
+                <Eye aria-hidden="true" class="size-4" />
                 {{
                   $t(
                     record.batch_id
@@ -734,7 +773,9 @@ function batchLocation(id: string) {
 
   <Modal
     v-model:open="pasteOpen"
+    :cancel-button-props="{ icon: h(X, { class: 'size-4' }) }"
     :cancel-text="$t('catalog.cancel')"
+    :ok-button-props="{ icon: h(Plus, { class: 'size-4' }) }"
     :ok-text="$t('batch-intake.pasteAdd')"
     :title="$t('batch-intake.paste')"
     @ok="pasteRows"

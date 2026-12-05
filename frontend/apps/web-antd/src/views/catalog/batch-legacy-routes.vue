@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { Link2, RotateCw, X } from '@vben/icons';
+
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type {
@@ -6,7 +8,7 @@ import type {
   BatchLegacyAliasInput,
 } from '#/api/core/catalog';
 
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue';
 
 import {
   Alert,
@@ -247,14 +249,15 @@ defineExpose({ open });
     centered
   >
     <template #footer>
-      <Button :disabled="modalOpen" @click="opened = false">
+      <Button :disabled="modalOpen" @click="opened = false"
+        ><template #icon><X aria-hidden="true" class="size-4" /></template>
         {{ $t('catalog.cancel') }}
       </Button>
       <Button
         :disabled="modalOpen || !canSubmit"
         type="primary"
         @click="openForm"
-      >
+        ><template #icon><Link2 aria-hidden="true" class="size-4" /></template>
         {{ $t('catalog.legacyRegister') }}
       </Button>
     </template>
@@ -267,14 +270,20 @@ defineExpose({ open });
       />
       <Alert v-if="routeError" :message="routeError" show-icon type="error">
         <template #action>
-          <Button size="small" @click="reloadRoute">
+          <Button size="small" @click="reloadRoute"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4"
+            /></template>
             {{ $t('catalog.reload') }}
           </Button>
         </template>
       </Alert>
       <Alert v-else-if="listError" :message="listError" show-icon type="error">
         <template #action>
-          <Button size="small" @click="reloadAliases">
+          <Button size="small" @click="reloadAliases"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4"
+            /></template>
             {{ $t('catalog.reload') }}
           </Button>
         </template>
@@ -349,13 +358,19 @@ defineExpose({ open });
 
   <Modal
     v-model:open="modalOpen"
-    :cancel-button-props="{ disabled: submitting }"
+    :cancel-button-props="{
+      disabled: submitting,
+      icon: h(X, { class: 'size-4' }),
+    }"
     :cancel-text="$t('catalog.cancel')"
     :closable="!submitting"
     :confirm-loading="submitting"
     :keyboard="!submitting"
     :mask-closable="!submitting"
-    :ok-button-props="{ disabled: !canSubmit }"
+    :ok-button-props="{
+      disabled: !canSubmit,
+      icon: h(Link2, { class: 'size-4' }),
+    }"
     :ok-text="$t('catalog.legacyRegister')"
     :title="$t('catalog.legacyRegisterTitle')"
     :width="'min(640px, calc(100vw - 32px))'"
@@ -375,7 +390,10 @@ defineExpose({ open });
       :type="versionChanged ? 'warning' : 'error'"
     >
       <template v-if="versionChanged && routeError" #action>
-        <Button :loading="routeLoading" size="small" @click="reloadRoute">
+        <Button :loading="routeLoading" size="small" @click="reloadRoute"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('catalog.reload') }}
         </Button>
       </template>

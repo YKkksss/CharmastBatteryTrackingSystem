@@ -1,6 +1,7 @@
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, h, onBeforeUnmount, ref, watch } from 'vue';
 
+import { Eye, RotateCw, Trash2, X } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -127,7 +128,7 @@ async function submit() {
 <template>
   <Modal
     v-model:open="visible"
-    :cancel-button-props="{ disabled: saving }"
+    :cancel-button-props="{ disabled: saving, icon: h(X, { class: 'size-4' }) }"
     :cancel-text="$t('catalog.cancel')"
     :closable="!saving"
     :confirm-loading="saving"
@@ -136,6 +137,7 @@ async function submit() {
     :ok-button-props="{
       danger: true,
       disabled: !permitted || !affirmed || !text,
+      icon: h(Trash2, { class: 'size-4' }),
     }"
     :ok-text="$t('batch-deletion.execute')"
     :title="$t('batch-deletion.title')"
@@ -145,7 +147,11 @@ async function submit() {
     <Skeleton v-if="loading" active />
     <Alert v-else-if="loadError" :message="loadError" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <div v-else-if="preview" class="space-y-4">
@@ -174,11 +180,10 @@ async function submit() {
             v-if="preview.batch.canonical_url"
             :label="$t('batch-deletion.address')"
           >
-            <Button
-              type="link"
-              size="small"
-              @click="showAddress = !showAddress"
-            >
+            <Button type="link" size="small" @click="showAddress = !showAddress"
+              ><template #icon
+                ><Eye aria-hidden="true" class="size-4"
+              /></template>
               {{ $t('batch-deletion.showAddress') }}
             </Button>
           </DescriptionsItem>

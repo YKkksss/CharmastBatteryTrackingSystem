@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { ArrowLeft, Check, History, RotateCw, Search } from '@vben/icons';
+
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { AuthorizedFileVersion, LibraryFile } from '#/api/core/files';
@@ -119,9 +121,11 @@ function selectVersion(version: AuthorizedFileVersion) {
   <div class="grid gap-4">
     <template v-if="file">
       <div class="flex flex-wrap items-center gap-3">
-        <Button size="small" @click="file = undefined">{{
-          $t('attachments.backToLibrary')
-        }}</Button>
+        <Button size="small" @click="file = undefined"
+          ><template #icon
+            ><ArrowLeft aria-hidden="true" class="size-4" /></template
+          >{{ $t('attachments.backToLibrary') }}</Button
+        >
         <strong class="break-all">{{ file.display_name }}</strong>
       </div>
       <Alert
@@ -131,9 +135,11 @@ function selectVersion(version: AuthorizedFileVersion) {
         type="error"
       >
         <template #action
-          ><Button size="small" @click="versions.reload">{{
-            $t('catalog.reload')
-          }}</Button></template
+          ><Button size="small" @click="versions.reload"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          ></template
         >
       </Alert>
       <Table
@@ -164,6 +170,8 @@ function selectVersion(version: AuthorizedFileVersion) {
               size="small"
               :disabled="disabled"
               @click="selectVersion(record as AuthorizedFileVersion)"
+              ><template #icon
+                ><Check aria-hidden="true" class="size-4" /></template
               >{{ $t('attachments.selectFile') }}</Button
             >
           </div>
@@ -208,7 +216,11 @@ function selectVersion(version: AuthorizedFileVersion) {
           allow-clear
           @change="page = 1"
         />
-        <Button html-type="submit">{{ $t('files.apply') }}</Button>
+        <Button html-type="submit"
+          ><template #icon
+            ><Search aria-hidden="true" class="size-4" /></template
+          >{{ $t('files.apply') }}</Button
+        >
       </Form>
       <Alert
         v-if="library.error.value || categories.error.value"
@@ -217,9 +229,9 @@ function selectVersion(version: AuthorizedFileVersion) {
         type="error"
       >
         <template #action>
-          <Button
-            size="small"
-            @click="(library.reload(), categories.reload())"
+          <Button size="small" @click="(library.reload(), categories.reload())"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
             >{{ $t('catalog.reload') }}</Button
           >
         </template>
@@ -260,12 +272,16 @@ function selectVersion(version: AuthorizedFileVersion) {
               size="small"
               type="link"
               @click="showVersions(record as LibraryFile)"
+              ><template #icon
+                ><History aria-hidden="true" class="size-4" /></template
               >{{ $t('attachments.versions') }}</Button
             >
             <Button
               size="small"
               :disabled="disabled"
               @click="selectLatest(record as LibraryFile)"
+              ><template #icon
+                ><Check aria-hidden="true" class="size-4" /></template
               >{{ $t('attachments.selectFile') }}</Button
             >
           </div>

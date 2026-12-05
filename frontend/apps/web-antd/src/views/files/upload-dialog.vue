@@ -14,7 +14,7 @@ import {
   watch,
 } from 'vue';
 
-import { Inbox } from '@vben/icons';
+import { Inbox, RotateCw, Square, Trash2, Upload, X } from '@vben/icons';
 
 import {
   Alert,
@@ -279,7 +279,9 @@ function retry(item: UploadItem) {
                 size="small"
                 :disabled="running || !uploadRequest(item)"
                 @click="retry(item)"
-              >
+                ><template #icon
+                  ><RotateCw aria-hidden="true" class="size-4"
+                /></template>
                 {{ $t('files.retry') }}
               </Button>
               <Button
@@ -288,7 +290,9 @@ function retry(item: UploadItem) {
                 type="text"
                 :disabled="running"
                 @click="removeItem(item.id)"
-              >
+                ><template #icon
+                  ><Trash2 aria-hidden="true" class="size-4"
+                /></template>
                 {{ $t('files.remove') }}
               </Button>
             </div>
@@ -404,18 +408,24 @@ function retry(item: UploadItem) {
           {{ $t('files.saveAfterVerify') }}
         </p>
         <div class="flex justify-end gap-2">
-          <Button v-if="running" @click="controller?.abort()">
+          <Button v-if="running" @click="controller?.abort()"
+            ><template #icon
+              ><Square aria-hidden="true" class="size-4"
+            /></template>
             {{ $t('files.stopUpload') }}
           </Button>
-          <Button v-else @click="opened = false">{{
-            $t('files.close')
-          }}</Button>
+          <Button v-else @click="opened = false"
+            ><template #icon><X aria-hidden="true" class="size-4" /></template
+            >{{ $t('files.close') }}</Button
+          >
           <Button
             type="primary"
             :loading="running"
             :disabled="!requests.length"
             @click="submit(requests)"
-          >
+            ><template #icon
+              ><Upload aria-hidden="true" class="size-4"
+            /></template>
             {{ $t('files.uploadAndSave', { count: requests.length }) }}
           </Button>
         </div>

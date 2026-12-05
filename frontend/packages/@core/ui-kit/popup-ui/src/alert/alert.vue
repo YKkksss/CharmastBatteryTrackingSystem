@@ -7,6 +7,7 @@ import { computed, h, nextTick, ref } from 'vue';
 
 import { useSimpleLocale } from '@vben-core/composables';
 import {
+  Check,
   CircleAlert,
   CircleCheckBig,
   CircleHelp,
@@ -201,6 +202,9 @@ async function handleOpenChange(val: boolean) {
               variant="outline"
               @click="handleCancel"
             >
+              <template v-if="components.DefaultButton" #icon>
+                <X aria-hidden="true" class="size-4" />
+              </template>
               {{ cancelText || $t('common.cancel') }}
             </component>
           </AlertDialogCancel>
@@ -210,6 +214,9 @@ async function handleOpenChange(val: boolean) {
               :loading="loading"
               @click="handleConfirm"
             >
+              <template v-if="components.PrimaryButton" #icon>
+                <Check aria-hidden="true" class="size-4" />
+              </template>
               {{ confirmText || $t('common.confirm') }}
             </component>
           </AlertDialogAction>

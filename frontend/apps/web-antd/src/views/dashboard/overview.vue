@@ -13,6 +13,7 @@ import {
   Inbox,
   LayoutGrid,
   List as ListIcon,
+  ListFilter,
   LoaderCircle,
   RotateCw,
 } from '@vben/icons';
@@ -231,9 +232,11 @@ function reload() {
           </Button>
         </div>
         <RouterLink v-slot="{ href, navigate }" :to="batchEntry" custom>
-          <Button :href="href" type="primary" @click="navigate">
+          <Button :href="href" type="primary" @click="navigate"
+            ><template #icon
+              ><ListIcon aria-hidden="true" class="size-4"
+            /></template>
             {{ $t('page.dashboard.viewBatches') }}
-            <ChevronRight class="size-4" aria-hidden="true" />
           </Button>
         </RouterLink>
       </div>
@@ -307,9 +310,10 @@ function reload() {
           type="link"
           class="dashboard-metric-action !h-auto !p-0"
           @click="showBrands(metric.key)"
-        >
+          ><template #icon
+            ><ListFilter aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('page.dashboard.byBrand') }}
-          <ChevronRight class="size-4" aria-hidden="true" />
         </Button>
       </Card>
     </div>

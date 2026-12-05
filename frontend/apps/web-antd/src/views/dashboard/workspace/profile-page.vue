@@ -4,7 +4,7 @@ import type { BrandWorkspace } from '#/api/core/brands';
 import { computed, shallowRef, useTemplateRef } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 
-import { ArrowLeft } from '@vben/icons';
+import { ArrowLeft, RotateCw, Save } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { Alert, Button, Card, message, Skeleton } from 'ant-design-vue';
@@ -70,9 +70,11 @@ function onSaved(updated: BrandWorkspace) {
     </h1>
     <Alert v-if="error" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{
-          $t('page.brand.reload')
-        }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('page.brand.reload') }}</Button
+        >
       </template>
     </Alert>
     <Card v-else>
@@ -91,7 +93,7 @@ function onSaved(updated: BrandWorkspace) {
           :disabled="!profile.canSave"
           :loading="profile.saving"
           @click="profile.save()"
-        >
+          ><template #icon><Save aria-hidden="true" class="size-4" /></template>
           {{ $t('page.brand.save') }}
         </Button>
       </div>

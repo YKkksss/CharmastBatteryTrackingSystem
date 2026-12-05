@@ -16,7 +16,14 @@ import {
   useId,
 } from 'vue';
 
-import { CircleHelp, ExternalLink, ImagePlus } from '@vben/icons';
+import {
+  ArrowRightLeft,
+  CircleHelp,
+  ExternalLink,
+  ImagePlus,
+  RotateCw,
+  Trash2,
+} from '@vben/icons';
 import {
   Alert,
   Button,
@@ -243,7 +250,10 @@ defineExpose({ canEdit, canSave, reload, save, saving });
   <section :aria-busy="loading">
     <Alert v-if="error" class="mb-4" :message="error" show-icon type="error">
       <template v-if="needsReload" #action>
-        <Button size="small" @click="reload">
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('page.brand.reload') }}
         </Button>
       </template>
@@ -396,7 +406,10 @@ defineExpose({ canEdit, canSave, reload, save, saving });
                 :disabled="!canSave"
                 :show-upload-list="false"
               >
-                <Button :disabled="!canSave" :loading="readingLogo">
+                <Button :disabled="!canSave" :loading="readingLogo"
+                  ><template #icon
+                    ><ArrowRightLeft aria-hidden="true" class="size-4"
+                  /></template>
                   {{
                     $t(
                       logoUrl
@@ -412,7 +425,9 @@ defineExpose({ canEdit, canSave, reload, save, saving });
                 :disabled="!canSave"
                 type="text"
                 @click="removeLogo"
-              >
+                ><template #icon
+                  ><Trash2 aria-hidden="true" class="size-4"
+                /></template>
                 {{ $t('page.brand.removeLogo') }}
               </Button>
             </Space>

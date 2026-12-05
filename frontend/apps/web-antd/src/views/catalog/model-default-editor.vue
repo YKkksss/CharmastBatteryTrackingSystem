@@ -9,6 +9,7 @@ import { onScopeDispose, ref, shallowRef } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
+import { RotateCw } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -126,9 +127,11 @@ defineExpose({ open });
   >
     <Alert v-if="error" :message="error" show-icon type="error">
       <template v-if="stale || !snapshot" #action>
-        <Button size="small" @click="readLatest">{{
-          $t('catalog.reload')
-        }}</Button>
+        <Button size="small" @click="readLatest"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <Alert

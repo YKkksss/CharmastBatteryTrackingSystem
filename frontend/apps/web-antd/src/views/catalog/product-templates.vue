@@ -1,17 +1,19 @@
 <script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
 import type { ProductTemplate } from '#/api/core/product-content';
 
 import { computed, ref, useTemplateRef } from 'vue';
 
-import { IconifyIcon, Plus, Search } from '@vben/icons';
+import { Plus, RotateCw, Search, SquarePen } from '@vben/icons';
 
 import {
   Alert,
   Button,
-  Card,
   Empty,
   Input,
   Skeleton,
+  Table,
   Tag,
 } from 'ant-design-vue';
 
@@ -48,6 +50,14 @@ const data = useCatalogLoad(
   ([id, q, current, limit], signal) =>
     contentApi.templates(id, q, current, limit, signal),
 );
+
+const columns = computed<TableColumnsType<ProductTemplate>>(() => [
+  { dataIndex: 'name', title: $t('content-editor.templateName'), width: 220 },
+  { dataIndex: 'description', title: $t('content-editor.templateDescription') },
+  { key: 'version', title: $t('content-editor.templateVersion'), width: 130 },
+  { key: 'updated_at', title: $t('catalog.recentChange'), width: 170 },
+  { key: 'actions', title: $t('catalog.operations'), width: 180 },
+]);
 
 function changeBrand(value: string) {
   brandId.value = value;
@@ -94,91 +104,107 @@ function open(item?: ProductTemplate) {
         :disabled="brand.status !== 'active'"
         @click="open()"
       >
-        <template #icon><Plus class="size-4" /></template
-        >{{ $t('content-editor.newTemplate') }}
+        <template #icon><Plus aria-hidden="true" class="size-4" /></template>
+        {{ $t('content-editor.newTemplate') }}
       </Button>
     </template>
-    <form
-      v-if="brand"
-      class="mb-4 flex flex-wrap gap-2"
-      @submit.prevent="searchTemplates"
-    >
-      <Input
-        v-model:value="search"
-        class="!w-64"
-        :maxlength="120"
-        :placeholder="$t('content-editor.templateName')"
-        allow-clear
-        @press-enter="searchTemplates"
+    <div class="overflow-hidden rounded-lg border border-border bg-card">
+      <form
+        v-if="brand"
+        class="flex flex-wrap items-center gap-2 p-3"
+        @submit.prevent="searchTemplates"
       >
-        <template #prefix
-          ><Search class="size-4 text-muted-foreground"
-        /></template>
-      </Input>
-      <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
-    </form>
-    <Alert
-      v-if="data.error.value"
-      :message="data.error.value"
-      type="error"
-      show-icon
-    >
-      <template #action
-        ><Button size="small" @click="data.reload()">{{
-          $t('catalog.reload')
-        }}</Button></template
-      >
-    </Alert>
-    <Skeleton v-else-if="data.loading.value && !data.data.value" active />
-    <Empty
-      v-else-if="!data.data.value?.items.length"
-      class="rounded-lg border border-border bg-card py-8"
-      :description="$t('catalog.noItems')"
-    />
-    <template v-else>
-      <div class="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
-        <Card
-          v-for="item in data.data.value.items"
-          :key="item.id"
-          :body-style="{ height: '100%' }"
+        <Input
+          v-model:value="search"
+          class="!w-64 max-w-full"
+          :maxlength="120"
+          :placeholder="$t('content-editor.templateName')"
+          allow-clear
+          @press-enter="searchTemplates"
         >
-          <div class="flex h-full flex-col gap-3">
-            <div class="flex items-start justify-between gap-2">
-              <div
-                class="inline-flex size-10 items-center justify-center rounded-lg bg-primary/10 text-primary"
-              >
-                <IconifyIcon icon="lucide:file-text" class="size-5" />
-              </div>
-              <Tag color="blue" class="m-0">{{
-                $t('content-editor.sourceVersion', { version: item.version })
-              }}</Tag>
-            </div>
-            <h2 class="break-words text-base font-semibold">{{ item.name }}</h2>
-            <p
-              v-if="item.description"
-              class="break-words text-sm text-muted-foreground"
-            >
-              {{ item.description }}
-            </p>
-            <div
-              class="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3"
-            >
-              <span class="text-xs text-muted-foreground">{{
-                displayTime(item.updated_at)
-              }}</span>
-              <Button size="small" @click="open(item)">{{
-                $t(
-                  brand?.status === 'active'
-                    ? 'content-editor.editTemplate'
-                    : 'catalog.view',
-                )
-              }}</Button>
-            </div>
-          </div>
-        </Card>
-      </div>
+          <template #prefix
+            ><Search class="size-4 text-muted-foreground"
+          /></template>
+        </Input>
+        <Button html-type="submit"
+          ><template #icon
+            ><Search aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.filter') }}</Button
+        >
+      </form>
+      <Alert
+        v-if="data.error.value"
+        :message="data.error.value"
+        class="m-3"
+        type="error"
+        show-icon
+      >
+        <template #action>
+          <Button size="small" @click="data.reload()"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          >
+        </template>
+      </Alert>
+      <Skeleton
+        v-else-if="data.loading.value && !data.data.value"
+        class="p-4"
+        active
+      />
+      <Table
+        v-else
+        class="catalog-table"
+        :columns="columns"
+        :data-source="data.data.value?.items ?? []"
+        :loading="{ spinning: data.loading.value, delay: 200 }"
+        :pagination="false"
+        :scroll="{ x: 820 }"
+        row-key="id"
+      >
+        <template #emptyText>
+          <Empty
+            :image="Empty.PRESENTED_IMAGE_SIMPLE"
+            :description="$t('catalog.noItems')"
+          />
+        </template>
+        <template #bodyCell="{ column, record, text }">
+          <span
+            v-if="column.dataIndex === 'name'"
+            class="break-words font-medium"
+            >{{ text }}</span
+          >
+          <span
+            v-else-if="column.dataIndex === 'description'"
+            class="break-words"
+            >{{ text || '—' }}</span
+          >
+          <Tag v-else-if="column.key === 'version'" color="blue">{{
+            record.version
+          }}</Tag>
+          <template v-else-if="column.key === 'updated_at'">{{
+            displayTime(record.updated_at)
+          }}</template>
+          <Button
+            v-else-if="column.key === 'actions'"
+            type="link"
+            size="small"
+            @click="open(record as ProductTemplate)"
+            ><template #icon
+              ><SquarePen aria-hidden="true" class="size-4"
+            /></template>
+            {{
+              $t(
+                brand?.status === 'active'
+                  ? 'content-editor.editTemplate'
+                  : 'catalog.view',
+              )
+            }}
+          </Button>
+        </template>
+      </Table>
       <CatalogPagination
-        class="mt-4 rounded-lg border border-border"
+        v-if="data.data.value"
         :current="page"
         :page-size="size"
         :total="data.data.value.total"
@@ -189,7 +215,7 @@ function open(item?: ProductTemplate) {
           }
         "
       />
-    </template>
+    </div>
     <ContentEditorDrawer ref="editor" @saved="data.reload()" />
   </CatalogPage>
 </template>

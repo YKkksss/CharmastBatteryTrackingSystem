@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { Download, Eraser, Eye, RotateCw, Search, Upload } from '@vben/icons';
+
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { LibraryFile } from '#/api/core/files';
@@ -164,7 +166,7 @@ function refreshOptions() {
         type="primary"
         :disabled="!allowedBrands.length || !categoryOptions.length"
         @click="showUpload = true"
-      >
+        ><template #icon><Upload aria-hidden="true" class="size-4" /></template>
         {{ $t('files.upload') }}
       </Button>
     </header>
@@ -176,14 +178,20 @@ function refreshOptions() {
       type="warning"
     >
       <template #action>
-        <Button size="small" @click="refreshOptions">{{
-          $t('catalog.reload')
-        }}</Button>
+        <Button size="small" @click="refreshOptions"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <div class="overflow-hidden rounded-lg border border-border bg-card">
@@ -227,8 +235,16 @@ function refreshOptions() {
           class="w-24"
           allow-clear
         />
-        <Button html-type="submit">{{ $t('files.apply') }}</Button>
-        <Button type="text" @click="clear">{{ $t('files.reset') }}</Button>
+        <Button html-type="submit"
+          ><template #icon
+            ><Search aria-hidden="true" class="size-4" /></template
+          >{{ $t('files.apply') }}</Button
+        >
+        <Button type="text" @click="clear"
+          ><template #icon
+            ><Eraser aria-hidden="true" class="size-4" /></template
+          >{{ $t('files.reset') }}</Button
+        >
       </form>
       <Skeleton v-if="loading && !data" active class="p-4" />
       <Table
@@ -273,16 +289,20 @@ function refreshOptions() {
             class="flex justify-center gap-3"
           >
             <a
-              class="text-primary hover:underline"
+              class="inline-flex items-center gap-1.5 text-primary hover:underline"
               :href="fileContentUrl(record.id, record.current_version.id)"
               target="_blank"
               rel="noopener noreferrer"
-              >{{ $t('files.preview') }}</a
+              ><Eye aria-hidden="true" class="size-4" />{{
+                $t('files.preview')
+              }}</a
             >
             <a
-              class="text-primary hover:underline"
+              class="inline-flex items-center gap-1.5 text-primary hover:underline"
               :href="fileContentUrl(record.id, record.current_version.id, true)"
-              >{{ $t('files.download') }}</a
+              ><Download aria-hidden="true" class="size-4" />{{
+                $t('files.download')
+              }}</a
             >
           </div>
         </template>

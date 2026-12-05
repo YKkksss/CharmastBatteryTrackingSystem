@@ -17,7 +17,7 @@ import {
   usePriorityValues,
   useSimpleLocale,
 } from '@vben-core/composables';
-import { X } from '@vben-core/icons';
+import { Check, X } from '@vben-core/icons';
 import {
   Separator,
   Sheet,
@@ -337,6 +337,9 @@ const getForceMount = computed(() => {
             :disabled="submitting"
             @click="() => drawerApi?.onCancel()"
           >
+            <template v-if="components.DefaultButton" #icon>
+              <X aria-hidden="true" class="size-4" />
+            </template>
             <slot name="cancelText">
               {{ cancelText || $t('common.cancel') }}
             </slot>
@@ -348,6 +351,11 @@ const getForceMount = computed(() => {
             :loading="confirmLoading || submitting"
             @click="() => drawerApi?.onConfirm()"
           >
+            <template v-if="components.PrimaryButton" #icon>
+              <slot name="confirmIcon"
+                ><Check aria-hidden="true" class="size-4"
+              /></slot>
+            </template>
             <slot name="confirmText">
               {{ confirmText || $t('common.confirm') }}
             </slot>

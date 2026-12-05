@@ -14,6 +14,8 @@
   "noDefaultTemplate": "使用型号默认资料",
   "sourceVersion": "草稿版本 {version}",
   "sourceLanguage": "资料语言",
+  "sourceLanguageAvailability": "目前可维护英语和简体中文，其余语言随翻译功能开放。",
+  "templateVersion": "版本",
   "summary": {
     "heading": "页面标题",
     "page_title": "浏览器标题",

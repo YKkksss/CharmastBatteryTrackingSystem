@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RotateCw } from '@vben/icons';
 import { Alert, Button, Select, Skeleton } from 'ant-design-vue';
 
 import StaffPage from '#/components/staff-page.vue';
@@ -55,9 +56,11 @@ function selectBrand(value: unknown) {
         type="error"
       >
         <template #action>
-          <Button size="small" @click="emit('retry')">{{
-            $t('catalog.reload')
-          }}</Button>
+          <Button size="small" @click="emit('retry')"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          >
         </template>
       </Alert>
       <slot v-else-if="brandId || allowAllBrands"></slot>

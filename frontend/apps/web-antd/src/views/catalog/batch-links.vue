@@ -7,7 +7,7 @@ import { computed, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Download, Search } from '@vben/icons';
+import { Copy, Download, Eraser, RotateCw, Search } from '@vben/icons';
 import { useClipboard } from '@vueuse/core';
 import {
   Alert,
@@ -346,7 +346,11 @@ async function submitExport() {
               })
           "
         />
-        <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+        <Button html-type="submit"
+          ><template #icon
+            ><Search aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.filter') }}</Button
+        >
         <Button
           type="text"
           @click="
@@ -359,7 +363,9 @@ async function submitExport() {
               verification: '',
             })
           "
-        >
+          ><template #icon
+            ><Eraser aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('qr.reset') }}
         </Button>
         <span v-if="selections.size" class="text-sm text-muted-foreground">{{
@@ -374,9 +380,11 @@ async function submitExport() {
         type="error"
       >
         <template v-if="error" #action
-          ><Button size="small" @click="reload">{{
-            $t('catalog.reload')
-          }}</Button></template
+          ><Button size="small" @click="reload"
+            ><template #icon
+              ><RotateCw aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.reload') }}</Button
+          ></template
         >
       </Alert>
       <Table
@@ -446,6 +454,8 @@ async function submitExport() {
                 type="link"
                 :disabled="!record.qr_url"
                 @click="copyLink(record.qr_url)"
+                ><template #icon
+                  ><Copy aria-hidden="true" class="size-4" /></template
                 >{{ $t('qr.copy') }}</Button
               >
               <Button
@@ -453,7 +463,9 @@ async function submitExport() {
                 type="link"
                 :disabled="Boolean(record.blocked_reason)"
                 @click="openExport('single', [record as BatchLink])"
-              >
+                ><template #icon
+                  ><Download aria-hidden="true" class="size-4"
+                /></template>
                 {{ $t('qr.single') }}
               </Button>
             </div>

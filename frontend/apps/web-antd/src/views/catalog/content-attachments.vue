@@ -10,6 +10,14 @@ import { computed, ref } from 'vue';
 import { useUserStore } from '@vben/stores';
 
 import {
+  ArrowDown,
+  ArrowRightLeft,
+  ArrowUp,
+  FolderOpen,
+  Trash2,
+  Upload,
+} from '@vben/icons';
+import {
   Alert,
   Button,
   Card,
@@ -124,12 +132,16 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           v-if="user.userInfo?.roles?.includes('admin')"
           size="small"
           @click="uploading = true"
-        >
+          ><template #icon
+            ><Upload aria-hidden="true" class="size-4"
+          /></template>
           {{ $t('content-editor.upload') }}
         </Button>
-        <Button size="small" @click="openPicker()">{{
-          $t('content-editor.addAttachment')
-        }}</Button>
+        <Button size="small" @click="openPicker()"
+          ><template #icon
+            ><FolderOpen aria-hidden="true" class="size-4" /></template
+          >{{ $t('content-editor.addAttachment') }}</Button
+        >
       </Space>
     </template>
     <p v-if="!items.length" class="text-sm text-muted-foreground">
@@ -161,17 +173,23 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
               size="small"
               :disabled="index === 0"
               @click="move(item, items[index - 1])"
+              ><template #icon
+                ><ArrowUp aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.moveUp') }}</Button
             >
             <Button
               size="small"
               :disabled="index === items.length - 1"
               @click="move(item, items[index + 1])"
+              ><template #icon
+                ><ArrowDown aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.moveDown') }}</Button
             >
-            <Button size="small" @click="openPicker(item.slot_key)">{{
-              $t('attachments.replace')
-            }}</Button>
+            <Button size="small" @click="openPicker(item.slot_key)"
+              ><template #icon
+                ><ArrowRightLeft aria-hidden="true" class="size-4" /></template
+              >{{ $t('attachments.replace') }}</Button
+            >
             <Button
               size="small"
               danger
@@ -180,7 +198,9 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
                   (entry) => entry.slot_key !== item.slot_key,
                 )
               "
-            >
+              ><template #icon
+                ><Trash2 aria-hidden="true" class="size-4"
+              /></template>
               {{ $t('content-editor.remove') }}
             </Button>
           </Space>

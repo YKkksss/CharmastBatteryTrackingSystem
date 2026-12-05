@@ -14,6 +14,8 @@
   "noDefaultTemplate": "Use model defaults",
   "sourceVersion": "Draft version {version}",
   "sourceLanguage": "Content language",
+  "sourceLanguageAvailability": "English and Simplified Chinese can be edited now. The other languages will be enabled with translation.",
+  "templateVersion": "Version",
   "summary": {
     "heading": "Page heading",
     "page_title": "Browser title",

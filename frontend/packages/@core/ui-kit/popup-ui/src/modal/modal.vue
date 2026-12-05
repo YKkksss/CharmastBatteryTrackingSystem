@@ -14,7 +14,7 @@ import {
 } from 'vue';
 
 import { usePriorityValues, useSimpleLocale } from '@vben-core/composables';
-import { Expand, Shrink } from '@vben-core/icons';
+import { Check, Expand, Shrink, X } from '@vben-core/icons';
 import {
   Dialog,
   DialogContent,
@@ -373,6 +373,9 @@ function handleClosed() {
             :disabled="submitting"
             @click="() => modalApi?.onCancel()"
           >
+            <template v-if="components.DefaultButton" #icon>
+              <X aria-hidden="true" class="size-4" />
+            </template>
             <slot name="cancelText">
               {{ cancelText || $t('common.cancel') }}
             </slot>
@@ -385,6 +388,11 @@ function handleClosed() {
             :loading="confirmLoading || submitting"
             @click="() => modalApi?.onConfirm()"
           >
+            <template v-if="components.PrimaryButton" #icon>
+              <slot name="confirmIcon"
+                ><Check aria-hidden="true" class="size-4"
+              /></slot>
+            </template>
             <slot name="confirmText">
               {{ confirmText || $t('common.confirm') }}
             </slot>

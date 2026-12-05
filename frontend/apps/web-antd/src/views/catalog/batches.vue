@@ -6,7 +6,16 @@ import type { CatalogBatch } from '#/api/core/catalog';
 import { computed, reactive, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { Search } from '@vben/icons';
+import {
+  Eraser,
+  Eye,
+  ListPlus,
+  Plus,
+  RotateCw,
+  Search,
+  SlidersHorizontal,
+  SquarePen,
+} from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import {
@@ -324,20 +333,26 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button v-if="canIntake" @click="openIntake">{{
-        $t('batch-intake.entry')
-      }}</Button>
+      <Button v-if="canIntake" @click="openIntake"
+        ><template #icon
+          ><ListPlus aria-hidden="true" class="size-4" /></template
+        >{{ $t('batch-intake.entry') }}</Button
+      >
       <Button
         v-if="brand?.status === 'active'"
         type="primary"
         @click="editor?.open()"
-      >
+        ><template #icon><Plus aria-hidden="true" class="size-4" /></template>
         {{ $t('catalog.createBatch') }}
       </Button>
     </template>
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <div class="overflow-hidden rounded-lg border border-border bg-card">
@@ -404,10 +419,16 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :placeholder="$t('catalog.statusFilter')"
             allow-clear
           />
-          <Button :aria-expanded="more" @click="more = !more">{{
-            $t('catalog.moreFilters')
-          }}</Button>
-          <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+          <Button :aria-expanded="more" @click="more = !more"
+            ><template #icon
+              ><SlidersHorizontal aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.moreFilters') }}</Button
+          >
+          <Button html-type="submit"
+            ><template #icon
+              ><Search aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.filter') }}</Button
+          >
         </div>
         <div
           v-if="more"
@@ -471,7 +492,11 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             @update:checked="allowUnassigned"
             >{{ $t('catalog.unassigned') }}</Checkbox
           >
-          <Button @click="reset">{{ $t('catalog.clear') }}</Button>
+          <Button @click="reset"
+            ><template #icon
+              ><Eraser aria-hidden="true" class="size-4" /></template
+            >{{ $t('catalog.clear') }}</Button
+          >
         </div>
         <Alert
           v-if="validation"
@@ -532,13 +557,14 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             class="flex flex-wrap items-center justify-center gap-2"
           >
             <RouterLink
-              class="font-medium text-primary hover:underline"
+              class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
               :to="{
                 name: 'CatalogBatch',
                 params: { brandKey: brand.code, batchId: record.id },
                 query: route.query,
               }"
             >
+              <Eye aria-hidden="true" class="size-4" />
               {{ $t('catalog.view') }}
             </RouterLink>
             <Button
@@ -551,7 +577,9 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
               type="link"
               class="!p-0"
               @click="editScanPage(record as CatalogBatch, $event)"
-            >
+              ><template #icon
+                ><SquarePen aria-hidden="true" class="size-4"
+              /></template>
               {{ $t('content-editor.batchEdit') }}
             </Button>
           </div>

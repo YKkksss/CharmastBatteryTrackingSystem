@@ -1,8 +1,20 @@
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
+import { computed, h, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { Copy } from '@vben/icons';
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  Eye,
+  History,
+  Link2,
+  QrCode,
+  RotateCw,
+  SquarePen,
+  Trash2,
+  X,
+} from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { useClipboard } from '@vueuse/core';
@@ -236,13 +248,14 @@ function finishDeletion() {
     <template #back>
       <RouterLink
         v-if="brand"
-        class="mb-3 inline-block text-sm text-primary hover:underline"
+        class="mb-3 inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
         :to="{
           name: 'CatalogBatches',
           params: { brandKey: brand.code },
           query: route.query,
         }"
       >
+        <ArrowLeft aria-hidden="true" class="size-4" />
         {{ $t('catalog.resetSelection') }}
       </RouterLink>
     </template>
@@ -256,7 +269,11 @@ function finishDeletion() {
         }"
         custom
       >
-        <Button @click="navigate">{{ $t('qr.title') }}</Button>
+        <Button @click="navigate"
+          ><template #icon
+            ><QrCode aria-hidden="true" class="size-4" /></template
+          >{{ $t('qr.title') }}</Button
+        >
       </RouterLink>
       <RouterLink
         v-if="brand && batch"
@@ -268,25 +285,36 @@ function finishDeletion() {
         }"
         custom
       >
-        <Button @click="navigate">{{ $t('publication.preview') }}</Button>
+        <Button @click="navigate"
+          ><template #icon><Eye aria-hidden="true" class="size-4" /></template
+          >{{ $t('publication.preview') }}</Button
+        >
       </RouterLink>
-      <Button v-if="canEdit" @click="editor?.open(batch)">{{
-        $t('content-editor.batchIdentityEdit')
-      }}</Button>
-      <Button v-if="canEdit" type="primary" @click="openScanEditor">{{
-        $t('content-editor.batchEdit')
-      }}</Button>
+      <Button v-if="canEdit" @click="editor?.open(batch)"
+        ><template #icon
+          ><SquarePen aria-hidden="true" class="size-4" /></template
+        >{{ $t('content-editor.batchIdentityEdit') }}</Button
+      >
+      <Button v-if="canEdit" type="primary" @click="openScanEditor"
+        ><template #icon
+          ><SquarePen aria-hidden="true" class="size-4" /></template
+        >{{ $t('content-editor.batchEdit') }}</Button
+      >
       <Button
         v-if="isAdmin && brand && batch"
         danger
         @click="showDeletion = true"
-      >
+        ><template #icon><Trash2 aria-hidden="true" class="size-4" /></template>
         {{ $t('batch-deletion.open') }}
       </Button>
     </template>
     <Alert v-if="error" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload">{{ $t('catalog.reload') }}</Button>
+        <Button size="small" @click="reload"
+          ><template #icon
+            ><RotateCw aria-hidden="true" class="size-4" /></template
+          >{{ $t('catalog.reload') }}</Button
+        >
       </template>
     </Alert>
     <Skeleton v-else-if="loading && !batch" active />
@@ -382,7 +410,9 @@ function finishDeletion() {
                     size="small"
                     type="link"
                     @click="legacyRoutes?.open()"
-                  >
+                    ><template #icon
+                      ><History aria-hidden="true" class="size-4"
+                    /></template>
                     {{ $t('catalog.legacyRoutes') }}
                   </Button>
                 </div>
@@ -473,8 +503,10 @@ function finishDeletion() {
                 }}
               </p>
               <Popconfirm
+                :cancel-button-props="{ icon: h(X, { class: 'size-4' }) }"
                 :cancel-text="$t('catalog.cancel')"
                 :disabled="assigning"
+                :ok-button-props="{ icon: h(Link2, { class: 'size-4' }) }"
                 :ok-text="$t('catalog.assignRouteOk')"
                 :title="$t('catalog.assignRouteConfirm')"
                 @confirm="assignRoute"
@@ -484,7 +516,9 @@ function finishDeletion() {
                   :disabled="assigning"
                   :loading="assigning"
                   type="primary"
-                >
+                  ><template #icon
+                    ><Check aria-hidden="true" class="size-4"
+                  /></template>
                   {{ $t('catalog.assignRoute') }}
                 </Button>
               </Popconfirm>
@@ -495,7 +529,11 @@ function finishDeletion() {
                 show-icon
                 type="warning"
               />
-              <Button block disabled>{{ $t('catalog.assignRoute') }}</Button>
+              <Button block disabled
+                ><template #icon
+                  ><Check aria-hidden="true" class="size-4" /></template
+                >{{ $t('catalog.assignRoute') }}</Button
+              >
             </template>
             <Alert
               v-if="assignError"
