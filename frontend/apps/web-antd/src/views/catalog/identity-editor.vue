@@ -20,6 +20,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
@@ -59,6 +60,7 @@ const title = computed(() =>
   ),
 );
 let controller: AbortController | undefined;
+let initialFields = '';
 
 function fill(item?: Item) {
   editing.value = item;
@@ -74,14 +76,28 @@ function fill(item?: Item) {
       : item.brand_model
     : '';
   fields.factory = item && 'factory_model' in item ? item.factory_model : '';
+  initialFields = JSON.stringify(fields);
 }
 
 const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
+  onClickOutside() {
+    dismissOutside();
+  },
+  onClosed() {
+    fill();
+    reset();
+  },
   onConfirm: save,
   onOpenChange(open) {
     if (!open) controller?.abort();
   },
+});
+const dismissOutside = useDialogDismiss({
+  close: () => modalApi.close(),
+  isBusy: () => saving.value,
+  isDirty: () => JSON.stringify(fields) !== initialFields,
+  save,
 });
 
 onScopeDispose(() => controller?.abort());
@@ -123,6 +139,7 @@ async function reload() {
 }
 
 async function save() {
+  if (reading.value) return;
   const name = fields.name.trim();
   const factory = fields.factory.trim();
   const key = fields.key.trim();

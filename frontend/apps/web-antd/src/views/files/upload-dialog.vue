@@ -31,6 +31,7 @@ import {
   UploadDragger,
 } from 'ant-design-vue';
 
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import {
@@ -75,6 +76,27 @@ const missingMetadata = computed(() =>
       !item.name.trim(),
   ),
 );
+const dismiss = useDialogDismiss({
+  isDirty: () => pending.value.length > 0,
+  isBusy: () => running.value,
+  close: () => {
+    opened.value = false;
+  },
+  save: async () => {
+    if (requests.value.length !== pending.value.length) {
+      message.warning(
+        $t(
+          missingMetadata.value
+            ? 'files.missingMetadata'
+            : 'catalog.saveFailed',
+        ),
+      );
+      return;
+    }
+    await submit(requests.value);
+    if (!pending.value.length) opened.value = false;
+  },
+});
 const stages: Record<UploadItem['stage'], string> = {
   ready: 'files.verified',
   saved: 'files.saved',
@@ -88,11 +110,10 @@ watch(opened, (value) => {
   if (!value) {
     controller.value?.abort();
     controller.value = undefined;
-    return;
   }
   items.value = [];
   rejected.value = [];
-  defaults.brand = props.initialBrand;
+  defaults.brand = value ? props.initialBrand : undefined;
   defaults.category = undefined;
 });
 watch(
@@ -167,7 +188,7 @@ function retry(item: UploadItem) {
 
 <template>
   <Modal
-    v-model:open="opened"
+    :open="opened"
     :title="$t('files.upload')"
     width="min(860px, calc(100vw - 32px))"
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
@@ -175,6 +196,7 @@ function retry(item: UploadItem) {
     :keyboard="!running"
     :mask-closable="!running"
     centered
+    @cancel="dismiss"
   >
     <div class="grid gap-4">
       <UploadDragger
@@ -414,7 +436,7 @@ function retry(item: UploadItem) {
             /></template>
             {{ $t('files.stopUpload') }}
           </Button>
-          <Button v-else @click="opened = false"
+          <Button v-else @click="dismiss"
             ><template #icon><X aria-hidden="true" class="size-4" /></template
             >{{ $t('files.close') }}</Button
           >

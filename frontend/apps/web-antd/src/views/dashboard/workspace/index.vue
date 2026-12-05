@@ -30,6 +30,7 @@ import {
 
 import { getBrandsApi } from '#/api/core/brands';
 import StaffPage from '#/components/staff-page.vue';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { displayTime } from '../../catalog/catalog-state';
@@ -60,7 +61,9 @@ let profileTrigger: HTMLElement | undefined;
 
 const [ProfileModal, profileModalApi] = useVbenModal({
   onBeforeClose: () => !profile.value?.saving,
+  onClickOutside: () => dismissProfile(),
   onConfirm: () => profile.value?.save(),
+  onOpened: () => profile.value?.focusForm(),
   onClosed() {
     profileBrand.value = undefined;
     if (profileTrigger?.isConnected && profileTrigger.getClientRects().length) {
@@ -68,6 +71,12 @@ const [ProfileModal, profileModalApi] = useVbenModal({
     }
     profileTrigger = undefined;
   },
+});
+const dismissProfile = useDialogDismiss({
+  isDirty: () => profile.value?.isDirty === true,
+  isBusy: () => profile.value?.isBusy === true,
+  close: () => profileModalApi.close(),
+  save: () => profile.value?.save(),
 });
 
 const orderedBrands = computed(() =>
@@ -374,8 +383,6 @@ watch(
     <ProfileModal
       class="w-[960px]"
       centered
-      open-auto-focus
-      :close-on-click-modal="false"
       :fullscreen-button="false"
       :show-confirm-button="profile?.canEdit === true"
       :confirm-disabled="!profile?.canSave"

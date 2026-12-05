@@ -42,6 +42,7 @@ import {
 
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
@@ -69,6 +70,19 @@ const selectedSlot = ref<string>();
 const items = ref<BatchAttachment[]>([]);
 const editorVersion = ref(0);
 const baseline = ref('');
+const changed = computed(
+  () => JSON.stringify(items.value.map(fields)) !== baseline.value,
+);
+const dismiss = useDialogDismiss({
+  isDirty: () => changed.value,
+  isBusy: () => working.value,
+  close: () => {
+    opened.value = false;
+    items.value = [];
+    baseline.value = '';
+  },
+  save,
+});
 let controller: AbortController | undefined;
 
 const columns = computed<TableColumnsType<BatchAttachment>>(() => [
@@ -96,7 +110,7 @@ const canSave = computed(
     !working.value &&
     !conflict.value &&
     items.value.every((item) => item.available && item.display_name.trim()) &&
-    JSON.stringify(items.value.map(fields)) !== baseline.value,
+    changed.value,
 );
 watch(
   () => props.version,
@@ -197,7 +211,10 @@ async function loadLatest() {
 }
 
 async function save() {
-  if (!canSave.value) return;
+  if (!canSave.value) {
+    editError.value = $t('catalog.saveFailed');
+    return;
+  }
   const ticket = new AbortController();
   controller = ticket;
   working.value = true;
@@ -298,7 +315,7 @@ async function save() {
     </Table>
   </Card>
   <Modal
-    v-model:open="opened"
+    :open="opened"
     :title="$t('attachments.edit')"
     width="min(1040px, calc(100vw - 32px))"
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
@@ -309,7 +326,7 @@ async function save() {
     }"
     :closable="!working"
     :keyboard="!working"
-    :mask-closable="false"
+    :mask-closable="!working"
     :confirm-loading="working"
     :ok-button-props="{
       disabled: !canSave,
@@ -318,6 +335,7 @@ async function save() {
     :ok-text="$t('catalog.saveDraft')"
     centered
     destroy-on-close
+    @cancel="dismiss"
     @ok="save"
   >
     <div class="grid gap-4">

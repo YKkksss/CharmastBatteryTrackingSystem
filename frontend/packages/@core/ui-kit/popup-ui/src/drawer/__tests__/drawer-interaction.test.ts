@@ -20,6 +20,7 @@ interface MountOptions {
   closeOnClickModal?: boolean;
   closeOnPressEscape?: boolean;
   onCancel?: () => void;
+  onClickOutside?: () => void;
   onConfirm?: () => void;
 }
 
@@ -40,6 +41,7 @@ async function mountDrawer(options: MountOptions = {}) {
       confirmText: 'Confirm',
       closeOnClickModal: options.closeOnClickModal ?? true,
       closeOnPressEscape: options.closeOnPressEscape ?? true,
+      onClickOutside: options.onClickOutside,
       title: 'Interaction drawer',
       ...(options.onCancel ? { onCancel: options.onCancel } : {}),
       ...(options.onConfirm ? { onConfirm: options.onConfirm } : {}),
@@ -190,6 +192,21 @@ describe('vben drawer interactions', () => {
 
     expect(pointerDownOverlay()).toBe(true);
     await expect.poll(() => drawerApi.store.state.isOpen).toBe(false);
+  });
+
+  it('delegates only its own overlay interaction without closing automatically', async () => {
+    const onClickOutside = vi.fn();
+    const { drawerApi } = await mountDrawer({ onClickOutside });
+    document.body.dispatchEvent(
+      new PointerEvent('pointerdown', { bubbles: true, cancelable: true }),
+    );
+    expect(onClickOutside).not.toHaveBeenCalled();
+
+    expect(pointerDownOverlay()).toBe(true);
+    await settle();
+
+    expect(onClickOutside).toHaveBeenCalledTimes(1);
+    expect(drawerApi.store.state.isOpen).toBe(true);
   });
 
   it('stays open on overlay pointer-down when closeOnClickModal is false', async () => {

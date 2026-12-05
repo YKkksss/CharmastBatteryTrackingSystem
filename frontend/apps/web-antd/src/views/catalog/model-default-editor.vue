@@ -22,6 +22,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import BasicInfoFields from './basic-info-fields.vue';
@@ -30,6 +31,7 @@ import {
   trimBasicInfo,
   useCatalogEditor,
 } from './catalog-editor-state';
+import { basicFields } from './catalog-state';
 
 const props = defineProps<{ brandId: string; model: CatalogModel }>();
 const emit = defineEmits<{ saved: [] }>();
@@ -42,10 +44,29 @@ let controller: AbortController | undefined;
 
 const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
+  onClickOutside() {
+    dismissOutside();
+  },
+  onClosed() {
+    snapshot.value = undefined;
+    fields.value = {};
+    reset();
+  },
   onConfirm: save,
   onOpenChange(open) {
     if (!open) controller?.abort();
   },
+});
+const dismissOutside = useDialogDismiss({
+  close: () => modalApi.close(),
+  isBusy: () => saving.value,
+  isDirty: () =>
+    basicFields.some(
+      (field) =>
+        (fields.value[field] ?? '') !==
+        (snapshot.value?.basic_info[field] ?? ''),
+    ),
+  save,
 });
 
 onScopeDispose(() => controller?.abort());

@@ -33,6 +33,7 @@ export interface DrawerProps {
    * @default true
    */
   closeOnClickModal?: boolean;
+  onClickOutside?: () => void;
   /**
    * 按下 ESC 键是否关闭弹窗
    * @default true

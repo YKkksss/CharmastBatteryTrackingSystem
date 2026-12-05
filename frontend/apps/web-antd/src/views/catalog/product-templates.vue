@@ -23,6 +23,7 @@ import {
 } from 'ant-design-vue';
 
 import { contentApi } from '#/api/core/product-content';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -58,15 +59,22 @@ const creationBrand = computed(() =>
 );
 let pendingBrand: BrandWorkspace | undefined;
 const [BrandModal, brandModal] = useVbenModal({
-  onConfirm() {
-    if (creationBrand.value?.status !== 'active') return;
-    pendingBrand = creationBrand.value;
-    brandModal.close();
+  onClickOutside() {
+    dismissBrandPicker();
   },
   onClosed() {
-    if (pendingBrand) open(pendingBrand);
+    const selected = pendingBrand;
     pendingBrand = undefined;
+    creationBrandId.value = undefined;
+    if (selected) open(selected);
   },
+  onConfirm: confirmTemplateBrand,
+});
+const dismissBrandPicker = useDialogDismiss({
+  close: () => brandModal.close(),
+  isDirty: () => Boolean(creationBrandId.value),
+  save: confirmTemplateBrand,
+  saveText: () => $t('content-editor.newTemplate'),
 });
 const search = ref('');
 const term = ref('');
@@ -113,6 +121,12 @@ function paginate(current: number, limit: number) {
   size.value = limit;
   if (search.value.trim() !== term.value) applySearch();
   else page.value = current;
+}
+
+async function confirmTemplateBrand(): Promise<void> {
+  if (creationBrand.value?.status !== 'active') return;
+  pendingBrand = creationBrand.value;
+  await brandModal.close();
 }
 
 function createTemplate() {

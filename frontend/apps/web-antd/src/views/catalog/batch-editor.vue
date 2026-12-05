@@ -32,6 +32,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { getApiErrorCode, getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import {
@@ -77,6 +78,7 @@ const reloaded = ref(false);
 const showDefaults = ref(false);
 const sourceChanged = ref(false);
 let controller: AbortController | undefined;
+let initialFields = '';
 
 const modelKey = computed(() =>
   opened.value && !editing.value && fields.brandId && fields.modelId
@@ -144,14 +146,34 @@ const usageOptions = computed(() => [
 
 const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
+  onClickOutside() {
+    dismissOutside();
+  },
+  onClosed() {
+    fill();
+    reset();
+  },
   onConfirm: () => save(),
   onOpenChange(open) {
     opened.value = open;
     if (!open) controller?.abort();
   },
 });
+const dismissOutside = useDialogDismiss({
+  close: () => modalApi.close(),
+  isBusy: () => saving.value,
+  isDirty: () => fieldsSnapshot() !== initialFields,
+  save: () => save(),
+});
 
 onScopeDispose(() => controller?.abort());
+
+function fieldsSnapshot() {
+  return JSON.stringify({
+    ...fields,
+    manufactureMonth: fields.manufactureMonth || undefined,
+  });
+}
 
 function fill(batch?: CatalogBatch) {
   editing.value = batch;
@@ -162,6 +184,7 @@ function fill(batch?: CatalogBatch) {
   fields.ownerId = batch?.owner_id ?? undefined;
   fields.usage = batch?.usage_class;
   fields.variantId = batch?.variant_id;
+  initialFields = fieldsSnapshot();
 }
 
 function open(batch?: CatalogBatch) {
@@ -249,6 +272,7 @@ async function reload() {
 }
 
 async function save(editContent = false) {
+  if (reading.value) return;
   const batch = editing.value;
   const brandId = fields.brandId;
   const month = fields.manufactureMonth;

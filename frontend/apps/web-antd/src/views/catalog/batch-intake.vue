@@ -39,6 +39,7 @@ import {
 
 import { batchIntakeApi } from '#/api/core/batch-intake';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { useBatchIntakeChoices } from './batch-intake-choices';
@@ -85,6 +86,16 @@ const stale = ref(false);
 const pasteOpen = ref(false);
 const pasteText = ref('');
 const pasteError = ref('');
+const dismissPaste = useDialogDismiss({
+  isDirty: () => Boolean(pasteText.value.trim()),
+  close: () => {
+    pasteOpen.value = false;
+    pasteText.value = '';
+    pasteError.value = '';
+  },
+  save: pasteRows,
+  saveText: () => $t('batch-intake.pasteAdd'),
+});
 const page = ref(1);
 const size = ref(20);
 let nextRow = 2;
@@ -771,12 +782,13 @@ function batchLocation(id: string) {
   </CatalogPage>
 
   <Modal
-    v-model:open="pasteOpen"
+    :open="pasteOpen"
     :cancel-button-props="{ icon: h(X, { class: 'size-4' }) }"
     :cancel-text="$t('catalog.cancel')"
     :ok-button-props="{ icon: h(Plus, { class: 'size-4' }) }"
     :ok-text="$t('batch-intake.pasteAdd')"
     :title="$t('batch-intake.paste')"
+    @cancel="dismissPaste"
     @ok="pasteRows"
   >
     <p class="mb-3 text-sm text-muted-foreground">

@@ -36,6 +36,7 @@ import { brandLogoUrl } from '#/api/core/brands';
 import { fileContentUrl } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -73,6 +74,16 @@ const attested = ref(false);
 const reason = ref('');
 const failure = ref('');
 const dialogError = ref('');
+const dismissConfirmation = useDialogDismiss({
+  isDirty: () => Boolean(reason.value.trim()) || attested.value,
+  isBusy: () => reviewing.value,
+  close: () => {
+    dialog.value = false;
+    attested.value = false;
+    reason.value = '';
+    dialogError.value = '';
+  },
+});
 let request: AbortController | undefined;
 let pendingKey: { key: string; payload: string } | undefined;
 const job = computed(() => preview.value?.publication?.job);
@@ -678,13 +689,13 @@ async function retryBuild() {
       </div>
     </div>
     <Modal
-      v-model:open="dialog"
+      :open="dialog"
       :title="$t('publication.confirm')"
       width="min(620px, calc(100vw - 32px))"
       :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
       :closable="!reviewing"
       :keyboard="!reviewing"
-      :mask-closable="false"
+      :mask-closable="!reviewing"
       :cancel-text="$t('catalog.cancel')"
       :cancel-button-props="{
         disabled: reviewing,
@@ -697,6 +708,7 @@ async function retryBuild() {
       }"
       :confirm-loading="reviewing"
       centered
+      @cancel="dismissConfirmation"
       @ok="confirm"
     >
       <Form

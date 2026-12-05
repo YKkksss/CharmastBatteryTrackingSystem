@@ -29,6 +29,7 @@ import {
 
 import { catalogApi } from '#/api/core/catalog';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -46,6 +47,17 @@ const pageSize = ref(20);
 const pathOnly = ref(false);
 const identityKeys = ref<string[]>([]);
 const fields = ref({ evidenceRef: '', legacyUrl: '', reason: '' });
+const dismissRegistration = useDialogDismiss({
+  isDirty: () =>
+    pathOnly.value ||
+    identityKeys.value.length > 0 ||
+    Object.values(fields.value).some((value) => value.trim()),
+  isBusy: () => submitting.value,
+  close: () => {
+    modalOpen.value = false;
+    resetForm();
+  },
+});
 let submitController: AbortController | undefined;
 let pendingRegistration: { payload: string; key: string } | undefined;
 
@@ -142,13 +154,17 @@ function open() {
   opened.value = true;
 }
 
-function openForm() {
-  if (!canSubmit.value) return;
+function resetForm() {
   fields.value = { evidenceRef: '', legacyUrl: '', reason: '' };
   identityKeys.value = [];
   pathOnly.value = false;
   formError.value = '';
   versionChanged.value = false;
+}
+
+function openForm() {
+  if (!canSubmit.value) return;
+  resetForm();
   modalOpen.value = true;
 }
 
@@ -357,7 +373,7 @@ defineExpose({ open });
   </Modal>
 
   <Modal
-    v-model:open="modalOpen"
+    :open="modalOpen"
     :cancel-button-props="{
       disabled: submitting,
       icon: h(X, { class: 'size-4' }),
@@ -377,6 +393,7 @@ defineExpose({ open });
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
     :z-index="token.zIndexPopupBase + 1"
     centered
+    @cancel="dismissRegistration"
     @ok="submit"
   >
     <p class="mb-3 text-sm text-muted-foreground">

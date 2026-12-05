@@ -152,6 +152,11 @@ const rowSelection = computed<TableProps<BatchLink>['rowSelection']>(() => ({
 
 const [ConfirmModal, confirmModalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
+  onClosed() {
+    exportRows.value = [];
+    exportError.value = '';
+    requestKey = '';
+  },
   onConfirm: submitExport,
 });
 
@@ -489,7 +494,6 @@ async function submitExport() {
       class="w-[720px]"
       centered
       open-auto-focus
-      :close-on-click-modal="false"
       :fullscreen-button="false"
       :submitting="saving"
       :confirm-text="$t('qr.createExport')"

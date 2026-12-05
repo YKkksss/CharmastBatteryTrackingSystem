@@ -86,6 +86,7 @@ const {
   headerClass,
   loading: showLoading,
   modal,
+  onClickOutside,
   openAutoFocus,
   overlayBlur,
   showCancelButton,
@@ -211,6 +212,9 @@ function pointerDownOutside(e: Event) {
   ) {
     e.preventDefault();
     e.stopPropagation();
+  } else if (onClickOutside.value) {
+    e.preventDefault();
+    onClickOutside.value();
   }
 }
 

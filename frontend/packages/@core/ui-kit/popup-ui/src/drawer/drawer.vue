@@ -81,6 +81,7 @@ const {
   headerClass,
   loading: showLoading,
   modal,
+  onClickOutside,
   openAutoFocus,
   overlayBlur,
   placement,
@@ -139,6 +140,9 @@ function pointerDownOutside(e: Event) {
     dismissableDrawer !== id
   ) {
     e.preventDefault();
+  } else if (onClickOutside.value) {
+    e.preventDefault();
+    onClickOutside.value();
   }
 }
 

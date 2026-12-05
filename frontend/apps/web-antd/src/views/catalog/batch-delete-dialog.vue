@@ -20,6 +20,7 @@ import {
   readBatchDeletion,
 } from '#/api/core/batch-deletion';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { useCatalogLoad } from './catalog-state';
@@ -34,6 +35,15 @@ const showAddress = ref(false);
 const actionError = ref('');
 const refreshRequired = ref(false);
 const text = computed(() => reason.value.trim());
+const dismiss = useDialogDismiss({
+  isDirty: () => Boolean(text.value) || affirmed.value,
+  isBusy: () => saving.value,
+  close: () => {
+    visible.value = false;
+    reason.value = '';
+    affirmed.value = false;
+  },
+});
 const resource = computed(() =>
   visible.value ? ([props.brandId, props.batchId] as const) : undefined,
 );
@@ -127,7 +137,7 @@ async function submit() {
 
 <template>
   <Modal
-    v-model:open="visible"
+    :open="visible"
     :cancel-button-props="{ disabled: saving, icon: h(X, { class: 'size-4' }) }"
     :cancel-text="$t('catalog.cancel')"
     :closable="!saving"
@@ -142,6 +152,7 @@ async function submit() {
     :ok-text="$t('batch-deletion.execute')"
     :title="$t('batch-deletion.title')"
     :width="620"
+    @cancel="dismiss"
     @ok="submit"
   >
     <Skeleton v-if="loading" active />

@@ -14,6 +14,7 @@ import {
   ref,
   shallowRef,
   useId,
+  useTemplateRef,
 } from 'vue';
 
 import {
@@ -64,6 +65,8 @@ const fields = reactive({
   primaryColor: '',
   publicName: '',
 });
+const formSection = useTemplateRef('formSection');
+const initialFields = ref(fieldSnapshot());
 const isNew = computed(() => !props.brand);
 const loading = ref(!isNew.value);
 const saving = ref(false);
@@ -91,6 +94,12 @@ const canSave = computed(
     !needsReload.value &&
     !readingLogo.value,
 );
+const isDirty = computed(
+  () =>
+    canEdit.value &&
+    (fieldSnapshot() !== initialFields.value || logoChange.value !== undefined),
+);
+const isBusy = computed(() => saving.value || readingLogo.value);
 const logoUrl = computed(() => {
   if (logoChange.value !== undefined) return logoChange.value?.url ?? '';
   return workspace.value && draft.value?.logo_file_id
@@ -106,6 +115,19 @@ onBeforeUnmount(() => {
   readController?.abort();
   logoReader?.abort();
 });
+
+function fieldSnapshot() {
+  return JSON.stringify(Object.values(fields).map((value) => value.trim()));
+}
+
+function focusForm() {
+  const section = formSection.value;
+  if (!section || section.contains(document.activeElement)) return;
+  const input = section.querySelector<HTMLInputElement>(
+    'input:not([disabled]):not([type="file"])',
+  );
+  (input ?? section).focus({ preventScroll: true });
+}
 
 async function reload() {
   if (!props.brand) return;
@@ -131,6 +153,7 @@ async function reload() {
       primaryColor: profile.primary_color ?? '',
       publicName: profile.public_name ?? '',
     });
+    initialFields.value = fieldSnapshot();
     logoChange.value = undefined;
     imageFailed.value = false;
     needsReload.value = false;
@@ -243,11 +266,20 @@ function removeLogo() {
   imageFailed.value = false;
 }
 
-defineExpose({ canEdit, canSave, reload, save, saving });
+defineExpose({
+  canEdit,
+  canSave,
+  focusForm,
+  isBusy,
+  isDirty,
+  reload,
+  save,
+  saving,
+});
 </script>
 
 <template>
-  <section :aria-busy="loading">
+  <section ref="formSection" :aria-busy="loading" tabindex="-1">
     <Alert v-if="error" class="mb-4" :message="error" show-icon type="error">
       <template v-if="needsReload" #action>
         <Button size="small" @click="reload"

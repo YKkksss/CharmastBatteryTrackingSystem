@@ -28,6 +28,7 @@ import { getBrandApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
 import { contentApi } from '#/api/core/product-content';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -56,7 +57,15 @@ const search = ref('');
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(filter);
 let trigger: HTMLElement | undefined;
 
+const dismissOutside = useDialogDismiss({
+  isDirty: () => bindingChanged.value,
+  isBusy: () => binding.saving.value,
+  close: closeDetails,
+  save: saveBindingAndClose,
+});
+
 const [Drawer, drawerApi] = useVbenDrawer({
+  onClickOutside: dismissOutside,
   onClosed() {
     scheduleSearch.cancel();
     selection.value = undefined;
@@ -106,6 +115,11 @@ watch(model, (current) => {
 });
 const canEdit = computed(
   () => brand.value?.status === 'active' && model.value?.status === 'active',
+);
+const bindingChanged = computed(
+  () =>
+    (selectedTemplate.value ?? null) !==
+    (model.value?.product_template_id ?? null),
 );
 const defaultRows = computed(() =>
   basicFields.flatMap((field) => {
@@ -173,6 +187,15 @@ async function openBatches() {
     trigger = undefined;
     await drawerApi.close();
   }
+}
+
+async function closeDetails() {
+  await drawerApi.close();
+}
+
+async function saveBindingAndClose() {
+  await saveTemplateBinding();
+  if (!bindingChanged.value) await closeDetails();
 }
 
 function onModelSaved() {
@@ -458,11 +481,7 @@ defineExpose({ open });
                 v-if="canEdit"
                 type="primary"
                 :loading="binding.saving.value"
-                :disabled="
-                  binding.stale.value ||
-                  (selectedTemplate ?? null) ===
-                    (model.product_template_id ?? null)
-                "
+                :disabled="binding.stale.value || !bindingChanged"
                 @click="saveTemplateBinding"
                 ><template #icon
                   ><Save aria-hidden="true" class="size-4"

@@ -35,6 +35,7 @@ import {
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
@@ -99,11 +100,19 @@ const intakeBrand = computed(() =>
   brandById.value.get(intakeBrandId.value ?? ''),
 );
 const [IntakeBrandModal, intakeBrandModal] = useVbenModal({
-  onConfirm() {
-    if (intakeBrand.value?.status !== 'active') return;
-    intakeBrandModal.close();
-    goToIntake(intakeBrand.value.code);
+  onClickOutside() {
+    dismissIntakeBrandPicker();
   },
+  onClosed() {
+    intakeBrandId.value = undefined;
+  },
+  onConfirm: confirmIntakeBrand,
+});
+const dismissIntakeBrandPicker = useDialogDismiss({
+  close: () => intakeBrandModal.close(),
+  isDirty: () => Boolean(intakeBrandId.value),
+  save: confirmIntakeBrand,
+  saveText: () => $t('batch-intake.entry'),
 });
 const listQuery = computed(() => ({ ...route.query, brand: brandKey.value }));
 const more = ref(false);
@@ -356,6 +365,13 @@ function openIntake() {
   }
   intakeBrandId.value = undefined;
   intakeBrandModal.open();
+}
+
+async function confirmIntakeBrand() {
+  const selected = intakeBrand.value;
+  if (selected?.status !== 'active') return;
+  await intakeBrandModal.close();
+  goToIntake(selected.code);
 }
 
 function goToIntake(brandCode: string) {

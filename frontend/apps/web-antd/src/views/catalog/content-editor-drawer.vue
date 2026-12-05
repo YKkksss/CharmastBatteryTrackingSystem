@@ -54,6 +54,7 @@ import {
 
 import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { describeDraftSource } from './catalog-choices';
@@ -215,12 +216,20 @@ const sectionMoveActions = computed(() => {
   ];
 });
 
+const dismissOutside = useDialogDismiss({
+  isDirty: () => changed.value,
+  isBusy: () => saving.value,
+  close: closeWithoutDiscard,
+  save: saveAndClose,
+});
+
 const [Drawer, api] = useVbenDrawer({
   onBeforeClose() {
     if (saving.value) return false;
     if (!changed.value || bypassDiscard) return true;
     return confirmDiscard();
   },
+  onClickOutside: dismissOutside,
   onClosed() {
     target.value = undefined;
     form.value = undefined;
@@ -338,11 +347,22 @@ function confirmDiscard(): Promise<boolean> {
       cancelText: $t('catalog.cancel'),
       okButtonProps: { danger: true, icon: h(Trash2, { class: 'size-4' }) },
       cancelButtonProps: { icon: h(X, { class: 'size-4' }) },
+      maskClosable: true,
       zIndex: 1200,
       onOk: () => resolve(true),
       onCancel: () => resolve(false),
     }),
   );
+}
+
+async function closeWithoutDiscard() {
+  bypassDiscard = true;
+  await api.close();
+}
+
+async function saveAndClose() {
+  await save();
+  if (!changed.value) await closeWithoutDiscard();
 }
 
 function open(record: Target, opener?: HTMLElement) {
