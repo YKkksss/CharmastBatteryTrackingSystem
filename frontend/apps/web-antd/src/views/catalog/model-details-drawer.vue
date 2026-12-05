@@ -6,7 +6,7 @@ import type { CatalogVariant } from '#/api/core/catalog';
 import { computed, ref, shallowRef, useTemplateRef } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { useVbenModal } from '@vben/common-ui';
+import { useVbenDrawer } from '@vben/common-ui';
 import { Plus, Search } from '@vben/icons';
 
 import {
@@ -47,7 +47,7 @@ const term = ref('');
 const search = ref('');
 let trigger: HTMLElement | undefined;
 
-const [Modal, modalApi] = useVbenModal({
+const [Drawer, drawerApi] = useVbenDrawer({
   onClosed() {
     selection.value = undefined;
     if (trigger?.isConnected && trigger.getClientRects().length) {
@@ -122,7 +122,7 @@ function open(brandId: string, modelId: string, opener?: HTMLElement) {
   pageSize.value = 20;
   term.value = '';
   search.value = '';
-  modalApi.open();
+  drawerApi.open();
 }
 
 function filter() {
@@ -145,7 +145,7 @@ async function openBatches() {
   });
   if (!failure) {
     trigger = undefined;
-    await modalApi.close();
+    await drawerApi.close();
   }
 }
 
@@ -168,11 +168,11 @@ defineExpose({ open });
 </script>
 
 <template>
-  <Modal
-    class="w-[960px]"
-    centered
+  <Drawer
+    class="w-[960px] max-w-full"
+    placement="right"
+    close-icon-placement="right"
     open-auto-focus
-    :fullscreen-button="false"
     :show-confirm-button="false"
     :z-index="990"
     :cancel-text="$t('catalog.closeDetails')"
@@ -458,7 +458,7 @@ defineExpose({ open });
         $t('catalog.relatedBatches')
       }}</Button>
     </template>
-  </Modal>
+  </Drawer>
 </template>
 
 <style scoped>

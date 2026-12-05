@@ -24,7 +24,7 @@ import { $t } from '#/locales';
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import IdentityEditor from './identity-editor.vue';
-import ModelDetailsDialog from './model-details-dialog.vue';
+import ModelDetailsDrawer from './model-details-drawer.vue';
 import {
   displayTime,
   pageIn,
@@ -74,16 +74,16 @@ const search = ref('');
 watch(appliedSearch, (value) => (search.value = value), { immediate: true });
 watch(
   [modelDetails, brand, () => paramText(route.query.model)],
-  ([dialog, selectedBrand, modelId]) => {
+  ([drawer, selectedBrand, modelId]) => {
     if (
       route.name !== 'CatalogModelsHome' ||
-      !dialog ||
+      !drawer ||
       !selectedBrand ||
       !modelId
     ) {
       return;
     }
-    dialog.open(selectedBrand.id, modelId);
+    drawer.open(selectedBrand.id, modelId);
     const query = { ...route.query };
     delete query.model;
     void router.replace({ name: 'CatalogModelsHome', query, hash: route.hash });
@@ -311,6 +311,7 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
           }}</template>
           <template v-else-if="column.key === 'action'">
             <Button
+              aria-haspopup="dialog"
               type="link"
               size="small"
               @click="openDetails(record.brand_id, record.id, $event)"
@@ -338,6 +339,6 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
       :model-creation-brand-options="modelCreationBrandOptions"
       @saved="onModelSaved"
     />
-    <ModelDetailsDialog ref="modelDetails" @change="reload" />
+    <ModelDetailsDrawer ref="modelDetails" @change="reload" />
   </CatalogPage>
 </template>
