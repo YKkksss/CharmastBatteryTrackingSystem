@@ -8,6 +8,7 @@ from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_profiles import BrandProfilePatch, load_profile, lock_profile, profile_view, save_profile_revision
+from app.modules.catalog.brand_settings import router as brand_settings_router
 from app.modules.catalog.brand_support import (
     brand_connection,
     lock_brand_admin,
@@ -109,3 +110,6 @@ async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfil
             connection, row, body.model_dump(exclude_unset=True), session, request.state.request_id,
         )
     return version_response(request, profile)
+
+
+router.include_router(brand_settings_router)

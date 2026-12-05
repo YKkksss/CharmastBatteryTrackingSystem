@@ -1,5 +1,10 @@
 <script lang="ts" setup>
-import type { BrandProfileDraft, BrandWorkspace } from '#/api/core/brands';
+import type {
+  BrandLogoInput,
+  BrandProfileDraft,
+  BrandSettingsInput,
+  BrandWorkspace,
+} from '#/api/core/brands';
 
 import {
   computed,
@@ -8,89 +13,119 @@ import {
   reactive,
   ref,
   shallowRef,
+  useId,
 } from 'vue';
 
-import { useVbenModal } from '@vben/common-ui';
-import { ExternalLink, ImagePlus, Link2, Palette, Settings } from '@vben/icons';
-
+import { ExternalLink, ImagePlus } from '@vben/icons';
 import {
   Alert,
   Button,
-  Descriptions,
-  DescriptionsItem,
+  Card,
   Form,
   FormItem,
   Input,
-  message,
-  Popconfirm,
   Skeleton,
   Space,
+  Textarea,
   Upload,
 } from 'ant-design-vue';
 
 import {
   brandLogoUrl,
+  createBrandSettingsApi,
+  getBrandApi,
   getBrandProfileApi,
-  updateBrandProfileApi,
-  uploadBrandLogoApi,
+  updateBrandSettingsApi,
 } from '#/api/core/brands';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
-const props = defineProps<{ brand: BrandWorkspace; canEdit: boolean }>();
+const props = defineProps<{
+  brand?: BrandWorkspace | undefined;
+  canEdit: boolean;
+}>();
+const emit = defineEmits<{ saved: [brand: BrandWorkspace] }>();
+const workspace = shallowRef<BrandWorkspace>();
 const draft = shallowRef<BrandProfileDraft>();
 const fields = reactive({
+  code: '',
+  description: '',
+  internalName: '',
   officialWebsite: '',
   primaryColor: '',
   publicName: '',
 });
-const loading = ref(true);
+const isNew = computed(() => !props.brand);
+const loading = ref(!isNew.value);
 const saving = ref(false);
 const error = ref('');
 const needsReload = ref(false);
 const imageFailed = ref(false);
-const editorOpen = ref(false);
-const logoTypes = ['image/png', 'image/jpeg', 'image/webp'];
+const readingLogo = ref(false);
+const logoChange = shallowRef<null | { input: BrandLogoInput; url: string }>();
+const logoTypes = ['image/png', 'image/jpeg', 'image/webp'] as const;
 const maxLogoSize = 2 * 1024 * 1024;
-const logoUrl = computed(() =>
-  draft.value?.logo_file_id
-    ? brandLogoUrl(props.brand.id, draft.value.logo_file_id)
-    : '',
+const colorPattern = /^#[\da-f]{6}$/i;
+const fieldId = useId();
+const isCharmast = computed(() => fields.code.trim() === 'charmast');
+const publicName = computed(() =>
+  isCharmast.value ? 'charmast' : fields.publicName.trim(),
 );
-const isCharmast = computed(() => props.brand.code === 'charmast');
-let readController: AbortController | undefined;
-
-const [Modal, modalApi] = useVbenModal({
-  onBeforeClose: () => !saving.value,
-  onConfirm: saveProfile,
-  onOpenChange(open) {
-    editorOpen.value = open;
-  },
+const canEdit = computed(
+  () => props.canEdit && (isNew.value || workspace.value?.status === 'active'),
+);
+const canSave = computed(
+  () =>
+    canEdit.value &&
+    !loading.value &&
+    !saving.value &&
+    !needsReload.value &&
+    !readingLogo.value,
+);
+const logoUrl = computed(() => {
+  if (logoChange.value !== undefined) return logoChange.value?.url ?? '';
+  return workspace.value && draft.value?.logo_file_id
+    ? brandLogoUrl(workspace.value.id, draft.value.logo_file_id)
+    : '';
 });
+let readController: AbortController | undefined;
+let logoReader: FileReader | undefined;
+let pendingCreate: { key: string; payload: string } | undefined;
 
 onMounted(reload);
-onBeforeUnmount(() => readController?.abort());
-
-function fillFields(value: BrandProfileDraft) {
-  fields.publicName = value.public_name ?? '';
-  fields.officialWebsite = value.official_website_url ?? '';
-  fields.primaryColor = value.primary_color ?? '';
-}
+onBeforeUnmount(() => {
+  readController?.abort();
+  logoReader?.abort();
+});
 
 async function reload() {
+  if (!props.brand) return;
+  const { id } = props.brand;
   readController?.abort();
   const controller = new AbortController();
   readController = controller;
-  loading.value = true;
   error.value = '';
+  loading.value = true;
   try {
-    const result = await getBrandProfileApi(props.brand.id, controller.signal);
+    const [brand, profile] = await Promise.all([
+      getBrandApi(id, controller.signal),
+      getBrandProfileApi(id, controller.signal),
+    ]);
     if (controller.signal.aborted) return;
-    draft.value = result;
-    fillFields(result);
-    needsReload.value = false;
+    workspace.value = brand;
+    draft.value = profile;
+    Object.assign(fields, {
+      code: brand.code,
+      description: brand.description ?? '',
+      internalName: brand.internal_name,
+      officialWebsite: profile.official_website_url ?? '',
+      primaryColor: profile.primary_color ?? '',
+      publicName: profile.public_name ?? '',
+    });
+    logoChange.value = undefined;
     imageFailed.value = false;
+    needsReload.value = false;
   } catch (reason) {
     if (controller.signal.aborted) return;
     needsReload.value = true;
@@ -100,301 +135,338 @@ async function reload() {
   }
 }
 
-function openEditor() {
-  if (!draft.value) return;
-  fillFields(draft.value);
-  error.value = '';
-  modalApi.open();
-}
+async function save() {
+  if (!canSave.value) return;
+  const code = fields.code.trim();
+  const website = fields.officialWebsite.trim();
+  const primaryColor = fields.primaryColor.trim();
+  const internalName = fields.internalName.trim();
+  if (!publicName.value) {
+    error.value = $t('page.brand.publicNameRequired');
+    return;
+  }
+  if (isNew.value && !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(code)) {
+    error.value = $t('page.brand.codeRule');
+    return;
+  }
+  if (website && !/^https:\/\/[^\s]+$/i.test(website)) {
+    error.value = $t('page.brand.websiteRule');
+    return;
+  }
+  if (primaryColor && !colorPattern.test(primaryColor)) {
+    error.value = $t('page.brand.colorRule');
+    return;
+  }
 
-async function saveChange(
-  action: (version: number) => Promise<BrandProfileDraft>,
-) {
-  if (
-    !draft.value ||
-    saving.value ||
-    loading.value ||
-    needsReload.value ||
-    !props.canEdit
-  )
-    return false;
+  const values: BrandSettingsInput = {
+    description: fields.description.trim() || null,
+    ...(internalName ? { internal_name: internalName } : {}),
+    ...(logoChange.value ? { logo: logoChange.value.input } : {}),
+    profile: {
+      public_name: publicName.value,
+      official_website_url: website || null,
+      primary_color: primaryColor || null,
+      ...(logoChange.value === null ? { logo_file_id: null } : {}),
+    },
+  };
   saving.value = true;
   error.value = '';
+  let updated: BrandWorkspace;
   try {
-    draft.value = await action(draft.value.version);
-    imageFailed.value = false;
-    message.success($t('page.brand.saved'));
-    return true;
+    if (workspace.value && draft.value) {
+      updated = await updateBrandSettingsApi(workspace.value.id, {
+        ...values,
+        profile_version: draft.value.version,
+        workspace_version: workspace.value.version,
+      });
+    } else {
+      const input = { ...values, code };
+      const payload = JSON.stringify(input);
+      if (pendingCreate?.payload !== payload) {
+        pendingCreate = { key: crypto.randomUUID(), payload };
+      }
+      updated = await createBrandSettingsApi(input, pendingCreate.key);
+    }
   } catch (reason) {
     needsReload.value = getHttpStatus(reason) === 412;
     error.value = needsReload.value
       ? $t('page.brand.stale')
       : getApiMessage(reason, $t('page.brand.saveFailed'));
-    return false;
+    return;
   } finally {
     saving.value = false;
   }
-}
-
-async function saveProfile() {
-  const primaryColor = fields.primaryColor.trim();
-  const officialWebsite = fields.officialWebsite.trim();
-  if (primaryColor && !/^#[\da-f]{6}$/i.test(primaryColor)) {
-    error.value = $t('page.brand.colorRule');
-    return;
-  }
-  if (officialWebsite && !/^https:\/\/[^\s]+$/i.test(officialWebsite)) {
-    error.value = $t('page.brand.websiteRule');
-    return;
-  }
-  const saved = await saveChange((version) =>
-    updateBrandProfileApi(
-      props.brand.id,
-      {
-        official_website_url: officialWebsite || null,
-        primary_color: primaryColor || null,
-        public_name: isCharmast.value
-          ? 'charmast'
-          : fields.publicName.trim() || null,
-      },
-      version,
-    ),
-  );
-  if (saved) modalApi.close();
+  emit('saved', updated);
 }
 
 function selectLogo(file: File) {
-  if (
-    !logoTypes.includes(file.type) ||
-    file.size === 0 ||
-    file.size > maxLogoSize
-  ) {
+  const contentType = logoTypes.find((type) => type === file.type);
+  if (!contentType || file.size === 0 || file.size > maxLogoSize) {
     error.value = $t('page.brand.logoRule');
     return false;
   }
-  void saveChange((version) =>
-    uploadBrandLogoApi(props.brand.id, file, version),
-  );
+  if (!canSave.value) return false;
+  const reader = new FileReader();
+  logoReader = reader;
+  error.value = '';
+  readingLogo.value = true;
+  reader.addEventListener('load', () => {
+    if (typeof reader.result !== 'string') return;
+    const data = reader.result.slice(reader.result.indexOf(',') + 1);
+    logoChange.value = {
+      input: { content_type: contentType, data },
+      url: reader.result,
+    };
+    imageFailed.value = false;
+  });
+  reader.addEventListener('error', () => {
+    error.value = $t('page.brand.logoFailed');
+  });
+  reader.addEventListener('loadend', () => {
+    readingLogo.value = false;
+    logoReader = undefined;
+  });
+  reader.readAsDataURL(file);
   return false;
 }
 
 function removeLogo() {
-  return saveChange((version) =>
-    updateBrandProfileApi(props.brand.id, { logo_file_id: null }, version),
-  );
+  logoChange.value = draft.value?.logo_file_id ? null : undefined;
+  imageFailed.value = false;
 }
 
-defineExpose({ canClose: () => !saving.value && !editorOpen.value });
+defineExpose({ canEdit, canSave, reload, save, saving });
 </script>
 
 <template>
   <section :aria-busy="loading">
-    <Alert
-      v-if="error && !editorOpen"
-      class="mb-4"
-      :message="error"
-      show-icon
-      type="error"
-    >
-      <template v-if="needsReload" #action>
-        <Button size="small" @click="reload">{{
-          $t('page.brand.reload')
-        }}</Button>
-      </template>
-    </Alert>
-    <Skeleton v-if="loading && !draft" active :paragraph="{ rows: 3 }" />
-    <div
-      v-else-if="draft"
-      class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]"
-    >
-      <div class="min-w-0">
-        <Descriptions :column="1" :colon="false" layout="vertical" size="small">
-          <DescriptionsItem :label="$t('page.brand.publicName')">
-            <ReadonlyValue
-              :label="$t('page.brand.publicName')"
-              :value="draft.public_name ?? $t('page.brand.notConfigured')"
-            />
-          </DescriptionsItem>
-          <DescriptionsItem :label="$t('page.brand.officialWebsite')">
-            <div class="flex w-full min-w-0 items-center gap-2">
-              <ReadonlyValue
-                :label="$t('page.brand.officialWebsite')"
-                :value="
-                  draft.official_website_url ?? $t('page.brand.notConfigured')
-                "
-              />
-              <Button
-                v-if="draft.official_website_url"
-                :aria-label="$t('page.brand.officialWebsite')"
-                :title="$t('page.brand.officialWebsite')"
-                :href="draft.official_website_url"
-                rel="noopener noreferrer"
-                target="_blank"
-                class="shrink-0"
-              >
-                <template #icon
-                  ><ExternalLink aria-hidden="true" class="size-4"
-                /></template>
-              </Button>
-            </div>
-          </DescriptionsItem>
-          <DescriptionsItem :label="$t('page.brand.color')">
-            <div class="flex w-full min-w-0 items-center gap-2">
-              <span
-                v-if="draft.primary_color"
-                aria-hidden="true"
-                class="size-5 shrink-0 rounded border"
-                :style="{ backgroundColor: draft.primary_color }"
-              ></span>
-              <ReadonlyValue
-                :label="$t('page.brand.color')"
-                :value="draft.primary_color ?? $t('page.brand.notConfigured')"
-              />
-            </div>
-          </DescriptionsItem>
-        </Descriptions>
-        <Button
-          v-if="props.canEdit"
-          class="mt-4"
-          :disabled="loading || saving || needsReload"
-          @click="openEditor"
-        >
-          <template #icon><Settings class="size-4" /></template>
-          {{ $t('page.brand.editProfile') }}
-        </Button>
-      </div>
-      <div class="min-w-0">
-        <div class="text-muted-foreground mb-2 text-sm">
-          {{ $t('page.brand.logo') }}
-        </div>
-        <div
-          class="grid min-h-32 place-items-center rounded-lg border border-dashed bg-muted/30 px-4 py-5"
-        >
-          <img
-            v-if="logoUrl && !imageFailed"
-            :alt="$t('page.brand.logo')"
-            class="max-h-24 max-w-full object-contain"
-            :src="logoUrl"
-            @error="imageFailed = true"
-          />
-          <div
-            v-else
-            class="text-muted-foreground flex flex-col items-center gap-2 text-sm"
-          >
-            <ImagePlus aria-hidden="true" class="size-6" />
-            <span>{{
-              $t(logoUrl ? 'page.brand.logoFailed' : 'page.brand.notConfigured')
-            }}</span>
-          </div>
-        </div>
-        <Space v-if="props.canEdit" class="mt-3" wrap>
-          <Upload
-            :accept="logoTypes.join(',')"
-            :before-upload="selectLogo"
-            :disabled="saving || loading || needsReload"
-            :show-upload-list="false"
-          >
-            <Button
-              :disabled="saving || loading || needsReload"
-              :loading="saving && !editorOpen"
-            >
-              {{
-                $t(logoUrl ? 'page.brand.replaceLogo' : 'page.brand.uploadLogo')
-              }}
-            </Button>
-          </Upload>
-          <Popconfirm
-            v-if="logoUrl"
-            :disabled="saving || loading || needsReload"
-            :title="$t('page.brand.removeLogoConfirm')"
-            @confirm="removeLogo"
-          >
-            <Button
-              danger
-              :disabled="saving || loading || needsReload"
-              type="text"
-            >
-              {{ $t('page.brand.removeLogo') }}
-            </Button>
-          </Popconfirm>
-        </Space>
-      </div>
-    </div>
-  </section>
-  <Modal
-    class="w-[640px]"
-    animation-type="scale"
-    centered
-    open-auto-focus
-    :fullscreen-button="false"
-    :z-index="1000"
-    :confirm-text="$t('page.brand.save')"
-    content-class="px-5 py-5 sm:px-6"
-    :loading="loading"
-    :show-confirm-button="!loading && !needsReload"
-    :submitting="saving"
-    :title="$t('page.brand.editProfile')"
-  >
     <Alert v-if="error" class="mb-4" :message="error" show-icon type="error">
       <template v-if="needsReload" #action>
-        <Button size="small" @click="reload">{{
-          $t('page.brand.reload')
-        }}</Button>
+        <Button size="small" @click="reload">
+          {{ $t('page.brand.reload') }}
+        </Button>
       </template>
     </Alert>
+    <Skeleton v-if="loading && !workspace" active :paragraph="{ rows: 5 }" />
     <Form
+      v-else-if="isNew || workspace"
+      class="grid gap-4"
       :disabled="loading || saving || needsReload"
-      class="dialog-form-fields"
       layout="vertical"
-      @finish="saveProfile"
+      @finish="save"
     >
-      <FormItem
-        html-for="brand-profile-name"
-        :label="$t('page.brand.publicName')"
+      <Card
+        class="dialog-form-section dialog-form-fields"
+        size="small"
+        :title="$t('page.brand.externalSection')"
       >
-        <Input
-          id="brand-profile-name"
-          v-model:value="fields.publicName"
-          :maxlength="120"
-          :readonly="isCharmast"
-        />
-      </FormItem>
-      <FormItem
-        html-for="brand-profile-site"
-        :label="$t('page.brand.officialWebsite')"
+        <div
+          class="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]"
+        >
+          <div class="min-w-0">
+            <FormItem
+              :html-for="fieldId + '-public'"
+              :label="$t('page.brand.publicName')"
+              :required="canEdit"
+            >
+              <Input
+                v-if="canEdit && !isCharmast"
+                :id="fieldId + '-public'"
+                v-model:value="fields.publicName"
+                :maxlength="120"
+              />
+              <ReadonlyValue
+                v-else
+                :id="fieldId + '-public'"
+                :label="$t('page.brand.publicName')"
+                :value="publicName"
+              />
+            </FormItem>
+            <FormItem
+              :html-for="fieldId + '-website'"
+              :label="$t('page.brand.officialWebsite')"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <Input
+                  v-if="canEdit"
+                  :id="fieldId + '-website'"
+                  v-model:value="fields.officialWebsite"
+                  :maxlength="2048"
+                />
+                <ReadonlyValue
+                  v-else
+                  :id="fieldId + '-website'"
+                  :label="$t('page.brand.officialWebsite')"
+                  :value="fields.officialWebsite"
+                />
+                <Button
+                  v-if="
+                    draft?.official_website_url &&
+                    fields.officialWebsite === draft.official_website_url
+                  "
+                  :aria-label="$t('page.brand.officialWebsite')"
+                  :href="draft.official_website_url"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                  class="shrink-0"
+                >
+                  <template #icon
+                    ><ExternalLink aria-hidden="true" class="size-4"
+                  /></template>
+                </Button>
+              </div>
+            </FormItem>
+            <FormItem
+              :html-for="fieldId + '-color'"
+              :label="$t('page.brand.color')"
+            >
+              <div class="flex min-w-0 items-center gap-2">
+                <span
+                  v-if="colorPattern.test(fields.primaryColor)"
+                  aria-hidden="true"
+                  class="size-5 shrink-0 rounded border"
+                  :style="{ backgroundColor: fields.primaryColor }"
+                ></span>
+                <Input
+                  v-if="canEdit"
+                  :id="fieldId + '-color'"
+                  v-model:value="fields.primaryColor"
+                  :maxlength="7"
+                  placeholder="#46BDCB"
+                />
+                <ReadonlyValue
+                  v-else
+                  :id="fieldId + '-color'"
+                  :label="$t('page.brand.color')"
+                  :value="fields.primaryColor"
+                />
+              </div>
+            </FormItem>
+          </div>
+          <div class="min-w-0">
+            <div class="mb-2 text-sm text-muted-foreground">
+              {{ $t('page.brand.logo') }}
+            </div>
+            <div
+              class="grid min-h-32 place-items-center rounded-lg border border-dashed bg-muted/30 px-4 py-5"
+            >
+              <img
+                v-if="logoUrl && !imageFailed"
+                :alt="$t('page.brand.logo')"
+                class="max-h-24 max-w-full object-contain"
+                :src="logoUrl"
+                @error="imageFailed = true"
+              />
+              <div
+                v-else
+                class="flex flex-col items-center gap-2 text-sm text-muted-foreground"
+              >
+                <ImagePlus aria-hidden="true" class="size-6" />
+                {{
+                  $t(
+                    logoUrl
+                      ? 'page.brand.logoFailed'
+                      : 'page.brand.notConfigured',
+                  )
+                }}
+              </div>
+            </div>
+            <Space v-if="canEdit" class="mt-3" wrap>
+              <Upload
+                :accept="logoTypes.join(',')"
+                :before-upload="selectLogo"
+                :disabled="!canSave"
+                :show-upload-list="false"
+              >
+                <Button :disabled="!canSave" :loading="readingLogo">
+                  {{
+                    $t(
+                      logoUrl
+                        ? 'page.brand.replaceLogo'
+                        : 'page.brand.uploadLogo',
+                    )
+                  }}
+                </Button>
+              </Upload>
+              <Button
+                v-if="logoUrl"
+                danger
+                :disabled="!canSave"
+                type="text"
+                @click="removeLogo"
+              >
+                {{ $t('page.brand.removeLogo') }}
+              </Button>
+            </Space>
+          </div>
+        </div>
+      </Card>
+
+      <Card
+        class="dialog-form-section dialog-form-fields"
+        size="small"
+        :title="$t('page.brand.internalSection')"
       >
-        <Input
-          id="brand-profile-site"
-          v-model:value="fields.officialWebsite"
-          :maxlength="2048"
-        >
-          <template #prefix>
-            <Link2 aria-hidden="true" class="text-muted-foreground size-4" />
-          </template>
-        </Input>
-      </FormItem>
-      <FormItem html-for="brand-profile-color" :label="$t('page.brand.color')">
-        <Input
-          id="brand-profile-color"
-          v-model:value="fields.primaryColor"
-          :maxlength="7"
-          placeholder="#46BDCB"
-        >
-          <template #prefix>
-            <span
-              v-if="/^#[\da-f]{6}$/i.test(fields.primaryColor)"
-              aria-hidden="true"
-              class="size-4 rounded-sm border"
-              :style="{ backgroundColor: fields.primaryColor }"
-            ></span>
-            <Palette
-              v-else
-              aria-hidden="true"
-              class="text-muted-foreground size-4"
+        <div class="grid gap-x-5 sm:grid-cols-2">
+          <FormItem
+            :extra="isNew ? $t('page.brand.codeRule') : undefined"
+            :html-for="fieldId + '-code'"
+            :label="$t('page.brand.code')"
+            :required="isNew"
+          >
+            <Input
+              v-if="isNew"
+              :id="fieldId + '-code'"
+              v-model:value="fields.code"
+              :maxlength="64"
             />
-          </template>
-        </Input>
-      </FormItem>
+            <ReadonlyValue
+              v-else
+              :id="fieldId + '-code'"
+              :label="$t('page.brand.code')"
+              :value="fields.code"
+            />
+          </FormItem>
+          <FormItem
+            :extra="isNew ? $t('page.brand.initialInternalName') : undefined"
+            :html-for="fieldId + '-internal'"
+            :label="$t('page.brand.internalDisplayName')"
+          >
+            <Input
+              v-if="canEdit"
+              :id="fieldId + '-internal'"
+              v-model:value="fields.internalName"
+              :maxlength="120"
+              :placeholder="workspace?.internal_name ?? publicName"
+            />
+            <ReadonlyValue
+              v-else
+              :id="fieldId + '-internal'"
+              :label="$t('page.brand.internalDisplayName')"
+              :value="fields.internalName"
+            />
+          </FormItem>
+          <FormItem
+            class="sm:col-span-2"
+            :html-for="fieldId + '-description'"
+            :label="$t('page.brand.description')"
+          >
+            <Textarea
+              v-if="canEdit"
+              :id="fieldId + '-description'"
+              v-model:value="fields.description"
+              :maxlength="2000"
+              :rows="2"
+            />
+            <ReadonlyValue
+              v-else
+              :id="fieldId + '-description'"
+              :label="$t('page.brand.description')"
+              :value="fields.description"
+            />
+          </FormItem>
+        </div>
+      </Card>
     </Form>
-  </Modal>
+  </section>
 </template>

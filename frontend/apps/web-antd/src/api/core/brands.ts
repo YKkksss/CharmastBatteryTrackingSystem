@@ -15,11 +15,6 @@ interface BrandWorkspace {
   updated_at: string;
 }
 
-interface BrandWorkspaceWrite {
-  description: null | string;
-  internal_name: string;
-}
-
 interface BrandProfileDraft {
   logo_file_id: null | string;
   official_website_url: null | string;
@@ -28,17 +23,28 @@ interface BrandProfileDraft {
   version: number;
 }
 
-type BrandProfileWrite = Partial<Omit<BrandProfileDraft, 'version'>>;
+interface BrandLogoInput {
+  content_type: 'image/jpeg' | 'image/png' | 'image/webp';
+  data: string;
+}
+
+interface BrandSettingsInput {
+  description: null | string;
+  internal_name?: string;
+  logo?: BrandLogoInput;
+  profile: {
+    logo_file_id?: null;
+    official_website_url: null | string;
+    primary_color: null | string;
+    public_name: string;
+  };
+}
 
 interface BrandWorkspacePage {
   items: BrandWorkspace[];
   page: number;
   page_size: number;
   total: number;
-}
-
-function versionHeaders(version: number) {
-  return { 'If-Match': `"${version}"` };
 }
 
 function getBrandsApi(page: number, signal: AbortSignal) {
@@ -49,59 +55,35 @@ function getBrandsApi(page: number, signal: AbortSignal) {
 }
 
 function getBrandApi(id: string, signal?: AbortSignal) {
-  return requestClient.get<BrandWorkspace>(`/brands/${encodeURIComponent(id)}`, { signal });
+  return requestClient.get<BrandWorkspace>(
+    `/brands/${encodeURIComponent(id)}`,
+    { signal },
+  );
 }
 
-function createBrandApi(
-  values: BrandWorkspaceWrite & { code: string },
+function createBrandSettingsApi(
+  values: BrandSettingsInput & { code: string },
   key: string,
 ) {
-  return requestClient.post<BrandWorkspace>('/brands', values, {
+  return requestClient.post<BrandWorkspace>('/brands/settings', values, {
     headers: { 'Idempotency-Key': key },
   });
 }
 
-function updateBrandApi(
+function updateBrandSettingsApi(
   id: string,
-  values: BrandWorkspaceWrite,
-  version: number,
+  values: BrandSettingsInput & {
+    profile_version: number;
+    workspace_version: number;
+  },
 ) {
-  return requestClient.request<BrandWorkspace>(`/brands/${id}`, {
-    data: values,
-    headers: versionHeaders(version),
-    method: 'PATCH',
-  });
+  return requestClient.put<BrandWorkspace>(`/brands/${id}/settings`, values);
 }
 
 function getBrandProfileApi(id: string, signal?: AbortSignal) {
   return requestClient.get<BrandProfileDraft>(`/brands/${id}/profile-draft`, {
     signal,
   });
-}
-
-function updateBrandProfileApi(
-  id: string,
-  values: BrandProfileWrite,
-  version: number,
-) {
-  return requestClient.request<BrandProfileDraft>(
-    `/brands/${id}/profile-draft`,
-    {
-      data: values,
-      headers: versionHeaders(version),
-      method: 'PATCH',
-    },
-  );
-}
-
-function uploadBrandLogoApi(id: string, file: File, version: number) {
-  return requestClient.put<BrandProfileDraft>(
-    `/brands/${id}/profile-draft/logo`,
-    file,
-    {
-      headers: { ...versionHeaders(version), 'Content-Type': file.type },
-    },
-  );
 }
 
 function brandLogoUrl(id: string, fileId: string) {
@@ -111,12 +93,15 @@ function brandLogoUrl(id: string, fileId: string) {
 
 export {
   brandLogoUrl,
-  createBrandApi,
+  createBrandSettingsApi,
   getBrandApi,
   getBrandProfileApi,
   getBrandsApi,
-  updateBrandApi,
-  updateBrandProfileApi,
-  uploadBrandLogoApi,
+  updateBrandSettingsApi,
 };
-export type { BrandProfileDraft, BrandWorkspace };
+export type {
+  BrandLogoInput,
+  BrandProfileDraft,
+  BrandSettingsInput,
+  BrandWorkspace,
+};

@@ -1,3 +1,4 @@
+from base64 import b64encode
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from io import BytesIO
@@ -157,5 +158,72 @@ def test_expand_workspaces_and_keep_logo_private_and_versioned(database_dsn):
                 assert connection.execute(
                     "SELECT count(*) FROM public.content_revisions WHERE logo_file_id = %s", (logo,),
                 ).fetchone()[0] >= 1
+
+    run(check())
+
+
+def test_brand_settings_save_rolls_back_on_conflict_and_keeps_names_independent(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, user_id):
+            content = BytesIO()
+            with Image.new("RGBA", (20, 20), "#46bdcb") as image:
+                image.save(content, format="PNG")
+            payload = {
+                "code": "bundle-test", "description": None,
+                "profile": {"public_name": "初始公开名称"},
+                "logo": {"content_type": "image/png", "data": b64encode(content.getvalue()).decode("ascii")},
+            }
+            headers = {"Idempotency-Key": uuid4().hex}
+            created = await client.post(f"{BRANDS}/settings", json=payload, headers=headers)
+            assert created.status_code == 201, created.json()
+            brand = created.json()["data"]
+            assert brand["internal_name"] == "初始公开名称" and brand["public_name"] is None
+            brand_path = f"{BRANDS}/{brand['id']}"
+            draft_path = f"{brand_path}/profile-draft"
+            settings_path = f"{brand_path}/settings"
+            draft = (await client.get(draft_path)).json()["data"]
+            assert draft["logo_file_id"] and draft["version"] == 2
+            replay = await client.post(f"{BRANDS}/settings", json=payload, headers=headers)
+            assert replay.status_code == 201 and replay.json()["data"] == brand
+            assert (await client.get(draft_path)).json()["data"] == draft
+            mismatch = await client.post(
+                f"{BRANDS}/settings", headers=headers,
+                json={**payload, "profile": {"public_name": "另一个公开名称"}},
+            )
+            assert mismatch.status_code == 409
+
+            changes = {
+                "workspace_version": brand["version"], "profile_version": draft["version"],
+                "internal_name": "内部项目名", "description": "仅员工可见",
+                "profile": {"public_name": "更新后的公开名", "logo_file_id": None},
+            }
+            stale = await client.put(settings_path, json={**changes, "profile_version": 1})
+            assert stale.status_code == 412
+            assert (await client.get(brand_path)).json()["data"] == brand
+            assert (await client.get(draft_path)).json()["data"] == draft
+            with psycopg.connect(database_dsn) as connection:
+                assert connection.execute(
+                    "SELECT count(*) FROM audit_events WHERE actor_id = %s AND brand_id = %s AND action = 'brand_update'",
+                    (user_id, brand["id"]),
+                ).fetchone() == (0,)
+            bad_image = await client.put(settings_path, json={
+                **changes, "profile": {"public_name": "更新后的公开名"},
+                "logo": {"content_type": "image/png", "data": "bm90IGEgcG5n"},
+            })
+            assert bad_image.status_code == 422
+            assert (await client.get(brand_path)).json()["data"] == brand
+
+            saved = await client.put(settings_path, json=changes)
+            assert saved.status_code == 200 and saved.json()["data"]["internal_name"] == "内部项目名"
+            after = (await client.get(draft_path)).json()["data"]
+            assert after["logo_file_id"] is None and after["public_name"] == "更新后的公开名"
+            changed_public = await client.put(settings_path, json={
+                "workspace_version": saved.json()["data"]["version"], "profile_version": after["version"],
+                "description": "仅员工可见", "profile": {"public_name": "再次更新公开名"},
+            })
+            assert changed_public.status_code == 200 and changed_public.json()["data"]["internal_name"] == "内部项目名"
+            assert (await client.get(draft_path)).json()["data"]["public_name"] == "再次更新公开名"
+            with psycopg.connect(database_dsn) as connection:
+                assert connection.execute("SELECT count(*) FROM public.brand_logo_files").fetchone() == (1,)
 
     run(check())

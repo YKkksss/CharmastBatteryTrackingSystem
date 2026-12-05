@@ -12,7 +12,7 @@ import {
 import { useRoute } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Search, UserRoundPen } from '@vben/icons';
+import { Plus, Search } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { useSessionStorage } from '@vueuse/core';
@@ -23,6 +23,7 @@ import {
   Card,
   Empty,
   Input,
+  message,
   Skeleton,
   Tag,
 } from 'ant-design-vue';
@@ -33,7 +34,6 @@ import { $t } from '#/locales';
 
 import { displayTime } from '../../catalog/catalog-state';
 import BrandProfile from './brand-profile.vue';
-import WorkspaceEditor from './workspace-editor.vue';
 
 const userStore = useUserStore();
 const route = useRoute();
@@ -49,9 +49,8 @@ const savedBrandId = useSessionStorage(
   '',
   { writeDefaults: false },
 );
-const editDialog = useTemplateRef('editDialog');
 const profile = useTemplateRef('profile');
-const profileBrand = shallowRef<BrandWorkspace>();
+const profileBrand = shallowRef<BrandWorkspace | null>();
 const brands = shallowRef<BrandWorkspace[]>([]);
 const search = ref('');
 const loading = ref(false);
@@ -60,7 +59,8 @@ const loadRequest = ref(0);
 let profileTrigger: HTMLElement | undefined;
 
 const [ProfileModal, profileModalApi] = useVbenModal({
-  onBeforeClose: () => profile.value?.canClose(),
+  onBeforeClose: () => !profile.value?.saving,
+  onConfirm: () => profile.value?.save(),
   onClosed() {
     profileBrand.value = undefined;
     if (profileTrigger?.isConnected && profileTrigger.getClientRects().length) {
@@ -100,18 +100,13 @@ function selectBrand(brand: BrandWorkspace) {
   if (userId.value) savedBrandId.value = brand.id;
 }
 
-function editBrand(brand: BrandWorkspace) {
-  selectBrand(brand);
-  editDialog.value?.openEditor(brand);
-}
-
-function openProfile(brand: BrandWorkspace, event: MouseEvent) {
-  selectBrand(brand);
+function openProfile(event: MouseEvent, brand?: BrandWorkspace) {
+  if (brand) selectBrand(brand);
   profileTrigger =
     event.currentTarget instanceof HTMLElement
       ? event.currentTarget
       : undefined;
-  profileBrand.value = brand;
+  profileBrand.value = brand ?? null;
   profileModalApi.open();
 }
 
@@ -124,11 +119,13 @@ async function focusBrand(brand: BrandWorkspace) {
     ?.scrollIntoView({ block: 'nearest' });
 }
 
-function saveWorkspace(brand: BrandWorkspace, select: boolean) {
+function saveWorkspace(brand: BrandWorkspace) {
   brands.value = brands.value.some((entry) => entry.id === brand.id)
     ? brands.value.map((entry) => (entry.id === brand.id ? brand : entry))
     : [...brands.value, brand];
-  if (select) void focusBrand(brand);
+  if (profileBrand.value === null) void focusBrand(brand);
+  message.success($t('page.brand.saved'));
+  void profileModalApi.close();
 }
 
 watch(requestedBrand, (code) => {
@@ -208,11 +205,15 @@ watch(
             </template>
           </Input>
         </div>
-        <WorkspaceEditor
+        <Button
           v-if="isAdmin && !loading"
-          mode="create"
-          @saved="saveWorkspace"
-        />
+          aria-haspopup="dialog"
+          type="primary"
+          @click="openProfile($event)"
+        >
+          <template #icon><Plus class="size-4" /></template>
+          {{ $t('page.brand.addWorkspace') }}
+        </Button>
       </div>
     </header>
 
@@ -348,55 +349,43 @@ watch(
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <Button
-              v-if="isAdmin && brand.status === 'active'"
-              :aria-label="
-                $t('page.brand.editNamed', { brand: brand.internal_name })
-              "
-              @click="editBrand(brand)"
-            >
-              <template #icon><UserRoundPen class="size-4" /></template>
-              {{ $t('page.brand.editCard') }}
-            </Button>
-            <Button
               aria-haspopup="dialog"
               type="link"
-              @click="openProfile(brand, $event)"
+              @click="openProfile($event, brand)"
             >
-              {{ $t('page.brand.viewPublicProfile') }}
+              {{ $t('page.brand.details') }}
             </Button>
           </div>
         </footer>
       </Card>
     </div>
 
-    <WorkspaceEditor
-      v-if="isAdmin"
-      ref="editDialog"
-      mode="edit"
-      @saved="saveWorkspace"
-    />
     <ProfileModal
       class="w-[960px]"
       centered
       open-auto-focus
       :close-on-click-modal="false"
       :fullscreen-button="false"
-      :show-confirm-button="false"
+      :show-confirm-button="profile?.canEdit === true"
+      :confirm-disabled="!profile?.canSave"
+      :submitting="profile?.saving === true"
       :z-index="990"
-      :cancel-text="$t('catalog.closeDetails')"
+      :cancel-text="profile?.canEdit ? undefined : $t('catalog.closeDetails')"
+      :confirm-text="$t('page.brand.save')"
       content-class="px-5 py-5 sm:px-6"
       :title="
         profileBrand
-          ? `${profileBrand.internal_name} · ${$t('page.brand.profileDraft')}`
-          : $t('page.brand.profileDraft')
+          ? `${profileBrand.internal_name} · ${$t('page.brand.details')}`
+          : $t('page.brand.addWorkspace')
       "
     >
       <BrandProfile
-        v-if="profileBrand"
-        :key="profileBrand.id"
+        v-if="profileBrand !== undefined"
+        :key="profileBrand?.id ?? 'new'"
         ref="profile"
-        :brand="profileBrand"
-        :can-edit="isAdmin && profileBrand.status === 'active'"
+        :brand="profileBrand ?? undefined"
+        :can-edit="isAdmin"
+        @saved="saveWorkspace"
       />
     </ProfileModal>
   </StaffPage>

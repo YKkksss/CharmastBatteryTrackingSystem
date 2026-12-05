@@ -23,16 +23,16 @@ MAX_OUTPUT_EDGE = 512
 IMAGE_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
 
 
-async def read_image(request: Request) -> bytes:
+async def read_upload(request: Request, limit: int, too_large: str, timed_out: str) -> bytes:
     body = bytearray()
     try:
         async with timeout(15):
             async for chunk in request.stream():
-                if len(body) + len(chunk) > MAX_UPLOAD_BYTES:
-                    raise ApiError(413, "PAYLOAD_TOO_LARGE", "Logo 图片最大支持 2 MiB。")
+                if len(body) + len(chunk) > limit:
+                    raise ApiError(413, "PAYLOAD_TOO_LARGE", too_large)
                 body.extend(chunk)
     except (TimeoutError, ClientDisconnect):
-        raise ApiError(408, "REQUEST_TIMEOUT", "Logo 上传未完成，请重试。") from None
+        raise ApiError(408, "REQUEST_TIMEOUT", timed_out) from None
     return bytes(body)
 
 
@@ -51,6 +51,38 @@ def normalized_logo(payload: bytes, image_format: str) -> bytes:
         raise ApiError(422, "VALIDATION_FAILED", "无法读取 Logo，请上传真实且完整的图片。") from None
 
 
+async def prepare_logo(request: Request, content_type: str, payload: bytes | None = None) -> bytes:
+    image_format = IMAGE_FORMATS.get(content_type)
+    if image_format is None:
+        raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Logo 仅支持 PNG、JPEG 或 WebP 图片。")
+    try:
+        async with timeout(20), request.app.state.logo_workers:
+            if payload is None:
+                payload = await read_upload(request, MAX_UPLOAD_BYTES, "Logo 图片最大支持 2 MiB。", "Logo 上传未完成，请重试。")
+            elif len(payload) > MAX_UPLOAD_BYTES:
+                raise ApiError(413, "PAYLOAD_TOO_LARGE", "Logo 图片最大支持 2 MiB。")
+            return await to_thread(normalized_logo, payload, image_format)
+    except TimeoutError:
+        raise ApiError(503, "SERVICE_UNAVAILABLE", "Logo 处理繁忙，请稍后重试。") from None
+
+
+async def store_brand_logo(connection, brand_id: UUID, data: bytes, actor_id: UUID) -> UUID:
+    result = await connection.execute("""
+        INSERT INTO public.brand_logo_files (brand_id, sha256, data, created_by)
+        VALUES (%s, sha256(%s), %s, %s)
+        ON CONFLICT (brand_id, sha256) DO NOTHING
+        RETURNING id
+    """, (brand_id, data, data, actor_id))
+    image = await result.fetchone()
+    if image is None:
+        result = await connection.execute(
+            "SELECT id FROM public.brand_logo_files WHERE brand_id = %s AND sha256 = sha256(%s)",
+            (brand_id, data),
+        )
+        image = await result.fetchone()
+    return image[0]
+
+
 @router.put("/{brand_id}/profile-draft/logo")
 async def upload_draft_logo(
     brand_id: UUID,
@@ -59,36 +91,13 @@ async def upload_draft_logo(
 ):
     expected_version = require_version(request)
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    image_format = IMAGE_FORMATS.get(content_type)
-    if image_format is None:
-        raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Logo 仅支持 PNG、JPEG 或 WebP 图片。")
-    try:
-        async with timeout(20), request.app.state.logo_workers:
-            payload = await read_image(request)
-            data = await to_thread(normalized_logo, payload, image_format)
-    except TimeoutError:
-        raise ApiError(503, "SERVICE_UNAVAILABLE", "Logo 处理繁忙，请稍后重试。") from None
+    data = await prepare_logo(request, content_type)
     async with brand_connection(request) as connection, connection.transaction():
         await lock_brand_admin(connection, session)
         profile = await lock_profile(connection, brand_id, expected_version)
-        result = await connection.execute(
-            """
-            INSERT INTO public.brand_logo_files (brand_id, sha256, data, created_by)
-            VALUES (%s, sha256(%s), %s, %s)
-            ON CONFLICT (brand_id, sha256) DO NOTHING
-            RETURNING id
-            """,
-            (brand_id, data, data, session.user_id),
-        )
-        image = await result.fetchone()
-        if image is None:
-            result = await connection.execute(
-                "SELECT id FROM public.brand_logo_files WHERE brand_id = %s AND sha256 = sha256(%s)",
-                (brand_id, data),
-            )
-            image = await result.fetchone()
+        logo_id = await store_brand_logo(connection, brand_id, data, session.user_id)
         updated = await save_profile_revision(
-            connection, profile, {"logo_file_id": image[0]}, session, request.state.request_id,
+            connection, profile, {"logo_file_id": logo_id}, session, request.state.request_id,
         )
     return version_response(request, updated)
 

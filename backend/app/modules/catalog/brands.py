@@ -1,4 +1,5 @@
 from hashlib import sha256
+from json import dumps
 from uuid import UUID
 
 from fastapi.encoders import jsonable_encoder
@@ -7,8 +8,10 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError
+from app.modules.catalog.brand_profiles import load_profile, save_profile_revision
 from app.modules.catalog.brand_support import brand_not_found, match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.identity import validate_brand_code
+from app.modules.catalog.logos import store_brand_logo
 
 
 BRAND_COLUMNS = """
@@ -82,8 +85,14 @@ async def find_brand(connection, brand_id: UUID) -> dict:
     return result
 
 
-async def create_brand(connection, body: BrandCreate, session, request_id: str, request_key: str) -> dict:
+async def create_brand(
+    connection, body: BrandCreate, session, request_id: str, request_key: str,
+    *, initial_profile: dict | None = None, logo_data: bytes | None = None,
+) -> dict:
     request_hash = sha256(body.model_dump_json().encode("utf-8")).digest()
+    if initial_profile is not None:
+        profile_bytes = dumps(initial_profile, sort_keys=True, default=str).encode("utf-8")
+        request_hash = sha256(request_hash + sha256(logo_data or b"").digest() + profile_bytes).digest()
     await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
         f"brand-create:{session.user_id}:{request_key}",
     ))
@@ -137,6 +146,11 @@ async def create_brand(connection, body: BrandCreate, session, request_id: str, 
         UPDATE public.content_subjects SET draft_revision_id = initial_revision.id, draft_version = 1
         FROM initial_revision WHERE content_subjects.id = %s
     """, (brand_id, subject_id, session.user_id, Jsonb(document), subject_id))
+    if initial_profile is not None:
+        if logo_data is not None:
+            logo_id = await store_brand_logo(connection, brand_id, logo_data, session.user_id)
+            initial_profile = {**initial_profile, "logo_file_id": logo_id}
+        await save_profile_revision(connection, await load_profile(connection, brand_id), initial_profile, session, request_id)
     created = await find_brand(connection, brand_id)
     await connection.execute("""
         INSERT INTO public.brand_create_requests (actor_id, request_key, request_hash, brand_id, response_data)

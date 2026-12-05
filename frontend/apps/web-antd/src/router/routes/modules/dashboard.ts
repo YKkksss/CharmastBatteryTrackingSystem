@@ -22,7 +22,7 @@ const routes: RouteRecordRaw[] = [
       activePath: '/manage/brands',
       fullPathKey: false,
       hideInMenu: true,
-      title: $t('page.brand.profileDraft'),
+      title: $t('page.brand.details'),
     },
   },
   {
