@@ -9,6 +9,7 @@ from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, m
 from app.errors import ApiError
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, validate_display_text
+from app.modules.catalog.entry_repository import add_search
 from app.modules.catalog.entry_schemas import PaginationQuery
 from app.responses import success
 
@@ -39,8 +40,10 @@ FilterValue = Annotated[str, StringConstraints(min_length=1, max_length=128), Be
 class AuditQuery(PaginationQuery):
     brand_id: UUID | None = None
     actor_id: UUID | None = None
+    actor_id_contains: FilterValue | None = None
     object_kind: FilterValue | None = None
     object_id: FilterValue | None = None
+    object_id_contains: FilterValue | None = None
     action: FilterValue | None = None
     outcome: FilterValue | None = None
     from_: AwareDatetime | None = Field(default=None, alias="from")
@@ -74,6 +77,8 @@ async def list_audit_events(request: Request, query: Annotated[AuditQuery, Query
         if value is not None:
             conditions.append(f"{field} = %s")
             parameters.append(value)
+    add_search(conditions, parameters, ("actor_id::text",), query.actor_id_contains or "")
+    add_search(conditions, parameters, ("object_id",), query.object_id_contains or "")
     if query.from_ is not None:
         conditions.append("occurred_at >= %s")
         parameters.append(query.from_)

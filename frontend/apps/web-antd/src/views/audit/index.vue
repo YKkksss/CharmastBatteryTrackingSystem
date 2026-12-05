@@ -41,6 +41,7 @@ import {
   paramText,
   queryValues,
   useCatalogLoad,
+  useTableSearch,
 } from '../catalog/catalog-state';
 
 const { RangePicker } = DatePicker;
@@ -53,7 +54,9 @@ const filterFields = [
   'brand_id',
   'object_kind',
   'object_id',
+  'object_id_contains',
   'actor_id',
+  'actor_id_contains',
   'action',
   'outcome',
   'from',
@@ -67,6 +70,9 @@ function readFilters(query: Record<string, unknown>) {
 const filters = computed(() => readFilters(route.query));
 const form = reactive(readFilters({}));
 watch(filters, (value) => Object.assign(form, value), { immediate: true });
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
+  if (route.name === 'AuditEvents') navigate();
+});
 const range = computed<[Dayjs, Dayjs] | undefined>(() => {
   const start = dayjs(form.from);
   const end = dayjs(form.to);
@@ -185,8 +191,17 @@ function changeRange(
 ) {
   form.from = value?.[0] ? dayjs(value[0]).toISOString() : '';
   form.to = value?.[1] ? dayjs(value[1]).toISOString() : '';
+  applySearch();
 }
+
+function searchId(field: 'actor_id' | 'object_id', value: string) {
+  form[field] = '';
+  form[`${field}_contains`] = value;
+  void scheduleSearch();
+}
+
 function navigate(values = form, current = 1, pageSize = size.value) {
+  scheduleSearch.cancel();
   const input = Object.fromEntries(
     filterFields.map((key) => [key, paramText(values[key]).trim()]),
   );
@@ -195,6 +210,19 @@ function navigate(values = form, current = 1, pageSize = size.value) {
     query: queryValues({ ...input, page: current, page_size: pageSize }),
   });
 }
+
+function paginate(next: number, perPage: number) {
+  if (
+    filterFields.some(
+      (key) => paramText(form[key]).trim() !== filters.value[key],
+    )
+  ) {
+    navigate(form, 1, perPage);
+  } else {
+    navigate(filters.value, next, perPage);
+  }
+}
+
 function reset() {
   Object.assign(form, readFilters({}));
   navigate();
@@ -230,7 +258,7 @@ function reload() {
             ><Eraser aria-hidden="true" class="size-4" /></template
           >{{ $t('audit.reset') }}</Button
         >
-        <Button type="primary" @click="navigate()"
+        <Button type="primary" @click="applySearch"
           ><template #icon
             ><Search aria-hidden="true" class="size-4" /></template
           >{{ $t('audit.apply') }}</Button
@@ -301,7 +329,7 @@ function reload() {
       </div>
     </template>
     <div v-else class="overflow-hidden rounded-lg border border-border bg-card">
-      <form class="flex flex-wrap gap-2 p-3" @submit.prevent="navigate()">
+      <form class="flex flex-wrap gap-2 p-3" @submit.prevent="applySearch">
         <Select
           v-model:value="form.brand_id"
           :aria-label="$t('audit.brand')"
@@ -312,6 +340,7 @@ function reload() {
           allow-clear
           show-search
           option-filter-prop="label"
+          @change="applySearch"
         />
         <Select
           v-model:value="form.object_kind"
@@ -320,22 +349,27 @@ function reload() {
           :placeholder="$t('audit.object')"
           class="w-32"
           allow-clear
+          @change="applySearch"
         />
         <Input
-          v-model:value="form.object_id"
+          :value="form.object_id_contains || form.object_id"
           :aria-label="$t('audit.objectId')"
           :placeholder="$t('audit.objectId')"
           :maxlength="128"
           class="!w-40"
           allow-clear
+          @press-enter.prevent="applySearch"
+          @update:value="(value) => searchId('object_id', value)"
         />
         <Input
-          v-model:value="form.actor_id"
+          :value="form.actor_id_contains || form.actor_id"
           :aria-label="$t('audit.actorId')"
           :placeholder="$t('audit.actorId')"
           :maxlength="36"
           class="!w-40"
           allow-clear
+          @press-enter.prevent="applySearch"
+          @update:value="(value) => searchId('actor_id', value)"
         />
         <Select
           v-model:value="form.action"
@@ -344,6 +378,7 @@ function reload() {
           :placeholder="$t('audit.action')"
           class="w-40"
           allow-clear
+          @change="applySearch"
         />
         <Select
           v-model:value="form.outcome"
@@ -352,6 +387,7 @@ function reload() {
           :placeholder="$t('audit.outcome')"
           class="w-24"
           allow-clear
+          @change="applySearch"
         />
         <RangePicker
           :aria-label="$t('audit.time')"
@@ -360,7 +396,7 @@ function reload() {
           :value="range"
           :show-time="{ format: 'HH:mm' }"
           format="YYYY-MM-DD HH:mm"
-          @update:value="changeRange"
+          @change="changeRange"
         />
       </form>
       <Skeleton v-if="loading && !listing" class="p-4" active />
@@ -392,7 +428,13 @@ function reload() {
               class="!px-0"
               type="link"
               :title="$t('audit.filterActor')"
-              @click="navigate({ ...filters, actor_id: record.actor.id })"
+              @click="
+                navigate({
+                  ...form,
+                  actor_id: record.actor.id,
+                  actor_id_contains: '',
+                })
+              "
               ><template #icon
                 ><ListFilter aria-hidden="true" class="size-4"
               /></template>
@@ -430,7 +472,7 @@ function reload() {
         :current="page"
         :page-size="size"
         :total="listing.total"
-        @change="(next, perPage) => navigate(filters, next, perPage)"
+        @change="paginate"
       />
     </div>
   </StaffPage>

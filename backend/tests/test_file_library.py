@@ -152,6 +152,8 @@ def test_library_persists_private_pdf_and_images_with_stable_version_addresses(d
             assert [item["id"] for item in by_scope.json()["data"]["items"]] == [separate["file"]["id"]]
             same_name = await client.get(FILES, params={"q": "电池外观.png", "owner_brand_id": first["id"]})
             assert same_name.json()["data"]["total"] == 2
+            partial_id = await client.get(FILES, params={"q": saved[1]["file"]["id"][8:18].upper()})
+            assert [item["id"] for item in partial_id.json()["data"]["items"]] == [saved[1]["file"]["id"]]
             events = await client.get("/api/v1/audit-events", params={"object_id": saved[0]["file"]["id"]})
             assert {event["action"] for event in events.json()["data"]["items"]} == {"file_create", "file_reuse"}
             with psycopg.connect(database_dsn, autocommit=True) as connection:

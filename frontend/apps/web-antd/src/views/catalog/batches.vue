@@ -53,6 +53,7 @@ import {
   queryValues,
   useCatalogBrand,
   useCatalogLoad,
+  useTableSearch,
 } from './catalog-state';
 
 const route = useRoute();
@@ -98,6 +99,9 @@ const filters = computed(() => {
   };
 });
 const form = reactive({ ...filters.value });
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
+  if (route.name === 'CatalogBatches') apply();
+});
 watch(
   filters,
   (applied) => {
@@ -121,6 +125,7 @@ const month = computed({
   set: (value) => {
     form.month_from = value || undefined;
     form.month_to = value || undefined;
+    applySearch();
   },
 });
 
@@ -213,11 +218,19 @@ const columns = computed<TableColumnsType<CatalogBatch>>(() => [
 function changeModel(id?: string) {
   form.model_id = id;
   form.variant_id = undefined;
+  applySearch();
 }
 
 function allowUnassigned(checked: boolean) {
   form.unassigned = checked;
   if (checked) form.owner_id = undefined;
+  applySearch();
+}
+
+function changeBrand(id: string) {
+  if (brand.value?.id === id) return;
+  scheduleSearch.cancel();
+  workspace.chooseBrand(id);
 }
 
 function navigate(values: typeof form, current: number, size: number) {
@@ -234,13 +247,22 @@ function navigate(values: typeof form, current: number, size: number) {
   });
 }
 
-function apply() {
+function apply(size = pageSize.value) {
   if (form.month_from && form.month_to && form.month_from > form.month_to) {
     validation.value = $t('catalog.monthRangeInvalid');
     return;
   }
   validation.value = '';
-  navigate(form, 1, pageSize.value);
+  navigate(form, 1, size);
+}
+
+function paginate(current: number, size: number) {
+  if (form.q.trim() === filters.value.q) {
+    navigate(filters.value, current, size);
+    return;
+  }
+  scheduleSearch.cancel();
+  apply(size);
 }
 
 function reset() {
@@ -258,7 +280,7 @@ function reset() {
     status: undefined,
     unassigned: false,
   });
-  apply();
+  applySearch();
 }
 
 function getDraft(value: CatalogBatch['draft_state']) {
@@ -329,7 +351,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
     :brand-options="brandOptions"
     :description="$t('catalog.batchDescription')"
     :title="$t('catalog.batches')"
-    @brand="workspace.chooseBrand"
+    @brand="changeBrand"
     @retry="workspace.reloadBrands"
   >
     <template #actions>
@@ -356,7 +378,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
       </template>
     </Alert>
     <div class="overflow-hidden rounded-lg border border-border bg-card">
-      <form class="space-y-2 p-3" @submit.prevent="apply">
+      <form class="space-y-2 p-3" @submit.prevent="applySearch">
         <div class="flex flex-wrap items-center gap-2">
           <Input
             v-model:value="form.q"
@@ -365,6 +387,8 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :maxlength="120"
             :placeholder="$t('catalog.batchSearch')"
             allow-clear
+            @press-enter.prevent="applySearch"
+            @update:value="() => scheduleSearch()"
           >
             <template #prefix
               ><Search class="size-4 text-muted-foreground"
@@ -392,6 +416,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
                 variantOptions(brand!.id, form.model_id ?? '', q, signal)
             "
             :scope="form.model_id ?? ''"
+            @update:value="applySearch"
           />
           <DatePicker
             v-model:value="month"
@@ -410,6 +435,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :label="$t('catalog.batchOwner')"
             :load="ownerOptions"
             :scope="brand?.id ?? ''"
+            @update:value="applySearch"
           />
           <Select
             v-model:value="form.draft_state"
@@ -418,6 +444,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :options="draftOptions"
             :placeholder="$t('catalog.statusFilter')"
             allow-clear
+            @change="applySearch"
           />
           <Button :aria-expanded="more" @click="more = !more"
             ><template #icon
@@ -441,6 +468,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :options="publicationOptions"
             :placeholder="$t('catalog.publishedState')"
             allow-clear
+            @change="applySearch"
           />
           <Select
             v-model:value="form.publication_job_state"
@@ -452,6 +480,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             ]"
             :placeholder="$t('catalog.publicationJobState')"
             allow-clear
+            @change="applySearch"
           />
           <Select
             v-model:value="form.usage_class"
@@ -460,6 +489,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :options="usageOptions"
             :placeholder="$t('catalog.usage')"
             allow-clear
+            @change="applySearch"
           />
           <Select
             v-model:value="form.status"
@@ -468,6 +498,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :options="visibilityOptions"
             :placeholder="$t('catalog.status')"
             allow-clear
+            @change="applySearch"
           />
           <DatePicker
             v-model:value="form.month_from"
@@ -477,6 +508,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             format="YYYY-MM"
             picker="month"
             value-format="YYYY-MM"
+            @change="applySearch"
           />
           <DatePicker
             v-model:value="form.month_to"
@@ -486,6 +518,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             format="YYYY-MM"
             picker="month"
             value-format="YYYY-MM"
+            @change="applySearch"
           />
           <Checkbox
             :checked="form.unassigned"
@@ -590,7 +623,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
         :current="page"
         :page-size="pageSize"
         :total="data.total"
-        @change="(current, size) => navigate(filters, current, size)"
+        @change="paginate"
       />
     </div>
     <BatchEditor

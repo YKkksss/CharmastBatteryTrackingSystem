@@ -36,6 +36,7 @@ import {
   queryValues,
   useCatalogBrand,
   useCatalogLoad,
+  useTableSearch,
 } from './catalog-state';
 
 const route = useRoute();
@@ -155,6 +156,9 @@ const [ConfirmModal, confirmModalApi] = useVbenModal({
 });
 
 watch(term, (q) => (search.value = q), { immediate: true });
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
+  if (route.name === 'CatalogLinksHome') navigate({});
+});
 watch(
   () => route.name,
   (name, previous) => {
@@ -177,19 +181,27 @@ watch(data, (result) => {
 });
 
 function navigate(changes: Record<string, number | string | undefined>) {
+  scheduleSearch.cancel();
+  const q = search.value.trim();
   void router.replace({
     name: 'CatalogLinksHome',
     query: queryValues({
       brand: brandKey.value,
       model: model.value,
       variant: variant.value,
-      q: term.value,
+      q,
       state: status.value,
       verification: verification.value,
       page_size: pageSize.value,
       ...changes,
+      page: q !== term.value ? 1 : changes.page,
     }),
   });
+}
+
+function reset() {
+  search.value = '';
+  navigate({ brand: '', model: '', variant: '', state: '', verification: '' });
 }
 
 function loadModels(q: string, signal: AbortSignal) {
@@ -278,7 +290,7 @@ async function submitExport() {
     <section class="overflow-hidden rounded-lg border border-border bg-card">
       <form
         class="flex flex-wrap items-center gap-2 p-3"
-        @submit.prevent="navigate({ q: search.trim() })"
+        @submit.prevent="applySearch"
       >
         <Select
           class="!w-32"
@@ -315,6 +327,8 @@ async function submitExport() {
           :maxlength="120"
           :aria-label="$t('qr.search')"
           :placeholder="$t('qr.search')"
+          @press-enter.prevent="applySearch"
+          @update:value="() => scheduleSearch()"
         >
           <template #prefix
             ><Search class="size-4 text-muted-foreground"
@@ -351,18 +365,7 @@ async function submitExport() {
             ><Search aria-hidden="true" class="size-4" /></template
           >{{ $t('catalog.filter') }}</Button
         >
-        <Button
-          type="text"
-          @click="
-            navigate({
-              brand: '',
-              model: '',
-              variant: '',
-              q: '',
-              state: '',
-              verification: '',
-            })
-          "
+        <Button type="text" @click="reset"
           ><template #icon
             ><Eraser aria-hidden="true" class="size-4"
           /></template>

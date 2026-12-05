@@ -35,7 +35,12 @@ import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
 import IdentityEditor from './identity-editor.vue';
 import ModelDefaultEditor from './model-default-editor.vue';
-import { basicFields, displayTime, useCatalogLoad } from './catalog-state';
+import {
+  basicFields,
+  displayTime,
+  useCatalogLoad,
+  useTableSearch,
+} from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
@@ -48,10 +53,12 @@ const page = ref(1);
 const pageSize = ref(20);
 const term = ref('');
 const search = ref('');
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(filter);
 let trigger: HTMLElement | undefined;
 
 const [Drawer, drawerApi] = useVbenDrawer({
   onClosed() {
+    scheduleSearch.cancel();
     selection.value = undefined;
     if (trigger?.isConnected && trigger.getClientRects().length) {
       trigger.focus({ preventScroll: true });
@@ -149,8 +156,9 @@ function filter() {
 }
 
 function paginate(current: number, size: number) {
-  page.value = current;
   pageSize.value = size;
+  if (search.value.trim() !== term.value) applySearch();
+  else page.value = current;
 }
 
 async function openBatches() {
@@ -264,7 +272,7 @@ defineExpose({ open });
             >
               <form
                 class="flex flex-wrap items-center gap-2"
-                @submit.prevent="filter"
+                @submit.prevent="applySearch"
               >
                 <Input
                   v-model:value="search"
@@ -273,6 +281,8 @@ defineExpose({ open });
                   :maxlength="120"
                   :placeholder="$t('catalog.colorSearch')"
                   allow-clear
+                  @press-enter.prevent="applySearch"
+                  @update:value="() => scheduleSearch()"
                 >
                   <template #prefix>
                     <Search class="size-4 text-muted-foreground" />

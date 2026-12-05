@@ -34,6 +34,7 @@ import {
   paramText,
   queryValues,
   useCatalogLoad,
+  useTableSearch,
 } from '../catalog/catalog-state';
 import UploadDialog from './upload-dialog.vue';
 
@@ -53,6 +54,9 @@ const filters = computed(() => ({
   q: paramText(route.query.q),
 }));
 const form = reactive({ ...filters.value });
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
+  if (route.name === 'FileLibrary') apply();
+});
 watch(filters, (value) => Object.assign(form, value));
 const response = useCatalogLoad(
   computed(() => ({
@@ -118,6 +122,7 @@ const columns = computed<TableColumnsType<LibraryFile>>(() => [
 ]);
 
 function apply(values = form, current = 1, size = pageSize.value) {
+  scheduleSearch.cancel();
   void router.replace({
     name: 'FileLibrary',
     query: queryValues({
@@ -130,6 +135,12 @@ function apply(values = form, current = 1, size = pageSize.value) {
     }),
   });
 }
+
+function paginate(current: number, size: number) {
+  if (form.q.trim() === filters.value.q) apply(filters.value, current, size);
+  else apply(form, 1, size);
+}
+
 function clear() {
   Object.assign(form, {
     brand: undefined,
@@ -197,7 +208,7 @@ function refreshOptions() {
     <div class="overflow-hidden rounded-lg border border-border bg-card">
       <form
         class="flex flex-wrap items-center gap-2 p-3"
-        @submit.prevent="apply()"
+        @submit.prevent="applySearch"
       >
         <Input
           v-model:value="form.q"
@@ -206,6 +217,8 @@ function refreshOptions() {
           :maxlength="120"
           class="!w-64"
           allow-clear
+          @press-enter.prevent="applySearch"
+          @update:value="() => scheduleSearch()"
         />
         <Select
           v-model:value="form.brand"
@@ -216,6 +229,7 @@ function refreshOptions() {
           allow-clear
           show-search
           option-filter-prop="label"
+          @change="applySearch"
         />
         <Select
           v-model:value="form.category"
@@ -226,6 +240,7 @@ function refreshOptions() {
           allow-clear
           show-search
           option-filter-prop="label"
+          @change="applySearch"
         />
         <Select
           v-model:value="form.format"
@@ -234,6 +249,7 @@ function refreshOptions() {
           :options="formats"
           class="w-24"
           allow-clear
+          @change="applySearch"
         />
         <Button html-type="submit"
           ><template #icon
@@ -312,7 +328,7 @@ function refreshOptions() {
         :current="page"
         :page-size="pageSize"
         :total="data.total"
-        @change="(current, size) => apply(filters, current, size)"
+        @change="paginate"
       />
     </div>
     <UploadDialog

@@ -20,7 +20,7 @@ import {
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import { $t } from '#/locales';
 
-import { useCatalogLoad } from './catalog-state';
+import { useCatalogLoad, useTableSearch } from './catalog-state';
 
 const props = defineProps<{ brandId: string; disabled: boolean }>();
 const emit = defineEmits<{
@@ -30,6 +30,7 @@ const page = ref(1);
 const versionPage = ref(1);
 const query = ref('');
 const search = ref('');
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(apply);
 const category = ref<string>();
 const format = ref<string>();
 const file = shallowRef<LibraryFile>();
@@ -101,8 +102,14 @@ function apply() {
 }
 
 function showVersions(record: LibraryFile) {
+  scheduleSearch.cancel();
   versionPage.value = 1;
   file.value = record;
+}
+
+function paginate(current: number) {
+  if (query.value.trim() === search.value) page.value = current;
+  else applySearch();
 }
 
 function selectLatest(record: LibraryFile) {
@@ -187,7 +194,7 @@ function selectVersion(version: AuthorizedFileVersion) {
       />
     </template>
     <template v-else>
-      <Form layout="inline" class="gap-y-2" @finish="apply">
+      <Form layout="inline" class="gap-y-2" @finish="applySearch">
         <Input
           v-model:value="query"
           :aria-label="$t('files.search')"
@@ -195,6 +202,8 @@ function selectVersion(version: AuthorizedFileVersion) {
           :maxlength="120"
           class="!w-56"
           allow-clear
+          @press-enter.prevent="applySearch"
+          @update:value="() => scheduleSearch()"
         />
         <Select
           v-model:value="category"
@@ -205,7 +214,7 @@ function selectVersion(version: AuthorizedFileVersion) {
           allow-clear
           show-search
           option-filter-prop="label"
-          @change="page = 1"
+          @change="applySearch"
         />
         <Select
           v-model:value="format"
@@ -214,7 +223,7 @@ function selectVersion(version: AuthorizedFileVersion) {
           :options="formats"
           class="w-28"
           allow-clear
-          @change="page = 1"
+          @change="applySearch"
         />
         <Button html-type="submit"
           ><template #icon
@@ -289,11 +298,12 @@ function selectVersion(version: AuthorizedFileVersion) {
       </Table>
       <Pagination
         v-if="(library.data.value?.total ?? 0) > 10"
-        v-model:current="page"
+        :current="page"
         :page-size="10"
         :show-size-changer="false"
         :total="library.data.value?.total ?? 0"
         size="small"
+        @change="paginate"
       />
     </template>
   </div>

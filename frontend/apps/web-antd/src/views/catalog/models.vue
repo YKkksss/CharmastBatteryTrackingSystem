@@ -33,6 +33,7 @@ import {
   queryValues,
   useCatalogBrand,
   useCatalogLoad,
+  useTableSearch,
 } from './catalog-state';
 
 const route = useRoute();
@@ -72,6 +73,9 @@ const pageSize = computed(() => pageSizeIn(route.query.page_size));
 const appliedSearch = computed(() => paramText(route.query.q).slice(0, 120));
 const search = ref('');
 watch(appliedSearch, (value) => (search.value = value), { immediate: true });
+const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
+  if (route.name === 'CatalogModelsHome') navigate(search.value, status.value);
+});
 watch(
   [modelDetails, brand, () => paramText(route.query.model)],
   ([drawer, selectedBrand, modelId]) => {
@@ -136,13 +140,15 @@ function navigate(
   size = pageSize.value,
   selectedBrand = brandKey.value,
 ) {
+  scheduleSearch.cancel();
+  const term = q.trim();
   void router.replace({
     name: 'CatalogModelsHome',
     query: queryValues({
       brand: selectedBrand,
-      q: q.trim(),
+      q: term,
       status: state,
-      page: current,
+      page: term === appliedSearch.value ? current : 1,
       page_size: size,
     }),
   });
@@ -219,7 +225,7 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
     <div class="overflow-hidden rounded-lg border border-border bg-card">
       <form
         class="flex flex-wrap items-center gap-2 p-3"
-        @submit.prevent="navigate(search, status)"
+        @submit.prevent="applySearch"
       >
         <Select
           class="w-36"
@@ -238,6 +244,8 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
           :maxlength="120"
           :placeholder="$t('catalog.modelSearch')"
           allow-clear
+          @press-enter.prevent="applySearch"
+          @update:value="() => scheduleSearch()"
         >
           <template #prefix
             ><Search class="size-4 text-muted-foreground"
@@ -327,9 +335,7 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
         :current="page"
         :page-size="pageSize"
         :total="data.total"
-        @change="
-          (current, size) => navigate(appliedSearch, status, current, size)
-        "
+        @change="(current, size) => navigate(search, status, current, size)"
       />
     </div>
     <IdentityEditor

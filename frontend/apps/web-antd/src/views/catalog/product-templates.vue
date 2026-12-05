@@ -27,7 +27,12 @@ import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
-import { displayTime, useCatalogBrand, useCatalogLoad } from './catalog-state';
+import {
+  displayTime,
+  useCatalogBrand,
+  useCatalogLoad,
+  useTableSearch,
+} from './catalog-state';
 import ContentEditorDrawer from './content-editor-drawer.vue';
 
 const editor = useTemplateRef('editor');
@@ -65,6 +70,8 @@ const [BrandModal, brandModal] = useVbenModal({
 });
 const search = ref('');
 const term = ref('');
+const { apply: applySearch, schedule: scheduleSearch } =
+  useTableSearch(searchTemplates);
 const page = ref(1);
 const size = ref(20);
 const data = useCatalogLoad(
@@ -94,12 +101,18 @@ const columns = computed<TableColumnsType<ProductTemplate>>(() => [
 function changeBrand(value: unknown) {
   if (typeof value !== 'string') return;
   brandId.value = value;
-  searchTemplates();
+  applySearch();
 }
 
 function searchTemplates() {
   page.value = 1;
   term.value = search.value.trim();
+}
+
+function paginate(current: number, limit: number) {
+  size.value = limit;
+  if (search.value.trim() !== term.value) applySearch();
+  else page.value = current;
 }
 
 function createTemplate() {
@@ -148,7 +161,7 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
     <div class="overflow-hidden rounded-lg border border-border bg-card">
       <form
         class="flex flex-wrap items-center gap-2 p-3"
-        @submit.prevent="searchTemplates"
+        @submit.prevent="applySearch"
       >
         <Select
           :aria-label="$t('catalog.brand')"
@@ -165,7 +178,8 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
           :maxlength="120"
           :placeholder="$t('content-editor.templateName')"
           allow-clear
-          @press-enter="searchTemplates"
+          @press-enter.prevent="applySearch"
+          @update:value="() => scheduleSearch()"
         >
           <template #prefix
             ><Search class="size-4 text-muted-foreground"
@@ -264,12 +278,7 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
         :current="page"
         :page-size="size"
         :total="data.data.value.total"
-        @change="
-          (current, limit) => {
-            page = current;
-            size = limit;
-          }
-        "
+        @change="paginate"
       />
     </div>
     <BrandModal

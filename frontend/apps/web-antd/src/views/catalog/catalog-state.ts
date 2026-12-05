@@ -1,17 +1,37 @@
 import type { LocationQueryRaw } from 'vue-router';
 import type { Ref } from 'vue';
 
-import { computed, ref, shallowRef, watch } from 'vue';
+import {
+  computed,
+  onDeactivated,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  watch,
+} from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useUserStore } from '@vben/stores';
 
-import { useSessionStorage } from '@vueuse/core';
+import { useDebounceFn, useSessionStorage } from '@vueuse/core';
 import dayjs from 'dayjs';
 
 import { getBrandsApi } from '#/api/core/brands';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
+
+export function useTableSearch(search: () => void) {
+  const schedule = useDebounceFn(search, 1000);
+  onDeactivated(schedule.cancel);
+  onScopeDispose(schedule.cancel);
+
+  function apply() {
+    schedule.cancel();
+    search();
+  }
+
+  return { apply, schedule };
+}
 
 export function useCatalogLoad<Key, Data>(
   key: Readonly<Ref<Key | undefined>>,

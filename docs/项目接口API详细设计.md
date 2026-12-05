@@ -132,10 +132,10 @@ ETag: "7"
 | A19 | GET | `/api/v1/team/users/{user_id}/sessions` | admin / 一期 | 分页 | 200 员工有效会话列表，返回脱敏设备信息。 |
 | A20 | DELETE | `/api/v1/team/users/{user_id}/sessions/{session_id}` | admin / 一期 | 路径归属核对 | 204，立即撤销目标会话并审计。 |
 | A21 | GET | `/api/v1/staff-options` | staff / 紧急 | `q,page,page_size` | 200 负责人选项 `id,display_name,status`；新增分工只允许有效员工。 |
-| A22 | GET | `/api/v1/audit-events` | staff / 紧急 | 可按 `brand_id,actor_id,object_kind,object_id,action,outcome,from,to` 筛选。默认第 1 页、20 条，支持 10、20、50、100 条。 | 200 `{items,total,page,page_size}`，按发生时间降序和 ID 升序。摘要含 `id,occurred_at,actor,brand_id,object,action,outcome`。 |
+| A22 | GET | `/api/v1/audit-events` | staff / 紧急 | 可按 `brand_id,actor_id,object_kind,object_id,action,outcome,from,to` 筛选，`actor_id_contains` 和 `object_id_contains` 支持 ID 片段。默认第 1 页、20 条，支持 10、20、50、100 条。 | 200 `{items,total,page,page_size}`，按发生时间降序和 ID 升序。摘要含 `id,occurred_at,actor,brand_id,object,action,outcome`。 |
 | A23 | GET | `/api/v1/audit-events/{event_id}` | staff / 紧急 | 路径 ID | 200 摘要及 `reason,correlation_id`。安全日志或未知 ID 均返回 404。 |
 
-A22/A23 根据有效员工会话授权并默认跨品牌查询。紧急版登录开放给管理员，维护专员登录随 05.06 开放。筛选字段精确匹配，`from` 包含下界，`to` 排除上界，时间参数须带时区，响应时间为 UTC。`actor` 为 `{id,kind,name}`，显示名取写入事件时的快照。`object` 为 `{kind,id}`。02.08 读取品牌维护、型号颜色批次新增与修改、首批多行录入、地址占位、历史登记和测试批次删除。两种查询共用业务动作范围，排除登录、退出和开户，原始变更 JSON 留在服务端。实际发布与二维码导出接入后登记各自结果。更完整的脱敏差异、审核与防篡改留存见 05.10。
+A22/A23 根据有效员工会话授权并默认跨品牌查询。紧急版登录开放给管理员，维护专员登录随 05.06 开放。`actor_id` 和 `object_id` 用于精确筛选，`actor_id_contains` 和 `object_id_contains` 匹配不区分大小写的 ID 片段。`from` 包含下界，`to` 排除上界，时间参数须带时区，响应时间为 UTC。`actor` 为 `{id,kind,name}`，显示名取写入事件时的快照。`object` 为 `{kind,id}`。02.08 读取品牌维护、型号颜色批次新增与修改、首批多行录入、地址占位、历史登记和测试批次删除。两种查询共用业务动作范围，排除登录、退出和开户，原始变更 JSON 留在服务端。实际发布与二维码导出接入后登记各自结果。更完整的脱敏差异、审核与防篡改留存见 05.10。
 
 初始管理员通过受控部署命令的 `--username` 参数建立并记录审计。紧急版使用员工用户名和至少 12 字符的密码。用户名先去除首尾空白再转小写，长度为 3–64 个字符，以英文字母或数字开头，只允许英文字母、数字、点、下划线和连字符。规范化用户名在管理系统内唯一。新会话自登录起 7 天到期，会话 Cookie 的 `Max-Age` 为 604800 秒。已签发的会话按其记录的时间到期。CSRF 值有效期最长 10 分钟。登录限流按全局、来源和规范化用户名分桶，错误密码、未知或停用账号使用一致的外部提示。[开户与会话联调](../backend/README.md#本机开发)
 

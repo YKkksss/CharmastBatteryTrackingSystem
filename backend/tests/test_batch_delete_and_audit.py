@@ -192,6 +192,12 @@ def test_staff_audit_reads_across_brands_excluding_security_events(database_dsn)
                 **{"from": lower.isoformat(), "to": upper.isoformat(), "page_size": 10},
             )
             assert filtered["items"] == [event]
+            partial = await audit_page(
+                client, actor_id_contains=str(user_id)[:12].upper(), object_id_contains=first_batch["id"][8:18],
+                action="batch_create",
+            )
+            assert partial["items"] == [event]
+            assert (await audit_page(client, actor_id_contains="no-matching-id"))["total"] == 0
             assert (await audit_page(client, object_id=first_batch["id"], to=start.isoformat()))["total"] == 0
             assert (await client.get(AUDIT, params={"action": "batch_create\x00"})).status_code == 422
             assert (await client.get(AUDIT, params={"from": "2026-12-03T08:00:00"})).status_code == 422

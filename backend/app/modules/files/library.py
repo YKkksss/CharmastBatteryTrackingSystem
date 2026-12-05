@@ -76,7 +76,8 @@ async def list_files(connection, query: FileQuery) -> dict:
             params.append(value)
     if query.q:
         predicates.append("""(position(lower(%s) IN lower(f.display_name)) > 0
-            OR position(lower(%s) IN lower(selected.original_filename)) > 0 OR f.id::text = lower(%s))""")
+            OR position(lower(%s) IN lower(selected.original_filename)) > 0
+            OR position(lower(%s) IN f.id::text) > 0)""")
         params.extend((query.q, query.q, query.q))
     rows = SUMMARY_ROWS + " WHERE " + " AND ".join(predicates)
     return await paginate(connection, SUMMARY_FIELDS, rows, "created_at DESC, id", tuple(params), query)
