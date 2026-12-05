@@ -54,13 +54,17 @@ import {
 import CatalogPicker from './catalog-picker.vue';
 import { basicFields, useCatalogLoad } from './catalog-state';
 
-const props = defineProps<{ brand: BrandWorkspace }>();
-const emit = defineEmits<{ saved: [] }>();
+const props = defineProps<{
+  brand: BrandWorkspace;
+  creationBrandOptions?: { disabled: boolean; label: string; value: string }[];
+}>();
+const emit = defineEmits<{ saved: [brandId: string] }>();
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const editing = shallowRef<CatalogBatch>();
 const fields = reactive<{
   batchCode: string;
+  brandId: string;
   info: BatchBasicInfo;
   manufactureMonth: string | undefined;
   modelId: string | undefined;
@@ -69,6 +73,7 @@ const fields = reactive<{
   variantId: string | undefined;
 }>({
   batchCode: '',
+  brandId: '',
   info: {},
   manufactureMonth: undefined,
   modelId: undefined,
@@ -85,8 +90,8 @@ const sourceChanged = ref(false);
 let controller: AbortController | undefined;
 
 const modelKey = computed(() =>
-  opened.value && !editing.value && fields.modelId
-    ? ([props.brand.id, fields.modelId] as const)
+  opened.value && !editing.value && fields.brandId && fields.modelId
+    ? ([fields.brandId, fields.modelId] as const)
     : undefined,
 );
 const { data: model } = useCatalogLoad(modelKey, ([id, model], signal) =>
@@ -176,6 +181,7 @@ onScopeDispose(() => controller?.abort());
 function fill(batch?: CatalogBatch) {
   editing.value = batch;
   fields.batchCode = batch?.batch_code ?? '';
+  fields.brandId = batch?.brand_id ?? props.brand.id;
   fields.manufactureMonth = batch?.manufacture_month;
   fields.modelId = batch?.model_id;
   fields.ownerId = batch?.owner_id ?? undefined;
@@ -193,6 +199,22 @@ function open(batch?: CatalogBatch) {
   defaultsApplied.value = false;
   fill(batch);
   modalApi.open();
+}
+
+function changeBrand(value: unknown) {
+  if (
+    editing.value ||
+    typeof value !== 'string' ||
+    value === fields.brandId ||
+    !props.creationBrandOptions?.some(
+      (option) => option.value === value && !option.disabled,
+    )
+  ) {
+    return;
+  }
+  fields.brandId = value;
+  changeModel();
+  reset();
 }
 
 function changeModel(value?: string) {
@@ -261,9 +283,20 @@ async function reload() {
 
 async function save() {
   const batch = editing.value;
+  const brandId = fields.brandId;
   const month = fields.manufactureMonth;
   const variantId = fields.variantId;
   const usage = fields.usage;
+  if (
+    !brandId ||
+    (!batch &&
+      !props.creationBrandOptions?.some(
+        (option) => option.value === brandId && !option.disabled,
+      ))
+  ) {
+    error.value = $t('catalog.modelBrandRequired');
+    return;
+  }
   if (
     !variantId ||
     !usage ||
@@ -284,8 +317,8 @@ async function save() {
   };
   const info = trimBasicInfo(fields.info);
   const onSaved = () => {
-    emit('saved');
     modalApi.close();
+    emit('saved', brandId);
   };
   if (batch) {
     const data: BatchWrite = { ...identity, basic_info: info };
@@ -320,9 +353,9 @@ async function save() {
   await persist(async () => {
     try {
       return await catalogApi.createBatch(
-        props.brand.id,
+        brandId,
         input,
-        idempotencyKey(input),
+        idempotencyKey({ brandId, ...input }),
       );
     } catch (reason) {
       if (getApiErrorCode(reason) === 'DEFAULT_SOURCE_CHANGED') {
@@ -384,16 +417,31 @@ defineExpose({ open });
         size="small"
       >
         <div class="dialog-form-fields sm:grid-cols-2">
-          <FormItem html-for="batch-brand" :label="$t('catalog.brand')">
-            <Input id="batch-brand" :value="brand.internal_name" readonly />
+          <FormItem
+            :html-for="editing ? undefined : 'batch-brand'"
+            :label="$t('catalog.brand')"
+            :required="!editing"
+          >
+            <ReadonlyValue
+              v-if="editing"
+              :label="$t('catalog.brand')"
+              :value="brand.internal_name"
+            />
+            <Select
+              v-else
+              id="batch-brand"
+              :options="creationBrandOptions"
+              :value="fields.brandId"
+              @change="changeBrand"
+            />
           </FormItem>
           <FormItem :label="$t('catalog.brandModel')" required>
             <CatalogPicker
               :disabled="Boolean(editing)"
               :initial="modelChoice"
               :label="$t('catalog.brandModel')"
-              :load="(q, signal) => modelOptions(brand.id, q, signal)"
-              :scope="opened ? brand.id : ''"
+              :load="(q, signal) => modelOptions(fields.brandId, q, signal)"
+              :scope="opened ? fields.brandId : ''"
               :value="fields.modelId"
               @update:value="changeModel"
             />
@@ -415,9 +463,18 @@ defineExpose({ open });
               :label="$t('catalog.actualColor')"
               :load="
                 (q, signal) =>
-                  variantOptions(brand.id, fields.modelId ?? '', q, signal)
+                  variantOptions(
+                    fields.brandId,
+                    fields.modelId ?? '',
+                    q,
+                    signal,
+                  )
               "
-              :scope="opened ? (fields.modelId ?? '') : ''"
+              :scope="
+                opened && fields.modelId
+                  ? `${fields.brandId}:${fields.modelId}`
+                  : ''
+              "
               :value="fields.variantId"
               @update:value="changeVariant"
             />

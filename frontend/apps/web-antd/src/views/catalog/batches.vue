@@ -49,7 +49,13 @@ const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
 const workspace = useCatalogBrand('CatalogBatches');
-const { brand, brandError, brandLoading, brandOptions } = workspace;
+const {
+  brand,
+  brandError,
+  brandLoading,
+  brandOptions,
+  modelCreationBrandOptions: creationBrandOptions,
+} = workspace;
 const userStore = useUserStore();
 const canIntake = computed(
   () =>
@@ -259,6 +265,11 @@ function openIntake() {
     params: { brandKey: brand.value.code },
     query: route.query,
   });
+}
+
+function onBatchSaved(brandId: string) {
+  if (brandId === brand.value?.id) reload();
+  else workspace.chooseBrand(brandId);
 }
 </script>
 
@@ -503,7 +514,8 @@ function openIntake() {
       :key="brand.id"
       ref="editor"
       :brand="brand"
-      @saved="reload"
+      :creation-brand-options="creationBrandOptions"
+      @saved="onBatchSaved"
     />
   </CatalogPage>
 </template>
