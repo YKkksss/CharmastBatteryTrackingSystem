@@ -16,6 +16,7 @@ import {
   nextTick,
   ref,
   shallowRef,
+  useId,
   useTemplateRef,
   watch,
 } from 'vue';
@@ -40,6 +41,8 @@ import { useElementSize } from '@vueuse/core';
 import {
   Alert,
   Button,
+  Form,
+  FormItem,
   Input,
   Modal,
   Select,
@@ -75,6 +78,7 @@ const target = shallowRef<Target>();
 const selectedSection = ref('basic');
 const templateName = ref('');
 const templateDescription = ref('');
+const templateFieldsId = useId();
 const form = ref<
   Omit<ContentInput, 'attachments'> & { attachments: BatchAttachment[] }
 >();
@@ -529,25 +533,38 @@ defineExpose({ open });
               $t('content-editor.unsaved')
             }}</Tag>
           </div>
-          <div
+          <Form
             v-if="target.mode === 'template'"
             class="grid gap-3 sm:grid-cols-[1fr_1.4fr]"
+            layout="vertical"
           >
-            <label class="grid gap-1.5"
-              >{{ $t('content-editor.templateName')
-              }}<Input
+            <FormItem
+              :html-for="`${templateFieldsId}-name`"
+              :label="$t('content-editor.templateName')"
+              class="!mb-0"
+              required
+            >
+              <Input
+                :id="`${templateFieldsId}-name`"
                 v-model:value="templateName"
                 :disabled="editorDisabled"
                 :maxlength="120"
-            /></label>
-            <label class="grid gap-1.5"
-              >{{ $t('content-editor.templateDescription')
-              }}<Input
+                aria-required="true"
+              />
+            </FormItem>
+            <FormItem
+              :html-for="`${templateFieldsId}-description`"
+              :label="$t('content-editor.templateDescription')"
+              class="!mb-0"
+            >
+              <Input
+                :id="`${templateFieldsId}-description`"
                 v-model:value="templateDescription"
                 :disabled="editorDisabled"
                 :maxlength="500"
-            /></label>
-          </div>
+              />
+            </FormItem>
+          </Form>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <label class="flex items-center gap-3">
               {{ $t('content-editor.sourceLanguage') }}
