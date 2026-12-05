@@ -1,0 +1,376 @@
+<script lang="ts" setup>
+import type { BatchBasicInfo } from '#/api/core/catalog';
+import type { BatchAttachment } from '#/api/core/files';
+import type {
+  ContentLayout,
+  ContentRow,
+  ContentSection,
+  CustomSection,
+  CustomValue,
+  Labelled,
+  ProductContent,
+} from '#/api/core/product-content';
+
+import { computed } from 'vue';
+import { useI18n } from '@vben/locales';
+
+import {
+  Alert,
+  Button,
+  Card,
+  Checkbox,
+  Form,
+  FormItem,
+  Input,
+  Select,
+  Space,
+} from 'ant-design-vue';
+
+import { $t } from '#/locales';
+
+import BasicInfoFields from './basic-info-fields.vue';
+import { basicFields } from './catalog-state';
+import ContentAttachments from './content-attachments.vue';
+
+const props = defineProps<{
+  active: string;
+  basic: BatchBasicInfo;
+  brandId: string;
+  brandName: string;
+  disabled: boolean;
+  layout: ContentLayout;
+  template: boolean;
+}>();
+const content = defineModel<ProductContent>({ required: true });
+const attachments = defineModel<BatchAttachment[]>('attachments', {
+  required: true,
+});
+const { locale } = useI18n();
+const httpsPlaceholder = 'https://';
+const descriptor = computed(() =>
+  props.layout.sections.find((item) => item.key === props.active),
+);
+const section = computed(() =>
+  descriptor.value ? content.value.sections[props.active] : undefined,
+);
+const customSection = computed(() =>
+  content.value.custom_sections.find((item) => item.id === props.active),
+);
+const selected = computed(() => section.value ?? customSection.value);
+const customFields = computed(
+  () => section.value?.custom ?? customSection.value?.fields ?? [],
+);
+const roles = {
+  specifications: 'product_image',
+  waste: 'symbol',
+  declaration: 'declaration',
+  reports: 'report',
+} as const;
+const role = computed(() => roles[props.active as keyof typeof roles]);
+const fieldKinds = computed(() =>
+  ['text', 'textarea', 'https', 'date'].map((value) => ({
+    label: $t(`content-editor.${value}`),
+    value,
+  })),
+);
+
+function label(item: Labelled) {
+  return locale.value === 'zh-CN' ? item.zh : item.en;
+}
+
+function orderedMove<T>(items: T[], index: number, offset: number) {
+  const destination = index + offset;
+  if (destination < 0 || destination >= items.length) return;
+  const [item] = items.splice(index, 1);
+  if (item !== undefined) items.splice(destination, 0, item);
+}
+
+function hideBasic(key: string, hidden: boolean) {
+  const keys = content.value.basic_hidden.filter((item) => item !== key);
+  content.value.basic_hidden = hidden ? [...keys, key] : keys;
+}
+
+function addRow(group: ContentRow[]) {
+  if (group.length >= 100) return;
+  group.push({ id: crypto.randomUUID(), values: {}, visible: true });
+}
+
+function addField(block: ContentSection | CustomSection) {
+  const fields = 'custom' in block ? block.custom : block.fields;
+  if (fields.length < 40)
+    fields.push({
+      id: crypto.randomUUID(),
+      kind: 'text',
+      label: '',
+      value: '',
+      visible: true,
+    } satisfies CustomValue);
+}
+</script>
+
+<template>
+  <div v-if="selected" class="grid gap-4">
+    <Card
+      size="small"
+      :title="
+        descriptor
+          ? `${descriptor.number} ${label(descriptor)}`.trim()
+          : selected.title || $t('content-editor.addSection')
+      "
+      class="dialog-form-section"
+    >
+      <Form layout="vertical" :disabled="disabled" class="dialog-form-fields">
+        <div class="flex flex-wrap items-end gap-4">
+          <FormItem
+            :label="$t('content-editor.sectionTitle')"
+            class="min-w-44 flex-1"
+          >
+            <Input
+              v-model:value="selected.title"
+              :maxlength="120"
+              :placeholder="descriptor ? label(descriptor) : undefined"
+            />
+          </FormItem>
+          <Checkbox v-model:checked="selected.visible" class="mb-1.5">{{
+            $t('content-editor.visible')
+          }}</Checkbox>
+        </div>
+        <template v-if="descriptor && section">
+          <template v-if="active === 'basic'">
+            <BasicInfoFields
+              id-prefix="scan-content"
+              :values="basic"
+              @change="(key, value) => (basic[key] = value)"
+            />
+            <div>
+              <p class="mb-2 font-medium">
+                {{ $t('content-editor.basicVisibility') }}
+              </p>
+              <div class="flex flex-wrap gap-x-3 gap-y-2">
+                <Checkbox
+                  v-for="key in basicFields"
+                  :key="key"
+                  :checked="!content.basic_hidden.includes(key)"
+                  @update:checked="hideBasic(key, !$event)"
+                  >{{ $t(`catalog.${key}`) }}</Checkbox
+                >
+                <template v-if="!template">
+                  <Checkbox
+                    v-for="item in layout.identity"
+                    :key="item.key"
+                    :checked="!content.basic_hidden.includes(item.key)"
+                    @update:checked="hideBasic(item.key, !$event)"
+                    >{{ label(item) }}</Checkbox
+                  >
+                </template>
+              </div>
+            </div>
+          </template>
+          <Alert
+            v-if="active === 'specifications'"
+            show-icon
+            type="info"
+            :message="$t('content-editor.inheritedSpecifications')"
+          />
+          <div
+            v-if="descriptor.fields.length"
+            class="dialog-form-fields sm:grid-cols-2"
+          >
+            <template v-for="entry in descriptor.fields" :key="entry.key">
+              <FormItem
+                :label="label(entry)"
+                :class="{ 'sm:col-span-2': entry.kind === 'textarea' }"
+              >
+                <Input.TextArea
+                  v-if="entry.kind === 'textarea' && section.fields[entry.key]"
+                  v-model:value="section.fields[entry.key]!.value"
+                  :rows="3"
+                  :maxlength="6000"
+                />
+                <Input
+                  v-else-if="section.fields[entry.key]"
+                  v-model:value="section.fields[entry.key]!.value"
+                  :type="entry.kind === 'date' ? 'date' : 'text'"
+                  :placeholder="
+                    entry.kind === 'https' ? httpsPlaceholder : undefined
+                  "
+                  :maxlength="6000"
+                />
+                <Checkbox
+                  v-if="section.fields[entry.key]"
+                  v-model:checked="section.fields[entry.key]!.visible"
+                  class="mt-2"
+                  >{{ $t('content-editor.visible') }}</Checkbox
+                >
+              </FormItem>
+            </template>
+          </div>
+        </template>
+      </Form>
+    </Card>
+    <template v-if="descriptor && section">
+      <Card
+        v-for="group in descriptor.groups"
+        :key="group.key"
+        size="small"
+        :title="label(group)"
+        class="dialog-form-section"
+      >
+        <template #extra>
+          <Button
+            size="small"
+            :disabled="
+              disabled || (section.groups[group.key]?.length ?? 0) >= 100
+            "
+            @click="addRow(section.groups[group.key]!)"
+          >
+            {{ $t('content-editor.addRow') }}
+          </Button>
+        </template>
+        <div class="grid gap-3">
+          <template
+            v-for="(row, index) in section.groups[group.key]"
+            :key="row.id"
+          >
+            <Form
+              layout="vertical"
+              :disabled="disabled"
+              class="dialog-form-fields rounded-lg border border-border p-4 sm:grid-cols-2"
+            >
+              <FormItem
+                v-for="entry in group.fields"
+                :key="entry.key"
+                :label="label(entry)"
+                :class="{ 'sm:col-span-2': entry.kind === 'textarea' }"
+              >
+                <Input.TextArea
+                  v-if="entry.kind === 'textarea'"
+                  v-model:value="row.values[entry.key]"
+                  :rows="3"
+                  :maxlength="6000"
+                />
+                <Input
+                  v-else
+                  v-model:value="row.values[entry.key]"
+                  :placeholder="
+                    entry.kind === 'https' ? httpsPlaceholder : undefined
+                  "
+                  :maxlength="6000"
+                />
+              </FormItem>
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 sm:col-span-2"
+              >
+                <Checkbox v-model:checked="row.visible">{{
+                  $t('content-editor.visible')
+                }}</Checkbox>
+                <Space wrap>
+                  <Button
+                    size="small"
+                    :disabled="index === 0"
+                    @click="orderedMove(section.groups[group.key]!, index, -1)"
+                    >{{ $t('content-editor.moveUp') }}</Button
+                  >
+                  <Button
+                    size="small"
+                    :disabled="index === section.groups[group.key]!.length - 1"
+                    @click="orderedMove(section.groups[group.key]!, index, 1)"
+                    >{{ $t('content-editor.moveDown') }}</Button
+                  >
+                  <Button
+                    size="small"
+                    danger
+                    @click="section.groups[group.key]!.splice(index, 1)"
+                    >{{ $t('content-editor.remove') }}</Button
+                  >
+                </Space>
+              </div>
+            </Form>
+          </template>
+        </div>
+      </Card>
+    </template>
+    <ContentAttachments
+      v-if="role"
+      :key="role"
+      v-model="attachments"
+      :brand-id="brandId"
+      :brand-name="brandName"
+      :role="role"
+      :disabled="disabled"
+    />
+    <Card
+      v-if="active !== 'summary' && (customFields.length || !disabled)"
+      size="small"
+      class="dialog-form-section"
+    >
+      <template #title>{{ $t('content-editor.fieldName') }}</template>
+      <template #extra
+        ><Button
+          size="small"
+          :disabled="disabled || customFields.length >= 40"
+          @click="addField(selected)"
+          >{{ $t('content-editor.addField') }}</Button
+        ></template
+      >
+      <div class="grid gap-3">
+        <Form
+          v-for="(field, index) in customFields"
+          :key="field.id"
+          layout="vertical"
+          :disabled="disabled"
+          class="dialog-form-fields rounded-lg border border-border p-4 sm:grid-cols-2"
+        >
+          <FormItem :label="$t('content-editor.fieldName')" required
+            ><Input v-model:value="field.label" :maxlength="120"
+          /></FormItem>
+          <FormItem :label="$t('content-editor.fieldType')"
+            ><Select v-model:value="field.kind" :options="fieldKinds"
+          /></FormItem>
+          <FormItem
+            :label="$t('content-editor.fieldValue')"
+            class="sm:col-span-2"
+          >
+            <Input.TextArea
+              v-if="field.kind === 'textarea'"
+              v-model:value="field.value"
+              :rows="3"
+              :maxlength="6000"
+            />
+            <Input
+              v-else
+              v-model:value="field.value"
+              :type="field.kind === 'date' ? 'date' : 'text'"
+              :maxlength="6000"
+            />
+          </FormItem>
+          <div class="flex flex-wrap justify-between gap-2 sm:col-span-2">
+            <Checkbox v-model:checked="field.visible">{{
+              $t('content-editor.visible')
+            }}</Checkbox>
+            <Space wrap>
+              <Button
+                size="small"
+                :disabled="index === 0"
+                @click="orderedMove(customFields, index, -1)"
+                >{{ $t('content-editor.moveUp') }}</Button
+              >
+              <Button
+                size="small"
+                :disabled="index === customFields.length - 1"
+                @click="orderedMove(customFields, index, 1)"
+                >{{ $t('content-editor.moveDown') }}</Button
+              >
+              <Button
+                size="small"
+                danger
+                @click="customFields.splice(index, 1)"
+                >{{ $t('content-editor.remove') }}</Button
+              >
+            </Space>
+          </div>
+        </Form>
+      </div>
+    </Card>
+  </div>
+</template>

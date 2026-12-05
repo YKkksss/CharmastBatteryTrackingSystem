@@ -21,6 +21,8 @@ from app.modules.catalog.brand_support import lock_brand_admin, match_version, v
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_fields
 from app.modules.catalog.entry_repository import BATCH, fetch_entry
 from app.modules.catalog.entry_schemas import EntryInput
+from app.modules.catalog.product_content import visible_files
+from app.modules.catalog.publication_page import project_for_page
 from app.modules.catalog.publication_queue import enqueue_publication, publication_progress
 
 
@@ -97,7 +99,7 @@ async def publication_files(connection, brand_id: UUID, revision_id: UUID, root:
     lock = "FOR SHARE OF g, v, f, b" if locked else ""
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT r.slot_key, r.display_name, r.description, r.version_label, r.file_version_id, r.grant_id,
+            SELECT r.slot_key, r.role, r.display_name, r.description, r.version_label, r.file_version_id, r.grant_id,
                    v.file_id, v.version_no, v.original_filename, b.media_type,
                    b.byte_size, encode(b.sha256, 'hex') AS sha256, b.storage_key,
                    (g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
@@ -153,6 +155,7 @@ async def collect_preview(
     route = target["current_route"]
     domain = await bound_domain(connection, brand_id, route, locked=locked) if route else None
     files = await publication_files(connection, brand_id, draft["id"], settings.file_root, locked=locked)
+    files = visible_files(draft["source_data"], files)
     basic_info = visible_basic_info(draft["source_data"])
     required_languages = settings.emergency_publication_languages.get(profile["code"], ())
     locale = draft["source_locale"]
@@ -196,6 +199,11 @@ async def collect_preview(
         "brand_theme": {name: theme[name] for name in ("official_website_url", "primary_color", "logo_file_id")},
         "locale": locale, "required_languages": list(required_languages), "basic_info": basic_info, "attachments": files,
     }
+    page_content = project_for_page(draft["source_data"], basic_info, {
+        **review_data["identity"], "factory_model": batch["factory_model"],
+    }, locale)
+    if page_content is not None:
+        review_data["page_content"] = page_content
     preview_digest = digest(review_data).hex()
     confirmation = await confirmation_row(connection, brand_id, batch_id)
     return {

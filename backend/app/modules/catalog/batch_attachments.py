@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi.encoders import jsonable_encoder
@@ -21,6 +21,7 @@ class BatchAttachment(EntryInput):
     display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     description: Annotated[str, StringConstraints(max_length=500)] = ""
     visible: StrictBool = True
+    role: Literal["attachment", "report", "manual", "product_image", "declaration", "symbol"] = "attachment"
 
     @field_validator("display_name", "description")
     @classmethod
@@ -80,13 +81,13 @@ def attachment_fields(item: dict) -> dict:
 
 
 async def resolve_refs(
-    connection, brand_id: UUID, attachments: list[BatchAttachment], current: list[dict],
+    connection, brand_id: UUID, attachments: list[BatchAttachment], current: list[dict], *, preview: bool = False,
 ) -> list[dict]:
     if not attachments:
         return []
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
-            SELECT v.id AS file_version_id, g.id AS grant_id, f.category_id, v.version_label
+            SELECT v.id AS file_version_id, g.id AS grant_id, f.category_id, v.version_label, b.media_type, v.file_id
             FROM unnest(%s::uuid[], %s::uuid[]) AS requested(version_id, grant_id)
             JOIN public.file_brand_grants g ON g.brand_id = %s AND g.file_version_id = requested.version_id
                 AND g.id = requested.grant_id AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
@@ -105,17 +106,45 @@ async def resolve_refs(
         file_key = (item.file_version_id, item.grant_id)
         info = allowed.get(file_key)
         if info is None:
+            if preview:
+                continue
             raise ApiError(409, "FILE_GRANT_REQUIRED", "所选文件版本已不可用，或未授权给当前品牌。", details={
                 "slot_key": str(item.slot_key),
             })
         old = previous.get(str(item.slot_key))
         if old and (old["file_version_id"], old["grant_id"]) == file_key:
             info = old
+        role = old["role"] if old and "role" not in item.model_fields_set else item.role
+        media_type = info["media_type"]
+        if (role in {"product_image", "symbol"} and not media_type.startswith("image/")) or (
+            role == "declaration" and media_type != "application/pdf"
+        ):
+            if preview:
+                continue
+            raise ApiError(422, "ATTACHMENT_ROLE_MISMATCH", "图片栏目请选择图片，符合性声明请选择 PDF。")
         result.append({
-            **item.model_dump(), "slot_key": str(item.slot_key), "role": "attachment", "sort_order": order,
+            **item.model_dump(), "slot_key": str(item.slot_key), "role": role, "sort_order": order,
             "category_id": info["category_id"], "version_label": info["version_label"],
         })
+        if preview:
+            result[-1].update(file_id=info["file_id"], media_type=media_type)
     return result
+
+
+async def insert_revision_refs(connection, brand_id: UUID, revision_id: UUID, manifest: list[dict]) -> None:
+    if manifest:
+        await connection.execute("""
+            INSERT INTO public.revision_file_refs (
+                brand_id, revision_id, slot_key, role, file_version_id, grant_id,
+                category_id, display_name, description, version_label, visible, sort_order
+            )
+            SELECT %s, %s, slot_key, role, file_version_id, grant_id, category_id,
+                   display_name, description, version_label, visible, sort_order
+            FROM jsonb_to_recordset(%s) AS refs(
+                slot_key text, role text, file_version_id uuid, grant_id uuid, category_id uuid,
+                display_name text, description text, version_label text, visible boolean, sort_order integer
+            )
+        """, (brand_id, revision_id, Jsonb(manifest)))
 
 
 async def save_batch_attachments(
@@ -143,19 +172,7 @@ async def save_batch_attachments(
         model_source_id=row["model_source_revision_id"], variant_source_id=row["variant_source_revision_id"],
         schema_version=row["schema_version"], logo_file_id=row["logo_file_id"], copy_refs=False,
     )
-    if resolved:
-        await connection.execute("""
-            INSERT INTO public.revision_file_refs (
-                brand_id, revision_id, slot_key, role, file_version_id, grant_id,
-                category_id, display_name, description, version_label, visible, sort_order
-            )
-            SELECT %s, %s, slot_key, role, file_version_id, grant_id, category_id,
-                   display_name, description, version_label, visible, sort_order
-            FROM jsonb_to_recordset(%s) AS refs(
-                slot_key text, role text, file_version_id uuid, grant_id uuid, category_id uuid,
-                display_name text, description text, version_label text, visible boolean, sort_order integer
-            )
-        """, (brand_id, revision_id, Jsonb(manifest)))
+    await insert_revision_refs(connection, brand_id, revision_id, manifest)
     await connection.execute("""
         UPDATE public.production_batches
         SET lock_version = lock_version + 1, updated_by = %s, updated_at = CURRENT_TIMESTAMP

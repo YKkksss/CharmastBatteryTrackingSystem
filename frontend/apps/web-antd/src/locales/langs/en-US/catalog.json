@@ -79,6 +79,7 @@
   "sourceKinds": {
     "brand_template": "Brand template",
     "model_default": "Model defaults",
+    "product_template": "Product data template",
     "variant_default": "Color defaults"
   },
   "sourceVersion": "{source} · Version {version}",

@@ -36,6 +36,7 @@ import {
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import CatalogPicker from './catalog-picker.vue';
+import ContentEditorDrawer from './content-editor-drawer.vue';
 import {
   pageIn,
   pageSizeIn,
@@ -48,6 +49,7 @@ import {
 const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
+const contentEditor = useTemplateRef('contentEditor');
 const workspace = useCatalogBrand('CatalogBatches');
 const {
   brand,
@@ -196,7 +198,7 @@ const columns = computed<TableColumnsType<CatalogBatch>>(() => [
   { title: $t('catalog.batchOwner'), key: 'owner', width: 140 },
   { title: $t('catalog.drafts'), key: 'draft', width: 115 },
   { title: $t('catalog.publishedState'), key: 'publication', width: 115 },
-  { title: $t('catalog.operations'), key: 'action', width: 80 },
+  { title: $t('catalog.operations'), key: 'action', width: 165 },
 ]);
 
 function changeModel(id?: string) {
@@ -267,9 +269,46 @@ function openIntake() {
   });
 }
 
-function onBatchSaved(brandId: string) {
-  if (brandId === brand.value?.id) reload();
-  else workspace.chooseBrand(brandId);
+function onBatchSaved(saved: CatalogBatch, editContent: boolean) {
+  const current = workspace.brands.value?.find(
+    (item) => item.id === saved.brand_id,
+  );
+  if (editContent && current) {
+    if (current.id === brand.value?.id) {
+      reload();
+      editScanPage(saved);
+    } else {
+      void router.push({
+        name: 'CatalogBatch',
+        params: { brandKey: current.code, batchId: saved.id },
+        query: { edit: 'scan' },
+      });
+    }
+    return;
+  }
+  if (saved.brand_id === brand.value?.id) reload();
+  else workspace.chooseBrand(saved.brand_id);
+}
+
+function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
+  const current = brand.value;
+  if (!current || current.id !== batch.brand_id) return;
+  contentEditor.value?.open(
+    {
+      mode: 'batch',
+      id: batch.id,
+      brandId: current.id,
+      brandCode: current.code,
+      brandName: current.internal_name,
+      readonly:
+        current.status !== 'active' ||
+        batch.status !== 'active' ||
+        batch.draft_state === 'pending_review',
+    },
+    event?.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : undefined,
+  );
 }
 </script>
 
@@ -488,17 +527,34 @@ function onBatchSaved(brandId: string) {
           >
             {{ getPublication(record.published_state)?.label ?? '—' }}
           </Tag>
-          <RouterLink
+          <div
             v-else-if="column.key === 'action' && brand"
-            class="font-medium text-primary hover:underline"
-            :to="{
-              name: 'CatalogBatch',
-              params: { brandKey: brand.code, batchId: record.id },
-              query: route.query,
-            }"
+            class="flex flex-wrap items-center justify-center gap-2"
           >
-            {{ $t('catalog.view') }}
-          </RouterLink>
+            <RouterLink
+              class="font-medium text-primary hover:underline"
+              :to="{
+                name: 'CatalogBatch',
+                params: { brandKey: brand.code, batchId: record.id },
+                query: route.query,
+              }"
+            >
+              {{ $t('catalog.view') }}
+            </RouterLink>
+            <Button
+              v-if="
+                brand.status === 'active' &&
+                record.status === 'active' &&
+                record.draft_state !== 'pending_review'
+              "
+              size="small"
+              type="link"
+              class="!p-0"
+              @click="editScanPage(record as CatalogBatch, $event)"
+            >
+              {{ $t('content-editor.batchEdit') }}
+            </Button>
+          </div>
         </template>
       </Table>
       <CatalogPagination
@@ -517,5 +573,6 @@ function onBatchSaved(brandId: string) {
       :creation-brand-options="creationBrandOptions"
       @saved="onBatchSaved"
     />
+    <ContentEditorDrawer ref="contentEditor" @saved="reload" />
   </CatalogPage>
 </template>

@@ -397,7 +397,11 @@ async function retryBuild() {
             </Descriptions>
           </section>
           <div class="grid items-start gap-4 lg:grid-cols-2">
-            <Card :title="$t('catalog.basics')" size="small">
+            <Card
+              v-if="!preview.page_content"
+              :title="$t('catalog.basics')"
+              size="small"
+            >
               <Descriptions
                 v-if="preview.basic_info.length"
                 :column="1"
@@ -419,6 +423,57 @@ async function retryBuild() {
                 {{ $t('publication.noBasicInfo') }}
               </p>
             </Card>
+            <template v-if="preview.page_content">
+              <Card
+                v-if="Object.keys(preview.page_content.summary).length"
+                size="small"
+                :title="preview.locale === 'zh-CN' ? '顶部摘要' : 'Overview'"
+              >
+                <dl class="grid gap-2">
+                  <div
+                    v-for="(value, key) in preview.page_content.summary"
+                    :key="key"
+                    class="grid gap-1 py-1 sm:grid-cols-[1fr_2fr]"
+                  >
+                    <dt class="text-muted-foreground">
+                      {{ $t(`content-editor.summary.${key}`) }}
+                    </dt>
+                    <dd class="min-w-0 whitespace-pre-wrap break-words">
+                      {{ value }}
+                    </dd>
+                  </div>
+                </dl>
+              </Card>
+              <Card
+                v-for="section in preview.page_content.sections.filter(
+                  (item) => item.rows.length,
+                )"
+                :key="section.key"
+                size="small"
+                :title="`${section.number} ${section.title}`.trim()"
+              >
+                <dl class="grid gap-2">
+                  <div
+                    v-for="(row, index) in section.rows"
+                    :key="index"
+                    class="grid gap-1 border-b border-border py-2 last:border-0 sm:grid-cols-[1fr_2fr]"
+                  >
+                    <dt class="text-muted-foreground">{{ row.label }}</dt>
+                    <dd class="min-w-0 whitespace-pre-wrap break-words">
+                      {{ row.value }}
+                      <a
+                        v-if="row.href"
+                        :href="row.href"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="text-primary"
+                        >{{ $t('catalog.view') }}</a
+                      >
+                    </dd>
+                  </div>
+                </dl>
+              </Card>
+            </template>
             <Card :title="$t('attachments.title')" size="small">
               <ul
                 v-if="preview.attachments.length"

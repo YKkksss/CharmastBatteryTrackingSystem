@@ -72,10 +72,10 @@ def approved_files(connection, candidate: dict, approved: dict, *, locked: bool 
             JOIN public.file_versions v ON v.id = r.file_version_id AND v.trashed_at IS NULL
             JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
             JOIN public.file_blobs b ON b.id = v.blob_id AND b.state = 'ready'
-            WHERE r.brand_id = %s AND r.revision_id = %s AND r.visible
+            WHERE r.brand_id = %s AND r.revision_id = %s AND r.visible AND r.slot_key = ANY(%s)
             ORDER BY v.id, g.id
             {lock}
-        """, (candidate["brand_id"], candidate["draft_revision_id"]))
+        """, (candidate["brand_id"], candidate["draft_revision_id"], [item["slot_key"] for item in approved["attachments"]]))
         files = {row["slot_key"]: row for row in cursor.fetchall()}
     if len(files) != len(approved["attachments"]):
         raise PublicationError("PUBLICATION_FILE_UNAVAILABLE")

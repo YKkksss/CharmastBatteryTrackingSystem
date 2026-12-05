@@ -1,0 +1,711 @@
+<script lang="ts" setup>
+import type { BatchAttachment } from '#/api/core/files';
+import type {
+  BatchContentDraft,
+  ContentInput,
+  ContentLayout,
+  Labelled,
+  ProductContent,
+  ProductTemplate,
+  TemplateDraft,
+} from '#/api/core/product-content';
+
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { useRouter } from 'vue-router';
+
+import { useVbenDrawer } from '@vben/common-ui';
+import { useI18n } from '@vben/locales';
+
+import { useElementSize } from '@vueuse/core';
+import {
+  Alert,
+  Button,
+  Input,
+  Modal,
+  Select,
+  Skeleton,
+  Space,
+  Tag,
+} from 'ant-design-vue';
+
+import { contentApi } from '#/api/core/product-content';
+import { getApiMessage } from '#/api/request';
+import { $t } from '#/locales';
+
+import { describeDraftSource } from './catalog-choices';
+import { useCatalogEditor } from './catalog-editor-state';
+import { useCatalogLoad } from './catalog-state';
+import ContentSectionForm from './content-section-form.vue';
+
+interface Target {
+  brandCode: string;
+  brandId: string;
+  brandName: string;
+  id?: string;
+  mode: 'batch' | 'template';
+  readonly?: boolean;
+}
+
+const emit = defineEmits<{ saved: [] }>();
+const router = useRouter();
+const { locale } = useI18n();
+const target = shallowRef<Target>();
+const selectedSection = ref('basic');
+const templateName = ref('');
+const templateDescription = ref('');
+const form = ref<
+  Omit<ContentInput, 'attachments'> & { attachments: BatchAttachment[] }
+>();
+const batch = shallowRef<BatchContentDraft['batch']>();
+const template = shallowRef<ProductTemplate>();
+const version = ref(0);
+const baseline = ref('');
+const mode = ref<'desktop' | 'mobile'>('mobile');
+const html = ref('');
+const previewError = ref('');
+const previewLoading = ref(false);
+const previewRefresh = ref(0);
+const previewContainer = useTemplateRef('previewContainer');
+const frame = useTemplateRef('frame');
+const { width, height } = useElementSize(previewContainer);
+const viewport = computed(() => (mode.value === 'mobile' ? 390 : 1100));
+const scale = computed(() =>
+  Math.min(1, (width.value || viewport.value) / viewport.value),
+);
+let trigger: HTMLElement | undefined;
+let bypassDiscard = false;
+let scrollTop = 0;
+let launchingPreview = false;
+
+const { error, idempotencyKey, persist, reset, saving, stale } =
+  useCatalogEditor();
+const resources = useCatalogLoad(target, async (record, signal) => {
+  const draft = record.id
+    ? record.mode === 'batch'
+      ? contentApi.batch(record.brandId, record.id, signal)
+      : contentApi.template(record.brandId, record.id, signal)
+    : undefined;
+  const [layout, loaded] = await Promise.all([
+    contentApi.layout(signal),
+    draft,
+  ]);
+  return { layout, loaded };
+});
+const layout = computed(() => resources.data.value?.layout);
+const payload = computed<ContentInput | undefined>(() => {
+  if (!form.value) return undefined;
+  const { attachments, ...data } = form.value;
+  return {
+    ...data,
+    attachments: attachments.map(
+      ({
+        description,
+        display_name,
+        file_version_id,
+        grant_id,
+        role,
+        slot_key,
+        visible,
+      }) => ({
+        description,
+        display_name: display_name.trim(),
+        file_version_id,
+        grant_id,
+        ...(role ? { role } : {}),
+        slot_key,
+        visible,
+      }),
+    ),
+  };
+});
+const signature = computed(() =>
+  JSON.stringify([
+    payload.value,
+    templateName.value,
+    templateDescription.value,
+  ]),
+);
+const changed = computed(() =>
+  Boolean(form.value && baseline.value && signature.value !== baseline.value),
+);
+const editorDisabled = computed(() =>
+  Boolean(target.value?.readonly || saving.value || stale.value),
+);
+const source = computed(() =>
+  batch.value?.source ? describeDraftSource(batch.value.source) : '',
+);
+const nav = computed(() => {
+  if (!form.value || !layout.value) return [];
+  const labels = new Map(
+    layout.value.sections.map((entry) => [
+      entry.key,
+      {
+        label: `${entry.number} ${displayLabel(entry)}`.trim(),
+        visible: form.value?.content.sections[entry.key]?.visible,
+      },
+    ]),
+  );
+  for (const item of form.value.content.custom_sections)
+    labels.set(item.id, {
+      label: item.title || $t('content-editor.addSection'),
+      visible: item.visible,
+    });
+  return ['summary', ...form.value.content.order].flatMap((key) => {
+    const item = labels.get(key);
+    return item ? [{ key, ...item }] : [];
+  });
+});
+
+const [Drawer, api] = useVbenDrawer({
+  onBeforeClose() {
+    if (saving.value) return false;
+    if (!changed.value || bypassDiscard) return true;
+    return confirmDiscard();
+  },
+  onClosed() {
+    target.value = undefined;
+    form.value = undefined;
+    html.value = '';
+    if (trigger?.isConnected && trigger.getClientRects().length)
+      trigger.focus({ preventScroll: true });
+    trigger = undefined;
+  },
+  onConfirm: save,
+});
+
+function displayLabel(item: Labelled) {
+  return locale.value === 'zh-CN' ? item.zh : item.en;
+}
+
+function completeContent(
+  shape: ContentLayout,
+  loaded?: Partial<ProductContent>,
+): ProductContent {
+  const sections: ProductContent['sections'] = {};
+  for (const descriptor of shape.sections) {
+    const section = loaded?.sections?.[descriptor.key];
+    sections[descriptor.key] = {
+      custom: section?.custom ?? [],
+      title: section?.title ?? '',
+      visible: section?.visible ?? true,
+      fields: Object.fromEntries(
+        descriptor.fields.map((item) => [
+          item.key,
+          section?.fields[item.key] ?? { value: '', visible: true },
+        ]),
+      ),
+      groups: Object.fromEntries(
+        descriptor.groups.map((item) => [
+          item.key,
+          section?.groups[item.key] ?? [],
+        ]),
+      ),
+    };
+  }
+  const custom = loaded?.custom_sections ?? [];
+  return {
+    sections,
+    custom_sections: custom,
+    basic_hidden: loaded?.basic_hidden ?? [],
+    order: [
+      ...new Set([
+        ...(loaded?.order ?? []),
+        ...shape.sections
+          .filter((item) => item.key !== 'summary')
+          .map((item) => item.key),
+        ...custom.map((item) => item.id),
+      ]),
+    ].filter((key) => key !== 'summary'),
+  };
+}
+
+watch(resources.data, (value) => {
+  if (!value || !target.value) return;
+  const loaded = value.loaded;
+  version.value = loaded?.version ?? 0;
+  batch.value = loaded && 'batch' in loaded ? loaded.batch : undefined;
+  template.value = loaded && 'name' in loaded ? loaded : undefined;
+  templateName.value = template.value?.name ?? '';
+  templateDescription.value = template.value?.description ?? '';
+  form.value = {
+    attachments: loaded?.attachments ?? [],
+    basic_info: loaded?.basic_info ?? {},
+    content: completeContent(value.layout, loaded?.content),
+    locale: loaded?.locale ?? 'en',
+  };
+  baseline.value = signature.value;
+  reset();
+});
+
+watch([target, signature, previewRefresh], ([record], _previous, onCleanup) => {
+  const input = payload.value;
+  if (!record || !input) return;
+  const controller = new AbortController();
+  previewLoading.value = true;
+  previewError.value = '';
+  const timer = setTimeout(async () => {
+    try {
+      const result = await contentApi.preview(
+        record.brandId,
+        record.mode === 'batch' ? record.id : undefined,
+        input,
+        controller.signal,
+      );
+      if (!controller.signal.aborted) {
+        scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
+        html.value = result.html;
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted)
+        previewError.value = getApiMessage(
+          reason,
+          $t('content-editor.previewFailed'),
+        );
+    } finally {
+      if (!controller.signal.aborted) previewLoading.value = false;
+    }
+  }, 500);
+  onCleanup(() => {
+    clearTimeout(timer);
+    controller.abort();
+  });
+});
+
+function confirmDiscard(): Promise<boolean> {
+  return new Promise((resolve) =>
+    Modal.confirm({
+      title: $t('content-editor.discardTitle'),
+      okText: $t('content-editor.discard'),
+      cancelText: $t('catalog.cancel'),
+      okButtonProps: { danger: true },
+      zIndex: 1200,
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    }),
+  );
+}
+
+function open(record: Target, opener?: HTMLElement) {
+  trigger =
+    opener ??
+    (document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : undefined);
+  target.value = record;
+  form.value = undefined;
+  selectedSection.value = 'basic';
+  bypassDiscard = false;
+  launchingPreview = false;
+  html.value = '';
+  previewError.value = '';
+  scrollTop = 0;
+  reset();
+  api.open();
+}
+
+function moveSection(offset: number) {
+  const order = form.value?.content.order;
+  if (!order) return;
+  const from = order.indexOf(selectedSection.value);
+  const to = from + offset;
+  if (from < 0 || to < 0 || to >= order.length) return;
+  const [key] = order.splice(from, 1);
+  if (key) order.splice(to, 0, key);
+}
+
+function addSection() {
+  const content = form.value?.content;
+  if (!content || content.custom_sections.length >= 20) return;
+  const id = crypto.randomUUID();
+  content.custom_sections.push({ fields: [], id, title: '', visible: true });
+  content.order.push(id);
+  selectedSection.value = id;
+}
+
+function removeSection() {
+  const content = form.value?.content;
+  if (!content) return;
+  content.custom_sections = content.custom_sections.filter(
+    (item) => item.id !== selectedSection.value,
+  );
+  content.order = content.order.filter((key) => key !== selectedSection.value);
+  selectedSection.value = 'basic';
+}
+
+async function loadLatest() {
+  if (!changed.value || (await confirmDiscard())) resources.reload();
+}
+
+async function save() {
+  const record = target.value;
+  const input = payload.value;
+  if (!record || !input || editorDisabled.value) return;
+  if (record.mode === 'template' && !templateName.value.trim()) {
+    error.value = $t('content-editor.requiredName');
+    return;
+  }
+  if (
+    input.content.custom_sections.some((item) => !item.title.trim()) ||
+    [
+      ...Object.values(input.content.sections).flatMap((item) => item.custom),
+      ...input.content.custom_sections.flatMap((item) => item.fields),
+    ].some((item) => item.value.trim() && !item.label.trim())
+  ) {
+    error.value = $t('content-editor.requiredSection');
+    return;
+  }
+  const templateInput = {
+    ...input,
+    name: templateName.value.trim(),
+    description: templateDescription.value.trim(),
+  };
+  await persist(
+    async () => {
+      if (record.mode === 'batch' && record.id) {
+        const result = await contentApi.saveBatch(
+          record.brandId,
+          record.id,
+          version.value,
+          input,
+        );
+        version.value = result.version;
+        batch.value = result.batch;
+      } else {
+        const result: TemplateDraft = await contentApi.saveTemplate(
+          record.brandId,
+          templateInput,
+          idempotencyKey(templateInput),
+          template.value,
+        );
+        version.value = result.version;
+        template.value = result;
+      }
+    },
+    () => {
+      baseline.value = signature.value;
+      emit('saved');
+      if (launchingPreview) void goToPublication();
+    },
+  );
+}
+
+async function goToPublication() {
+  const record = target.value;
+  if (!record || record.mode !== 'batch' || !record.id) return;
+  if (changed.value) {
+    launchingPreview = true;
+    await save();
+    launchingPreview = false;
+    return;
+  }
+  bypassDiscard = true;
+  api.close();
+  await router.push({
+    name: 'CatalogBatchPublicationPreview',
+    params: { brandKey: record.brandCode, batchId: record.id },
+  });
+}
+
+defineExpose({ open });
+</script>
+
+<template>
+  <Drawer
+    class="w-[min(1570px,100vw)] max-w-full"
+    placement="right"
+    close-icon-placement="right"
+    content-class="!overflow-hidden !p-0"
+    :z-index="1000"
+    :confirm-text="$t('catalog.saveDraft')"
+    :show-confirm-button="!editorDisabled && !!form"
+    :submitting="saving"
+    :title="
+      $t(
+        target?.mode === 'batch'
+          ? 'content-editor.batchEdit'
+          : template
+            ? 'content-editor.editTemplate'
+            : 'content-editor.newTemplate',
+      )
+    "
+  >
+    <div v-if="resources.error.value && !form" class="p-5">
+      <Alert :message="resources.error.value" type="error" show-icon
+        ><template #action
+          ><Button size="small" @click="resources.reload()">{{
+            $t('catalog.reload')
+          }}</Button></template
+        ></Alert
+      >
+    </div>
+    <Skeleton v-else-if="!form || !layout || !target" class="p-6" active />
+    <div v-else class="content-workspace h-full min-h-0">
+      <div class="content-edit-area min-w-0 overflow-auto">
+        <div
+          class="content-edit-header grid gap-3 border-b border-border px-5 py-4"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <strong>{{ target.brandName }}</strong>
+            <template v-if="batch"
+              ><span>{{ batch.brand_model }} / {{ batch.color_name }}</span
+              ><Tag
+                >{{ batch.batch_code }} · {{ batch.manufacture_month }}</Tag
+              ></template
+            >
+            <Tag v-if="version">{{
+              $t('content-editor.sourceVersion', { version })
+            }}</Tag>
+            <Tag v-if="source" color="blue">{{ source }}</Tag>
+            <Tag v-if="changed" color="orange">{{
+              $t('content-editor.unsaved')
+            }}</Tag>
+          </div>
+          <div
+            v-if="target.mode === 'template'"
+            class="grid gap-3 sm:grid-cols-[1fr_1.4fr]"
+          >
+            <label class="grid gap-1.5"
+              >{{ $t('content-editor.templateName')
+              }}<Input
+                v-model:value="templateName"
+                :disabled="editorDisabled"
+                :maxlength="120"
+            /></label>
+            <label class="grid gap-1.5"
+              >{{ $t('content-editor.templateDescription')
+              }}<Input
+                v-model:value="templateDescription"
+                :disabled="editorDisabled"
+                :maxlength="500"
+            /></label>
+          </div>
+          <label class="flex items-center gap-3"
+            >{{ $t('content-editor.sourceLanguage') }}
+            <Select
+              v-model:value="form.locale"
+              :disabled="editorDisabled"
+              class="w-36"
+              :options="[
+                { label: 'English', value: 'en' },
+                { label: '简体中文', value: 'zh-CN' },
+              ]"
+            />
+          </label>
+        </div>
+        <Alert
+          v-if="error || stale || target.readonly"
+          class="mx-5 mt-4"
+          show-icon
+          :type="error || stale ? 'warning' : 'info'"
+          :message="
+            stale
+              ? $t('content-editor.conflict')
+              : error || $t('content-editor.readOnly')
+          "
+        >
+          <template v-if="stale" #action
+            ><Button size="small" @click="loadLatest">{{
+              $t('content-editor.reloadDraft')
+            }}</Button></template
+          >
+        </Alert>
+        <div class="content-fields-layout grid items-start gap-4 p-5">
+          <nav
+            class="content-navigation grid gap-1"
+            :aria-label="$t('content-editor.sectionNavigation')"
+          >
+            <button
+              v-for="item in nav"
+              :key="item.key"
+              type="button"
+              :aria-current="selectedSection === item.key ? 'true' : undefined"
+              class="rounded-md px-3 py-2 text-left text-sm"
+              :class="
+                selectedSection === item.key
+                  ? 'bg-primary/10 font-semibold text-primary'
+                  : 'hover:bg-muted'
+              "
+              @click="selectedSection = item.key"
+            >
+              {{ item.label
+              }}<span
+                v-if="item.visible === false"
+                class="ml-1 text-xs text-muted-foreground"
+                >{{ $t('content-editor.hidden') }}</span
+              >
+            </button>
+            <Button
+              v-if="!editorDisabled"
+              size="small"
+              class="mt-2"
+              :disabled="form.content.custom_sections.length >= 20"
+              @click="addSection"
+              >{{ $t('content-editor.addSection') }}</Button
+            >
+          </nav>
+          <div class="min-w-0 space-y-3">
+            <Space v-if="!editorDisabled && selectedSection !== 'summary'" wrap>
+              <Button
+                size="small"
+                :disabled="form.content.order.indexOf(selectedSection) <= 0"
+                @click="moveSection(-1)"
+                >{{ $t('content-editor.moveUp') }}</Button
+              >
+              <Button
+                size="small"
+                :disabled="
+                  form.content.order.indexOf(selectedSection) >=
+                  form.content.order.length - 1
+                "
+                @click="moveSection(1)"
+                >{{ $t('content-editor.moveDown') }}</Button
+              >
+              <Button
+                v-if="
+                  form.content.custom_sections.some(
+                    (item) => item.id === selectedSection,
+                  )
+                "
+                size="small"
+                danger
+                @click="removeSection"
+                >{{ $t('content-editor.removeSection') }}</Button
+              >
+            </Space>
+            <ContentSectionForm
+              v-model="form.content"
+              v-model:attachments="form.attachments"
+              :active="selectedSection"
+              :basic="form.basic_info"
+              :brand-id="target.brandId"
+              :brand-name="target.brandName"
+              :disabled="editorDisabled"
+              :layout="layout"
+              :template="target.mode === 'template'"
+            />
+          </div>
+        </div>
+      </div>
+      <aside
+        class="content-preview flex min-h-0 min-w-0 flex-col border-l border-border bg-muted/45"
+      >
+        <div
+          class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-4 py-3"
+        >
+          <div>
+            <strong>{{ $t('content-editor.preview') }}</strong
+            ><Tag class="ml-2" color="blue">{{
+              $t('content-editor.previewDraft')
+            }}</Tag>
+          </div>
+          <Space>
+            <Button
+              size="small"
+              :type="mode === 'mobile' ? 'primary' : 'default'"
+              @click="mode = 'mobile'"
+              >{{ $t('content-editor.mobile') }}</Button
+            >
+            <Button
+              size="small"
+              :type="mode === 'desktop' ? 'primary' : 'default'"
+              @click="mode = 'desktop'"
+              >{{ $t('content-editor.desktop') }}</Button
+            >
+          </Space>
+        </div>
+        <Alert
+          v-if="previewError"
+          :message="previewError"
+          type="warning"
+          show-icon
+          class="m-3"
+          ><template #action
+            ><Button size="small" @click="previewRefresh++">{{
+              $t('content-editor.previewRetry')
+            }}</Button></template
+          ></Alert
+        >
+        <p
+          v-else-if="previewLoading"
+          class="px-4 py-1 text-xs text-muted-foreground"
+          role="status"
+        >
+          {{ $t('content-editor.previewPending') }}
+        </p>
+        <div
+          ref="previewContainer"
+          class="relative m-3 min-h-[250px] flex-1 overflow-hidden rounded-lg border border-border bg-card"
+        >
+          <iframe
+            v-if="html"
+            ref="frame"
+            :srcdoc="html"
+            :title="$t('content-editor.previewDraft')"
+            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
+            class="absolute block origin-top-left border-0"
+            :style="{
+              width: `${viewport}px`,
+              height: `${(height || 620) / scale}px`,
+              left: `${Math.max(0, (width - viewport * scale) / 2)}px`,
+              transform: `scale(${scale})`,
+            }"
+            @load="frame?.contentDocument?.defaultView?.scrollTo(0, scrollTop)"
+          />
+          <Skeleton
+            v-else-if="!previewError"
+            :aria-label="$t('content-editor.previewSkeleton')"
+            class="p-6"
+            active
+          />
+        </div>
+      </aside>
+    </div>
+    <template #prepend-footer>
+      <Button
+        v-if="batch"
+        :disabled="saving || (changed && editorDisabled)"
+        @click="goToPublication"
+        >{{ $t('publication.preview') }}</Button
+      >
+    </template>
+  </Drawer>
+</template>
+
+<style scoped>
+.content-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(355px, 35%);
+}
+.content-fields-layout {
+  grid-template-columns: minmax(130px, 165px) minmax(0, 1fr);
+}
+.content-navigation {
+  position: sticky;
+  top: 1rem;
+}
+@media (max-width: 1050px) {
+  .content-fields-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .content-navigation {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .content-workspace {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}
+@media (max-width: 760px) {
+  .content-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+  }
+  .content-edit-area {
+    overflow: visible;
+  }
+  .content-preview {
+    min-height: 580px;
+  }
+}
+</style>

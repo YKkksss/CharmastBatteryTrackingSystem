@@ -3,7 +3,7 @@ import type { TableColumnsType } from 'ant-design-vue';
 
 import type { CatalogVariant } from '#/api/core/catalog';
 
-import { computed, ref, shallowRef, useTemplateRef } from 'vue';
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
@@ -26,10 +26,13 @@ import {
 
 import { getBrandApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
+import { contentApi } from '#/api/core/product-content';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
+import { useCatalogEditor } from './catalog-editor-state';
+import CatalogPicker from './catalog-picker.vue';
 import IdentityEditor from './identity-editor.vue';
 import ModelDefaultEditor from './model-default-editor.vue';
 import { basicFields, displayTime, useCatalogLoad } from './catalog-state';
@@ -79,6 +82,21 @@ const {
 );
 const brand = computed(() => details.value?.brand);
 const model = computed(() => details.value?.model);
+const selectedTemplate = ref<string>();
+const binding = useCatalogEditor();
+const existingTemplate = computed(() => {
+  const item = model.value;
+  return item?.product_template_id
+    ? {
+        label: item.product_template_name ?? item.product_template_id,
+        value: item.product_template_id,
+      }
+    : undefined;
+});
+watch(model, (current) => {
+  selectedTemplate.value = current?.product_template_id ?? undefined;
+  binding.reset();
+});
 const canEdit = computed(
   () => brand.value?.status === 'active' && model.value?.status === 'active',
 );
@@ -152,6 +170,32 @@ async function openBatches() {
 function onModelSaved() {
   reloadDetails();
   emit('change');
+}
+
+async function templateOptions(
+  brandId: string,
+  q: string,
+  signal: AbortSignal,
+) {
+  const result = await contentApi.templates(brandId, q, 1, 50, signal);
+  return result.items.map((item) => ({ label: item.name, value: item.id }));
+}
+
+async function saveTemplateBinding() {
+  const current = details.value;
+  if (!current || !canEdit.value) return;
+  await binding.persist(
+    () =>
+      contentApi.bind(
+        current.brand.id,
+        current.model,
+        selectedTemplate.value ?? null,
+      ),
+    (saved) => {
+      details.value = { ...current, model: saved };
+      emit('change');
+    },
+  );
 }
 
 function onVariantSaved() {
@@ -353,6 +397,54 @@ defineExpose({ open });
           </Card>
         </TabPane>
         <TabPane key="defaults" :tab="$t('catalog.modelDefaults')">
+          <Card
+            size="small"
+            :title="$t('content-editor.defaultTemplate')"
+            class="dialog-form-section mb-4"
+          >
+            <p class="mb-3 text-sm text-muted-foreground">
+              {{ $t('content-editor.defaultHelp') }}
+            </p>
+            <Alert
+              v-if="binding.error.value"
+              show-icon
+              type="warning"
+              :message="binding.error.value"
+              class="mb-3"
+            >
+              <template v-if="binding.stale.value" #action
+                ><Button size="small" @click="reloadDetails">{{
+                  $t('catalog.reload')
+                }}</Button></template
+              >
+            </Alert>
+            <div class="flex flex-wrap items-center gap-3">
+              <CatalogPicker
+                v-model:value="selectedTemplate"
+                class="min-w-60"
+                :initial="existingTemplate"
+                :disabled="
+                  !canEdit || binding.saving.value || binding.stale.value
+                "
+                :label="$t('content-editor.chooseTemplate')"
+                :load="(q, signal) => templateOptions(brand!.id, q, signal)"
+                :scope="brand.id"
+              />
+              <Button
+                v-if="canEdit"
+                type="primary"
+                :loading="binding.saving.value"
+                :disabled="
+                  binding.stale.value ||
+                  (selectedTemplate ?? null) ===
+                    (model.product_template_id ?? null)
+                "
+                @click="saveTemplateBinding"
+              >
+                {{ $t('catalog.saveDraft') }}
+              </Button>
+            </div>
+          </Card>
           <Card
             size="small"
             :title="$t('catalog.defaultVersions')"

@@ -22,6 +22,7 @@ SUBJECT_OWNERS = {
     "model_default": "model_id",
     "variant_default": "variant_id",
     "batch": "batch_id",
+    "product_template": "product_template_id",
 }
 
 
@@ -81,15 +82,19 @@ async def adopted_source(
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT s.subject_kind, r.id, r.revision_no, r.schema_version, r.source_locale,
-                   r.source_data, r.logo_file_id, r.template_revision_id, r.model_source_revision_id
+                   r.source_data, r.logo_file_id, r.template_revision_id, r.model_source_revision_id,
+                   r.product_template_source_revision_id
             FROM public.content_subjects AS s
             JOIN public.content_revisions AS r
               ON r.brand_id = s.brand_id AND r.subject_id = s.id AND r.id = s.effective_revision_id
+            LEFT JOIN public.product_models AS m ON m.brand_id = s.brand_id AND m.id = %s
             WHERE s.brand_id = %s
-              AND (s.subject_kind = 'brand_template' OR s.model_id = %s OR s.variant_id = %s)
-            ORDER BY CASE s.subject_kind WHEN 'variant_default' THEN 1 WHEN 'model_default' THEN 2 ELSE 3 END
+              AND (s.subject_kind = 'brand_template' OR s.model_id = m.id OR s.variant_id = %s
+                   OR s.product_template_id = m.product_template_id)
+            ORDER BY CASE s.subject_kind
+                WHEN 'variant_default' THEN 1 WHEN 'product_template' THEN 2 WHEN 'model_default' THEN 3 ELSE 4 END
             LIMIT 1
-        """, (brand_id, model_id, variant_id))
+        """, (model_id, brand_id, variant_id))
         return await cursor.fetchone()
 
 
@@ -123,6 +128,7 @@ async def create_entry_subject(
         template_id=snapshot.get("id" if source_kind == "brand_template" else "template_revision_id"),
         model_source_id=snapshot.get("id" if source_kind == "model_default" else "model_source_revision_id"),
         variant_source_id=snapshot.get("id") if source_kind == "variant_default" else None,
+        product_source_id=snapshot.get("id" if source_kind == "product_template" else "product_template_source_revision_id"),
         inherited_refs_from=snapshot.get("id"),
     )
 
@@ -133,19 +139,22 @@ async def append_entry_revision(
     template_id: UUID | None, model_source_id: UUID | None, variant_source_id: UUID | None,
     schema_version: int = 1, logo_file_id: UUID | None = None, adopt: bool = False,
     copy_refs: bool = True, inherited_refs_from: UUID | None = None,
+    product_source_id: UUID | None = None,
 ) -> UUID:
     result = await connection.execute("""
         WITH revision AS (
             INSERT INTO public.content_revisions
                 (brand_id, subject_id, revision_no, revision_kind, parent_revision_id, schema_version,
                  source_locale, source_data, content_hash, logo_file_id, created_by, template_revision_id,
-                 model_source_revision_id, variant_source_revision_id)
+                 model_source_revision_id, variant_source_revision_id, product_template_source_revision_id)
             SELECT %s, %s,
                    (SELECT COALESCE(MAX(revision_no), 0) + 1 FROM public.content_revisions
                     WHERE brand_id = %s AND subject_id = %s),
                    'draft', %s, %s, %s, document,
                    sha256(convert_to(document::text || COALESCE(logo_id::text, ''), 'UTF8')), logo_id,
-                   %s, %s, %s, %s
+                   %s, %s, %s, %s,
+                   COALESCE(%s::uuid, (SELECT product_template_source_revision_id
+                                      FROM public.content_revisions WHERE brand_id = %s AND id = %s))
             FROM (VALUES (%s::jsonb, %s::uuid)) AS source(document, logo_id)
             RETURNING id
         )
@@ -157,7 +166,8 @@ async def append_entry_revision(
         RETURNING revision.id
     """, (
         brand_id, subject_id, brand_id, subject_id, previous_id, schema_version, source_locale,
-        actor_id, template_id, model_source_id, variant_source_id, Jsonb(document), logo_file_id,
+        actor_id, template_id, model_source_id, variant_source_id, product_source_id, brand_id, previous_id,
+        Jsonb(document), logo_file_id,
         version, adopt, brand_id, subject_id,
     ))
     revision_id = (await result.fetchone())[0]

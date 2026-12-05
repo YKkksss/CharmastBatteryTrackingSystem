@@ -79,6 +79,7 @@
   "sourceKinds": {
     "brand_template": "品牌模板",
     "model_default": "型号默认资料",
+    "product_template": "产品资料模板",
     "variant_default": "颜色默认资料"
   },
   "sourceVersion": "{source} · 第 {version} 版",

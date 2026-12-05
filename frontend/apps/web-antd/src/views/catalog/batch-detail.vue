@@ -33,6 +33,7 @@ import {
   publicationStates,
 } from './catalog-choices';
 import CatalogPage from './catalog-page.vue';
+import ContentEditorDrawer from './content-editor-drawer.vue';
 import {
   basicFields,
   displayTime,
@@ -45,6 +46,7 @@ const route = useRoute();
 const router = useRouter();
 const showDeletion = ref(false);
 const editor = useTemplateRef('editor');
+const contentEditor = useTemplateRef('contentEditor');
 const legacyRoutes = useTemplateRef('legacyRoutes');
 const userStore = useUserStore();
 const { copied, copy } = useClipboard({ legacy: true });
@@ -71,6 +73,32 @@ const canEdit = computed(
     brand.value?.status === 'active' &&
     batch.value?.status === 'active' &&
     batch.value.draft_state !== 'pending_review',
+);
+function openScanEditor(event?: MouseEvent) {
+  if (!brand.value || !batch.value) return;
+  contentEditor.value?.open(
+    {
+      mode: 'batch',
+      id: batch.value.id,
+      brandId: brand.value.id,
+      brandCode: brand.value.code,
+      brandName: brand.value.internal_name,
+      readonly: !canEdit.value,
+    },
+    event?.currentTarget instanceof HTMLElement
+      ? event.currentTarget
+      : undefined,
+  );
+}
+
+watch(
+  [contentEditor, batch, brand, () => route.query.edit],
+  ([drawer, current, currentBrand, edit]) => {
+    if (!drawer || !current || !currentBrand || edit !== 'scan') return;
+    openScanEditor();
+    void router.replace({ query: { ...route.query, edit: undefined } });
+  },
+  { flush: 'post' },
 );
 const draft = computed(() =>
   draftStates().find((item) => item.value === batch.value?.draft_state),
@@ -242,8 +270,11 @@ function finishDeletion() {
       >
         <Button @click="navigate">{{ $t('publication.preview') }}</Button>
       </RouterLink>
-      <Button v-if="canEdit" type="primary" @click="editor?.open(batch)">{{
-        $t('catalog.editBatch')
+      <Button v-if="canEdit" @click="editor?.open(batch)">{{
+        $t('content-editor.batchIdentityEdit')
+      }}</Button>
+      <Button v-if="canEdit" type="primary" @click="openScanEditor">{{
+        $t('content-editor.batchEdit')
       }}</Button>
       <Button
         v-if="isAdmin && brand && batch"
@@ -394,7 +425,7 @@ function finishDeletion() {
           :key="batch.id"
           :brand-id="brand.id"
           :batch-id="batch.id"
-          :editable="canEdit"
+          :editable="false"
           :version="batch.draft_version"
           @saved="reload"
         />
@@ -482,6 +513,7 @@ function finishDeletion() {
         @saved="reload"
       />
     </div>
+    <ContentEditorDrawer ref="contentEditor" @saved="reload" />
     <BatchLegacyRoutes
       v-if="canViewLegacyRoutes && brand && batch"
       :key="`${brand.id}:${batch.id}`"

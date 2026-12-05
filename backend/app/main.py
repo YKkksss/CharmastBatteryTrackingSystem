@@ -25,6 +25,7 @@ from app.modules.auth.routes import router as auth_router
 from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.batch_publication_routes import router as batch_publication_router
 from app.modules.catalog.bulk_routes import router as bulk_router
+from app.modules.catalog.content_routes import router as content_router
 from app.modules.catalog.qr_routes import router as qr_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.logos import router as logo_router
@@ -130,6 +131,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(audit_router)
     app.include_router(catalog_router)
     app.include_router(entry_router)
+    app.include_router(content_router)
     app.include_router(batch_link_router)
     app.include_router(batch_publication_router)
     app.include_router(bulk_router)

@@ -79,6 +79,15 @@ export interface PublicationPreview {
     usage_class: 'production' | 'test';
   };
   locale: string;
+  page_content?: {
+    sections: {
+      key: string;
+      number: string;
+      rows: { href: null | string; label: string; value: string }[];
+      title: string;
+    }[];
+    summary: Record<string, string>;
+  };
   preview_digest: string;
   publication: PublicationProgress;
   public_url: null | string;

@@ -49,7 +49,11 @@ export function useCatalogLoad<Key, Data>(
 }
 
 export function useCatalogBrand(
-  section: 'CatalogBatches' | 'CatalogLinks' | 'CatalogModels',
+  section:
+    | 'CatalogBatches'
+    | 'CatalogLinks'
+    | 'CatalogModels'
+    | 'CatalogProductTemplates',
   { allowAllBrands = false } = {},
 ) {
   const route = useRoute();

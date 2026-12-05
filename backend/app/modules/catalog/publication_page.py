@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.modules.catalog.entry_content import BASIC_FIELDS
+from app.modules.catalog.product_content import file_section, project_content
 
 
 PAGE_CSS = Path(__file__).with_name("publication_page.css").read_text(encoding="utf-8")
@@ -71,6 +72,8 @@ class InfoRow:
     label: str
     value: str
     file: PublishedFile | None = None
+    href: str | None = None
+    image: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,6 +85,16 @@ class Section:
 
 
 def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> tuple[Section, ...]:
+    if (content := approved.get("page_content")) is not None:
+        return tuple(section for section in (
+            Section(
+                "documents" if item["key"] == "reports" else item["key"], item["title"],
+                tuple(InfoRow(row["label"], row["value"], href=row.get("href")) for row in item["rows"])
+                + tuple(attachment_row(file, assets) for file in approved["attachments"]
+                        if file_section(file) == item["key"] and file["slot_key"] in assets),
+                item["number"],
+            ) for item in content["sections"] if item["title"]
+        ) if section.rows)
     names = FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
     facts = tuple(InfoRow(names[item["key"]], item["value"]) for item in approved["basic_info"])
     files = tuple(
@@ -98,6 +111,20 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
     ) if section.rows)
 
 
+def attachment_row(item: dict, assets: dict[str, str]) -> InfoRow:
+    return InfoRow(
+        item["display_name"], item["description"],
+        PublishedFile(assets[item["slot_key"]], item["display_name"], FILE_TYPES[item["media_type"]],
+                      item.get("version_label") or ""),
+        image=item.get("role") in {"product_image", "symbol"},
+    )
+
+
+def project_for_page(document: dict, basic: list[dict], identity: dict, locale: str) -> dict | None:
+    names = FIELD_NAMES_ZH if locale == "zh-CN" else BASIC_FIELDS
+    return project_content(document, basic, identity, locale, names)
+
+
 def render_file(item: PublishedFile, labels: PageLabels) -> str:
     url = escape(item.url)
     meta = " · ".join(part for part in (item.kind, item.version) if part)
@@ -112,7 +139,12 @@ def render_section(section: Section, labels: PageLabels) -> str:
     rows = []
     for row in section.rows:
         value = f'<div class="field-value">{escape(row.value)}</div>' if row.value else ""
+        if row.href:
+            value += f'<a class="file-view" href="{escape(row.href)}" target="_blank" rel="noopener">{labels.view}</a>'
         file = render_file(row.file, labels) if row.file else ""
+        if row.file and row.image:
+            file = (f'<img class="published-image" src="{escape(row.file.url)}" '
+                    f'alt="{escape(row.label)}" loading="lazy">{file}')
         rows.append(f'<div class="field-row"><dt>{escape(row.label)}</dt><dd>{value}{file}</dd></div>')
     return f'<section class="panel" id="{section.anchor}"><h2>{number}{escape(section.title)}</h2><dl>{"".join(rows)}</dl></section>'
 
@@ -128,7 +160,7 @@ def https_website(value: str | None) -> str | None:
 
 
 def display_month(value: str, locale: str) -> str:
-    if locale == "zh-CN":
+    if locale == "zh-CN" and "-" in value:
         year, month = value.split("-")
         return f"{year}年{int(month)}月"
     return value
@@ -148,7 +180,12 @@ def render_page(approved: dict, assets: dict[str, str]) -> bytes:
     sections = sections_for(approved, assets, labels)
     brand = escape(identity["brand_name"])
     product = next((item["value"] for item in approved["basic_info"] if item["key"] == "product_name"), "")
-    title = escape(product or labels.heading)
+    page_content = approved.get("page_content") or {}
+    summary_fields = page_content.get("summary", {})
+    if not page_content.get("summary_visible", True) or "product_name" in page_content.get("basic_hidden", []):
+        product = ""
+    title = escape(summary_fields.get("heading") or product or labels.heading)
+    browser_title = escape(summary_fields["page_title"]) if summary_fields.get("page_title") else title
     mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" width="120" height="36">' if "logo" in assets else brand
     website = https_website(theme.get("official_website_url"))
     website_link = ""
@@ -163,21 +200,23 @@ def render_page(approved: dict, assets: dict[str, str]) -> bytes:
     )
     documents_button = (
         f'<a class="primary" href="#documents">{labels.view_documents} <span aria-hidden="true">↓</span></a>'
-        if approved["attachments"] else ""
+        if any(section.anchor == "documents" for section in sections) else ""
     )
     nav = "".join(
         f'<li><a href="#{section.anchor}">{escape(section.title)}</a></li>' for section in sections
     )
     content = "".join(render_section(section, labels) for section in sections)
     language = escape(LANGUAGE_NAMES.get(locale, locale))
-    kicker = f'<p class="category">{labels.heading}</p>' if product else ""
+    regulation = summary_fields.get("regulation") or (labels.heading if product else "")
+    kicker = f'<p class="category">{escape(regulation)}</p>' if regulation else ""
+    subtitle = f'<p class="hero-description">{escape(summary_fields["subtitle"])}</p>' if summary_fields.get("subtitle") else ""
     return f"""<!doctype html>
 <html lang="{escape(locale)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<title>{title} · {brand}</title>
+<title>{browser_title} · {brand}</title>
 <style>:root{{--brand-accent:{brand_colour(theme.get("primary_color"))}}}{PAGE_CSS}</style>
 </head>
 <body id="top">
@@ -186,7 +225,7 @@ def render_page(approved: dict, assets: dict[str, str]) -> bytes:
 <div class="header-tools">{website_link}<span class="language"><span class="sr-only">{labels.language} </span>{language}</span></div>
 </div></header>
 <main class="wrap" id="content">
-<div class="hero"><div>{kicker}<h1>{title}</h1>{documents_button}</div><dl class="identity">{summary}</dl></div>
+<div class="hero"><div>{kicker}<h1>{title}</h1>{subtitle}{documents_button}</div><dl class="identity">{summary}</dl></div>
 <div class="reading-layout">
 <nav class="contents" aria-label="{labels.contents}"><p>{labels.contents}</p><ul>{nav}</ul></nav>
 <div class="sections">{content}</div>

@@ -50,12 +50,16 @@ export function useCatalogEditor() {
     return pending.key;
   }
 
-  async function persist<T>(commit: () => Promise<T>, success: () => void) {
+  async function persist<T>(
+    commit: () => Promise<T>,
+    success: (result: T) => void,
+  ) {
     if (saving.value || stale.value) return;
     saving.value = true;
     error.value = '';
+    let result: T;
     try {
-      await commit();
+      result = await commit();
     } catch (reason) {
       stale.value = getHttpStatus(reason) === 412;
       error.value = stale.value
@@ -66,7 +70,7 @@ export function useCatalogEditor() {
       saving.value = false;
     }
     message.success($t('catalog.saved'));
-    success();
+    success(result);
   }
 
   return { error, idempotencyKey, persist, reset, saving, stale };

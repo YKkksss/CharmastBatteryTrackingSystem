@@ -39,6 +39,13 @@ export interface BatchAttachmentInput {
   display_name: string;
   file_version_id: string;
   grant_id: string;
+  role?:
+    | 'attachment'
+    | 'declaration'
+    | 'manual'
+    | 'product_image'
+    | 'report'
+    | 'symbol';
   slot_key: string;
   visible: boolean;
 }

@@ -1,12 +1,6 @@
 <script lang="ts" setup>
 import type { BrandWorkspace } from '#/api/core/brands';
-import type {
-  BatchBasicInfo,
-  BatchBasicInfoOverrides,
-  BatchUsage,
-  BatchWrite,
-  CatalogBatch,
-} from '#/api/core/catalog';
+import type { BatchUsage, BatchWrite, CatalogBatch } from '#/api/core/catalog';
 
 import {
   computed,
@@ -39,18 +33,13 @@ import { getApiErrorCode, getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { $t } from '#/locales';
 
-import BasicInfoFields from './basic-info-fields.vue';
 import {
   describeDraftSource,
   modelOptions,
   ownerOptions,
   variantOptions,
 } from './catalog-choices';
-import {
-  preserveBasicEdits,
-  trimBasicInfo,
-  useCatalogEditor,
-} from './catalog-editor-state';
+import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
 import { basicFields, useCatalogLoad } from './catalog-state';
 
@@ -58,14 +47,15 @@ const props = defineProps<{
   brand: BrandWorkspace;
   creationBrandOptions?: { disabled: boolean; label: string; value: string }[];
 }>();
-const emit = defineEmits<{ saved: [brandId: string] }>();
+const emit = defineEmits<{
+  saved: [batch: CatalogBatch, editContent: boolean];
+}>();
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const editing = shallowRef<CatalogBatch>();
 const fields = reactive<{
   batchCode: string;
   brandId: string;
-  info: BatchBasicInfo;
   manufactureMonth: string | undefined;
   modelId: string | undefined;
   ownerId: string | undefined;
@@ -74,7 +64,6 @@ const fields = reactive<{
 }>({
   batchCode: '',
   brandId: '',
-  info: {},
   manufactureMonth: undefined,
   modelId: undefined,
   ownerId: undefined,
@@ -85,7 +74,6 @@ const opened = ref(false);
 const reading = ref(false);
 const reloaded = ref(false);
 const showDefaults = ref(false);
-const defaultsApplied = ref(false);
 const sourceChanged = ref(false);
 let controller: AbortController | undefined;
 
@@ -126,20 +114,6 @@ const defaultRows = computed(() =>
     return value ? [{ field, value }] : [];
   }),
 );
-const formBasicInfo = computed(() =>
-  defaultsApplied.value && !editing.value
-    ? { ...previewDefaults.value?.basic_info, ...fields.info }
-    : fields.info,
-);
-const defaultPlaceholders = computed(() => {
-  const placeholders: BatchBasicInfo = {};
-  if (!editing.value && !defaultsApplied.value) {
-    for (const { field, value } of defaultRows.value) {
-      if (!Object.hasOwn(fields.info, field)) placeholders[field] = value;
-    }
-  }
-  return placeholders;
-});
 watch(previewDefaults, (current) => {
   if (current && sourceChanged.value) {
     sourceChanged.value = false;
@@ -169,7 +143,7 @@ const usageOptions = computed(() => [
 
 const [Modal, modalApi] = useVbenModal({
   onBeforeClose: () => !saving.value,
-  onConfirm: save,
+  onConfirm: () => save(),
   onOpenChange(open) {
     opened.value = open;
     if (!open) controller?.abort();
@@ -187,7 +161,6 @@ function fill(batch?: CatalogBatch) {
   fields.ownerId = batch?.owner_id ?? undefined;
   fields.usage = batch?.usage_class;
   fields.variantId = batch?.variant_id;
-  fields.info = { ...batch?.basic_info };
 }
 
 function open(batch?: CatalogBatch) {
@@ -196,7 +169,6 @@ function open(batch?: CatalogBatch) {
   reloaded.value = false;
   sourceChanged.value = false;
   showDefaults.value = false;
-  defaultsApplied.value = false;
   fill(batch);
   modalApi.open();
 }
@@ -229,7 +201,6 @@ function changeVariant(value?: string) {
   sourceChanged.value = false;
   reloaded.value = false;
   showDefaults.value = false;
-  defaultsApplied.value = false;
 }
 
 async function reload() {
@@ -251,11 +222,6 @@ async function reload() {
         fields.batchCode !== previous.batch_code
           ? fields.batchCode
           : batch.batch_code,
-      info: preserveBasicEdits(
-        previous.basic_info,
-        fields.info,
-        batch.basic_info,
-      ),
       manufactureMonth:
         fields.manufactureMonth !== previous.manufacture_month
           ? fields.manufactureMonth
@@ -281,7 +247,7 @@ async function reload() {
   }
 }
 
-async function save() {
+async function save(editContent = false) {
   const batch = editing.value;
   const brandId = fields.brandId;
   const month = fields.manufactureMonth;
@@ -315,13 +281,12 @@ async function save() {
     owner_id: fields.ownerId ?? null,
     usage_class: usage,
   };
-  const info = trimBasicInfo(fields.info);
-  const onSaved = () => {
+  const onSaved = (saved: CatalogBatch) => {
     modalApi.close();
-    emit('saved', brandId);
+    emit('saved', saved, !batch && editContent);
   };
   if (batch) {
-    const data: BatchWrite = { ...identity, basic_info: info };
+    const data: BatchWrite = identity;
     await persist(
       () => catalogApi.updateBatch(props.brand.id, batch, data),
       onSaved,
@@ -339,14 +304,8 @@ async function save() {
     error.value = $t('catalog.defaultsRequired');
     return;
   }
-  const overrides: BatchBasicInfoOverrides = {};
-  for (const field of basicFields) {
-    if (Object.hasOwn(fields.info, field))
-      overrides[field] = info[field] ?? null;
-  }
   const input = {
     ...identity,
-    basic_info: overrides,
     expected_source_revision_id: defaults.source?.revision_id ?? null,
     variant_id: variantId,
   };
@@ -384,7 +343,9 @@ defineExpose({ open });
     :confirm-loading="defaultsLoading"
     :show-confirm-button="!stale && !sourceChanged"
     :submitting="saving"
-    :title="$t(editing ? 'catalog.editBatch' : 'catalog.createBatch')"
+    :title="
+      $t(editing ? 'content-editor.batchIdentityEdit' : 'catalog.createBatch')
+    "
   >
     <p class="text-sm text-muted-foreground">
       {{ $t('catalog.batchDescriptionEditor') }}
@@ -409,7 +370,7 @@ defineExpose({ open });
       class="flex flex-col gap-4"
       :disabled="reading || saving || stale"
       layout="vertical"
-      @finish="save"
+      @finish="save()"
     >
       <Card
         :title="$t('catalog.ownership')"
@@ -568,9 +529,6 @@ defineExpose({ open });
             {{ $t('catalog.noDefaultBasics') }}
           </p>
           <template v-else>
-            <p class="mb-2 text-sm text-muted-foreground">
-              {{ $t('catalog.batchDefaultsHelp') }}
-            </p>
             <div class="flex flex-wrap gap-2">
               <Button
                 size="small"
@@ -582,19 +540,6 @@ defineExpose({ open });
                     showDefaults
                       ? 'catalog.hideDefaults'
                       : 'catalog.viewDefaults',
-                  )
-                }}
-              </Button>
-              <Button
-                size="small"
-                :disabled="defaultsApplied"
-                @click="defaultsApplied = true"
-              >
-                {{
-                  $t(
-                    defaultsApplied
-                      ? 'catalog.defaultsApplied'
-                      : 'catalog.applyDefaults',
                   )
                 }}
               </Button>
@@ -617,21 +562,15 @@ defineExpose({ open });
           </template>
         </template>
       </Card>
-      <Card
-        :title="$t('catalog.basics')"
-        class="dialog-form-section"
-        size="small"
-      >
-        <p class="mb-3 text-sm text-muted-foreground">
-          {{ $t('catalog.initialBasicsHelp') }}
-        </p>
-        <BasicInfoFields
-          id-prefix="batch"
-          :placeholders="defaultPlaceholders"
-          :values="formBasicInfo"
-          @change="(field, value) => (fields.info[field] = value)"
-        />
-      </Card>
     </Form>
+    <template #prepend-footer>
+      <Button
+        v-if="!editing"
+        :disabled="saving || defaultsLoading || stale || sourceChanged"
+        @click="save(true)"
+      >
+        {{ $t('content-editor.afterCreate') }}
+      </Button>
+    </template>
   </Modal>
 </template>

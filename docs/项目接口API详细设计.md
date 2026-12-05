@@ -237,6 +237,24 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 
 ### 4.1 内容对象、草稿与预览
 
+#### 产品资料模板与统一编辑器的已实现接口
+
+以下管理接口均经 `/api/v1` 且要求员工会话。`{brand}` 为品牌 ID，`{model}`、`{batch}` 和 `{template}` 分别为型号、批次和模板 ID。
+
+| 方法 | 路径 | 契约 |
+| --- | --- | --- |
+| GET | `/catalog/content-layout` | 读取摘要、01–12 栏字段及可重复条目定义。 |
+| GET / POST | `/brands/{brand}/product-templates` | 按品牌分页搜索或创建模板。创建需 `Idempotency-Key`。 |
+| GET / PUT | `/brands/{brand}/product-templates/{template}` | 读取或保存模板版本。保存需 `If-Match`。 |
+| PUT | `/brands/{brand}/models/{model}/product-template` | 设置默认模板，`template_id` 为 `null` 时恢复型号默认资料。仅接受同品牌模板，使用型号版本的 `If-Match`。 |
+| GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
+| POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
+| POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |
+
+编辑记录包含 `locale`、`basic_info`、`content` 和 `attachments`。`content` 存储各栏显隐、字段、稳定明细标识、排序及自定义栏目。附件引用同品牌授权的文件版本，产品图和符号图需为图片，符合性声明文件需为 PDF。隐藏栏目中的附件保留在草稿中，发布产物不含该引用。后端共用消费者页投影和渲染，正式发布仍读取已确认的版本。当前接入中文和英文原文编辑，完整 25 语任务按 §4.2 实施。
+
+批次创建时按颜色已采用版本、型号绑定产品模板、型号默认资料、品牌默认资料顺序选取来源。绑定产品模板时采用其当前修订。修改模板或绑定不会刷新既有批次的资料、附件和二维码。首次复制后持久化来源修订。单条建档和多行录入共用这条继承规则。
+
 品牌建档时初始化品牌模板内容对象，型号或颜色建档时初始化各自默认资料对象，批次建档时从当时生效的默认资料复制出对应批次内容对象。各建档接口返回 `content_subject_id`。每个业务对象只有一个对应的内容对象，客户端不能提交任意归属 ID 创建孤立资料。
 
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |

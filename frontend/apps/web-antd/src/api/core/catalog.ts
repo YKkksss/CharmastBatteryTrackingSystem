@@ -33,6 +33,8 @@ export interface CatalogModel extends CatalogRecord {
   default_subject_id: string;
   factory_model: string;
   model_key: string;
+  product_template_id?: null | string;
+  product_template_name?: null | string;
   variant_count: number;
 }
 
@@ -66,7 +68,11 @@ export type BatchBasicInfoOverrides = Partial<
 >;
 
 export interface CatalogDraftSource {
-  kind: 'brand_template' | 'model_default' | 'variant_default';
+  kind:
+    | 'brand_template'
+    | 'model_default'
+    | 'product_template'
+    | 'variant_default';
   revision_id: string;
   version: number;
 }
@@ -156,7 +162,7 @@ export interface ModelWrite {
 }
 
 export interface BatchWrite {
-  basic_info: BatchBasicInfo;
+  basic_info?: BatchBasicInfo;
   batch_code: string;
   manufacture_month: string;
   owner_id: null | string;
@@ -164,7 +170,7 @@ export interface BatchWrite {
 }
 
 export interface BatchCreate extends Omit<BatchWrite, 'basic_info'> {
-  basic_info: BatchBasicInfoOverrides;
+  basic_info?: BatchBasicInfoOverrides;
   expected_source_revision_id?: null | string;
   variant_id: string;
 }

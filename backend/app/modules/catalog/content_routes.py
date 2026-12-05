@@ -1,0 +1,144 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+
+from app.errors import ApiError
+from app.modules.auth.repository import StaffSession
+from app.modules.auth.routes import require_staff
+from app.modules.catalog.batch_attachments import draft_for_attachments, resolve_refs
+from app.modules.catalog.batch_publication import visible_basic_info
+from app.modules.catalog.brand_profiles import load_profile, profile_view
+from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
+from app.modules.catalog.entry_repository import BATCH, fetch_entry, lock_actor, read_brand_status
+from app.modules.catalog.entry_schemas import PageQuery
+from app.modules.catalog.product_content import IDENTITY, LAYOUT, apply_form, visible_files
+from app.modules.catalog.product_templates import (
+    ContentEdit, ProductTemplateWrite, TemplateBinding, append_content, bind_product_template,
+    create_product_template, draft_content, list_product_templates, product_template_view, update_product_template,
+)
+from app.modules.catalog.publication_page import project_for_page, render_page
+from app.responses import success
+
+
+router = APIRouter(prefix="/api/v1", tags=["产品资料模板与批次草稿"], dependencies=[Depends(require_staff)])
+Staff = Annotated[StaffSession, Depends(require_staff)]
+BRAND = "/brands/{brand_id}"
+TEMPLATES = f"{BRAND}/product-templates"
+BATCH_PATH = f"{BRAND}/batches/{{batch_id}}"
+
+
+@router.get("/catalog/content-layout")
+async def get_content_layout(request: Request):
+    return success(request, {"sections": LAYOUT, "identity": IDENTITY})
+
+
+@router.get(TEMPLATES)
+async def get_templates(request: Request, brand_id: UUID, query: Annotated[PageQuery, Query()]):
+    async with brand_connection(request) as connection:
+        data = await list_product_templates(connection, brand_id, query)
+    return success(request, data)
+
+
+@router.post(TEMPLATES, status_code=201)
+async def post_template(request: Request, brand_id: UUID, body: ProductTemplateWrite, session: Staff):
+    key = require_idempotency_key(request, "创建产品资料模板")
+    async with brand_connection(request) as connection, connection.transaction():
+        data = await create_product_template(connection, brand_id, body, session, request.state.request_id, key)
+    return version_response(request, data, status_code=201)
+
+
+@router.get(f"{TEMPLATES}/{{template_id}}")
+async def get_template(request: Request, brand_id: UUID, template_id: UUID):
+    async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        data = await product_template_view(connection, brand_id, template_id)
+    return version_response(request, data)
+
+
+@router.put(f"{TEMPLATES}/{{template_id}}")
+async def put_template(request: Request, brand_id: UUID, template_id: UUID, body: ProductTemplateWrite, session: Staff):
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        data = await update_product_template(connection, brand_id, template_id, body, expected, session, request.state.request_id)
+    return version_response(request, data)
+
+
+@router.put(f"{BRAND}/models/{{model_id}}/product-template")
+async def put_model_template(request: Request, brand_id: UUID, model_id: UUID, body: TemplateBinding, session: Staff):
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        data = await bind_product_template(connection, brand_id, model_id, body.template_id, expected, session, request.state.request_id)
+    return version_response(request, data)
+
+
+@router.get(f"{BATCH_PATH}/draft/content")
+async def get_batch_content(request: Request, brand_id: UUID, batch_id: UUID):
+    async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
+        row = await draft_for_attachments(connection, brand_id, batch_id)
+        data = {**await draft_content(connection, brand_id, row), "batch": batch}
+    return version_response(request, data)
+
+
+@router.put(f"{BATCH_PATH}/draft/content")
+async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, body: ContentEdit, session: Staff):
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_actor(connection, session)
+        await read_brand_status(connection, brand_id, write=True)
+        batch = await fetch_entry(connection, BATCH, brand_id, batch_id, locked=True)
+        if batch["status"] != "active" or batch["draft_state"] not in {"draft", "returned"}:
+            raise ApiError(409, "STATE_CONFLICT", "当前批次资料只读。")
+        row = await draft_for_attachments(connection, brand_id, batch_id, locked=True)
+        match_version(expected, row["draft_version"])
+        revision_id, changed = await append_content(connection, brand_id, row, body, session.user_id, adopted=False)
+        if changed:
+            await connection.execute("""
+                UPDATE public.production_batches SET lock_version = lock_version + 1,
+                    updated_by = %s, updated_at = CURRENT_TIMESTAMP WHERE brand_id = %s AND id = %s
+            """, (session.user_id, brand_id, batch_id))
+            await write_brand_audit(connection, request.state.request_id, session, brand_id, action="batch_content_update",
+                                    object_kind="production_batches", object_id=batch_id,
+                                    changes={"before_revision_id": row["id"], "revision_id": revision_id})
+            row = await draft_for_attachments(connection, brand_id, batch_id)
+            batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
+        data = {**await draft_content(connection, brand_id, row), "batch": batch}
+    return version_response(request, data)
+
+
+async def preview_page(connection, brand_id: UUID, body: ContentEdit, batch: dict | None = None) -> str:
+    profile_row = await load_profile(connection, brand_id)
+    profile = profile_view(profile_row)
+    brand_name = profile["public_name"] or profile_row["code"]
+    identity = {"brand_name": brand_name, "model": "—", "color": "—", "batch_code": "—", "manufacture_month": "—"}
+    if batch:
+        identity.update(model=batch["brand_model"], color=batch["color_name"], batch_code=batch["batch_code"],
+                        manufacture_month=batch["manufacture_month"], factory_model=batch["factory_model"])
+    document = apply_form({}, body)
+    basics = visible_basic_info(document)
+    files = visible_files(document, await resolve_refs(connection, brand_id, body.attachments, [], preview=True))
+    files = [item for item in files if item["visible"]]
+    assets = {item["slot_key"]: f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content' for item in files}
+    if profile["logo_file_id"]:
+        assets["logo"] = f'/api/v1/brands/{brand_id}/profile-draft/logo-files/{profile["logo_file_id"]}'
+    approved = {"identity": identity, "brand_theme": profile, "locale": body.locale,
+                "basic_info": basics, "attachments": files,
+                "page_content": project_for_page(document, basics, identity, body.locale)}
+    return render_page(approved, assets).decode()
+
+
+@router.post(f"{BATCH_PATH}/draft/content-preview")
+async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UUID, body: ContentEdit):
+    async with brand_connection(request) as connection, connection.transaction():
+        batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
+        html = await preview_page(connection, brand_id, body, batch)
+    return success(request, {"html": html})
+
+
+@router.post(f"{BRAND}/product-template-preview")
+async def post_template_live_preview(request: Request, brand_id: UUID, body: ContentEdit):
+    async with brand_connection(request) as connection, connection.transaction():
+        html = await preview_page(connection, brand_id, body)
+    return success(request, {"html": html})

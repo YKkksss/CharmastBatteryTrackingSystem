@@ -38,6 +38,7 @@ MODEL = Entry(
     "model", "product_models", "model_default", f"""
     {COMMON_COLUMNS}, e.model_key, e.factory_model, e.brand_model,
     brand.code AS brand_code, brand.internal_name AS brand_name,
+    e.product_template_id, p.name AS product_template_name,
     s.id AS default_subject_id,
     ARRAY(SELECT v.color_name FROM public.model_variants v
           WHERE v.brand_id = e.brand_id AND v.model_id = e.id
@@ -48,6 +49,7 @@ MODEL = Entry(
     JOIN public.brand_workspaces brand ON brand.id = e.brand_id
     JOIN public.app_users updater ON updater.id = e.updated_by
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.model_id = e.id
+    LEFT JOIN public.product_content_templates p ON p.brand_id = e.brand_id AND p.id = e.product_template_id
     """, ("e.factory_model", "e.brand_model", "e.model_key"), "brand_model",
 )
 VARIANT = Entry(
@@ -92,6 +94,7 @@ BATCH = Entry(
     ) END AS route, {BATCH_PUBLICATION_STATE} AS published_state, 'draft'::text AS draft_state,
     CASE WHEN inherited.id IS NOT NULL THEN jsonb_build_object(
         'kind', CASE WHEN revision.variant_source_revision_id IS NOT NULL THEN 'variant_default'
+                     WHEN revision.product_template_source_revision_id IS NOT NULL THEN 'product_template'
                      WHEN revision.model_source_revision_id IS NOT NULL THEN 'model_default'
                      ELSE 'brand_template' END,
         'revision_id', inherited.id, 'version', inherited.revision_no
@@ -119,7 +122,8 @@ BATCH = Entry(
       ON revision.brand_id = s.brand_id AND revision.subject_id = s.id AND revision.id = s.draft_revision_id
     LEFT JOIN public.content_revisions inherited
       ON inherited.brand_id = s.brand_id
-      AND inherited.id = COALESCE(revision.variant_source_revision_id, revision.model_source_revision_id,
+      AND inherited.id = COALESCE(revision.variant_source_revision_id, revision.product_template_source_revision_id,
+                                  revision.model_source_revision_id,
                                   revision.template_revision_id)
     LEFT JOIN public.app_users owner ON owner.id = e.owner_id
     LEFT JOIN public.batch_routes link ON link.brand_id = e.brand_id AND link.batch_id = e.id AND link.kind = 'primary'

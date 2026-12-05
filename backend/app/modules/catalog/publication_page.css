@@ -60,6 +60,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .category { margin-bottom: .5rem; color: var(--navy-text); font-size: .875rem; font-weight: 600; }
 h1 { font-size: clamp(1.9rem, 3.6vw, 2.56rem); line-height: 1.12; letter-spacing: -.032em; }
+.hero-description { margin-top: .9rem; color: var(--navy-text); white-space: pre-wrap; }
 .primary {
   display: inline-flex;
   align-items: center;
@@ -108,6 +109,7 @@ h1 { font-size: clamp(1.9rem, 3.6vw, 2.56rem); line-height: 1.12; letter-spacing
 .field-row dt, .field-row dd { min-width: 0; font-size: .9375rem; }
 .field-row dt { color: var(--muted); }
 .field-value { white-space: pre-wrap; }
+.published-image { display: block; width: auto; max-width: min(100%, 28rem); max-height: 21rem; object-fit: contain; margin-block: .5rem; border-radius: .45rem; }
 .file-row, .file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .65rem; }
 .file-row { justify-content: space-between; }
 .file-type { color: var(--muted); font-size: .875rem; }
