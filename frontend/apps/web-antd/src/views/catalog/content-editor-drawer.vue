@@ -10,10 +10,18 @@ import type {
   TemplateDraft,
 } from '#/api/core/product-content';
 
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
+import { ArrowDown, ArrowUp } from '@vben/icons';
 import { useI18n } from '@vben/locales';
 
 import { useElementSize } from '@vueuse/core';
@@ -26,6 +34,7 @@ import {
   Skeleton,
   Space,
   Tag,
+  Tooltip,
 } from 'ant-design-vue';
 
 import { contentApi } from '#/api/core/product-content';
@@ -173,6 +182,24 @@ const nav = computed(() => {
 const activeSection = computed(() =>
   nav.value.find((item) => item.key === selectedSection.value),
 );
+const sectionMoveActions = computed(() => {
+  const order = form.value?.content.order ?? [];
+  const index = order.indexOf(selectedSection.value);
+  return [
+    {
+      icon: ArrowUp,
+      label: $t('content-editor.moveSectionUp'),
+      offset: -1,
+      disabled: index <= 0,
+    },
+    {
+      icon: ArrowDown,
+      label: $t('content-editor.moveSectionDown'),
+      offset: 1,
+      disabled: index < 0 || index >= order.length - 1,
+    },
+  ];
+});
 
 const [Drawer, api] = useVbenDrawer({
   onBeforeClose() {
@@ -321,14 +348,25 @@ function open(record: Target, opener?: HTMLElement) {
   api.open();
 }
 
-function moveSection(offset: number) {
+function moveSection(offset: number, event: MouseEvent) {
   const order = form.value?.content.order;
-  if (!order) return;
+  if (!order || editorDisabled.value) return;
   const from = order.indexOf(selectedSection.value);
   const to = from + offset;
   if (from < 0 || to < 0 || to >= order.length) return;
   const [key] = order.splice(from, 1);
   if (key) order.splice(to, 0, key);
+  const button = event.currentTarget;
+  if (
+    button instanceof HTMLButtonElement &&
+    button === document.activeElement
+  ) {
+    void nextTick(() => {
+      if (button.isConnected && document.activeElement === document.body) {
+        button.focus({ preventScroll: true });
+      }
+    });
+  }
 }
 
 function addSection() {
@@ -532,31 +570,74 @@ defineExpose({ open });
             class="content-navigation grid gap-1"
             :aria-label="$t('content-editor.sectionNavigation')"
           >
-            <button
+            <div
               v-for="item in nav"
               :key="item.key"
-              type="button"
-              :aria-current="selectedSection === item.key ? 'true' : undefined"
-              class="flex items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
-              :class="
-                selectedSection === item.key
-                  ? 'bg-primary/10 font-semibold text-primary'
-                  : 'hover:bg-muted'
-              "
-              @click="selectedSection = item.key"
+              class="content-navigation-item relative min-w-0 max-w-full rounded-md"
+              :class="{
+                'content-navigation-item-sortable':
+                  item.number && !editorDisabled,
+                'content-navigation-item-active bg-primary/10':
+                  selectedSection === item.key,
+                'hover:bg-muted': selectedSection !== item.key,
+              }"
             >
-              <span v-if="item.number" class="w-5 shrink-0 tabular-nums">{{
-                item.number
-              }}</span>
-              <span class="min-w-0 break-words">
-                {{ item.label }}
-                <span
-                  v-if="item.visible === false"
-                  class="ml-1 text-xs text-muted-foreground"
-                  >{{ $t('content-editor.hidden') }}</span
+              <button
+                type="button"
+                :aria-current="
+                  selectedSection === item.key ? 'true' : undefined
+                "
+                class="content-navigation-label flex w-full items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
+                :class="{
+                  'font-semibold text-primary': selectedSection === item.key,
+                }"
+                @click="selectedSection = item.key"
+              >
+                <span v-if="item.number" class="w-5 shrink-0 tabular-nums">{{
+                  item.number
+                }}</span>
+                <span class="min-w-0 break-words">
+                  {{ item.label }}
+                  <span
+                    v-if="item.visible === false"
+                    class="ml-1 text-xs text-muted-foreground"
+                    >{{ $t('content-editor.hidden') }}</span
+                  >
+                </span>
+              </button>
+              <div
+                v-if="
+                  selectedSection === item.key && item.number && !editorDisabled
+                "
+                class="absolute end-1.5 top-1/2 flex -translate-y-1/2 gap-0.5"
+              >
+                <Tooltip
+                  v-for="action in sectionMoveActions"
+                  :key="action.offset"
+                  :title="action.label"
+                  :trigger="['hover', 'focus']"
                 >
-              </span>
-            </button>
+                  <button
+                    type="button"
+                    :aria-label="action.label"
+                    :aria-disabled="action.disabled || undefined"
+                    class="inline-flex size-6 items-center justify-center rounded text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                    :class="
+                      action.disabled
+                        ? 'cursor-not-allowed opacity-45'
+                        : 'hover:bg-primary/15'
+                    "
+                    @click="moveSection(action.offset, $event)"
+                  >
+                    <component
+                      :is="action.icon"
+                      aria-hidden="true"
+                      class="size-4"
+                    />
+                  </button>
+                </Tooltip>
+              </div>
+            </div>
             <Button
               v-if="!editorDisabled"
               size="small"
@@ -567,34 +648,18 @@ defineExpose({ open });
             >
           </nav>
           <div class="min-w-0 space-y-3">
-            <Space v-if="!editorDisabled && selectedSection !== 'summary'" wrap>
-              <Button
-                size="small"
-                :disabled="form.content.order.indexOf(selectedSection) <= 0"
-                @click="moveSection(-1)"
-                >{{ $t('content-editor.moveUp') }}</Button
-              >
-              <Button
-                size="small"
-                :disabled="
-                  form.content.order.indexOf(selectedSection) >=
-                  form.content.order.length - 1
-                "
-                @click="moveSection(1)"
-                >{{ $t('content-editor.moveDown') }}</Button
-              >
-              <Button
-                v-if="
-                  form.content.custom_sections.some(
-                    (item) => item.id === selectedSection,
-                  )
-                "
-                size="small"
-                danger
-                @click="removeSection"
-                >{{ $t('content-editor.removeSection') }}</Button
-              >
-            </Space>
+            <Button
+              v-if="
+                !editorDisabled &&
+                form.content.custom_sections.some(
+                  (item) => item.id === selectedSection,
+                )
+              "
+              size="small"
+              danger
+              @click="removeSection"
+              >{{ $t('content-editor.removeSection') }}</Button
+            >
             <ContentSectionForm
               v-model="form.content"
               v-model:attachments="form.attachments"
@@ -700,11 +765,14 @@ defineExpose({ open });
   grid-template-columns: minmax(0, 1fr) minmax(355px, 35%);
 }
 .content-fields-layout {
-  grid-template-columns: minmax(130px, 165px) minmax(0, 1fr);
+  grid-template-columns: minmax(178px, 213px) minmax(0, 1fr);
 }
 .content-navigation {
   position: sticky;
   top: 1rem;
+}
+.content-navigation-item-sortable .content-navigation-label {
+  padding-inline-end: 3.75rem;
 }
 @media (max-width: 1050px) {
   .content-fields-layout {
@@ -714,6 +782,10 @@ defineExpose({ open });
     position: static;
     display: flex;
     flex-wrap: wrap;
+  }
+  .content-navigation-item-sortable:not(.content-navigation-item-active)
+    .content-navigation-label {
+    padding-inline-end: 0.75rem;
   }
   .content-workspace {
     grid-template-columns: minmax(0, 1fr) 320px;

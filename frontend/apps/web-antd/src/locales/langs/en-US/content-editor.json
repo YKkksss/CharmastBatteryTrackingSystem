@@ -26,6 +26,8 @@
   "hidden": "Hidden",
   "moveUp": "Move up",
   "moveDown": "Move down",
+  "moveSectionUp": "Move section up",
+  "moveSectionDown": "Move section down",
   "addRow": "Add item",
   "addField": "Add field",
   "addSection": "Add section",

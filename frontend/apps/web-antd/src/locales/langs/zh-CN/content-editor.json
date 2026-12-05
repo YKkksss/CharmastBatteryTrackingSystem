@@ -26,6 +26,8 @@
   "hidden": "隐藏",
   "moveUp": "上移",
   "moveDown": "下移",
+  "moveSectionUp": "上移标题位置",
+  "moveSectionDown": "下移标题位置",
   "addRow": "新增条目",
   "addField": "新增字段",
   "addSection": "新增栏目",
