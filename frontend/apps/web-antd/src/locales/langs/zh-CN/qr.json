@@ -1,0 +1,61 @@
+{
+  "title": "链接与二维码",
+  "description": "核对批次的固定链接，下载已核验的批次二维码。",
+  "modelColor": "型号 / 颜色",
+  "targetUrl": "二维码地址",
+  "readiness": "导出状态",
+  "verifiedAt": "最近核验",
+  "verification": "码图核验",
+  "routeState": "链接状态",
+  "search": "搜索批号、型号或颜色",
+  "reset": "重置",
+  "copy": "复制链接",
+  "single": "导出单码",
+  "exportPackage": "批量导出",
+  "selected": "已选 {count} 个批次",
+  "selectionLimit": "每次最多选择 {count} 个批次。",
+  "createExport": "生成并校验",
+  "confirmCopy": "已选 {count} 个批次。系统将生成 PNG 和 SVG，校验通过后开放下载。",
+  "exportFailed": "创建二维码导出任务失败，请重试。",
+  "testOnly": "当前为测试核验环境。生成的文件只供测试，不可用于量产刻印。",
+  "ready": "可生成",
+  "issued": "已签发",
+  "runTitle": "二维码导出结果",
+  "sample": "线上抽查",
+  "back": "返回链接与二维码",
+  "processed": "已核验 {count} / {total} 个批次",
+  "png": "下载 PNG",
+  "svg": "下载 SVG",
+  "zip": "下载 ZIP 码包",
+  "csv": "下载 CSV 清单",
+  "downloadExpires": "下载有效至 {time}",
+  "expired": "下载已过期，可返回台账重新导出。",
+  "retry": "重新导出",
+  "errorCode": "本次导出未通过，原因代码 {code}",
+  "state": {
+    "unassigned": "未分配",
+    "reserved": "已登记",
+    "serving": "使用中",
+    "tombstone": "已保留停用"
+  },
+  "check": {
+    "not_checked": "未核验",
+    "passed": "通过",
+    "failed": "失败",
+    "not_sampled": "未抽查"
+  },
+  "block": {
+    "test_batch": "测试批次",
+    "inactive": "资料已停用",
+    "route_required": "缺少固定链接",
+    "route_withdrawn": "固定链接已停用",
+    "domain_unverified": "域名未核验",
+    "publication_unverified": "发布待核验"
+  },
+  "job": {
+    "queued": "等待处理",
+    "running": "正在生成和校验",
+    "succeeded": "校验通过",
+    "failed": "导出失败"
+  }
+}

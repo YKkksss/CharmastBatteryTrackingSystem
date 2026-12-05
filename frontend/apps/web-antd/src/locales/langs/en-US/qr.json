@@ -1,0 +1,61 @@
+{
+  "title": "Links and QR codes",
+  "description": "Check permanent batch links and download verified QR codes.",
+  "modelColor": "Model / Color",
+  "targetUrl": "QR target URL",
+  "readiness": "Export eligibility",
+  "verifiedAt": "Last verified",
+  "verification": "QR verification",
+  "routeState": "Link status",
+  "search": "Search batch, model or color",
+  "reset": "Reset",
+  "copy": "Copy link",
+  "single": "Export QR code",
+  "exportPackage": "Export QR package",
+  "selected": "{count} batches selected",
+  "selectionLimit": "Select at most {count} batches per export.",
+  "createExport": "Generate and verify",
+  "confirmCopy": "{count} batches selected. PNG and SVG files will be available after verification passes.",
+  "exportFailed": "Could not start the QR export. Try again.",
+  "testOnly": "This verification environment is for testing. Exported files are suitable for testing only.",
+  "ready": "Ready to generate",
+  "issued": "Issued",
+  "runTitle": "QR export results",
+  "sample": "Online check",
+  "back": "Back to links and QR codes",
+  "processed": "{count} of {total} batches checked",
+  "png": "Download PNG",
+  "svg": "Download SVG",
+  "zip": "Download ZIP package",
+  "csv": "Download CSV manifest",
+  "downloadExpires": "Available until {time}",
+  "expired": "The download has expired. Return to the list to export again.",
+  "retry": "Export again",
+  "errorCode": "The export failed with code {code}",
+  "state": {
+    "unassigned": "Unassigned",
+    "reserved": "Registered",
+    "serving": "In service",
+    "tombstone": "Retired"
+  },
+  "check": {
+    "not_checked": "Unchecked",
+    "passed": "Passed",
+    "failed": "Failed",
+    "not_sampled": "Not sampled"
+  },
+  "block": {
+    "test_batch": "Test batch",
+    "inactive": "Inactive record",
+    "route_required": "Permanent link missing",
+    "route_withdrawn": "Link retired",
+    "domain_unverified": "Domain unverified",
+    "publication_unverified": "Publication unverified"
+  },
+  "job": {
+    "queued": "Queued",
+    "running": "Generating and verifying",
+    "succeeded": "Verification passed",
+    "failed": "Export failed"
+  }
+}

@@ -37,6 +37,7 @@
     "bulk_runs": "批量录入",
     "batch_routes": "固定地址",
     "legacy_qr_routes": "历史地址",
+    "qr_export": "二维码导出任务",
     "library_files": "库内文件"
   },
   "actions": {
@@ -59,6 +60,8 @@
     "bulk_import_confirm": "确认批量录入",
     "batch_route_reserve": "分配固定地址",
     "batch_legacy_route_register": "登记历史地址",
+    "batch_qr_export": "生成批次二维码",
+    "batch_qr_download": "下载批次二维码",
     "file_create": "文件入库",
     "file_reuse": "复用文件"
   }

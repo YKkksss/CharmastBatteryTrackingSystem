@@ -7,7 +7,10 @@ dependencies = [
     "pillow>=13,<14",
     "psycopg[binary,pool]>=3.2,<4",
     "python-dotenv>=1,<2",
+    "resvg-py>=0.5,<0.6",
+    "segno>=1.6,<2",
     "uvicorn>=0.34,<1",
+    "zxing-cpp>=3.2,<4",
 ]
 
 [dependency-groups]

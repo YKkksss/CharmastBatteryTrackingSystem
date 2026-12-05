@@ -22,6 +22,8 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
                    e.lock_version + v.lock_version + m.lock_version AS identity_version,
                    e.status AS batch_status, v.status AS variant_status,
                    m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route,
+                   h.confirmation_id AS publication_id,
+                   CASE WHEN r.qr_confirmation_id = h.confirmation_id THEN r.qr_verified_at END AS qr_verified_at,
                    ARRAY(
                        SELECT legacy.original_url FROM public.legacy_qr_routes legacy
                        WHERE legacy.brand_id = e.brand_id AND legacy.batch_id = e.id
@@ -32,6 +34,7 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
             JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
             JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
             LEFT JOIN public.batch_routes r ON r.brand_id = e.brand_id AND r.batch_id = e.id AND r.kind = 'primary'
+            LEFT JOIN public.batch_publication_heads h ON h.brand_id = e.brand_id AND h.batch_id = e.id
             WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test'
             {lock}
         """, (brand_id, batch_id))
@@ -64,9 +67,9 @@ def link_view(target: dict, route: dict | None) -> dict:
         "version": target["identity_version"] + (route["version"] if route else 0),
         "issued_at": route["issued_at"] if route else None,
         "legacy_urls": target["legacy_urls"],
-        "publication_id": None,
-        "verified_at": None,
-        "verification_status": "not_checked",
+        "publication_id": target["publication_id"],
+        "verified_at": target["qr_verified_at"],
+        "verification_status": "passed" if target["qr_verified_at"] else "not_checked",
     }
 
 

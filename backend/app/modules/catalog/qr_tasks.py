@@ -1,0 +1,293 @@
+import csv
+import json
+import shutil
+import ssl
+from collections import Counter
+from datetime import datetime, timezone
+from hashlib import file_digest, sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic, time
+from uuid import UUID
+from zipfile import ZIP_DEFLATED, ZipFile
+
+from psycopg.types.json import Jsonb
+
+from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, current_release
+from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
+from app.modules.catalog.publication_worker import read_receipt
+from app.modules.catalog.qr_images import QrDecodeError, encode_qr, verify_qr
+from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, safety_block, selection_pin, worker_links
+
+
+ARTIFACT_TYPES = {
+    "batch.png": "image/png",
+    "batch.svg": "image/svg+xml",
+    "qr-export.zip": "application/zip",
+    "manifest.csv": "text/csv",
+}
+CSV_COLUMNS = (
+    "brand", "model", "color", "manufacture_month", "batch_code", "batch_id", "url",
+    "publication_id", "exported_at", "test_only", "png_file", "png_sha256", "png_status",
+    "svg_file", "svg_sha256", "svg_status", "sample_status",
+)
+
+
+class QrExportFailure(RuntimeError):
+    def __init__(self, code: str, items: list[dict] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.items = items or []
+
+
+def export_root(root: Path) -> Path:
+    return root / "qr-exports"
+
+
+def export_folder(root: Path, job_id: UUID) -> Path:
+    return export_root(root) / job_id.hex
+
+
+def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
+    suffix = " FOR SHARE" if lock else ""
+    return connection.execute("""
+        SELECT 1 FROM public.app_users
+        WHERE id = %s AND auth_version = %s AND role = 'admin' AND status = 'active'
+    """ + suffix, (payload["actor_id"], payload["auth_version"])).fetchone() is not None
+
+
+def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: str | None = None) -> None:
+    brand_count = Counter(item["brand_id"] for item in payload["pins"])
+    for brand_id, count in brand_count.items():
+        connection.execute("""
+            INSERT INTO public.audit_events
+                (actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id,
+                 action, outcome, changes, correlation_id)
+            VALUES (%s, 'employee', %s, %s, 'qr_export', %s, 'batch_qr_export', %s, %s, %s)
+        """, (
+            payload["actor_id"], payload["actor_name"], brand_id, str(job_id), outcome,
+            Jsonb({"count": count, "delivery": payload["delivery"], "test_only": payload["test_only"], "error": code}),
+            payload["request_id"],
+        ))
+
+
+def check_current(connection, payload: dict) -> list[dict]:
+    rows = worker_links(connection, payload["batch_ids"])
+    pins = {pin["batch_id"]: pin for pin in payload["pins"]}
+    if len(rows) != len(pins):
+        raise QrExportFailure("QR_SELECTION_CHANGED")
+    for row in rows:
+        pin = selection_pin(row)
+        if safety_block(row, isolation=payload["test_only"]) or pin != pins[pin["batch_id"]]:
+            raise QrExportFailure("QR_SELECTION_CHANGED", [{"batch_id": pin["batch_id"], "error": "QR_SELECTION_CHANGED"}])
+    return rows
+
+
+def lock_selected(connection, batch_ids: list[str]) -> None:
+    connection.execute("""
+        SELECT b.id FROM public.production_batches b
+        JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
+        JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+        JOIN public.brand_workspaces w ON w.id = b.brand_id
+        WHERE b.id = ANY(%s::uuid[]) ORDER BY b.id FOR UPDATE OF b FOR SHARE OF v, m, w
+    """, (batch_ids,)).fetchall()
+    connection.execute("""
+        SELECT r.id FROM public.batch_routes r
+        JOIN public.brand_domains d ON d.brand_id = r.brand_id AND d.id = r.domain_id
+        JOIN public.batch_publication_heads h ON h.brand_id = r.brand_id AND h.batch_id = r.batch_id
+        WHERE r.batch_id = ANY(%s::uuid[]) AND r.kind = 'primary'
+        ORDER BY r.batch_id FOR UPDATE OF r FOR SHARE OF d, h
+    """, (batch_ids,)).fetchall()
+
+
+def sample_batch_ids(rows: list[dict]) -> set[UUID]:
+    if len(rows) <= 10:
+        return {row["batch_id"] for row in rows}
+    groups: dict[UUID, list[dict]] = {}
+    for row in rows:
+        groups.setdefault(row["brand_id"], []).append(row)
+    samples = set()
+    for group in groups.values():
+        samples.add(group[0]["batch_id"])
+        other = next((row for row in group[1:] if row["variant_id"] != group[0]["variant_id"]), None)
+        if other:
+            samples.add(other["batch_id"])
+    return samples
+
+
+def verify_online(row: dict, pin: dict, *, publication_root: Path, port: int, tls: ssl.SSLContext, deadline: float) -> None:
+    route = ReleaseRoute(row["host"], row["exact_path"])
+    resource = {"kind": "qr_page", "batch_id": pin["batch_id"]}
+    try:
+        release = current_release(publication_root, route)
+        if release is None:
+            raise PublicationError("QR_PUBLICATION_MISSING")
+        receipt = read_receipt(release)
+        manifest_bytes = (release / "manifest.json").read_bytes()
+        if (
+            receipt["confirmation_id"] != pin["publication_id"]
+            or receipt["generation"] != pin["generation"]
+            or sha256(manifest_bytes).hexdigest() != pin["manifest_sha256"]
+        ):
+            raise PublicationError("QR_SELECTION_CHANGED")
+        index_hash = json.loads(manifest_bytes)["pages"]["index.html"]
+        verify_response(
+            route, f'{route.path}?{row["issued_query"]}', resource, "text/html",
+            (release / "index.html").stat().st_size, index_hash, port=port, tls=tls, deadline=deadline,
+        )
+    except (PublicationError, OSError, ValueError, TypeError, KeyError) as error:
+        raise QrExportFailure(getattr(error, "code", "QR_PUBLICATION_MISSING")) from error
+
+
+def csv_value(value):
+    if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+        return "'" + value
+    return value
+
+
+def write_manifests(directory: Path, items: list[dict]) -> None:
+    with (directory / "manifest.csv").open("w", encoding="utf-8-sig", newline="") as output:
+        writer = csv.writer(output)
+        writer.writerow(CSV_COLUMNS)
+        writer.writerows([csv_value(item[name]) for name in CSV_COLUMNS] for item in items)
+    (directory / "verification.json").write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def artifact_sha256(path: Path) -> str:
+    with path.open("rb") as source:
+        return file_digest(source, "sha256").hexdigest()
+
+
+def collect_artifacts(directory: Path, names: list[str], label: str) -> list[dict]:
+    artifacts = []
+    for name in names:
+        path = directory / name
+        download_name = f'{label}{path.suffix}' if name.startswith("batch.") else f"{label}-{name}"
+        artifacts.append({
+            "id": name, "filename": download_name, "byte_size": path.stat().st_size, "sha256": artifact_sha256(path),
+        })
+    return artifacts
+
+
+def build_files(
+    directory: Path, rows: list[dict], payload: dict, *,
+    publication_root: Path, verify_port: int, verify_ca_file: Path | None,
+) -> tuple[list[dict], list[str]]:
+    samples = sample_batch_ids(rows)
+    try:
+        tls = ssl.create_default_context(cafile=str(verify_ca_file) if verify_ca_file else None)
+    except OSError as error:
+        raise QrExportFailure("PUBLICATION_ONLINE_TLS") from error
+    deadline = monotonic() + VERIFY_SECONDS
+    exported_at = datetime.now(timezone.utc).isoformat()
+    items: list[dict] = []
+    failure_code = None
+    test_only = payload["test_only"]
+    package = payload["delivery"] == "package"
+    with ZipFile(directory / "qr-export.zip", "w", ZIP_DEFLATED) as archive:
+        for row in rows:
+            pin = selection_pin(row)
+            identity = row["published_identity"]
+            stem = ("TEST-" if test_only else "") + f'b-{row["batch_id"].hex}'
+            item = {
+                "brand": identity["brand_name"], "model": identity["model"], "color": identity["color"],
+                "manufacture_month": identity["manufacture_month"], "batch_code": identity["batch_code"],
+                "batch_id": pin["batch_id"], "url": pin["url"], "publication_id": pin["publication_id"],
+                "exported_at": exported_at, "test_only": test_only, "sample_status": "not_sampled",
+            }
+            images = encode_qr(pin["url"])
+            for file_format, image in images.items():
+                name = f"{stem}.{file_format}"
+                try:
+                    verify_qr(file_format, image, pin["url"])
+                    result = "passed"
+                except QrDecodeError:
+                    result = "failed"
+                    failure_code = failure_code or "QR_DECODE_FAILED"
+                    item["error"] = "QR_DECODE_FAILED"
+                item.update({
+                    f"{file_format}_file": name,
+                    f"{file_format}_sha256": sha256(image).hexdigest(),
+                    f"{file_format}_status": result,
+                })
+                if package:
+                    archive.writestr(name, image)
+                else:
+                    (directory / f"batch.{file_format}").write_bytes(image)
+            if row["batch_id"] in samples:
+                try:
+                    verify_online(row, pin, publication_root=publication_root, port=verify_port, tls=tls, deadline=deadline)
+                    item["sample_status"] = "passed"
+                except QrExportFailure as error:
+                    item["sample_status"] = "failed"
+                    item["online_error"] = error.code
+                    failure_code = failure_code or error.code
+            items.append(item)
+        if failure_code:
+            raise QrExportFailure(failure_code, items)
+        write_manifests(directory, items)
+        archive.write(directory / "manifest.csv", "manifest.csv")
+        archive.write(directory / "verification.json", "verification.json")
+    return items, ["qr-export.zip", "manifest.csv"] if package else ["batch.png", "batch.svg"]
+
+
+def build_qr_export(
+    connection, job_id: UUID, payload: dict, *, root: Path, publication_root: Path,
+    verify_port: int, verify_ca_file: Path | None,
+) -> dict:
+    if payload["test_only"] != (verify_port != 443 or verify_ca_file is not None):
+        raise QrExportFailure("QR_ENVIRONMENT_MISMATCH")
+    if not actor_current(connection, payload):
+        raise QrExportFailure("QR_ACCESS_CHANGED")
+    rows = check_current(connection, payload)
+    parent = export_root(root)
+    parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".qr-", dir=parent) as working:
+        directory = Path(working) / "delivery"
+        directory.mkdir(mode=0o700)
+        items, files = build_files(
+            directory, rows, payload, publication_root=publication_root, verify_port=verify_port, verify_ca_file=verify_ca_file,
+        )
+        if not actor_current(connection, payload, lock=True):
+            raise QrExportFailure("QR_ACCESS_CHANGED")
+        lock_selected(connection, payload["batch_ids"])
+        check_current(connection, payload)
+        if not payload["test_only"]:
+            connection.execute("""
+                UPDATE public.batch_routes r SET state = 'serving',
+                    issued_at = COALESCE(issued_at, clock_timestamp()), qr_verified_at = clock_timestamp(),
+                    qr_confirmation_id = p.publication_id, version = version + 1
+                FROM unnest(%s::uuid[], %s::uuid[]) AS p(route_id, publication_id)
+                WHERE r.id = p.route_id
+            """, ([pin["route_id"] for pin in payload["pins"]], [pin["publication_id"] for pin in payload["pins"]]))
+        label = ("TEST-" if payload["test_only"] else "") + (
+            f'b-{rows[0]["batch_id"].hex}' if payload["delivery"] == "single" else f"qr-{job_id.hex}"
+        )
+        artifacts = collect_artifacts(directory, files, label)
+        final = export_folder(root, job_id)
+        if final.exists():
+            shutil.rmtree(final)
+        directory.rename(final)
+        audit_export(connection, job_id, payload, "success")
+    return {"items": items, "artifacts": artifacts}
+
+
+def expire_qr_exports(connection, root: Path) -> None:
+    rows = connection.execute("""
+        SELECT id FROM public.background_jobs
+        WHERE kind = %s AND state IN ('succeeded', 'failed') AND result->>'artifacts_removed' IS NULL
+          AND finished_at <= CURRENT_TIMESTAMP - %s * interval '1 day'
+        ORDER BY finished_at, id LIMIT 24
+    """, (QR_JOB, RETENTION_DAYS)).fetchall()
+    for (job_id,) in rows:
+        folder = export_folder(root, job_id)
+        if folder.exists():
+            shutil.rmtree(folder)
+        connection.execute("""
+            UPDATE public.background_jobs SET result = COALESCE(result, '{}'::jsonb) || '{"artifacts_removed":true}'
+            WHERE id = %s AND kind = %s
+        """, (job_id, QR_JOB))
+    threshold = time() - 60 * 60
+    for folder in export_root(root).glob(".qr-*"):
+        if folder.is_dir() and folder.stat().st_mtime < threshold:
+            shutil.rmtree(folder)

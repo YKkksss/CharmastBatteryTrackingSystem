@@ -1,0 +1,206 @@
+from asyncio import to_thread
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from pydantic import Field, model_validator
+from starlette.responses import FileResponse
+
+from app.errors import ApiError
+from app.modules.auth.repository import StaffSession
+from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, write_brand_audit
+from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
+from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, list_links, safety_block, selected_links, selection_pin
+from app.modules.catalog.qr_tasks import ARTIFACT_TYPES, artifact_sha256, export_folder
+from app.responses import success
+
+
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_brand_admin)])
+Admin = Annotated[StaffSession, Depends(require_brand_admin)]
+EXPORTS = "/bulk-runs/qr-exports"
+RUN = "/bulk-runs/{run_id}"
+
+
+class LinkQuery(PaginationQuery):
+    brand_id: UUID | None = None
+    model_id: UUID | None = None
+    variant_id: UUID | None = None
+    q: SearchText = ""
+    state: Literal["unassigned", "reserved", "serving", "tombstone"] | None = None
+    verification_status: Literal["passed", "not_checked"] | None = None
+
+
+class QrSelection(EntryInput):
+    batch_ids: list[UUID] = Field(min_length=1, max_length=MAX_QR_BATCHES)
+
+
+class QrExportInput(EntryInput):
+    delivery: Literal["single", "package"]
+    selection: QrSelection
+
+    @model_validator(mode="after")
+    def validate_selection(self):
+        ids = self.selection.batch_ids
+        if len(ids) != len(set(ids)):
+            raise ValueError("批次选择不能重复。")
+        if self.delivery == "single" and len(ids) != 1:
+            raise ValueError("单批下载只能选择一个批次。")
+        return self
+
+
+class QrItemsQuery(PaginationQuery):
+    decode_status: Literal["passed", "failed"] | None = None
+    sample_status: Literal["passed", "failed", "not_sampled"] | None = None
+
+
+def test_environment(request: Request) -> bool:
+    settings = request.app.state.settings
+    return settings.publication_verify_port != 443 or settings.publication_verify_ca_file is not None
+
+
+@router.get("/batch-links")
+async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]):
+    async with brand_connection(request) as connection:
+        data = await list_links(connection, query, isolation=test_environment(request))
+    return success(request, {**data, "test_only": test_environment(request)})
+
+
+@router.post(EXPORTS, status_code=202)
+async def create_qr_export(request: Request, body: QrExportInput, session: Admin):
+    request_key = require_idempotency_key(request, "二维码导出")
+    job_key = f"qr-export:{session.user_id}:{request_key}"
+    batch_ids = sorted(body.selection.batch_ids)
+    selection = [str(batch_id) for batch_id in batch_ids]
+    test_only = test_environment(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_brand_admin(connection, session)
+        await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (job_key,))
+        existing = await connection.execute("""
+            SELECT id, payload FROM public.background_jobs WHERE kind = %s AND idempotency_key = %s
+        """, (QR_JOB, job_key))
+        previous = await existing.fetchone()
+        if previous:
+            run_id, payload = previous
+            if (payload["batch_ids"], payload["delivery"], payload["test_only"]) != (selection, body.delivery, test_only):
+                raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔二维码导出。")
+        else:
+            rows = await selected_links(connection, batch_ids)
+            if len(rows) != len(batch_ids):
+                raise ApiError(404, "RESOURCE_NOT_FOUND", "所选批次中有记录已无法访问。")
+            blocked = [
+                {"batch_id": row["batch_id"], "reason": reason}
+                for row in rows if (reason := safety_block(row, isolation=test_only))
+            ]
+            if blocked:
+                raise ApiError(409, "QR_NOT_READY", "所选批次中有记录尚未达到二维码导出条件。", details={"items": blocked})
+            payload = {
+                "actor_id": str(session.user_id), "actor_name": session.display_name, "auth_version": session.auth_version,
+                "request_id": request.state.request_id, "batch_ids": selection,
+                "pins": [selection_pin(row) for row in rows], "delivery": body.delivery, "test_only": test_only,
+            }
+            created = await connection.execute("""
+                INSERT INTO public.background_jobs (kind, payload, idempotency_key)
+                VALUES (%s, %s, %s) RETURNING id
+            """, (QR_JOB, Jsonb(payload), job_key))
+            run_id = (await created.fetchone())[0]
+            await connection.execute("NOTIFY pbdmps_jobs")
+    response = success(request, {"resource_id": run_id}, status_code=202)
+    response.headers["Location"] = f"/api/v1{EXPORTS}/{run_id}"
+    return response
+
+
+async def owned_run(connection, run_id: UUID, session: StaffSession) -> dict:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute("""
+            SELECT id, state, attempts, last_error, payload, created_at, finished_at, result->'artifacts' AS artifacts,
+                   COALESCE(jsonb_array_length(result->'items'), 0) AS processed,
+                   finished_at + %s * interval '1 day' AS expires_at,
+                   COALESCE(finished_at + %s * interval '1 day' <= CURRENT_TIMESTAMP, false) AS expired
+            FROM public.background_jobs
+            WHERE id = %s AND kind = %s AND payload->>'actor_id' = %s
+        """, (RETENTION_DAYS, RETENTION_DAYS, run_id, QR_JOB, str(session.user_id)))
+        job = await cursor.fetchone()
+    if job is None:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "找不到该二维码导出任务。")
+    return job
+
+
+@router.get(f"{EXPORTS}/{{run_id}}")
+async def get_qr_export(request: Request, run_id: UUID, session: Admin):
+    async with brand_connection(request) as connection:
+        job = await owned_run(connection, run_id, session)
+    payload = job.pop("payload")
+    if job["expired"] or job["state"] != "succeeded":
+        job["artifacts"] = []
+    return success(request, {
+        **job, "batch_ids": payload["batch_ids"], "total": len(payload["batch_ids"]),
+        "delivery": payload["delivery"], "test_only": payload["test_only"],
+    })
+
+
+@router.get(f"{RUN}/qr-items")
+async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQuery, Query()], session: Admin):
+    async with brand_connection(request) as connection:
+        await owned_run(connection, run_id, session)
+        async with connection.cursor(row_factory=dict_row) as cursor:
+            await cursor.execute("""
+                WITH matched AS (
+                    SELECT value AS item, ordinality FROM public.background_jobs j,
+                        jsonb_array_elements(j.result->'items') WITH ORDINALITY
+                    WHERE j.id = %s AND (%s::text IS NULL OR value->>'sample_status' = %s)
+                      AND (%s::text IS NULL OR (
+                          CASE WHEN value->>'png_status' = 'failed' OR value->>'svg_status' = 'failed'
+                               THEN 'failed'
+                               WHEN value->>'png_status' = 'passed' AND value->>'svg_status' = 'passed'
+                               THEN 'passed' END
+                      ) = %s)
+                ), selected AS (SELECT * FROM matched ORDER BY ordinality LIMIT %s OFFSET %s)
+                SELECT (SELECT count(*) FROM matched) AS total,
+                       COALESCE(jsonb_agg(item ORDER BY ordinality), '[]') AS items FROM selected
+            """, (
+                run_id, query.sample_status, query.sample_status, query.decode_status, query.decode_status,
+                query.page_size, (query.page - 1) * query.page_size,
+            ))
+            result = await cursor.fetchone()
+    return success(request, {**result, "page": query.page, "page_size": query.page_size})
+
+
+@router.get(f"{RUN}/qr-artifacts/{{artifact_id}}")
+async def download_qr_artifact(
+    request: Request, run_id: UUID, artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv"], session: Admin,
+):
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_brand_admin(connection, session)
+        job = await owned_run(connection, run_id, session)
+        if job["expired"]:
+            raise ApiError(410, "ARTIFACT_EXPIRED", "二维码下载已过期，请重新导出。")
+        artifact = next((item for item in job["artifacts"] or [] if item["id"] == artifact_id), None)
+        if job["state"] != "succeeded" or artifact is None:
+            raise ApiError(404, "RESOURCE_NOT_FOUND", "二维码文件当前不可下载。")
+        payload = job["payload"]
+        if payload["test_only"] != test_environment(request):
+            raise ApiError(409, "QR_ENVIRONMENT_MISMATCH", "二维码文件来自另一种核验环境。")
+        rows = await selected_links(connection, [UUID(batch_id) for batch_id in payload["batch_ids"]])
+        if [selection_pin(row) for row in rows] != payload["pins"] or any(
+            safety_block(row, isolation=payload["test_only"]) for row in rows
+        ):
+            raise ApiError(409, "QR_SELECTION_CHANGED", "批次发布状态或版本已变化，请重新导出。")
+        path = export_folder(request.app.state.settings.file_root, run_id) / artifact_id
+        try:
+            intact = await to_thread(artifact_sha256, path) == artifact["sha256"]
+        except OSError:
+            intact = False
+        if not intact:
+            raise ApiError(404, "RESOURCE_NOT_FOUND", "二维码文件不可用，请重新导出。")
+        for brand_id in sorted({row["brand_id"] for row in rows}):
+            await write_brand_audit(
+                connection, request.state.request_id, session, brand_id,
+                action="batch_qr_download", object_kind="qr_export", object_id=run_id,
+                changes={"artifact": artifact_id, "test_only": payload["test_only"]},
+            )
+    return FileResponse(
+        path, filename=artifact["filename"], media_type=ARTIFACT_TYPES[artifact_id],
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )

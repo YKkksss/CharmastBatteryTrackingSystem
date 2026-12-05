@@ -457,8 +457,10 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 | Q02A | PUT | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 正文为 JSON 空对象 `{}`，按管理端规则校验 CSRF。请求以批次资源路径天然幂等。 | 首次 201，`Location` 指向本路径，同时返回强 ETag 及 `state=reserved` 的 `BatchRouteView`。同一批次再次提交返回 200 和原地址，沿用既有登记。非空对象、缺失对象或未知字段返回 422。 |
 | Q03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 02.07 历史迁移或恢复 | JSON `{legacy_url,evidence_ref,reason,identity_keys?}`，`If-Match` 使用 Q02 的强 ETag，另传 `Idempotency-Key`。省略 `identity_keys` 时推断身份键，显式数组指定身份键，`[]` 表示仅按路径识别。 | 首次 201，`Location` 指向集合。相同请求重试 200。`data` 含 `{id,original_url,identity_keys,evidence_ref,reason,registered_at,status,version}`，`status=registered`，`version` 与响应 ETag 对应当前 Q02 视图。 |
 | Q03A | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 02.07 | `page` 默认 1，`page_size` 支持 10、20、50、100，默认 20。可用 `q` 对原始 URL 或证据引用做不区分大小写的包含查询。 | 200 `{items,total,page,page_size}`，每项省略 `version`，按登记时间降序、ID 升序排列。分页不合法时返回 422。 |
-| Q04 | POST | `/api/v1/bulk-runs/qr-exports` | 紧急 admin / 完整 staff | `selection` 和 `delivery=single/package`，幂等键必填。`single` 限 1 个批次。 | 202，`resource_id=run_id`。单码含 PNG/SVG 两份产物，批量为 ZIP、CSV 和验证结果。正式码只接受已生效真实 HTTPS 批次。 |
+| Q04 | POST | `/api/v1/bulk-runs/qr-exports` | 紧急 admin / 完整 staff | `selection.batch_ids` 接受 1–1,000 个不同批次，`delivery=single/package`，幂等键必填。`single` 限一个批次。 | 202，`resource_id=run_id`。冻结本次 URL、发布代数与摘要。正式码只接受已生效真实 HTTPS 批次。 |
 | Q05 | GET | `/api/v1/bulk-runs/{run_id}/qr-items` | 紧急作业授权 admin / 完整作业授权 staff | `decode_status`、`sample_status`、公共分页。 | 200 分页 `QrItem`，列出逐批 PNG 与 SVG 解码、线上身份比对和错误。 |
+| Q06 | GET | `/api/v1/bulk-runs/qr-exports/{run_id}` | 本人 admin | 路径作业 UUID。 | 200 状态、已核验数量、失败代码、选择集、测试标记和可下载的产物。 |
+| Q07 | GET | `/api/v1/bulk-runs/{run_id}/qr-artifacts/{artifact_id}` | 本人 admin | 产物 ID 为 `batch.png`、`batch.svg`、`qr-export.zip` 或 `manifest.csv`。 | 200 私有文件。复核当前发布与摘要并记录下载，过期返回 410，失去本轮放行条件返回 409。 |
 
 Q02/Q02A 的 `BatchRouteView` 为 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status,version}`。`product_label` 和 `color_label` 取当前展示名。02.07 的 `publication_id`、`issued_at`、`verified_at` 为 `null`，`verification_status` 为 `not_checked`。`version` 是批次、型号、颜色及主路由版本之和。未分配时主路由版本按零计，Q03 每笔新登记递增主路由版本。
 
@@ -487,6 +489,8 @@ ETag: "1"
 同一请求重试返回 `200 OK` 和首次登记的地址；未发生后续状态更新时 `ETag` 与首次一致，不写入审计。
 
 `BatchLink` 含 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status}`，用于 Q01 的链接管理。Q02/Q02A 的 `BatchRouteView` 使用同一组身份和地址字段并增加 `version`。路由按品牌正式绑定的域名、路径和内部关联定位。Q02/Q02A 按 02.06 阶段返回 `reserved` 状态和由 `issued_query` 决定的固定二维码候选地址。`legacy_urls` 同样是逐字符保留的原始旧 URL 数组；Q01 只展示登记归属，不应把仅有旧码登记的批次显示为已上线。Q04 的逐张独立解码与导出清单以实际签发后的登记地址为准。首次分配后型号、颜色或标题改名均沿用旧地址，同一个物理批次再次申请仍使用同一固定链接。测试同名重建的记录须拥有不同内部 ID 和分配路径。已分发旧地址在 02.07 只可保留或映射回原批次。公开版本和路由均不存在时，返回可解释的状态；仅有 `reserved` 路由而尚无生效快照时，公开端仍按未上线处理。
+
+04.02–04.04 使用 `background_jobs` 保存选择集和核验结果。Q01 另返回 `brand_name,manufacture_month,usage_class,blocked_reason`，历史地址仍由 Q02/Q03A 查询。Q06 查询队列和产物，Q05 分页读取结果，Q07 下载私有产物。单批提供 PNG、SVG，批量提供 ZIP、CSV；ZIP 同时包含精确原值的 JSON 核验记录。任务结果和资料签发在同一数据库事务中提交；文件按 7 天清理。非默认回读端口或测试 CA 环境生成 `TEST-` 产物并标记 `test_only`，签发状态仅由正式作业写入。
 
 02.06 只完成占位。02.07 的 Q03/Q03A 只登记旧码和兼容路径，不解析公开旧码、不切换真实域名、不做回扫；03.05 才让公开页按当前激活快照提供内容并在 Q02 中返回 `publication_id`；04.01 完成首批真实域名、DNS 和 HTTPS 发布；04.02 实际签发二维码并写 `issued_at`；04.03 生成批量码包；04.04 完成独立解码与线上身份核验，更新链接响应和核验记录中的 `verified_at`、`verification_status`。后续段落保留这些完整设计，不在 02.06 提前执行。
 
@@ -609,7 +613,7 @@ B05 复核管理员与业务数据，把批次、各自独立草稿、审计和�
 }
 ```
 
-Q04 使用已存在批次的选择集。返回作业后，依次通过 J02、B03、Q05 获取进度、交付对象及校验清单，校验通过再通过 B08 下载。
+Q04 使用已存在批次的选择集。返回作业后，通过 Q06、Q05 获取进度、交付对象及校验清单，校验通过再通过 Q07 下载。完整一期的通用作业入口可继续接入这些任务。
 
 ```json
 {
@@ -767,7 +771,7 @@ Q04 使用已存在批次的选择集。返回作业后，依次通过 J02、B03
 | M04–M06 / 03、07–09 | F01 → 传输 → F03 → F04 → F06 → C03 → C05 → C04 → C08；模板用 C09 预计算影响 | 同哈希物理文件复用，同名异文件不覆盖；已发布历史引用保留。排序与显隐保留字段值、稳定行键以及附件版本。两个编辑者持旧 ETag 时，至多一个保存成功。 |
 | M07–M08 / 06、09 | T04 → J02 → T02/T05 → T06 → W02 → W06 → W07 → J02 → W08/W10 | 增量翻译，原文变更和迟到结果并发，人工译文可追溯。同轮修改人及提交人不能自审。两位合格管理员同时决定只成功一次。 |
 | M08–M09 / 03、06、09 | 紧急 W03 或一期 W07 → S01–S05 → P01/P03；失败 W11，回滚 W12 | 接收端先验证再切换，实际域名和已发布附件对上品牌、型号、颜色和批次。切换后断线先查回执。首次回读失败时撤回候选公开入口，历史存在时按代数补偿；内网中断时旧可用网页仍能访问。 |
-| M10–M11 / 02.06、04、10 | Q02A → D09/D11 → Q02/Q01 → Q04 → J02 → B03/Q05 → B08；批量输入用 B01–B05，数据导出用 B06 | 02.06 首占只登记 `reserved`，重复请求同址且不新增审计；04 阶段量产码再指向真实 HTTPS 页面。每批 PNG、SVG 独立解码、逐字符比较 URL、抽验身份，1,000 个批次码及文件哈希可追溯。5,000 行导入全量预检、全有或全无写入草稿，重复确认重放只得到原结果。停用员工无法取私有下载。 |
+| M10–M11 / 02.06、04、10 | Q02A → D09/D11 → Q02/Q01 → Q04 → Q06/Q05 → Q07；批量输入用 B01–B05，数据导出用 B06 | 02.06 首占只登记 `reserved`，重复请求同址且不新增审计；04 阶段量产码再指向真实 HTTPS 页面。每批 PNG、SVG 独立解码、逐字符比较 URL、抽验身份，1,000 个批次码及文件哈希可追溯。5,000 行导入全量预检、全有或全无写入草稿，重复确认重放只得到原结果。停用员工无法取私有下载。 |
 | M12–M13 / 11–13 | O01–O04 读统计，O05–O16 验告警，O17–O21 验保留、恢复和教程 | 启用前及缺失时段有说明，不填零。双渠道确实送达。恢复验收以实际旧二维码、权限和文件哈希为证。 |
 | M14 / 14 | E01–E21 按各项书面确认后启用 | 可选标签只供内部筛选。支持内容独立启用索引。售后先核定外部系统、消费者身份、授权和留存。 |
 

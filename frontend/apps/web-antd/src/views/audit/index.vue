@@ -145,6 +145,8 @@ const actions = computed(() =>
     'bulk_import_confirm',
     'batch_route_reserve',
     'batch_legacy_route_register',
+    'batch_qr_export',
+    'batch_qr_download',
     'file_create',
     'file_reuse',
   ]),
@@ -160,6 +162,7 @@ const kinds = computed(() =>
     'bulk_runs',
     'batch_routes',
     'legacy_qr_routes',
+    'qr_export',
     'library_files',
   ]),
 );

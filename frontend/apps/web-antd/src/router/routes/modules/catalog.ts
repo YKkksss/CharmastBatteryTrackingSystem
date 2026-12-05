@@ -30,6 +30,39 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'CatalogLinksHome',
+    path: '/manage/links',
+    component: () => import('#/views/catalog/batch-links.vue'),
+    meta: {
+      authority: ['admin'],
+      fullPathKey: false,
+      icon: 'lucide:qr-code',
+      order: 22,
+      title: $t('qr.title'),
+    },
+  },
+  {
+    name: 'CatalogLinks',
+    path: `${brandPath}/links`,
+    redirect: (to) => ({
+      name: 'CatalogLinksHome',
+      query: { ...to.query, brand: to.params.brandKey },
+      hash: to.hash,
+    }),
+    meta: { hideInMenu: true, hideInTab: true, title: $t('qr.title') },
+  },
+  {
+    name: 'CatalogQrExport',
+    path: '/manage/jobs/:jobId',
+    component: () => import('#/views/catalog/qr-export-run.vue'),
+    meta: {
+      activePath: '/manage/links',
+      authority: ['admin'],
+      hideInMenu: true,
+      title: $t('qr.runTitle'),
+    },
+  },
+  {
     name: 'CatalogModels',
     path: `${brandPath}/models`,
     redirect: (to) => ({

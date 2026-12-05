@@ -21,6 +21,8 @@ from app.modules.catalog.publication_verification import OnlineVerificationError
 from app.modules.catalog.publication_worker import (
     PUBLICATION_JOB, build_publication, publication_audit, recover_interrupted_publication,
 )
+from app.modules.catalog.qr_links import QR_JOB
+from app.modules.catalog.qr_tasks import QrExportFailure, audit_export, build_qr_export, expire_qr_exports
 from app.modules.files.storage import UPLOAD_JOB
 from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
 
@@ -131,6 +133,13 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
             """, (error.code, Jsonb({"verification": error.result}), job_id))
             publication_audit(connection, job_id, "batch_publication_verify", "failure",
                               {**error.result, "code": error.code})
+    except QrExportFailure as error:
+        with connection.transaction():
+            connection.execute("""
+                UPDATE public.background_jobs SET state = 'failed', last_error = %s, result = %s, finished_at = now()
+                WHERE id = %s
+            """, (error.code, Jsonb({"items": error.items}), job_id))
+            audit_export(connection, job_id, payload, "failure", error.code)
     except Exception as error:
         if connection.closed:
             raise
@@ -156,6 +165,8 @@ def serve(
     if file_root is not None and publication_root is not None:
         handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root,
                                             verify_port=verify_port, verify_ca_file=verify_ca_file)
+        handlers[QR_JOB] = partial(build_qr_export, root=file_root, publication_root=publication_root,
+                                   verify_port=verify_port, verify_ca_file=verify_ca_file)
     next_cleanup = 0.0
     while not stop.is_set():
         try:
@@ -168,6 +179,7 @@ def serve(
                             next_cleanup = monotonic() + 60
                             try:
                                 clean_staged_uploads(connection, file_root)
+                                expire_qr_exports(connection, file_root)
                             except OSError:
                                 print("文件暂存目录暂时无法清理", file=sys.stderr, flush=True)
                         if not run_one(connection, handlers):

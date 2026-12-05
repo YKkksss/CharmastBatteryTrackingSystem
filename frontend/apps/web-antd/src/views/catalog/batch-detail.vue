@@ -220,6 +220,17 @@ function finishDeletion() {
     </template>
     <template #actions>
       <RouterLink
+        v-if="isAdmin && brand && batch"
+        v-slot="{ navigate }"
+        :to="{
+          name: 'CatalogLinksHome',
+          query: { brand: brand.code, q: batch.batch_code },
+        }"
+        custom
+      >
+        <Button @click="navigate">{{ $t('qr.title') }}</Button>
+      </RouterLink>
+      <RouterLink
         v-if="brand && batch"
         v-slot="{ navigate }"
         :to="{

@@ -37,6 +37,7 @@
     "bulk_runs": "Bulk intake",
     "batch_routes": "Fixed address",
     "legacy_qr_routes": "Legacy address",
+    "qr_export": "QR export job",
     "library_files": "Library file"
   },
   "actions": {
@@ -59,6 +60,8 @@
     "bulk_import_confirm": "Confirm bulk intake",
     "batch_route_reserve": "Assign fixed address",
     "batch_legacy_route_register": "Register legacy address",
+    "batch_qr_export": "Generate batch QR codes",
+    "batch_qr_download": "Download batch QR codes",
     "file_create": "Register library file",
     "file_reuse": "Reuse library file"
   }
