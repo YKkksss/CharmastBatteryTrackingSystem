@@ -30,6 +30,7 @@
     "colorRule": "Enter a six-digit hex color, such as #46BDCB.",
     "description": "Internal description",
     "details": "Brand details",
+    "editDetails": "Edit brand details",
     "currentBrand": "Current brand",
     "domainFailed": "Verification failed",
     "domainPending": "Verification pending",

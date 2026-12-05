@@ -353,7 +353,13 @@ watch(
               type="default"
               @click="openProfile($event, brand)"
             >
-              {{ $t('page.brand.details') }}
+              {{
+                $t(
+                  isAdmin && brand.status === 'active'
+                    ? 'page.brand.editDetails'
+                    : 'page.brand.details',
+                )
+              }}
             </Button>
           </div>
         </footer>

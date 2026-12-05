@@ -21,6 +21,7 @@
     "colorRule": "请输入 # 加六位十六进制数字，例如 #46BDCB。",
     "description": "内部说明",
     "details": "品牌资料",
+    "editDetails": "编辑品牌资料",
     "currentBrand": "当前品牌",
     "domainFailed": "验证失败",
     "domainPending": "待验证",
