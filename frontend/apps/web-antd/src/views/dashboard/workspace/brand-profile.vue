@@ -16,7 +16,7 @@ import {
   useId,
 } from 'vue';
 
-import { ExternalLink, ImagePlus } from '@vben/icons';
+import { CircleHelp, ExternalLink, ImagePlus } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -27,6 +27,7 @@ import {
   Skeleton,
   Space,
   Textarea,
+  Tooltip,
   Upload,
 } from 'ant-design-vue';
 
@@ -255,11 +256,28 @@ defineExpose({ canEdit, canSave, reload, save, saving });
       layout="vertical"
       @finish="save"
     >
-      <Card
-        class="dialog-form-section dialog-form-fields"
-        size="small"
-        :title="$t('page.brand.externalSection')"
-      >
+      <Card class="dialog-form-section dialog-form-fields" size="small">
+        <template #title>
+          <span class="inline-flex items-center gap-1.5">
+            {{ $t('page.brand.externalSection') }}
+            <Tooltip
+              :title="$t('page.brand.externalSectionHelp')"
+              :trigger="['hover', 'focus']"
+            >
+              <button
+                type="button"
+                :aria-label="
+                  $t('page.brand.sectionHelp', {
+                    section: $t('page.brand.externalSection'),
+                  })
+                "
+                class="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <CircleHelp aria-hidden="true" class="size-4" />
+              </button>
+            </Tooltip>
+          </span>
+        </template>
         <div
           class="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.8fr)]"
         >
@@ -402,11 +420,28 @@ defineExpose({ canEdit, canSave, reload, save, saving });
         </div>
       </Card>
 
-      <Card
-        class="dialog-form-section dialog-form-fields"
-        size="small"
-        :title="$t('page.brand.internalSection')"
-      >
+      <Card class="dialog-form-section dialog-form-fields" size="small">
+        <template #title>
+          <span class="inline-flex items-center gap-1.5">
+            {{ $t('page.brand.internalSection') }}
+            <Tooltip
+              :title="$t('page.brand.internalSectionHelp')"
+              :trigger="['hover', 'focus']"
+            >
+              <button
+                type="button"
+                :aria-label="
+                  $t('page.brand.sectionHelp', {
+                    section: $t('page.brand.internalSection'),
+                  })
+                "
+                class="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <CircleHelp aria-hidden="true" class="size-4" />
+              </button>
+            </Tooltip>
+          </span>
+        </template>
         <div class="grid gap-x-5 sm:grid-cols-2">
           <FormItem
             :extra="isNew ? $t('page.brand.codeRule') : undefined"
