@@ -52,11 +52,15 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
             _, other_model, other_variant = await sample(client, other_path)
             color_path = f"{model_path}/variants/{variant['id']}"
             pale = await create(client, f"{model_path}/variants", color_name="银灰")
+            extra_colors = ("墨蓝", "珍珠白", "樱花粉", "香槟金")
+            for color_name in extra_colors:
+                await create(client, f"{model_path}/variants", color_name=color_name)
+            expected_colors = {"深灰", "银灰", *extra_colors}
             assert model["default_subject_id"] and variant["default_subject_id"]
             assert model["model_key"] == other_model["model_key"] and model["id"] != other_model["id"]
             read_model = (await client.get(f"{brand_path}/models", params={"q": "银灰", "sort": "name"})).json()["data"]
-            assert read_model["total"] == 1 and read_model["items"][0]["variant_count"] == 2
-            assert set(read_model["items"][0]["color_names"]) == {"深灰", "银灰"}
+            assert read_model["total"] == 1 and read_model["items"][0]["variant_count"] == len(expected_colors)
+            assert set(read_model["items"][0]["color_names"]) == expected_colors
             all_models = "/api/v1/catalog/models"
             result = await client.get(all_models, params={"page_size": 10})
             assert result.status_code == 200, result.text
@@ -68,10 +72,12 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
             }
             filtered = (await client.get(all_models, params={"q": "银灰", "status": "active"})).json()["data"]
             assert filtered["total"] == 1 and filtered["items"][0]["id"] == model["id"]
+            assert set(filtered["items"][0]["color_names"]) == expected_colors
             next_page = (await client.get(all_models, params={"page": 2, "page_size": 10})).json()["data"]
             assert next_page["total"] == 2 and next_page["items"] == []
             other_models = (await client.get(f"{other_path}/models")).json()["data"]
             assert [row["id"] for row in other_models["items"]] == [other_model["id"]]
+            assert other_models["items"][0]["color_names"] == ["深灰"]
 
             batches = f"{brand_path}/batches"
             initial = {"product_name": "测试型号", "rated_capacity": "2.6 Ah"}

@@ -41,7 +41,7 @@ MODEL = Entry(
     s.id AS default_subject_id,
     ARRAY(SELECT v.color_name FROM public.model_variants v
           WHERE v.brand_id = e.brand_id AND v.model_id = e.id
-          ORDER BY v.color_name, v.id LIMIT 4) AS color_names,
+          ORDER BY v.color_name, v.id) AS color_names,
     (SELECT count(*) FROM public.model_variants v WHERE v.brand_id = e.brand_id AND v.model_id = e.id) AS variant_count
     """, """
     FROM public.product_models e

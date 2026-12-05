@@ -287,21 +287,7 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
         </template>
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'colors'">
-            {{
-              record.color_names?.join('、') ||
-              (record.variant_count
-                ? $t('catalog.variantsCount', { count: record.variant_count })
-                : '—')
-            }}
-            <span
-              v-if="
-                record.color_names?.length &&
-                record.variant_count > record.color_names.length
-              "
-              class="text-muted-foreground"
-            >
-              {{ $t('catalog.variantsCount', { count: record.variant_count }) }}
-            </span>
+            {{ record.color_names?.join('、') || '—' }}
           </template>
           <template v-else-if="column.key === 'updated_at'">{{
             displayTime(record.updated_at)
