@@ -1,5 +1,6 @@
 import csv
 import json
+from base64 import b64decode
 from dataclasses import replace
 from functools import partial
 from hashlib import sha256
@@ -174,6 +175,11 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert listed.status_code == 200 and listed.json()["data"]["total"] == 2
             assert listed.json()["data"]["test_only"] is test_only
             assert all(item["blocked_reason"] is None for item in listed.json()["data"]["items"])
+            assert all("preview_png" not in item for item in listed.json()["data"]["items"])
+            preview_filters = {"brand_id": brand["id"], "include_preview": True}
+            before_export = await client.get("/api/v1/batch-links", params=preview_filters)
+            assert before_export.status_code == 200
+            assert all(item["preview_png"] is None for item in before_export.json()["data"]["items"])
             ids = [batch["id"] for batch, _, _ in targets]
             body = {"delivery": "package", "selection": {"batch_ids": ids}}
             key = {"Idempotency-Key": uuid4().hex}
@@ -186,6 +192,15 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             progress = (await client.get(f"{EXPORTS}/{job}")).json()["data"]
             assert progress["state"] == "succeeded", progress
             assert progress["processed"] == 2 and sorted(samples) == sorted(ids)
+            after_export = await client.get("/api/v1/batch-links", params=preview_filters)
+            assert after_export.status_code == 200
+            for item in after_export.json()["data"]["items"]:
+                if test_only:
+                    assert item["preview_png"] is None
+                else:
+                    prefix, image = item["preview_png"].split(",", 1)
+                    assert prefix == "data:image/png;base64"
+                    verify_qr("png", b64decode(image, validate=True), item["qr_url"])
             items = await client.get(f"{RUNS}/{job}/qr-items", params={"decode_status": "passed", "sample_status": "passed"})
             assert items.status_code == 200 and items.json()["data"]["total"] == 2
             export = await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip")

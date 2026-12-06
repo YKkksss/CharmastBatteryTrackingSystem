@@ -1,3 +1,5 @@
+from base64 import b64encode
+from functools import lru_cache
 from io import BytesIO
 
 import resvg_py
@@ -18,17 +20,28 @@ class QrDecodeError(ValueError):
         self.file_format = file_format
 
 
-def encode_qr(url: str) -> dict[str, bytes]:
+def qr_symbol(url: str) -> segno.QRCode:
     try:
-        qr = segno.make_qr(url, version=MIN_QR_VERSION, error=QR_ERROR_LEVEL, encoding="utf-8")
+        return segno.make_qr(url, version=MIN_QR_VERSION, error=QR_ERROR_LEVEL, encoding="utf-8")
     except segno.DataOverflowError:
-        qr = segno.make_qr(url, error=QR_ERROR_LEVEL, encoding="utf-8")
+        return segno.make_qr(url, error=QR_ERROR_LEVEL, encoding="utf-8")
+
+
+def encode_qr(url: str) -> dict[str, bytes]:
+    qr = qr_symbol(url)
     images = {}
     for file_format in ("png", "svg"):
         buffer = BytesIO()
         qr.save(buffer, kind=file_format, scale=10, border=QR_QUIET_ZONE, dark="#000", light="#fff")
         images[file_format] = buffer.getvalue()
     return images
+
+
+@lru_cache(maxsize=512)
+def encode_qr_preview(url: str) -> str:
+    buffer = BytesIO()
+    qr_symbol(url).save(buffer, kind="png", scale=4, border=QR_QUIET_ZONE, dark="#000", light="#fff")
+    return "data:image/png;base64," + b64encode(buffer.getvalue()).decode("ascii")
 
 
 def verify_qr(file_format: str, image: bytes, expected_url: str) -> int:

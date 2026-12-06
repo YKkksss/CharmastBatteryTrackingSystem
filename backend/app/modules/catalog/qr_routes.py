@@ -15,7 +15,7 @@ from app.modules.catalog.brand_support import brand_connection, lock_brand_admin
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
 from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD
-from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, list_links, public_link, safety_block, selected_links, selection_pin
+from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, add_link_previews, list_links, public_link, safety_block, selected_links, selection_pin
 from app.modules.catalog.qr_tasks import ARTIFACT_TYPES, artifact_sha256, export_folder
 from app.responses import success
 
@@ -28,6 +28,7 @@ RUN = "/bulk-runs/{run_id}"
 
 class LinkQuery(PaginationQuery):
     brand_id: UUID | None = None
+    include_preview: bool = False
     model_id: UUID | None = None
     variant_id: UUID | None = None
     q: SearchText = ""
@@ -80,9 +81,12 @@ def obsolete_qr_artifact(job: dict, payload: dict) -> bool:
 
 @router.get("/batch-links")
 async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]):
+    test_only = test_environment(request)
     async with brand_connection(request) as connection:
-        data = await list_links(connection, query, isolation=test_environment(request))
-    return success(request, {**data, "test_only": test_environment(request)})
+        data = await list_links(connection, query, isolation=test_only)
+    if query.include_preview:
+        await to_thread(add_link_previews, data["items"])
+    return success(request, {**data, "test_only": test_only})
 
 
 @router.get("/batch-links/{batch_id}")

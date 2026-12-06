@@ -503,7 +503,7 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
-| Q01 | GET | `/api/v1/batch-links` | 紧急 admin / 完整 staff | `brand_id`、`model_id`、`variant_id`、`q`、`state`、`verification_status`、公共分页。 | 200 分页 `BatchLink`。未正式可用的批次标示状态及无法量产导出的原因。 |
+| Q01 | GET | `/api/v1/batch-links` | 紧急 admin / 完整 staff | `brand_id`、`model_id`、`variant_id`、`q`、`state`、`verification_status`、`include_preview`、公共分页。 | 200 分页 `BatchLink`。未正式可用的批次标示状态及无法量产导出的原因。传 `include_preview=true` 时附 `preview_png`，已出码并仍符合对应资格的批次返回 PNG 数据地址，其余为 `null`。 |
 | Q01A | GET | `/api/v1/batch-links/{batch_id}` | admin | 批次 UUID。 | 200 `{link,single_run_id,test_only}`。`link` 返回当前批次的导出资格及阻塞原因；`single_run_id` 返回发起人同一已核验发布版本、同一环境的可复用单码作业，可为空。 |
 | Q02 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 无。 | 200 `BatchRouteView`，附当前视图的强 ETag `"<version>"`。未分配时 `state=unassigned`，`route_id,canonical_url,qr_url` 为 `null`。初次分配后 `state=reserved` 并返回规范地址。`legacy_urls` 返回旧码原文，按登记时间降序、ID 升序排列。登记旧码同时推进视图版本。 |
 | Q02A | PUT | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 正文为 JSON 空对象 `{}`，按管理端规则校验 CSRF。请求以批次资源路径天然幂等。 | 首次 201，`Location` 指向本路径，同时返回强 ETag 及 `state=reserved` 的 `BatchRouteView`。同一批次再次提交返回 200 和原地址，沿用既有登记。非空对象、缺失对象或未知字段返回 422。 |

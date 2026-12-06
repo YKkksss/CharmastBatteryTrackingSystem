@@ -4,6 +4,7 @@ from psycopg.rows import dict_row
 
 from app.modules.catalog.batch_links import PLANNED_DOMAIN_ORDER
 from app.modules.catalog.identity import production_host
+from app.modules.catalog.qr_images import encode_qr_preview
 
 
 MAX_QR_BATCHES = 1000
@@ -93,6 +94,15 @@ def public_link(row: dict, *, isolation: bool) -> dict:
     result["verified_at"] = row["qr_verified_at"] if is_verified else None
     result["verification_status"] = "passed" if is_verified else "not_checked"
     return result
+
+
+def add_link_previews(items: list[dict]) -> None:
+    for item in items:
+        can_preview = (
+            (item["blocked_reason"] is None and item["verification_status"] == "passed")
+            or (item["preprint_blocked_reason"] is None and item["preprinted_at"] is not None)
+        )
+        item["preview_png"] = encode_qr_preview(item["qr_url"]) if can_preview and item["qr_url"] else None
 
 
 def preprint_identity(row: dict) -> dict:

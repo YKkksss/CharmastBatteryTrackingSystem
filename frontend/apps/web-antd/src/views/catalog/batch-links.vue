@@ -3,16 +3,17 @@ import type { TableColumnsType, TableProps } from 'ant-design-vue';
 
 import type { BatchLink, QrDelivery, QrPurpose } from '#/api/core/qr';
 
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
 import { Copy, Download, Eraser, RotateCw, Search } from '@vben/icons';
-import { useClipboard } from '@vueuse/core';
+import { useClipboard, useEventListener } from '@vueuse/core';
 import {
   Alert,
   Button,
   Empty,
+  Image,
   Input,
   message,
   Select,
@@ -75,7 +76,14 @@ const delivery = ref<QrDelivery>('package');
 const exportPurpose = ref<QrPurpose>('publication');
 const saving = ref(false);
 const exportError = ref('');
+const previewImage = ref('');
+const previewOpen = ref(false);
 let requestKey = '';
+
+useEventListener('keydown', ({ key }) => {
+  if (key === 'Escape') previewOpen.value = false;
+});
+onDeactivated(() => (previewOpen.value = false));
 
 const stateOptions = ['unassigned', 'reserved', 'serving', 'tombstone'].map(
   (value) => ({
@@ -124,6 +132,7 @@ const { data, error, loading, reload } = useCatalogLoad(
     qrApi.links(
       {
         brand_id: brandId,
+        include_preview: true,
         model_id: modelId || undefined,
         variant_id: variantId || undefined,
         q: q || undefined,
@@ -136,13 +145,14 @@ const { data, error, loading, reload } = useCatalogLoad(
     ),
 );
 const columns = computed<TableColumnsType<BatchLink>>(() => [
-  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 125 },
-  { title: $t('qr.modelColor'), key: 'identity', width: 160 },
+  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 98 },
+  { title: $t('qr.modelColor'), key: 'identity', width: 140 },
   { title: $t('catalog.batchCode'), key: 'batch', width: 128 },
-  { title: $t('qr.targetUrl'), key: 'url', width: 310 },
+  { title: $t('qr.batchQr'), key: 'preview', width: 88 },
+  { title: $t('qr.targetUrl'), key: 'url', width: 235 },
   { title: $t('qr.readiness'), key: 'readiness', width: 136 },
-  { title: $t('qr.verifiedAt'), key: 'verified', width: 150 },
-  { title: $t('catalog.operations'), key: 'actions', width: 154 },
+  { title: $t('qr.verifiedAt'), key: 'verified', width: 128 },
+  { title: $t('catalog.operations'), key: 'actions', width: 192 },
 ]);
 const rowSelection = computed<TableProps<BatchLink>['rowSelection']>(() => ({
   selectedRowKeys: [...selections.value.keys()],
@@ -254,6 +264,11 @@ function canExportLink(row: BatchLink) {
 
 function canSelectLink(row: BatchLink) {
   return canExportLink(row) || canPreprintLink(row);
+}
+
+function showPreview(source: string) {
+  previewImage.value = source;
+  previewOpen.value = true;
 }
 
 function openExport(
@@ -465,6 +480,25 @@ async function submitExport() {
               {{ record.manufacture_month }}
             </div>
           </template>
+          <template v-else-if="column.key === 'preview'">
+            <button
+              v-if="record.preview_png"
+              type="button"
+              class="mx-auto grid cursor-zoom-in place-items-center rounded-md border border-border bg-white p-0.5 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              :aria-label="$t('qr.previewBatch', { code: record.batch_code })"
+              :title="$t('qr.previewBatch', { code: record.batch_code })"
+              @click="showPreview(record.preview_png)"
+            >
+              <img
+                :src="record.preview_png"
+                alt=""
+                class="block size-[57px]"
+                width="57"
+                height="57"
+              />
+            </button>
+            <span v-else class="text-muted-foreground">—</span>
+          </template>
           <template v-else-if="column.key === 'url'">
             <span
               class="line-clamp-2 break-all text-sm"
@@ -516,7 +550,7 @@ async function submitExport() {
             {{ record.verified_at ? displayTime(record.verified_at) : '—' }}
           </template>
           <template v-else-if="column.key === 'actions'">
-            <div class="flex justify-center whitespace-nowrap">
+            <div class="flex flex-wrap justify-center whitespace-nowrap">
               <Button
                 size="small"
                 type="link"
@@ -563,6 +597,15 @@ async function submitExport() {
         "
       />
     </section>
+    <Image
+      :src="previewImage || undefined"
+      :alt="$t('qr.previewAlt')"
+      :wrapper-style="{ display: 'none' }"
+      :preview="{
+        visible: previewOpen,
+        onVisibleChange: (visible) => (previewOpen = visible),
+      }"
+    />
     <ConfirmModal
       class="w-[720px]"
       centered

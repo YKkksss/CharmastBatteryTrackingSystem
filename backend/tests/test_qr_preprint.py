@@ -1,5 +1,6 @@
 import csv
 import json
+from base64 import b64decode
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -109,11 +110,25 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
             assert route["qr_url"] == canonical_url(database_dsn, host, first["id"]) + "?source=qr"
             assert route["state"] == "reserved" and route["issued_at"] is None
             assert (await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip")).status_code == 404
+            preview_filters = {"brand_id": brand["id"], "include_preview": True}
+            before_export = await client.get("/api/v1/batch-links", params=preview_filters)
+            assert before_export.status_code == 200
+            assert all(item["preview_png"] is None for item in before_export.json()["data"]["items"])
 
             process_export(database_dsn, tmp_path, verify_port)
             progress = (await client.get(f"{EXPORTS}/{job}")).json()["data"]
             assert (progress["state"], progress["purpose"], progress["processed"]) == ("succeeded", "preprint", 2), progress
             assert progress["test_only"] is test_only
+            after_export = await client.get("/api/v1/batch-links", params=preview_filters)
+            assert after_export.status_code == 200
+            assert {item["batch_id"] for item in after_export.json()["data"]["items"]} == set(ids)
+            for item in after_export.json()["data"]["items"]:
+                if test_only:
+                    assert item["preview_png"] is None
+                else:
+                    prefix, image = item["preview_png"].split(",", 1)
+                    assert prefix == "data:image/png;base64"
+                    verify_qr("png", b64decode(image, validate=True), item["qr_url"])
             items = await client.get(f"{RUNS}/{job}/qr-items", params={"sample_status": "pending_publication"})
             assert items.status_code == 200 and items.json()["data"]["total"] == 2
             exported = await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip")

@@ -18,6 +18,7 @@ export interface BatchLink {
   preprint_blocked_reason: null | string;
   preprint_host: null | string;
   preprinted_at: null | string;
+  preview_png?: null | string;
   product_label: string;
   publication_id: null | string;
   qr_url: null | string;
@@ -113,7 +114,7 @@ function artifactUrl(id: string, file: QrArtifactId) {
 
 export const qrApi = {
   links(
-    params: Record<string, number | string | undefined>,
+    params: Record<string, boolean | number | string | undefined>,
     signal: AbortSignal,
   ) {
     return requestClient.get<CatalogPage<BatchLink> & { test_only: boolean }>(
