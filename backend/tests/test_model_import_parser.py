@@ -70,34 +70,45 @@ def test_excel_model_import_maps_only_the_first_three_columns():
     assert second["basic_info"] == {}
     assert second["content"]["sections"]["composition"]["custom"][0]["value"] == "INR1000 / 供应方"
     assert any("C5" in error and "公式" in error for error in second["errors"])
-    assert any("C9" in error and "系统字段" in error for error in first["errors"])
+    assert any("C9" in warning and "系统字段" in warning for warning in first["warnings"])
+    assert not any("C9" in error for error in first["errors"])
     for entry in (first, second):
         ContentEdit.model_validate({
             "locale": entry["locale"], "basic_info": entry["basic_info"], "content": entry["content"], "attachments": [],
         })
 
 
-def test_mismatched_fields_are_kept_out_of_public_sections():
-    workbook = Workbook()
+def test_recognized_fields_keep_values_for_review_without_guessing_content():
+    workbook = product_sheet()
     sheet = workbook.active
-    sheet.append(["分组", "字段", "填写值"])
-    sheet.append(["安全", "电芯型号及供应商", "Hg（汞） < 0.0005%\nCd（镉） < 0.002%"])
-    sheet.append([None, "受限/有害物质名称及浓度", "钴酸锂 15-40%\n石墨 10-30%"])
-    sheet.append([None, "临界原材料", "Use water spray or dry powder"])
-    sheet.append([None, "回收料含量 (Recycled Content, %)", "BCTC2511320454B"])
+    for label, value in (
+        ("电芯型号及供应商", "Hg（汞） < 0.0005%\nCd（镉） < 0.002%"),
+        ("受限/有害物质名称及浓度", "钴酸锂 15-40%\n石墨 10-30%"),
+        ("临界原材料", "Use water spray or dry powder"),
+        ("灭火介质/火灾类别", "先空置"),
+        ("回收料含量 (Recycled Content, %)", "BCTC2511320454B"),
+        ("UN38.3 报告编号", "UN38.3-2026-001"),
+        ("符合性声明编号", "DOC-2026-001"),
+        ("分类回收标识", "待定"),
+        ("额定容量", 5000),
+    ):
+        sheet.append(["产品资料", label, value])
 
     result, = parse_model_workbook(workbook_bytes(workbook), "错位资料.xlsx")
 
-    assert result["content"]["sections"] == {}
-    pending, = result["content"]["custom_sections"]
-    assert pending["visible"] is False
-    assert len(pending["fields"]) == 4
-    assert sum("疑似填入" in error for error in result["errors"]) == 4
-    assert any("C2" in error and "有害物质清单" in error for error in result["errors"])
-    assert any("C5" in error and "报告编号" in error for error in result["errors"])
+    assert result["errors"] == [] and result["warnings"] == []
+    sections = result["content"]["sections"]
+    assert [field["value"] for field in sections["composition"]["custom"]] == [sheet["C12"].value, sheet["C16"].value]
+    assert sections["substances"]["fields"]["statement"]["value"] == sheet["C13"].value
+    assert sections["composition"]["fields"]["description"]["value"] == sheet["C14"].value
+    assert sections["extinguishing"]["fields"]["instructions"]["value"] == sheet["C15"].value
+    assert sections["reports"]["custom"][0]["value"] == sheet["C17"].value
+    assert sections["declaration"]["fields"]["reference"]["value"] == sheet["C18"].value
+    assert sections["waste"]["custom"][0]["value"] == sheet["C19"].value
+    assert result["basic_info"]["rated_capacity"] == "5000"
     assert result["review_fields"] == [
         {"cell": f"C{i}", "label": sheet[f"B{i}"].value, "value": sheet[f"C{i}"].value}
-        for i in range(2, 6)
+        for i in range(12, 18)
     ]
 
 
@@ -118,9 +129,11 @@ def test_import_reports_location_for_each_bad_cell_and_reads_batch_data():
     sheet.append([None, "商品名称", "电池"])
     sheet.append([None, "电池类别", "Portable"])
     row, = parse_model_workbook(workbook_bytes(workbook), "示例.xlsx")
-    assert [message.split("「")[0].split()[0] for message in row["errors"]] == ["C3", "C4", "C5", "B6"]
-    assert len(row["warnings"]) == 1
-    assert all(text in row["warnings"][0] for text in ("C9", "不导入", "历史链接请单独登记"))
+    assert [message.split("「")[0].split()[0] for message in row["errors"]] == ["C5", "B6"]
+    assert any(all(text in warning for text in ("C9", "不导入", "历史链接请单独登记")) for warning in row["warnings"])
+    assert row["content"]["sections"]["manufacturer"]["fields"] == {"email": {"value": "bad-email", "visible": True}}
+    pending, = row["content"]["custom_sections"]
+    assert not pending["visible"] and pending["fields"][0]["value"] == "https://invalid domain.example"
     assert row["batch_number"] == "A001"
     assert row["manufacture_month"] == "2026-12"
 
@@ -244,10 +257,23 @@ def test_manufacture_month_handles_common_excel_dates(value):
 ])
 def test_invalid_batch_fields_block_import_at_the_offending_cell(cell, value, reason):
     workbook = product_sheet()
+    workbook.active["C10"] = "黑色"
     workbook.active[cell] = value
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
     error, = row["errors"]
     assert error.startswith(cell) and reason in error
+
+
+def test_optional_unusable_batch_fields_stay_in_the_draft_without_blocking_model_import():
+    workbook = product_sheet()
+    workbook.active["C7"] = "A\n001"
+    workbook.active["C9"] = "C8单元格已包含"
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert not row["errors"] and not row["batch_number"] and not row["manufacture_month"]
+    pending, = row["content"]["custom_sections"]
+    assert not pending["visible"]
+    assert {field["value"] for field in pending["fields"]} == {"A\n001", "C8单元格已包含"}
+    assert all(any(cell in warning for warning in row["warnings"]) for cell in ("C7", "C9"))
 
 
 def test_model_parser_rejects_an_invalid_or_empty_workbook():

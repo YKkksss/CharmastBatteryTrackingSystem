@@ -37,7 +37,7 @@ def confirmed(row):
     return {key: value for key, value in row.items() if key not in {"warnings", "errors", "attachments", "review_fields"}}
 
 
-async def preview_product(client, models, colors, *, batch="007-A", month="2026-12", name="Power bank", factory="F-1"):
+def product_workbook(colors, *, batch="007-A", month="2026-12", name="Power bank", factory="F-1"):
     workbook = Workbook()
     for cells in (
         ("分组", "字段", "填写值"), ("品牌", "内部名称", "charmast"), ("基本标识", "品牌型号", "M-01"),
@@ -46,6 +46,11 @@ async def preview_product(client, models, colors, *, batch="007-A", month="2026-
         (None, "本批次生产颜色", colors), ("制造商", "制造商名称", f"{name} factory"),
     ):
         workbook.active.append(cells)
+    return workbook
+
+
+async def preview_product(client, models, colors, **kwargs):
+    workbook = product_workbook(colors, **kwargs)
     preview = await response_data(await client.post(
         f"{models}/import-preview", files={"files": ("产品.xlsx", workbook_bytes(workbook))},
     ))
@@ -78,7 +83,7 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
             ], start=1):
                 record = deepcopy(minimal)
                 record.update(sheet=f"产品{index}", brand_model=f"M-{index}")
-                if field in {"batch_number", "manufacture_month"} and not value:
+                if field in {"batch_number", "manufacture_month"}:
                     record["color_names"] = ["红色"]
                 target = record["basic_info"] if field in record["basic_info"] else record
                 target[field] = value
@@ -167,14 +172,14 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             invalid = await preview()
             assert not invalid["items"][0]["errors"]
             problems = " ".join(invalid["items"][1]["errors"])
-            assert "C5" in problems and "C16" in problems
+            assert "C5" in problems and "C16" not in problems
             assert (await client.get(models)).json()["data"]["total"] == 0
 
             second["C5"] = "V101"
-            second["C16"] = None
             second["C12"] = None
             valid = await preview()
             assert all(not entry["errors"] for entry in valid["items"])
+            assert any("C16" in note for note in valid["items"][1]["warnings"])
             items = [confirmed(entry) for entry in valid["items"]]
             key = {"Idempotency-Key": uuid4().hex}
             imported = await response_data(await client.post(f"{models}/import", json={"items": items}, headers=key), 201)
@@ -190,6 +195,11 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             pending = await response_data(await client.get(f"{models}/{pending_id}"))
             assert pending["import_batch_code"] == "001aB" and pending["import_manufacture_month"] == "2026-12"
             assert not pending["color_names"]
+            pending_draft = await response_data(await client.get(f"{models}/{pending_id}/draft/content"))
+            assert "website" not in pending_draft["content"]["sections"]["manufacturer"]["fields"]
+            hidden, = [section for section in pending_draft["content"]["custom_sections"] if not section["visible"]]
+            website, = hidden["fields"]
+            assert "C16" in website["label"] and website["value"] == "not a website" and not website["visible"]
             variants = await response_data(await client.get(f"{models}/{model_id}/variants"))
             assert variants["total"] == 3 and all(v["batch_count"] == 1 for v in variants["items"])
             by_color = {variant["color_name"]: variant["id"] for variant in variants["items"]}
@@ -227,6 +237,70 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             new_uk, = new_content["content"]["custom_sections"]
             assert [item["value"] for item in new_uk["fields"]] == ["UK updated", "London", "uk@example.org"]
             assert (await response_data(await client.get(f"{models}/{model_id}/draft/content"))) == saved
+
+    run(check())
+
+
+def test_import_keeps_optional_values_under_sheet_labels_and_hides_unusable_batch_hints(database_dsn):
+    workbook = product_workbook("蓝色")
+    sheet = workbook.active
+    pending = workbook.copy_worksheet(sheet)
+    pending["C3"], pending["C8"], pending["C9"], pending["C10"] = "M-02", "A\nB", "2026-13", None
+    values = [
+        ("电芯型号及供应商", "Hg（汞） ≤0.0005%\nCd（镉） ≤0.002%\nPb（铅） ≤0.01%"),
+        ("受限/有害物质名称及浓度", "钴酸锂 15-40%\n石墨 10-30%"),
+        ("临界原材料", "Use water spray or dry powder"),
+        ("灭火介质/火灾类别", "按再生含量报告填写"),
+        ("回收料含量", "BCTC2511320454B"),
+    ]
+    for index, (label, value) in enumerate(values, start=28):
+        sheet[f"B{index}"], sheet[f"C{index}"] = label, value
+
+    def check_fields(content):
+        sections = content["sections"]
+        assert [(field["label"], field["value"]) for field in sections["composition"]["custom"]] == [values[0], values[4]]
+        assert sections["substances"]["fields"]["statement"]["value"] == values[1][1]
+        assert sections["composition"]["fields"]["description"]["value"] == values[2][1]
+        assert sections["extinguishing"]["fields"]["instructions"]["value"] == values[3][1]
+        assert "reports" not in sections and not content.get("custom_sections")
+
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            prefix = f"{BRANDS}/{brand['id']}"
+            models = f"{prefix}/models"
+            preview = await response_data(await client.post(
+                f"{models}/import-preview", files={"files": ("产品.xlsx", workbook_bytes(workbook))},
+            ))
+            assert not preview["files"]
+            product, model_only = preview["items"]
+            assert not product["errors"] and not model_only["errors"]
+            assert product["review_fields"] == [
+                {"cell": f"C{index}", "label": label, "value": value}
+                for index, (label, value) in enumerate(values, start=28)
+            ]
+            check_fields(product["content"])
+            assert not model_only.get("batch_number") and not model_only.get("manufacture_month")
+            assert all(any(cell in warning for warning in model_only["warnings"]) for cell in ("C8", "C9"))
+            selection = {"items": [confirmed(product), confirmed(model_only)]}
+            validated = await response_data(await client.post(f"{models}/import-validate", json=selection))
+            assert all(not row["errors"] for row in validated["items"])
+            result = await response_data(await client.post(
+                f"{models}/import", json=selection, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            created, deferred = result["items"]
+            batch_id, = created["batch_ids"]
+            batch = await response_data(await client.get(f"{prefix}/batches/{batch_id}/draft/content"))
+            assert batch["batch"]["published_state"] == "unpublished"
+            check_fields(batch["content"])
+            assert not deferred["batch_ids"]
+            path = f"{models}/{deferred['model_id']}"
+            model = await response_data(await client.get(path))
+            assert model["import_batch_code"] is None and model["import_manufacture_month"] is None
+            draft = await response_data(await client.get(f"{path}/draft/content"))
+            hidden, = draft["content"]["custom_sections"]
+            assert not hidden["visible"] and all(not field["visible"] for field in hidden["fields"])
+            assert {field["label"].split()[0]: field["value"] for field in hidden["fields"]} == {"C8": "A\nB", "C9": "2026-13"}
 
     run(check())
 

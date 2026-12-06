@@ -30,11 +30,6 @@ CJK = re.compile(r"[\u3400-\u9fff]")
 NUMERIC = re.compile(r"[+-]?\d+(?:\.\d+)?")
 EMAIL = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", re.I)
-EXAMPLE_ID = re.compile(r"(?:DOC|UN38\.3)-20\d{2}-001", re.I)
-REPORT_NUMBER = re.compile(r"(?:UN\s*38[.]?3\b|BCTC\d|[A-Z]{2,}[-_.]?\d{6,}[A-Z\d.-]*$)", re.I)
-HARMFUL = re.compile(r"(?:\bHg\b|\bCd\b|\bPb\b|汞|镉|铅)", re.I)
-MATERIALS = re.compile(r"钴酸锂|石墨|六氟磷酸锂|lithium cobalt|graphite", re.I)
-EXTINGUISHING = re.compile(r"water spray|dry powder|carbon dioxide|灭火|消防", re.I)
 
 BASIC_FIELDS = {
     "product_name": ("商品名称", "产品名称", "电池名称", "product name", "battery name"),
@@ -85,7 +80,6 @@ REVIEW_FIELDS = {
 IDENTITY_TEXT = TypeAdapter(EntryText)
 COLOR_SEPARATORS = re.compile(r"[/／、]")
 COLOR_DELIMITERS = re.compile(r"[，,、;；／\r\n]")
-PLACEHOLDERS = ("空着", "先空置", "待定", "网站展示", "按再生含量报告填写", "示例行", "qr 指向链接")
 
 
 class WorkbookImportError(ValueError):
@@ -222,17 +216,23 @@ class ModelDraft:
             self.names[key] = value
 
     def set_batch(self, key: str, label: str, value: str, coordinate: str) -> None:
+        def invalid(reason: str) -> None:
+            if self.color_names or key == "color_names":
+                self.errors.append(f"{coordinate}「{label}」{reason}。")
+            else:
+                self.preserve(label, value, coordinate, reason)
+
         if key == "manufacture_month":
             try:
                 result = production_month(value)
             except ValueError:
-                self.errors.append(f"{coordinate}「{label}」请填写有效的生产日期，例如 2026-12 或 2026-12-01。")
+                invalid("无法识别有效的生产日期，例如 2026-12 或 2026-12-01")
                 return
         elif key == "batch_number":
             try:
                 result = IDENTITY_TEXT.validate_python(value)
             except ValidationError:
-                self.errors.append(f"{coordinate}「{label}」请填写不超过 120 个字符的单行批号。")
+                invalid("请填写不超过 120 个字符的单行批号")
                 return
         else:
             parts = COLOR_SEPARATORS.split(value)
@@ -260,27 +260,31 @@ class ModelDraft:
             if len(result) != len(parts):
                 self.warnings.append(f"{coordinate}「{label}」已忽略空项或重复项，请核对识别出的 {len(result)} 个颜色。")
         if getattr(self, key) and getattr(self, key) != result:
-            self.errors.append(f"{coordinate}「{label}」与同一工作表中的另一处填写值不同，请核对。")
+            invalid("与同一工作表中的另一处填写值不同")
         else:
             setattr(self, key, result)
 
     def preserve(self, label: str, value: str, coordinate: str, reason: str) -> None:
         self.pending.append(custom_value(f"{coordinate} {label}", value, visible=False))
-        self.errors.append(f"{coordinate}「{label}」{reason}，请修正或清空此项。")
+        self.warnings.append(f"{coordinate}「{label}」{reason}，原文已保存在不公开的「Excel 待核对资料」中。")
 
     def set_basic(self, key: str, label: str, value: str, coordinate: str) -> None:
+        original = value
         value = " / ".join(part.strip() for part in value.replace("\t", " ").splitlines() if part.strip())
         unit = {"rated_voltage": "V", "nominal_energy": "Wh", "approximate_weight": "g"}.get(key)
         if unit and NUMERIC.fullmatch(value) and re.search(rf"[,，/]\s*{unit}\s*[)）]$", label, re.I):
             value = f"{value} {unit}"
-        if key == "rated_capacity" and NUMERIC.fullmatch(value):
-            self.errors.append(f"{coordinate}「{label}」请补充容量单位 mAh 或 Ah。")
-        if len(value) > 300:
-            self.preserve(label, value, coordinate, "超过基本信息字段的长度上限")
+        if len(original) > 300 or len(value) > 300:
+            reason = "超过基本信息字段的 300 字符上限"
         elif key in self.basic_info and self.basic_info[key] != value:
-            self.preserve(label, value, coordinate, "与同一工作表中的另一处填写值不同")
+            reason = "与同一工作表中的另一处填写值不同"
         else:
             self.basic_info[key] = value
+            return
+        if key in REQUIRED_BASIC_FIELDS:
+            self.errors.append(f"{coordinate}「{label}」{reason}，请核对。")
+        else:
+            self.preserve(label, original, coordinate, reason)
 
     def set_field(self, section: str, key: str, label: str, value: str, coordinate: str) -> None:
         fields = self.sections.setdefault(section, {}).setdefault("fields", {})
@@ -289,8 +293,14 @@ class ModelDraft:
         else:
             fields[key] = {"value": value, "visible": True}
 
-    def set_custom(self, section: str, label: str, value: str) -> None:
-        self.sections.setdefault(section, {}).setdefault("custom", []).append(custom_value(label, value))
+    def set_custom(self, section: str, label: str, value: str, coordinate: str, *, visible: bool = True) -> None:
+        fields = self.sections.setdefault(section, {}).setdefault("custom", [])
+        key = field_key(label)
+        previous = next((item for item in fields if field_key(item["label"]) == key), None)
+        if previous is None:
+            fields.append(custom_value(label, value, visible=visible))
+        elif previous["value"] != value:
+            self.preserve(label, value, coordinate, "与同一工作表中的另一处填写值不同")
 
     def export(self, filename: str) -> dict:
         if len(self.pending) > 40:
@@ -352,9 +362,6 @@ def contact_section(group: str) -> str | None:
 
 
 def add_contact(draft: ModelDraft, section: str, key: str, label: str, value: str, coordinate: str) -> None:
-    if key == "email" and not EMAIL.fullmatch(value):
-        draft.preserve(label, value, coordinate, "邮箱格式错误")
-        return
     if key == "contact":
         if EMAIL.fullmatch(value):
             key = "email"
@@ -389,51 +396,24 @@ def add_contact(draft: ModelDraft, section: str, key: str, label: str, value: st
 
 def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coordinate: str) -> bool:
     if key.startswith(("外形尺寸", "dimensions", "可充电类型", "rechargeable")):
-        draft.set_custom("specifications", label, value)
-    elif key in REVIEW_FIELDS["cell"]:
-        if len(HARMFUL.findall(value)) >= 2:
-            draft.preserve(label, value, coordinate, "疑似填入有害物质清单，请核对字段是否错位")
-        elif EXTINGUISHING.search(value):
-            draft.preserve(label, value, coordinate, "疑似填入灭火说明，请核对字段是否错位")
-        else:
-            draft.set_custom("composition", label, value)
+        draft.set_custom("specifications", label, value, coordinate)
+    elif key in REVIEW_FIELDS["cell"] or key in REVIEW_FIELDS["recycling"]:
+        draft.set_custom("composition", label, value, coordinate)
     elif key in REVIEW_FIELDS["substances"]:
-        if not HARMFUL.search(value) and len(MATERIALS.findall(value)) >= 2:
-            draft.preserve(label, value, coordinate, "疑似填入材料清单，请核对字段是否错位")
-        else:
-            draft.set_field("substances", "statement", label, value, coordinate)
+        draft.set_field("substances", "statement", label, value, coordinate)
     elif key in REVIEW_FIELDS["materials"]:
-        if EXTINGUISHING.search(value):
-            draft.preserve(label, value, coordinate, "疑似填入灭火说明，请核对字段是否错位")
-        else:
-            draft.set_field("composition", "description", label, value, coordinate)
+        draft.set_field("composition", "description", label, value, coordinate)
     elif key in REVIEW_FIELDS["extinguishing"]:
         draft.set_field("extinguishing", "instructions", label, value, coordinate)
-    elif key in REVIEW_FIELDS["recycling"]:
-        if REPORT_NUMBER.match(value):
-            draft.preserve(label, value, coordinate, "疑似填入 UN38.3 报告编号，请核对字段是否错位")
-        elif "%" in value or "％" in value or NUMERIC.fullmatch(value):
-            draft.set_custom("composition", label, value)
-        else:
-            draft.preserve(label, value, coordinate, "未填写可识别的比例")
     elif key in REVIEW_FIELDS["reports"]:
-        if "无编号" in value or EXAMPLE_ID.fullmatch(value):
-            draft.preserve(label, value, coordinate, "可能是示例或未提供有效编号")
-        else:
-            draft.set_custom("reports", label, value)
+        draft.set_custom("reports", label, value, coordinate)
     elif key in ("符合性声明编号", "eu doc no"):
-        if "无编号" in value or EXAMPLE_ID.fullmatch(value):
-            draft.preserve(label, value, coordinate, "可能是示例或未提供有效编号")
-        else:
-            draft.set_field("declaration", "reference", label, value, coordinate)
+        draft.set_field("declaration", "reference", label, value, coordinate)
     elif key in ("分类回收标识", "separate collection", "ce 标志", "ce marking"):
-        if key_text(value) in {"是", "否", "yes", "no", "yes/是", "no/否", "yes / 是", "no / 否"}:
-            section = "category" if key.startswith("ce") else "waste"
-            draft.set_custom(section, label, value)
-        else:
-            draft.preserve(label, value, coordinate, "无法确认标志状态")
+        section = "category" if key.startswith("ce") else "waste"
+        draft.set_custom(section, label, value, coordinate)
     elif key in ("备注", "remarks"):
-        draft.sections.setdefault("basic", {}).setdefault("custom", []).append(custom_value(label, value, visible=False))
+        draft.set_custom("basic", label, value, coordinate, visible=False)
     else:
         return False
     return True
@@ -450,14 +430,10 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
     elif key in AMBIGUOUS_MODEL:
         draft.row = int(coordinate.lstrip("C"))
         draft.errors.append(f"{coordinate}「{label}」请将字段名改为品牌型号或工厂型号，并分开填写。")
-    elif any(prompt in key_text(value) for prompt in PLACEHOLDERS):
-        draft.errors.append(f"{coordinate}「{label}」含待填说明，请改成实际值或留空。")
     elif key in BRAND_MODEL + FACTORY_MODEL:
         draft.add_name("factory_model" if key in FACTORY_MODEL else "brand_model", label, value, coordinate)
     elif key in BRAND and ("品牌" in group or "brand" in group or key in {"品牌", "brand"}):
         draft.set_brand(value, coordinate)
-    elif batch_field := match_field(key, BATCH_FIELDS):
-        draft.set_batch(batch_field, label, value, coordinate)
     elif len(value) > 6000:
         raise WorkbookImportError(f"工作表「{draft.sheet}」的 {coordinate}「{label[:120]}」超过 6000 字符。")
     elif basic := match_field(key, BASIC_FIELDS):
@@ -494,6 +470,7 @@ def parse_sheet(sheet, filename: str) -> dict | None:
 
     draft.row = number + 1
     section_group = ""
+    batch_identity = []
     used = False
     for number, columns in enumerate(rows, start=number + 1):
         group, label, value = map(cell_text, columns)
@@ -501,13 +478,14 @@ def parse_sheet(sheet, filename: str) -> dict | None:
             section_group = key_text(group)
         coordinate = f"C{number}"
         key = field_key(label)
+        batch_key = match_field(key, BATCH_FIELDS)
         if key in BRAND_MODEL:
             draft.model_cell = coordinate
             draft.cells["brand_model"] = coordinate
         elif key in BRAND and not draft.brand_hint:
             draft.brand_cell = coordinate
             draft.cells["brand_hint"] = coordinate
-        elif field_name := match_field(key, BATCH_FIELDS) or match_field(key, BASIC_FIELDS):
+        elif field_name := batch_key or match_field(key, BASIC_FIELDS):
             draft.cells[field_name] = coordinate
             if field_name == "manufacture_month" and isinstance(columns[2].value, datetime):
                 value = columns[2].value.date().isoformat()
@@ -520,7 +498,14 @@ def parse_sheet(sheet, filename: str) -> dict | None:
             used = True
         elif value:
             used = True
-            import_value(draft, section_group, label, value, coordinate)
+            if batch_key == "color_names":
+                draft.set_batch(batch_key, label, value, coordinate)
+            elif batch_key:
+                batch_identity.append((batch_key, label, value, coordinate))
+            else:
+                import_value(draft, section_group, label, value, coordinate)
+    for identity in batch_identity:
+        draft.set_batch(*identity)
     return draft.export(filename) if used or draft.model_cell else None
 
 
