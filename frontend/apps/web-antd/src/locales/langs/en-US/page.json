@@ -56,6 +56,7 @@
     "notConfigured": "Not configured",
     "notPublished": "Unpublished",
     "officialWebsite": "Brand website",
+    "officialWebsiteHelp": "Consumers can open the brand website from the QR code landing page.",
     "subdomain": "Brand subdomain",
     "subdomainHelp": "Used for QR code links once the domain is verified and active.",
     "plannedDomain": "Planned public domain",

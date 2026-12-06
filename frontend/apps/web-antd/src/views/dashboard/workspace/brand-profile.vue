@@ -384,6 +384,7 @@ defineExpose({
               />
             </FormItem>
             <FormItem
+              :extra="$t('page.brand.officialWebsiteHelp')"
               :html-for="fieldId + '-website'"
               :label="$t('page.brand.officialWebsite')"
             >
