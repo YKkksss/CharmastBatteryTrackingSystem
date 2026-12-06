@@ -502,6 +502,8 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 
 Q02/Q02A 的 `BatchRouteView` 为 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status,version}`。`product_label` 和 `color_label` 取当前展示名。02.07 的 `publication_id`、`issued_at`、`verified_at` 为 `null`，`verification_status` 为 `not_checked`。`version` 是批次、型号、颜色及主路由版本之和。未分配时主路由版本按零计，Q03 每笔新登记递增主路由版本。
 
+下文 UUID 路径描述当前接口实现。后续新地址与码图按[批次二维码生成与验收标准](./批次二维码生成与验收标准.md)生成，客户端始终读取服务端返回的 `qr_url`，不得自行重拼。
+
 首次分配只从本品牌 `brand_domains.state=verified`、`active_for_new_routes=true` 且 `tls_expires_at` 非空并晚于当前时间的域名中选择，不退回待验证、失败、停用或证书已过期的域名。地址为 `https://{host}/battery-info/m-{model_id.hex}/b-{batch_id.hex}`，`host` 取归一化小写 ASCII 主机名并随路由快照保存，`canonical_url` 由该 host 和 `exact_path` 拼接。`qr_url` 为 `canonical_url` 加 `?` 与已固定的 `issued_query=source=qr`，但 `issued_at=null`，02.06 不生成 PNG/SVG，也不代表已发码。每品牌最多一个启用新发码的域名；首次登记后再次请求直接读取原地址，新增发码域名或证书变化都不触发换址。`legacy_urls` 在 02.06 保持空数组，02.07 Q03 登记后按原文追加；`publication_id` 在 03.05 前为 `null`；`verified_at` 和 `verification_status` 直到 04.04 完成真实地址与独立解码核验才更新。
 
 首次占位在单一事务内写入一条 `kind=primary`、`state=reserved` 路由，把批次聚合版本加一，并写一条 `batch_route_reserve` 审计。并发的相同请求由唯一约束收敛为一笔登记，后到请求读取原记录；重试不新增路由、版本或审计。员工不调用 Q02/Q02A，通过 D09/D11 读取已有 `{id,url,state}`，管理员专用接口也不改变 `published_state=unpublished`。
