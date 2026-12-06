@@ -19,6 +19,7 @@ import {
 
 import { useVbenModal } from '@vben/common-ui';
 import { RotateCw, SquarePen } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
@@ -51,6 +52,7 @@ const emit = defineEmits<{
 }>();
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
+const userStore = useUserStore();
 const editing = shallowRef<CatalogBatch>();
 const sourceVariant = shallowRef<{
   brand: BrandWorkspace;
@@ -130,11 +132,16 @@ const variantChoice = computed(() =>
     ? { label: editing.value.color_name, value: editing.value.variant_id }
     : undefined,
 );
-const ownerChoice = computed(() =>
-  editing.value?.owner
-    ? { label: editing.value.owner.display_name, value: editing.value.owner.id }
-    : undefined,
-);
+const ownerChoice = computed(() => {
+  if (editing.value) {
+    const owner = editing.value.owner;
+    return owner ? { label: owner.display_name, value: owner.id } : undefined;
+  }
+  const user = userStore.userInfo;
+  return user
+    ? { label: user.realName || user.username, value: user.userId }
+    : undefined;
+});
 const usageOptions = computed(() => [
   { value: 'production', label: $t('catalog.production') },
   { value: 'test', label: $t('catalog.test') },
@@ -178,8 +185,10 @@ function fill(batch?: CatalogBatch) {
     batch?.brand_id ?? sourceVariant.value?.brand.id ?? props.brand?.id ?? '';
   fields.manufactureMonth = batch?.manufacture_month;
   fields.modelId = batch?.model_id ?? sourceVariant.value?.model.id;
-  fields.ownerId = batch?.owner_id ?? undefined;
-  fields.usage = batch?.usage_class;
+  fields.ownerId = batch
+    ? (batch.owner_id ?? undefined)
+    : userStore.userInfo?.userId;
+  fields.usage = batch?.usage_class ?? 'production';
   fields.variantId = batch?.variant_id ?? sourceVariant.value?.variant.id;
   initialFields = fieldsSnapshot();
 }
