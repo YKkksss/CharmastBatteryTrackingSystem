@@ -20,7 +20,7 @@
     "color": "品牌主色",
     "colorRule": "请输入 # 加六位十六进制数字，例如 #46BDCB。",
     "delete": "删除",
-    "deleteConfirm": "确定删除该品牌吗？",
+    "deleteConfirm": "确定删除该品牌：{name}吗?",
     "deleteFailed": "删除品牌失败，请重试。",
     "deleteTitle": "删除品牌",
     "deleted": "品牌已删除",

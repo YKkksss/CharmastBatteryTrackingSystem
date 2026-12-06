@@ -465,15 +465,10 @@ watch(
       @cancel="cancelDelete"
       @ok="confirmDelete"
     >
-      <p class="m-0">{{ $t('page.brand.deleteConfirm') }}</p>
-      <p v-if="deleteTarget" class="mb-0 mt-2 break-words font-medium">
-        {{ deleteTarget.internal_name }}
-        <span
-          v-if="deleteTarget.code !== deleteTarget.internal_name"
-          class="text-muted-foreground"
-        >
-          · {{ deleteTarget.code }}
-        </span>
+      <p v-if="deleteTarget" class="m-0 break-words">
+        {{
+          $t('page.brand.deleteConfirm', { name: deleteTarget.internal_name })
+        }}
       </p>
       <Alert
         v-if="deleteError"
