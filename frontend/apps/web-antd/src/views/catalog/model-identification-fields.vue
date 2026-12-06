@@ -46,13 +46,18 @@ function changeVisibility(key: string, visible: boolean) {
         :key="field.key"
         :html-for="`${inputId}-${field.key}`"
         :label="$t(field.label)"
-        required
+        :required="field.key === 'brand_model'"
       >
         <Input
           :id="`${inputId}-${field.key}`"
+          :aria-required="field.key === 'brand_model'"
           :maxlength="120"
+          :placeholder="
+            field.key === 'factory_model'
+              ? $t('catalog.optionalInput')
+              : undefined
+          "
           :value="names[field.key]"
-          aria-required="true"
           @update:value="names = { ...names, [field.key]: $event }"
         />
         <Checkbox

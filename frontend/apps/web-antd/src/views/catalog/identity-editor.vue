@@ -211,7 +211,7 @@ async function save() {
     error.value = $t('catalog.modelBrandRequired');
     return;
   }
-  if (!name || (!model && !factory)) {
+  if (!name) {
     error.value = $t(model ? 'catalog.requiredColor' : 'catalog.modelRequired');
     return;
   }
@@ -336,7 +336,6 @@ defineExpose({ open });
           <FormItem
             html-for="identity-parent"
             :label="$t(model ? 'catalog.brandModel' : 'catalog.factoryModel')"
-            :required="!model"
           >
             <Input
               v-if="model"
@@ -349,6 +348,7 @@ defineExpose({ open });
               id="identity-parent"
               v-model:value="fields.factory"
               :maxlength="120"
+              :placeholder="$t('catalog.optionalInput')"
             />
           </FormItem>
           <FormItem

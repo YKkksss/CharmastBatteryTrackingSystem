@@ -18,7 +18,7 @@ from test_batch_delete_and_audit import reserve_address
 from test_batch_links import brand_row, verify_existing_domain
 from test_batch_publication import publication_batch, read_preview, submit
 from test_brand_configuration import BRANDS, brand_client
-from test_catalog_entries import sample
+from test_catalog_entries import create, sample
 from test_file_library import config, pdf_bytes, png_bytes
 from test_staff_authentication import database_dsn, run
 
@@ -262,6 +262,38 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert new_batch["attachments"] == saved["attachments"] == template["attachments"]
             assert await response_data(await client.get(f"{old_path}/draft/content")) == old_batch
             assert await response_data(await client.get(template_path)) == template
+
+    run(check())
+
+
+def test_optional_factory_model_survives_edits_and_batch_creation(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            path = f"{BRANDS}/{brand['id']}/models"
+            model = await create(client, path, brand_model="M-01")
+            assert model["factory_model"] == ""
+            for invalid in ({"brand_model": ""}, {"brand_model": "M-02", "factory_model": "x" * 121}):
+                response = await client.post(path, json=invalid, headers={"Idempotency-Key": uuid4().hex})
+                assert response.status_code == 422
+            detail = f"{path}/{model['id']}"
+            variant = await create(client, f"{detail}/variants", color_name="黑色")
+            batch, _ = await publication_batch(client, brand, variant, "NO-FACTORY")
+            assert batch["factory_model"] == "" and batch["brand_model"] == "M-01"
+            updated = await response_data(await client.patch(
+                detail, json={"factory_model": "00076"}, headers={"If-Match": '"1"'},
+            ))
+            draft = f"{detail}/draft/content"
+            headers = {"If-Match": '"1"'}
+            source = content_form()
+            for fields, expected in (({"brand_model": "M-02"}, "00076"), ({"brand_model": "M-02", "factory_model": ""}, "")):
+                preview = await response_data(await client.post(f"{draft}-preview", json={**source, "model_identity": fields}))
+                assert ("00076" in preview["html"]) == bool(expected)
+                saved = await response_data(await client.put(draft, json={
+                    **source, "save_content": False, "model_identity": {**fields, "version": updated["version"]},
+                }, headers=headers))
+                updated = saved["model"]
+                assert updated["factory_model"] == expected and updated["brand_model"] == "M-02"
 
     run(check())
 

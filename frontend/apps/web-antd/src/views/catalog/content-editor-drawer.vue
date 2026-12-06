@@ -216,7 +216,7 @@ const previewModelIdentity = computed<ModelNames | undefined>(() => {
   if (!initial || !edited) return undefined;
   return {
     brand_model: edited.brand_model || initial.brand_model,
-    factory_model: edited.factory_model || initial.factory_model,
+    factory_model: edited.factory_model,
   };
 });
 const source = computed(() =>
@@ -608,12 +608,9 @@ async function save() {
   const input = payload.value;
   if (!record || !input || editorDisabled.value) return;
   const changedIdentity = modelIdentityChange.value;
-  if (
-    changedIdentity &&
-    (!changedIdentity.brand_model || !changedIdentity.factory_model)
-  ) {
+  if (changedIdentity && !changedIdentity.brand_model) {
     selectedSection.value = 'basic';
-    error.value = $t('content-editor.requiredModelNames');
+    error.value = $t('catalog.modelRequired');
     return;
   }
   if (record.mode === 'template' && !templateName.value.trim()) {

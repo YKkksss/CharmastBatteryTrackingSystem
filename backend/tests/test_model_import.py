@@ -1,10 +1,11 @@
 import asyncio
 from copy import deepcopy
+from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from uuid import uuid4
 
 import psycopg
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from starlette import formparsers
 
 from app.errors import ApiError
@@ -30,12 +31,92 @@ def item(filename, row, factory_model, brand_model):
 
 
 def confirmed(row):
-    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "brand_hint", "attachments"}}
+    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "attachments"}}
+
+
+def test_import_downloadable_template_matches_brand_and_saves_representatives(database_dsn):
+    templates = Path(__file__).resolve().parents[2] / "frontend/apps/web-antd/public/templates"
+    workbook = load_workbook(templates / "欧盟电池法信息导入模板-空白版.xlsx")
+    sheet = workbook.active
+    assert len(workbook.worksheets) == 1 and all(cell.value is None for cell in sheet["C"][3:])
+    for row, value in {
+        4: "VEGER", 5: "V100", 7: "Portable", 8: "Power bank", 9: "B001", 11: "2026-12",
+        12: "Manufacturer", 14: "contact@example.org", 15: "https://example.org",
+        16: "EU business", 17: "Paris", 18: "eu@example.org",
+        19: "UK business", 20: "London", 21: "uk@example.org", 22: "3.7V",
+        23: "5000 mAh", 24: "18.5 Wh", 30: "Hg 0%", 36: "https://example.org", 39: "内部备注",
+    }.items():
+        sheet[f"C{row}"] = value
+
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "veger")
+            other = await brand_row(client, "charmast")
+            models = f"{BRANDS}/{brand['id']}/models"
+            other_models = f"{BRANDS}/{other['id']}/models"
+            path = "/api/v1/models/import-preview"
+
+            async def preview(url=path):
+                return await response_data(await client.post(url, files={"files": ("模板.xlsx", workbook_bytes(workbook))}))
+
+            data = await preview()
+            assert data["brand_id"] == brand["id"] and not data["files"]
+            row, = data["items"]
+            assert not row["errors"] and len(row["warnings"]) == 3
+            assert row["factory_model"] == "" and row["brand_model"] == "V100"
+            mismatch = await preview(f"{other_models}/import-preview")
+            assert "C4" in mismatch["items"][0]["errors"][0]
+            bad = await client.post(f"{other_models}/import", json={"items": [confirmed(row)]},
+                                    headers={"Idempotency-Key": uuid4().hex})
+            assert bad.status_code == 409 and (await client.get(other_models)).json()["data"]["total"] == 0
+            sheet["C4"] = None
+            missing = await preview()
+            assert not missing.get("brand_id") and "C4" in missing["items"][0]["errors"][0]
+            assert not (await preview(f"{models}/import-preview"))["items"][0]["errors"]
+            sheet["C4"] = "unknown-brand"
+            unknown = await preview()
+            assert not unknown.get("brand_id") and "未匹配" in unknown["items"][0]["errors"][0]
+            sheet["C4"] = "veger"
+            second = workbook.copy_worksheet(sheet)
+            second["C4"] = "charmast"
+            second["C5"] = "V101"
+            mixed = await preview()
+            assert not mixed.get("brand_id") and all("多个品牌" in r["errors"][0] for r in mixed["items"])
+            second["C4"] = "veger"
+            second["C5"] = None
+            second["C6"] = "0077"
+            second["C15"] = "not a website"
+            invalid = await preview()
+            assert not invalid["items"][0]["errors"]
+            problems = " ".join(invalid["items"][1]["errors"])
+            assert "C5" in problems and "C15" in problems
+            assert (await client.get(models)).json()["data"]["total"] == 0
+
+            second["C5"] = "V101"
+            second["C15"] = None
+            valid = await preview()
+            assert all(not entry["errors"] for entry in valid["items"])
+            items = [confirmed(entry) for entry in valid["items"]]
+            imported = await response_data(await client.post(
+                f"{models}/import", json={"items": items}, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            assert imported["total"] == 2 and imported["items"][1]["factory_model"] == "0077"
+            model_id = imported["items"][0]["model_id"]
+            saved = await response_data(await client.get(f"{models}/{model_id}/draft/content"))
+            assert saved["basic_info"]["rated_voltage"] == "3.7V"
+            sections = saved["content"]["sections"]
+            assert sections["representative"]["fields"]["email"]["value"] == "eu@example.org"
+            assert sections["basic"]["custom"][0]["value"] == "内部备注" and not sections["basic"]["custom"][0]["visible"]
+            uk, = saved["content"]["custom_sections"]
+            assert uk["title"] == "英国授权代表" and [item["value"] for item in uk["fields"]] == [
+                "UK business", "London", "uk@example.org",
+            ]
+
+    run(check())
 
 
 def test_create_and_import_pin_template_content_and_attachments(database_dsn, tmp_path):
     custom = {"id": str(uuid4()), "label": "电芯型号及供应商", "value": "Template note", "kind": "text", "visible": False}
-    misplaced = "Use water spray or dry powder"
     workbook = Workbook()
     sheet = workbook.active
     for cells in (
@@ -43,7 +124,7 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
         (None, "商品名称", "导入电池"), (None, "额定容量", ""), ("制造商", "制造商名称", "Excel factory"),
         (None, "制造商注册地址", " "), ("欧盟授权代表", "名称", "Excel representative"),
         ("化学成分", "电芯型号及供应商 (Cell Model & Supplier)", "Excel note"),
-        (None, "临界原材料", misplaced),
+        (None, "临界原材料", None),
     ):
         sheet.append(cells)
     book = workbook_bytes(workbook)
@@ -104,8 +185,7 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             assert row["content"]["removed_sections"] == ["substances"]
             assert row["content"]["sections"]["basic"]["visible"] is False
             assert row["content"]["sections"]["representative"]["visible"] is False
-            pending, = row["content"]["custom_sections"]
-            assert pending["visible"] is False and pending["fields"][0]["value"] == misplaced
+            assert not row["content"]["custom_sections"]
             assert row["warnings"] and row["template_revision_id"] == template["revision_id"]
 
             edited = deepcopy(source)
@@ -129,10 +209,10 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             assert saved["basic_info"] == row["basic_info"] and saved["attachments"] == row["attachments"]
             assert saved["content"]["sections"]["manufacturer"] == manufacturer
             assert saved["content"]["sections"]["representative"]["fields"]["name"]["value"] == "Excel representative"
-            assert saved["content"]["custom_sections"] == [pending]
+            assert not saved["content"]["custom_sections"]
             html = (await response_data(await client.get(f"{imported_path}/scan-page-preview")))["html"]
             assert "Template materials" in html
-            assert all(value not in html for value in ("Excel factory", "Excel note", "Excel representative", misplaced))
+            assert all(value not in html for value in ("Excel factory", "Excel note", "Excel representative"))
             with psycopg.connect(database_dsn) as connection:
                 reference = connection.execute(
                     "SELECT product_template_source_revision_id::text FROM public.content_revisions WHERE id = %s",
@@ -164,19 +244,20 @@ def test_import_preview_is_read_only_and_confirm_saves_models_with_scan_drafts(d
             preview = preview.json()["data"]
             assert preview["files"] == [{"filename": "broken.xlsx", "error": "工作簿格式不正确。"}]
             first, second = preview["items"]
-            assert (first["factory_model"], first["brand_hint"], first["errors"]) == ("", "charmast", ["请填写工厂型号。"])
+            assert (first["factory_model"], first["brand_hint"], first["errors"]) == ("", "charmast", [])
             assert second["errors"] == []
             assert (await client.get(models)).json()["data"]["total"] == 0
 
             rows = [confirmed(first), confirmed(second)]
+            rows[0]["brand_model"] = ""
             missing = await client.post(f"{models}/import", json={"items": rows}, headers={"Idempotency-Key": uuid4().hex})
             assert missing.status_code == 409
             assert missing.json()["details"]["items"] == [{
-                "filename": "first.xlsx", "sheet": "识别与制造", "row": 10, "errors": ["请填写工厂型号。"],
+                "filename": "first.xlsx", "sheet": "识别与制造", "row": 10, "errors": ["请填写品牌型号。"],
             }]
             assert (await client.get(models)).json()["data"]["total"] == 0
 
-            rows[0]["factory_model"] = "F-100"
+            rows[0]["brand_model"] = "PB-100"
             validation = (await client.post(f"{models}/import-validate", json={"items": rows})).json()["data"]["items"]
             assert all(not issue["errors"] for issue in validation)
             key = {"Idempotency-Key": uuid4().hex}
@@ -184,6 +265,7 @@ def test_import_preview_is_read_only_and_confirm_saves_models_with_scan_drafts(d
             assert response.status_code == 201, response.text
             imported = response.json()["data"]
             assert imported["total"] == 2
+            assert imported["items"][0]["factory_model"] == ""
             repeated = await client.post(f"{models}/import", json={"items": rows}, headers=key)
             assert repeated.status_code == 201 and repeated.json()["data"] == imported
             assert (await client.get(models)).json()["data"]["total"] == 2

@@ -11,7 +11,6 @@ import {
   Copy,
   Eraser,
   Eye,
-  List,
   Plus,
   RotateCw,
   Search,
@@ -210,15 +209,21 @@ function resetSearch() {
   navigate('', '', 1, pageSize.value, '');
 }
 
-function openBatches() {
-  void router.push(
-    brand.value
-      ? {
-          name: 'CatalogBatches',
-          params: { brandKey: brand.value.code },
-        }
-      : { name: 'CatalogBatchesHome' },
-  );
+function onImported(brandId: string) {
+  const target = brands.value?.find((item) => item.id === brandId);
+  const next = allBrands.value ? '' : (target?.code ?? '');
+  search.value = '';
+  scheduleSearch.cancel();
+  if (
+    next === brandKey.value &&
+    !appliedSearch.value &&
+    !status.value &&
+    page.value === 1
+  ) {
+    reload();
+  } else {
+    navigate('', '', 1, pageSize.value, next);
+  }
 }
 
 function onModelSaved(brandId: string, createdModelId?: string) {
@@ -293,10 +298,6 @@ async function confirmCopy() {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button v-if="brands?.length" @click="openBatches"
-        ><template #icon><List aria-hidden="true" class="size-4" /></template
-        >{{ $t('catalog.openBatches') }}</Button
-      >
       <Button v-if="canCreate" @click="modelImport?.open(brand?.id)">
         <template #icon><Upload aria-hidden="true" class="size-4" /></template>
         {{ $t('model-import.title') }}
@@ -401,7 +402,10 @@ async function confirmCopy() {
           />
         </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'colors'">
+          <template v-if="column.dataIndex === 'factory_model'">
+            {{ record.factory_model || '—' }}
+          </template>
+          <template v-else-if="column.key === 'colors'">
             {{ record.color_names?.join('、') || '—' }}
           </template>
           <template v-else-if="column.key === 'updated_at'">{{
@@ -474,7 +478,7 @@ async function confirmCopy() {
       v-if="canCreate"
       ref="modelImport"
       :brands="modelCreationBrandOptions"
-      @imported="onModelSaved"
+      @imported="onImported"
     />
     <ModelDetailsDrawer ref="modelDetails" @change="reload" />
     <CopyModal

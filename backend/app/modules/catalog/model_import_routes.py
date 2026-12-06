@@ -18,13 +18,14 @@ from app.modules.catalog.batch_attachments import list_revision_refs
 from app.modules.catalog.brand_support import (
     brand_connection, brand_not_found, require_idempotency_key, validate_display_text, write_brand_audit,
 )
+from app.modules.catalog.brands import BRAND_RELATIONS
 from app.modules.catalog.entry_content import read_product_template_source
 from app.modules.catalog.entry_repository import (
     MODEL, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, resource_not_found,
     store_catalog_create_request,
 )
 from app.modules.catalog.entry_schemas import EntryInput, ModelCreate
-from app.modules.catalog.model_import_parser import parse_model_workbook
+from app.modules.catalog.model_import_parser import key_text, parse_model_workbook
 from app.modules.catalog.model_import_template import apply_import_template
 from app.modules.catalog.product_content import apply_form
 from app.modules.catalog.product_templates import ContentEdit, append_content, model_content_row
@@ -47,6 +48,7 @@ class ModelImportItem(EntryInput):
     row: Annotated[int, Field(ge=1, le=1_048_576)]
     factory_model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
     brand_model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
+    brand_hint: str | None = Field(default=None, max_length=120, exclude_if=lambda value: value is None)
     locale: Literal["en", "zh-CN"] = "en"
     basic_info: dict = Field(default_factory=dict)
     content: dict = Field(default_factory=dict)
@@ -153,19 +155,65 @@ async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImport
         await form.close()
 
 
+async def active_brand_names(connection) -> dict[str, set[UUID]]:
+    result = await connection.execute(f"""
+        SELECT b.id, b.code, b.internal_name, r.source_data #>> '{{theme,public_brand_name}}',
+               draft.source_data #>> '{{theme,public_brand_name}}'
+        {BRAND_RELATIONS}
+        WHERE b.status = 'active' AND b.deleted_at IS NULL
+    """)
+    names: dict[str, set[UUID]] = {}
+    for brand_id, *aliases in await result.fetchall():
+        for alias in aliases:
+            if alias:
+                names.setdefault(key_text(alias), set()).add(brand_id)
+    return names
+
+
+def resolve_import_brand(rows: list[dict], names: dict[str, set[UUID]]) -> UUID | None:
+    matches = set()
+    unresolved = False
+    for row in rows:
+        errors = row.setdefault("errors", [])
+        hint = row.get("brand_hint")
+        key = row.get("brand_cell") or "品牌"
+        ids = names.get(key_text(hint), set()) if hint else set()
+        if len(ids) == 1:
+            matches.update(ids)
+            continue
+        unresolved = True
+        if not hint:
+            errors.append(f"{key} 未填写品牌，请在表中填写或在导入窗口选择品牌。")
+        elif not ids:
+            errors.append(f"{key}「{hint}」未匹配到启用的品牌，请核对品牌名称或代码。")
+        else:
+            errors.append(f"{key}「{hint}」匹配多个品牌，请在导入窗口指定品牌。")
+    if len(matches) > 1:
+        for row in rows:
+            row["errors"].append("同次导入包含多个品牌，请按品牌分开导入。")
+    return next(iter(matches)) if len(matches) == 1 and not unresolved else None
+
+
 async def validate_items(
-    connection, brand_id: UUID, items: list[ModelImportItem], template_id: UUID | None = None,
+    connection, brand_id: UUID | None, items: list[ModelImportItem], template_id: UUID | None = None,
+    *, preview: list[dict] | None = None, names: dict[str, set[UUID]] | None = None,
 ) -> tuple[list[dict], list[tuple[ModelCreate, ContentEdit]]]:
     counts = Counter(item.brand_model.casefold() for item in items if item.brand_model)
     sources = Counter((item.filename, item.sheet, item.row) for item in items)
     existing = set()
-    if counts:
+    if names is None and any(item.brand_hint for item in items):
+        names = await active_brand_names(connection)
+    if counts and brand_id is not None:
         result = await connection.execute("SELECT brand_model FROM public.product_models WHERE brand_id = %s", (brand_id,))
         existing = {row[0].casefold() for row in await result.fetchall()}
     findings: list[dict] = []
     valid: list[tuple[ModelCreate, ContentEdit]] = []
-    for item in items:
-        errors: list[str] = []
+    for index, item in enumerate(items):
+        source = preview[index] if preview is not None else {}
+        errors = list(source.get("errors", []))
+        model_cell = source.get("model_cell") or f"C{item.row}"
+        if brand_id and item.brand_hint and brand_id not in (names or {}).get(key_text(item.brand_hint), set()):
+            errors.append(f"{source.get('brand_cell') or '品牌'}「{item.brand_hint}」与所选品牌不一致，请核对表内品牌或重新选择。")
         model = draft = None
         try:
             model = ModelCreate(
@@ -176,13 +224,16 @@ async def validate_items(
             for failure in exc.errors(include_input=False, include_context=False, include_url=False):
                 key = failure["loc"][0]
                 label = labels[key]
-                errors.append(f"请填写{label}。" if not getattr(item, key) else f"{label}须为 1 至 120 位有效文字。")
+                if not getattr(item, key):
+                    errors.append(f"{model_cell} 请填写{label}（内部型号）。" if source.get("model_cell") else f"请填写{label}。")
+                else:
+                    errors.append(f"{label}须为 1 至 120 位有效文字。")
         if item.brand_model:
             name = item.brand_model.casefold()
             if name in existing:
-                errors.append("此品牌已存在相同的品牌型号。")
+                errors.append(f"{model_cell} 此品牌已存在型号「{item.brand_model}」，请修改或移除重复工作表。")
             if counts[name] > 1:
-                errors.append("本次选择中有重复的品牌型号。")
+                errors.append(f"{model_cell} 本次导入中品牌型号「{item.brand_model}」重复，请核对。")
         if sources[(item.filename, item.sheet, item.row)] > 1:
             errors.append("本次选择中重复包含了同一来源行。")
         try:
@@ -209,13 +260,28 @@ async def selected_import_template(connection, brand_id: UUID, body: ModelImport
     return template
 
 
+@router.post("/models/import-preview")
+async def post_auto_model_import_preview(request: Request, _session: Staff):
+    return await preview_workbooks(request, None)
+
+
 @router.post(f"{PATH}-preview")
 async def post_model_import_preview(request: Request, brand_id: UUID, _session: Staff):
-    async with brand_connection(request) as connection:
-        await read_brand_status(connection, brand_id, write=True)
+    return await preview_workbooks(request, brand_id)
+
+
+async def preview_workbooks(request: Request, brand_id: UUID | None):
     rows, items, files, template_id = await read_workbooks(request)
     async with brand_connection(request) as connection:
         data = {"files": files}
+        names = await active_brand_names(connection)
+        if brand_id is None:
+            if template_id is not None:
+                raise ApiError(422, "VALIDATION_FAILED", "使用产品资料模板前请选择品牌。")
+            brand_id = resolve_import_brand(rows, names)
+        if brand_id is not None:
+            await read_brand_status(connection, brand_id, write=True)
+            data["brand_id"] = brand_id
         if template_id is not None:
             template = await read_product_template_source(connection, brand_id, template_id=template_id)
             if template is None:
@@ -224,8 +290,12 @@ async def post_model_import_preview(request: Request, brand_id: UUID, _session: 
             rows = [{**apply_import_template(row, template), "attachments": attachments} for row in rows]
             items = [parsed_item(row) for row in rows]
             data["template"] = {"id": template_id, "name": template["template_name"], "version": template["revision_no"]}
-        findings, _ = await validate_items(connection, brand_id, items, template_id)
-    data["items"] = [{**row, "errors": issue["errors"]} for row, issue in zip(rows, findings, strict=True)]
+        findings, _ = await validate_items(connection, brand_id, items, template_id, preview=rows, names=names)
+    for row, issue in zip(rows, findings, strict=True):
+        row.pop("brand_cell", None)
+        row.pop("model_cell", None)
+        row["errors"] = issue["errors"]
+    data["items"] = rows
     return success(request, data)
 
 

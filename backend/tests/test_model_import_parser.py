@@ -66,7 +66,8 @@ def test_excel_model_import_maps_only_the_first_three_columns():
     assert second["brand_model"] == "SALE-07"
     assert second["basic_info"] == {}
     assert second["content"]["sections"]["composition"]["custom"][0]["value"] == "INR1000 / 供应方"
-    assert any("C5" in warning and "公式" in warning for warning in second["warnings"])
+    assert any("C5" in error and "公式" in error for error in second["errors"])
+    assert any("C9" in error and "系统字段" in error for error in first["errors"])
     for entry in (first, second):
         ContentEdit.model_validate({
             "locale": entry["locale"], "basic_info": entry["basic_info"], "content": entry["content"], "attachments": [],
@@ -87,7 +88,25 @@ def test_mismatched_fields_are_kept_out_of_public_sections():
     pending, = result["content"]["custom_sections"]
     assert pending["visible"] is False
     assert len(pending["fields"]) == 3
-    assert all("疑似填入" in warning for warning in result["warnings"])
+    assert len(result["errors"]) == 3
+    assert all("疑似填入" in error for error in result["errors"])
+
+
+def test_import_reports_location_for_each_bad_cell_and_ignores_batch_data():
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["分组", "字段", "填写值"])
+    sheet.append(["基本标识", "内部型号", "PB123"])
+    sheet.append(["制造商", "联系邮箱", "bad-email"])
+    sheet.append([None, "官网网址", "https://invalid domain.example"])
+    sheet.append([None, "制造商名称", "=A5"])
+    sheet.append([None, None, "孤立的值"])
+    sheet.append(["基本标识", "生产日期", "2026-12"])
+    sheet.append([None, "批次/序列号", "A001"])
+    sheet.append([None, "QR 码数据载体链接", "https://example.org"])
+    row, = parse_model_workbook(workbook_bytes(workbook), "示例.xlsx")
+    assert [message.split("「")[0].split()[0] for message in row["errors"]] == ["C3", "C4", "C5", "B6"]
+    assert len(row["warnings"]) == 3
 
 
 def test_model_parser_rejects_an_invalid_or_empty_workbook():
@@ -97,3 +116,14 @@ def test_model_parser_rejects_an_invalid_or_empty_workbook():
         parse_model_workbook("文字".encode(), "不是工作簿.xlsx")
     with pytest.raises(ValueError, match="没有找到"):
         parse_model_workbook(workbook_bytes(Workbook()), "空模板.xlsx")
+
+
+def test_product_sheet_with_damaged_header_cannot_be_silently_skipped():
+    workbook = Workbook()
+    workbook.active.append(["分组", "字段", "填写值"])
+    workbook.active.append(["基本标识", "内部型号", "A123"])
+    sheet = workbook.create_sheet("第二款")
+    sheet.append(["分组", "字段", None])
+    sheet.append(["基本标识", "内部型号", "A124"])
+    with pytest.raises(ValueError, match="第二款.*A1:C1.*表头"):
+        parse_model_workbook(workbook_bytes(workbook), "多款.xlsx")

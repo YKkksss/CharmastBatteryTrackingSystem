@@ -4,7 +4,6 @@
   "identificationManufacturing": "识别与制造",
   "internalModelInfo": "后台只读信息",
   "fieldVisibility": "公开显示 {field}",
-  "requiredModelNames": "请填写品牌型号和工厂型号。",
   "batchIdentityEdit": "编辑批次身份",
   "afterCreate": "保存并编辑扫码页",
   "templateList": "产品资料模板",

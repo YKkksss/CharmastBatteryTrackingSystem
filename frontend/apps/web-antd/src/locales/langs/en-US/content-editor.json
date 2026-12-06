@@ -4,7 +4,6 @@
   "identificationManufacturing": "Identification and manufacturing",
   "internalModelInfo": "Internal model records",
   "fieldVisibility": "Show {field} publicly",
-  "requiredModelNames": "Enter the brand model and factory model.",
   "batchIdentityEdit": "Edit batch identity",
   "afterCreate": "Save and edit scan page",
   "templateList": "Product data templates",

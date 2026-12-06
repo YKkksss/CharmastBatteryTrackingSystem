@@ -20,12 +20,17 @@ def identity_text(value: str) -> str:
     return validate_identity_text("code", value)
 
 
+def optional_identity_text(value: str) -> str:
+    return identity_text(value) if value else value
+
+
 def month_text(value: str) -> str:
     parse_manufacture_month(value)
     return value
 
 
 EntryText = Annotated[str, StringConstraints(min_length=1, max_length=120), AfterValidator(identity_text)]
+FactoryModel = Annotated[str, StringConstraints(max_length=120), AfterValidator(optional_identity_text)]
 MonthText = Annotated[str, StringConstraints(min_length=7, max_length=7), AfterValidator(month_text)]
 SearchText = Annotated[str, StringConstraints(max_length=120), AfterValidator(validate_display_text)]
 BasicText = Annotated[str, StringConstraints(max_length=300), AfterValidator(validate_display_text)]
@@ -68,7 +73,7 @@ class ModelDefaultsPatch(EntryInput):
 
 
 class ModelCreate(EntryInput):
-    factory_model: EntryText
+    factory_model: FactoryModel = ""
     brand_model: EntryText
     model_key: EntryKey | None = None
     product_template_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -83,7 +88,7 @@ class ModelCreate(EntryInput):
 
 
 class ModelPatch(EntryPatch):
-    factory_model: EntryText | None = None
+    factory_model: FactoryModel | None = None
     brand_model: EntryText | None = None
     status: EntryStatus | None = None
 

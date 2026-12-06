@@ -4,6 +4,7 @@ from datetime import date, datetime, time
 from io import BytesIO
 from pathlib import PurePosixPath
 from unicodedata import category, normalize
+from urllib.parse import urlsplit
 from uuid import uuid4
 from xml.etree.ElementTree import ParseError
 from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
@@ -56,7 +57,7 @@ CONTACT_FIELDS = {
 }
 BRAND_MODEL = ("品牌型号", "品牌产品型号", "产品型号", "零售型号", "内部型号",
                "brand model", "product model", "retail model", "internal model")
-FACTORY_MODEL = ("工厂型号", "工厂产品型号", "制造商型号", "factory model", "manufacturer model")
+FACTORY_MODEL = ("工厂型号", "工厂标识", "工厂产品型号", "制造商型号", "factory model", "manufacturer model")
 AMBIGUOUS_MODEL = ("电池型号", "型号", "battery model", "model")
 OUTSIDE_SCOPE = (
     "批次/序列号", "批次号", "生产批次", "序列号", "颜色", "生产日期", "制造日期", "制造年月", "qr 码数据载体链接", "二维码链接",
@@ -131,27 +132,40 @@ class ModelDraft:
     sheet: str
     row: int
     brand_hint: str = ""
+    brand_cell: str = ""
+    model_cell: str = ""
     names: dict[str, str] = field(default_factory=dict)
     name_conflicts: set[str] = field(default_factory=set)
     basic_info: dict[str, str] = field(default_factory=dict)
     sections: dict[str, dict] = field(default_factory=dict)
     pending: list[dict] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    importers: dict[str, dict[str, dict]] = field(default_factory=dict)
+
+    def set_brand(self, value: str, coordinate: str) -> None:
+        if len(value) > 120:
+            self.errors.append(f"{coordinate} 品牌名称超过 120 个字符，请缩短。")
+        elif self.brand_hint and key_text(self.brand_hint) != key_text(value):
+            self.errors.append(f"{coordinate} 与 {self.brand_cell} 填写的品牌不一致，请统一品牌。")
+        else:
+            self.brand_hint = value
+            self.brand_cell = coordinate
 
     def add_name(self, key: str, label: str, value: str, coordinate: str) -> None:
         self.row = min(self.row, int(coordinate.lstrip("C"))) if self.names else int(coordinate.lstrip("C"))
         if len(value) > 120 or len(value.splitlines()) != 1 or "\t" in value or key in self.name_conflicts:
-            self.warnings.append(f"{coordinate}「{label}」为「{value[:120]}」，请核对并补录型号。")
+            self.errors.append(f"{coordinate}「{label}」请填写一个不超过 120 个字符的单行型号。")
         elif key in self.names and self.names[key] != value:
             previous = self.names.pop(key)
             self.name_conflicts.add(key)
-            self.warnings.append(f"{coordinate}「{label}」出现两个不同的值「{previous}」和「{value}」，请核对并补录型号。")
+            self.errors.append(f"{coordinate}「{label}」出现两个不同的值「{previous}」和「{value}」，请统一型号。")
         else:
             self.names[key] = value
 
     def preserve(self, label: str, value: str, coordinate: str, reason: str) -> None:
         self.pending.append(custom_value(f"{coordinate} {label}", value, visible=False))
-        self.warnings.append(f"{coordinate}「{label}」{reason}，原值已保留在待核对资料。")
+        self.errors.append(f"{coordinate}「{label}」{reason}，请修正或清空此项。")
 
     def set_basic(self, key: str, label: str, value: str, coordinate: str) -> None:
         value = " / ".join(part.strip() for part in value.replace("\t", " ").splitlines() if part.strip())
@@ -159,7 +173,7 @@ class ModelDraft:
         if unit and NUMERIC.fullmatch(value) and re.search(rf"[,，/]\s*{unit}\s*[)）]$", label, re.I):
             value = f"{value} {unit}"
         if key == "rated_capacity" and NUMERIC.fullmatch(value):
-            self.warnings.append(f"{coordinate}「{label}」未标容量单位，已保留原值，请核对。")
+            self.errors.append(f"{coordinate}「{label}」请补充容量单位 mAh 或 Ah。")
         if len(value) > 300:
             self.preserve(label, value, coordinate, "超过基本信息字段的长度上限")
         elif key in self.basic_info and self.basic_info[key] != value:
@@ -181,10 +195,16 @@ class ModelDraft:
         if len(self.pending) > 40:
             raise WorkbookImportError(f"工作表「{self.sheet}」的待核对字段过多，请分开整理。")
         content = {"sections": self.sections}
+        custom_sections = [
+            {"id": str(uuid4()), "title": title, "visible": True, "fields": list(fields.values())}
+            for title, fields in self.importers.items()
+        ]
         if self.pending:
-            content["custom_sections"] = [{
+            custom_sections.append({
                 "id": str(uuid4()), "title": "Excel 待核对资料", "visible": False, "fields": self.pending,
-            }]
+            })
+        if custom_sections:
+            content["custom_sections"] = custom_sections
         locale = "zh-CN" if CJK.search(" ".join(self.basic_info.values()) + str(self.sections)) else "en"
         try:
             ContentForm.model_validate({"locale": locale, "basic_info": self.basic_info, "content": content})
@@ -200,6 +220,9 @@ class ModelDraft:
             "basic_info": self.basic_info,
             "content": content,
             "warnings": self.warnings,
+            "errors": self.errors,
+            "brand_cell": self.brand_cell,
+            "model_cell": self.model_cell,
             **({"brand_hint": self.brand_hint} if self.brand_hint else {}),
         }
 
@@ -214,10 +237,17 @@ def contact_section(group: str) -> str | None:
         return "manufacturer"
     if "欧代" in group or "欧盟授权代表" in group or "eu authori" in group:
         return "representative"
+    if "英代" in group or "英国授权代表" in group or "uk authori" in group:
+        return "英国授权代表"
+    if "进口商" in group or "importer" in group:
+        return "进口商信息"
     return None
 
 
 def add_contact(draft: ModelDraft, section: str, key: str, label: str, value: str, coordinate: str) -> None:
+    if key == "email" and not EMAIL.fullmatch(value):
+        draft.preserve(label, value, coordinate, "邮箱格式错误")
+        return
     if key == "contact":
         if EMAIL.fullmatch(value):
             key = "email"
@@ -232,10 +262,22 @@ def add_contact(draft: ModelDraft, section: str, key: str, label: str, value: st
         if HOST.fullmatch(value):
             value = f"https://{value}"
             draft.warnings.append(f"{coordinate}「{label}」已补 HTTPS 前缀，请核对网址。")
-        if not secure_url(value):
+        try:
+            url = urlsplit(value)
+            valid = secure_url(value) and not re.search(r"\s", value) and HOST.fullmatch(url.hostname or "") and url.port != 0
+        except ValueError:
+            valid = False
+        if not valid:
             draft.preserve(label, value, coordinate, "不是可用的 HTTPS 网址")
             return
-    draft.set_field(section, key, label, value, coordinate)
+    if section in {"manufacturer", "representative"}:
+        draft.set_field(section, key, label, value, coordinate)
+    else:
+        fields = draft.importers.setdefault(section, {})
+        if key in fields and fields[key]["value"] != value:
+            draft.preserve(label, value, coordinate, f"与同一工作表的另一处{section}不一致")
+        else:
+            fields[key] = custom_value(label, value)
 
 
 def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coordinate: str) -> bool:
@@ -279,6 +321,8 @@ def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coo
             draft.set_custom(section, label, value)
         else:
             draft.preserve(label, value, coordinate, "无法确认标志状态")
+    elif key in ("备注", "remarks"):
+        draft.sections.setdefault("basic", {}).setdefault("custom", []).append(custom_value(label, value, visible=False))
     else:
         return False
     return True
@@ -290,13 +334,13 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
         draft.warnings.append(f"{coordinate}「{label}」与颜色、批次或二维码有关，留到对应页面维护。")
     elif key in AMBIGUOUS_MODEL:
         draft.row = int(coordinate.lstrip("C"))
-        draft.warnings.append(f"{coordinate}「{label}」原值为「{value[:120]}」，请根据原资料确认品牌型号和工厂型号。")
+        draft.errors.append(f"{coordinate}「{label}」请将字段名改为品牌型号或工厂型号，并分开填写。")
+    elif any(prompt in key_text(value) for prompt in PLACEHOLDERS):
+        draft.errors.append(f"{coordinate}「{label}」含待填说明，请改成实际值或留空。")
     elif key in BRAND_MODEL + FACTORY_MODEL:
         draft.add_name("factory_model" if key in FACTORY_MODEL else "brand_model", label, value, coordinate)
     elif key in ("品牌", "内部名称", "brand", "internal name") and ("品牌" in group or "brand" in group):
-        draft.brand_hint = value[:120]
-    elif any(prompt in key_text(value) for prompt in PLACEHOLDERS):
-        draft.warnings.append(f"{coordinate}「{label}」含待填说明，请确认后在扫码页补录。")
+        draft.set_brand(value, coordinate)
     elif len(value) > 6000:
         raise WorkbookImportError(f"工作表「{draft.sheet}」的 {coordinate}「{label[:120]}」超过 6000 字符。")
     elif basic := match_field(key, BASIC_FIELDS):
@@ -311,30 +355,46 @@ def parse_sheet(sheet, filename: str) -> dict | None:
     if sheet.sheet_state != "visible":
         return None
     rows = sheet.iter_rows(min_col=1, max_col=3, max_row=MAX_SHEET_ROWS)
-    hint = ""
+    draft = ModelDraft(sheet.title, 1)
+    incomplete_header = None
     for number, columns in enumerate(rows, start=1):
         group, label, value = map(cell_text, columns)
         if match := re.fullmatch(r"(?:品牌|Brand)\s*[:：]\s*(.+)", group, re.I):
-            hint = match.group(1).strip()[:120]
-        if key_text(group) == "分组" and field_key(label) in {"字段", "字段名", "字段名称"} and key_text(value) == "填写值":
+            draft.set_brand(match.group(1).strip(), f"A{number}")
+        header = (key_text(group) == "分组", field_key(label) in {"字段", "字段名", "字段名称"}, key_text(value) == "填写值")
+        if all(header):
             break
+        if sum(header) == 2:
+            incomplete_header = number
+        if incomplete_header and field_key(label) in BRAND_MODEL + FACTORY_MODEL and value:
+            raise WorkbookImportError(
+                f"工作表「{sheet.title}」A{incomplete_header}:C{incomplete_header} 表头有误，请恢复为「分组」「字段」「填写值」。"
+            )
         if number >= 30:
             return None
     else:
         return None
 
-    draft = ModelDraft(sheet.title, number + 1, hint)
+    draft.row = number + 1
     section_group = ""
     used = False
     for number, columns in enumerate(rows, start=number + 1):
         group, label, value = map(cell_text, columns)
         if group:
             section_group = key_text(group)
-        if not label:
-            continue
         coordinate = f"C{number}"
-        if columns[2].data_type in {"e", "f"}:
-            draft.warnings.append(f"{coordinate}「{label}」含公式或错误值，请用实际值补录。")
+        key = field_key(label)
+        if key in BRAND_MODEL:
+            draft.model_cell = coordinate
+        if key in ("品牌", "内部名称", "brand", "internal name") and not draft.brand_hint:
+            draft.brand_cell = coordinate
+        invalid = [cell.coordinate for cell in columns if cell.data_type in {"e", "f"}]
+        if invalid:
+            draft.errors.append(f"{'、'.join(invalid)}「{label}」含公式或错误值，请用实际值补录。")
+            used = True
+        elif value and not label:
+            draft.errors.append(f"B{number} 缺少字段名，请恢复模板字段或清空 {coordinate}。")
+            used = True
         elif value:
             used = True
             import_value(draft, section_group, label, value, coordinate)

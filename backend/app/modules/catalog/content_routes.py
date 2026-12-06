@@ -12,7 +12,7 @@ from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
 from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, lock_actor, read_brand_status, update_catalog_entry
-from app.modules.catalog.entry_schemas import EntryInput, EntryText, ModelPatch, PageQuery
+from app.modules.catalog.entry_schemas import EntryInput, EntryText, FactoryModel, ModelPatch, PageQuery
 from app.modules.catalog.product_content import IDENTITY, LAYOUT, PreviewProductContent, apply_form, visible_files
 from app.modules.catalog.product_templates import (
     ContentEdit, ProductTemplateWrite, TemplateBinding, append_content, bind_product_template,
@@ -41,7 +41,7 @@ class ContentPreview(ContentEdit):
 
 
 class ModelIdentityValues(EntryInput):
-    factory_model: EntryText
+    factory_model: FactoryModel = ""
     brand_model: EntryText
 
 
@@ -137,7 +137,7 @@ async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, bo
         else:
             model = await update_catalog_entry(
                 connection, MODEL, brand_id, model_id,
-                ModelPatch(factory_model=identity.factory_model, brand_model=identity.brand_model),
+                ModelPatch(**identity.model_dump(exclude_unset=True, exclude={"version"})),
                 identity.version, session, request.state.request_id,
             )
         if model["status"] != "active":
@@ -266,7 +266,7 @@ async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UU
 async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UUID, body: ModelContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
-        identity = body.model_identity.model_dump() if body.model_identity else model
+        identity = {**model, **body.model_identity.model_dump(exclude_unset=True)} if body.model_identity else model
         html = await preview_page(connection, brand_id, body, {
             "model": identity["brand_model"], "factory_model": identity["factory_model"],
         })

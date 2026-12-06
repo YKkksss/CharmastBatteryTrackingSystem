@@ -16,6 +16,7 @@ interface ModelImportSource {
 
 export interface ModelImportInput extends ModelImportSource {
   basic_info: BatchBasicInfo;
+  brand_hint?: string;
   brand_model: string;
   content: Omit<Partial<ProductContent>, 'sections'> & {
     sections?: Record<string, Partial<ContentSection>>;
@@ -31,7 +32,6 @@ export interface ModelImportIssue extends ModelImportSource {
 
 export interface ModelImportPreviewRow extends ModelImportInput {
   attachments?: BatchAttachment[];
-  brand_hint?: string;
   errors: string[];
   warnings: string[];
 }
@@ -41,7 +41,8 @@ export type ModelImportTemplate = Pick<
   'id' | 'name' | 'version'
 >;
 
-interface ModelImportPreview {
+export interface ModelImportPreview {
+  brand_id?: null | string;
   files: { error?: null | string; filename: string }[];
   items: ModelImportPreviewRow[];
   template?: ModelImportTemplate;
@@ -61,7 +62,7 @@ const importPath = (brandId: string) =>
 
 export const modelImportApi = {
   preview(
-    brandId: string,
+    brandId: string | undefined,
     files: File[],
     signal: AbortSignal,
     templateId?: string,
@@ -70,7 +71,7 @@ export const modelImportApi = {
     for (const file of files) form.append('files', file);
     if (templateId) form.append('template_id', templateId);
     return requestClient.post<ModelImportPreview>(
-      `${importPath(brandId)}-preview`,
+      brandId ? `${importPath(brandId)}-preview` : '/models/import-preview',
       form,
       {
         headers: { 'Content-Type': 'multipart/form-data' },
