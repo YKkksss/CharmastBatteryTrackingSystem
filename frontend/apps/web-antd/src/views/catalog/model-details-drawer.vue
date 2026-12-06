@@ -7,7 +7,7 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
-import { List, Plus, RotateCw, Save, Search, SquarePen } from '@vben/icons';
+import { Download, List, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
 
 import {
   Alert,
@@ -204,6 +204,11 @@ function onModelSaved() {
   emit('change');
 }
 
+function onScanPageSaved() {
+  selectedTemplate.value = model.value?.product_template_id ?? undefined;
+  onModelSaved();
+}
+
 async function templateOptions(
   brandId: string,
   q: string,
@@ -216,8 +221,8 @@ async function templateOptions(
 async function saveTemplateBinding() {
   const current = details.value;
   const editor = scanEditor.value;
-  if (!current || !canEdit.value || closeGuard.isBusy()) return;
-  if (editor?.changed && !(await editor.confirmDiscard())) return;
+  if (!current || !editor || !canEdit.value || closeGuard.isBusy()) return;
+  if (editor.changed && !(await editor.confirmDiscard())) return;
   await binding.persist(
     () =>
       contentApi.bind(
@@ -227,10 +232,19 @@ async function saveTemplateBinding() {
       ),
     (saved) => {
       details.value = { ...current, model: saved };
-      void editor?.reload(true);
+      void editor.reload(true);
       emit('change');
     },
   );
+}
+
+async function reloadTemplateSource() {
+  const editor = scanEditor.value;
+  if (!editor || closeGuard.isBusy()) return;
+  if (editor.changed && !(await editor.confirmDiscard())) return;
+  selectedTemplate.value = model.value?.product_template_id ?? undefined;
+  reloadDetails();
+  void editor.reload(true);
 }
 
 function onVariantSaved() {
@@ -450,56 +464,6 @@ defineExpose({ open });
               </DescriptionsItem>
             </Descriptions>
           </Card>
-          <Card
-            size="small"
-            :title="$t('content-editor.defaultTemplate')"
-            class="dialog-form-section mt-4"
-          >
-            <p class="mb-3 text-sm text-muted-foreground">
-              {{ $t('content-editor.modelTemplateHelp') }}
-            </p>
-            <Alert
-              v-if="binding.error.value"
-              show-icon
-              type="warning"
-              :message="binding.error.value"
-              class="mb-3"
-            >
-              <template v-if="binding.stale.value" #action
-                ><Button size="small" @click="reloadDetails"
-                  ><template #icon
-                    ><RotateCw aria-hidden="true" class="size-4" /></template
-                  >{{ $t('catalog.reload') }}</Button
-                ></template
-              >
-            </Alert>
-            <div class="flex flex-wrap items-center gap-3">
-              <CatalogPicker
-                v-model:value="selectedTemplate"
-                class="min-w-60"
-                :initial="existingTemplate"
-                :disabled="
-                  !canEdit || closeGuard.isBusy() || binding.stale.value
-                "
-                :label="$t('content-editor.chooseTemplate')"
-                :load="(q, signal) => templateOptions(brand!.id, q, signal)"
-                :scope="brand.id"
-              />
-              <Button
-                v-if="canEdit"
-                type="primary"
-                :loading="binding.saving.value"
-                :disabled="
-                  scanEditor?.busy || binding.stale.value || !bindingChanged
-                "
-                @click="saveTemplateBinding"
-                ><template #icon
-                  ><Save aria-hidden="true" class="size-4"
-                /></template>
-                {{ $t('catalog.saveDraft') }}
-              </Button>
-            </div>
-          </Card>
         </TabPane>
         <TabPane key="scan" :tab="$t('content-editor.scanPage')">
           <div :inert="binding.saving.value">
@@ -507,8 +471,80 @@ defineExpose({ open });
               :key="model.id"
               ref="scanEditor"
               embedded
-              @saved="onModelSaved"
-            />
+              @saved="onScanPageSaved"
+            >
+              <template #model-source="{ hasSavedContent }">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <span class="font-medium">
+                    {{
+                      $t(
+                        hasSavedContent
+                          ? 'content-editor.modelContentSource'
+                          : 'content-editor.modelInitialSource',
+                      )
+                    }}
+                  </span>
+                  <span v-if="hasSavedContent" class="text-muted-foreground">
+                    {{ $t('content-editor.savedModelContent') }}
+                  </span>
+                  <template v-else>
+                    <CatalogPicker
+                      v-model:value="selectedTemplate"
+                      class="w-60 max-w-full"
+                      :initial="existingTemplate"
+                      :disabled="
+                        !canEdit || closeGuard.isBusy() || binding.stale.value
+                      "
+                      :label="$t('content-editor.chooseTemplate')"
+                      :load="
+                        (q, signal) => templateOptions(brand!.id, q, signal)
+                      "
+                      :scope="brand.id"
+                    />
+                    <Button
+                      v-if="canEdit"
+                      :loading="binding.saving.value"
+                      :disabled="
+                        closeGuard.isBusy() ||
+                        binding.stale.value ||
+                        !bindingChanged
+                      "
+                      @click="saveTemplateBinding"
+                    >
+                      <template #icon>
+                        <component
+                          :is="selectedTemplate ? Download : RotateCw"
+                          aria-hidden="true"
+                          class="size-4"
+                        />
+                      </template>
+                      {{
+                        $t(
+                          selectedTemplate || !existingTemplate
+                            ? 'content-editor.applyTemplate'
+                            : 'content-editor.clearTemplate',
+                        )
+                      }}
+                    </Button>
+                  </template>
+                </div>
+                <Alert
+                  v-if="binding.error.value"
+                  :message="binding.error.value"
+                  show-icon
+                  type="warning"
+                >
+                  <template v-if="binding.stale.value" #action>
+                    <Button size="small" @click="reloadTemplateSource">
+                      <template #icon>
+                        <RotateCw aria-hidden="true" class="size-4" />
+                      </template>
+                      {{ $t('catalog.reload') }}
+                    </Button>
+                  </template>
+                </Alert>
+              </template>
+            </ContentEditorDrawer>
           </div>
         </TabPane>
       </Tabs>

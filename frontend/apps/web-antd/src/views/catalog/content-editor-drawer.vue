@@ -96,6 +96,7 @@ const form = ref<
 >();
 const batch = shallowRef<BatchContentDraft['batch']>();
 const model = shallowRef<ModelContentDraft['model']>();
+const hasSavedModelContent = ref(false);
 const template = shallowRef<ProductTemplate>();
 const version = ref(0);
 const baseline = ref('');
@@ -327,7 +328,10 @@ watch(resources.data, (value) => {
   const loaded = value.loaded;
   version.value = loaded?.version ?? 0;
   batch.value = loaded && 'batch' in loaded ? loaded.batch : undefined;
-  if (loaded && 'model' in loaded) updateModel(loaded.model);
+  if (loaded && 'model' in loaded) {
+    updateModel(loaded.model);
+    hasSavedModelContent.value = loaded.has_saved_content;
+  }
   template.value = loaded && 'name' in loaded ? loaded : undefined;
   templateName.value = template.value?.name ?? '';
   templateDescription.value = template.value?.description ?? '';
@@ -415,6 +419,7 @@ function clear() {
   target.value = undefined;
   batch.value = undefined;
   model.value = undefined;
+  hasSavedModelContent.value = false;
   template.value = undefined;
   form.value = undefined;
   version.value = 0;
@@ -580,6 +585,7 @@ async function save() {
         );
         version.value = result.version;
         updateModel(result.model);
+        hasSavedModelContent.value = result.has_saved_content;
       } else {
         const templateInput = {
           ...input,
@@ -697,6 +703,11 @@ defineExpose({
               $t('content-editor.unsaved')
             }}</Tag>
           </div>
+          <slot
+            v-if="target.mode === 'model'"
+            name="model-source"
+            :has-saved-content="hasSavedModelContent"
+          ></slot>
           <Form
             v-if="target.mode === 'template'"
             class="grid gap-3 sm:grid-cols-[1fr_1.4fr]"

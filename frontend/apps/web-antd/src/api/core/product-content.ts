@@ -79,6 +79,7 @@ export interface BatchContentDraft extends ContentDraft {
 }
 
 export interface ModelContentDraft extends ContentDraft {
+  has_saved_content: boolean;
   model: CatalogModel;
   source: 'model' | 'product_template';
 }

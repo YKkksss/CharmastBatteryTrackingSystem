@@ -98,6 +98,7 @@ async def model_content_view(connection, brand_id: UUID, model: dict, row: dict)
     return {
         **await draft_content(connection, brand_id, values),
         "model": model, "revision_id": row["id"], "source": source,
+        "has_saved_content": "product_content" in row["source_data"],
     }
 
 

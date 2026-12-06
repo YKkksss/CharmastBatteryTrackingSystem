@@ -190,6 +190,7 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert initial["basic_info"]["rated_capacity"] == "3000 mAh"
             assert initial["version"] == legacy["version"]
             assert initial["source"] == "model"
+            assert initial["has_saved_content"] is False
             assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/draft/content")).status_code == 404
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
             assert preview.count('<section class="panel"') == len(NUMBERED_SECTIONS)
@@ -212,6 +213,7 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             }, headers={"If-Match": '"1"'}))
             seeded = await response_data(await client.get(path))
             assert seeded["source"] == "product_template"
+            assert seeded["has_saved_content"] is False
             assert seeded["version"] == initial["version"] and seeded["revision_id"] == initial["revision_id"]
             assert seeded["basic_info"] == template["basic_info"] and seeded["attachments"] == template["attachments"]
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
@@ -242,6 +244,7 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             headers = {"If-Match": f'"{seeded["version"]}"'}
             saved = await response_data(await client.put(path, json=source, headers=headers))
             assert saved["version"] == seeded["version"] + 1 and saved["source"] == "model"
+            assert saved["has_saved_content"] is True
             assert saved["model"]["version"] == linked["version"] + 1
             assert (await client.put(path, json=source, headers=headers)).status_code == 412
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
