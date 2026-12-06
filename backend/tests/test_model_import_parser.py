@@ -84,14 +84,21 @@ def test_mismatched_fields_are_kept_out_of_public_sections():
     sheet.append(["安全", "电芯型号及供应商", "Hg（汞） < 0.0005%\nCd（镉） < 0.002%"])
     sheet.append([None, "受限/有害物质名称及浓度", "钴酸锂 15-40%\n石墨 10-30%"])
     sheet.append([None, "临界原材料", "Use water spray or dry powder"])
+    sheet.append([None, "回收料含量 (Recycled Content, %)", "BCTC2511320454B"])
 
     result, = parse_model_workbook(workbook_bytes(workbook), "错位资料.xlsx")
 
     assert result["content"]["sections"] == {}
     pending, = result["content"]["custom_sections"]
     assert pending["visible"] is False
-    assert len(pending["fields"]) == 3
-    assert sum("疑似填入" in error for error in result["errors"]) == 3
+    assert len(pending["fields"]) == 4
+    assert sum("疑似填入" in error for error in result["errors"]) == 4
+    assert any("C2" in error and "有害物质清单" in error for error in result["errors"])
+    assert any("C5" in error and "报告编号" in error for error in result["errors"])
+    assert result["review_fields"] == [
+        {"cell": f"C{i}", "label": sheet[f"B{i}"].value, "value": sheet[f"C{i}"].value}
+        for i in range(2, 6)
+    ]
 
 
 def test_import_reports_location_for_each_bad_cell_and_reads_batch_data():
@@ -113,6 +120,7 @@ def test_import_reports_location_for_each_bad_cell_and_reads_batch_data():
     row, = parse_model_workbook(workbook_bytes(workbook), "示例.xlsx")
     assert [message.split("「")[0].split()[0] for message in row["errors"]] == ["C3", "C4", "C5", "B6"]
     assert len(row["warnings"]) == 1
+    assert all(text in row["warnings"][0] for text in ("C9", "不导入", "历史链接请单独登记"))
     assert row["batch_number"] == "A001"
     assert row["manufacture_month"] == "2026-12"
 
@@ -144,13 +152,57 @@ def test_optional_colors_are_split_in_sheet_order_without_affecting_batch_number
     assert not row["errors"] and not row["warnings"]
     assert row["factory_model"] == "" and row["color_names"] == []
     assert row["batch_number"] == "00017"
-    workbook.active["C10"] = " 黑 / 白/蓝 "
+    workbook.active["C10"] = " 黑色 / 白色/蓝色 "
     workbook.active["C7"] = "00Ab/03"
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
     assert not row["errors"] and not row["warnings"]
-    assert row["color_names"] == ["黑", "白", "蓝"]
+    assert row["color_names"] == ["黑色", "白色", "蓝色"]
     assert row["batch_number"] == "00Ab/03"
     assert row["content"] == {"sections": {}}
+
+
+@pytest.mark.parametrize("label", ["本批次生产颜色 (Batch Colors)", "Batch Colors", "Production Colors", "Batch Colours"])
+def test_colors_are_cleaned_and_deduplicated_by_normalized_name(label):
+    workbook = product_sheet()
+    workbook.active["B10"] = label
+    workbook.active["C10"] = " 黑色／白色、、蓝色 / 黑色 / NAVY / ｎａｖｙ /"
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert row["errors"] == []
+    assert row["color_names"] == ["黑色", "白色", "蓝色", "NAVY"]
+    warning, = row["warnings"]
+    assert "C10" in warning and "4 个颜色" in warning
+
+
+@pytest.mark.parametrize("missing", [("C7",), ("C9",), ("C7", "C9")])
+def test_batch_identity_is_required_only_when_colors_are_filled(missing):
+    workbook = product_sheet()
+    for cell in missing:
+        workbook.active[cell] = None
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert row["errors"] == []
+    workbook.active["C10"] = "蓝色"
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert [error.split()[0] for error in row["errors"]] == list(missing)
+
+
+def test_review_fields_keep_the_six_recognized_values_in_sheet_order():
+    workbook = product_sheet()
+    sheet = workbook.active
+    fields = [
+        ("电芯型号及供应商", "TY 1066280"),
+        ("受限/有害物质名称及浓度", "Hg ≤0.0005%\nPb ≤0.01%"),
+        ("临界原材料", "石墨 10-30%"),
+        ("灭火介质/火灾类别", "Use water spray"),
+        ("回收料含量", "10%"),
+        ("UN38.3 报告编号 (UN38.3 Report No.)", "BCTC2511320454B"),
+    ]
+    for label, value in fields:
+        sheet.append([None, label, value])
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert row["errors"] == []
+    assert row["review_fields"] == [
+        {"cell": f"C{i}", "label": label, "value": value} for i, (label, value) in enumerate(fields, 12)
+    ]
 
 
 def test_required_excel_values_follow_field_names_and_cells():
@@ -158,6 +210,9 @@ def test_required_excel_values_follow_field_names_and_cells():
     sheet = workbook.active
     for number in [2, 3, 5, 6, 7, 8, 9]:
         sheet[f"C{number}"] = None
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert [message.split()[0] for message in row["errors"]] == ["C2", "C3", "C5", "C6", "C8"]
+    sheet["C10"] = "黑色"
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
     assert len(row["errors"]) == 7
     assert {message.split()[0] for message in row["errors"]} == {"C2", "C3", "C5", "C6", "C7", "C8", "C9"}
@@ -180,10 +235,10 @@ def test_manufacture_month_handles_common_excel_dates(value):
     ("C9", "2026-13", "有效的生产日期"),
     ("C9", "批号内已包含", "有效的生产日期"),
     ("C7", "X" * 121, "单行批号"),
-    ("C10", "黑/白/ 黑", "重复"),
-    ("C10", "黑//白", "分隔"),
-    ("C10", "黑、白", "分隔"),
-    ("C10", "黑/白/", "分隔"),
+    ("C10", " / ／ 、/", "不能只填分隔符"),
+    ("C10", "黑色,白色", "分隔"),
+    ("C10", "黑色；白色", "分隔"),
+    ("C10", "黑色\n白色", "分隔"),
     ("C10", "红" * 121, "单行文字"),
     ("C10", "/".join(map(str, range(101))), "最多填写"),
 ])

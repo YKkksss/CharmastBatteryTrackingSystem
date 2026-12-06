@@ -1,4 +1,5 @@
 import asyncio
+import re
 from copy import deepcopy
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
@@ -11,7 +12,7 @@ from starlette import formparsers
 from app.errors import ApiError
 from app.modules.catalog import model_import_routes
 from test_batch_attachments import attachment, upload_file
-from test_batch_links import brand_row
+from test_batch_links import brand_row, verify_existing_domain
 from test_batch_publication import publication_batch
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create
@@ -33,7 +34,24 @@ def item(filename, row, factory_model, brand_model):
 
 
 def confirmed(row):
-    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "attachments"}}
+    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "attachments", "review_fields"}}
+
+
+async def preview_product(client, models, colors, *, batch="007-A", month="2026-12", name="Power bank", factory="F-1"):
+    workbook = Workbook()
+    for cells in (
+        ("分组", "字段", "填写值"), ("品牌", "内部名称", "charmast"), ("基本标识", "品牌型号", "M-01"),
+        (None, "工厂型号", factory), (None, "电池类别", "Portable"), (None, "商品名称", name),
+        (None, "产地", "Dongguan"), (None, "批次/序列号", batch), (None, "生产日期", month),
+        (None, "本批次生产颜色", colors), ("制造商", "制造商名称", f"{name} factory"),
+    ):
+        workbook.active.append(cells)
+    preview = await response_data(await client.post(
+        f"{models}/import-preview", files={"files": ("产品.xlsx", workbook_bytes(workbook))},
+    ))
+    assert not preview["files"]
+    row, = preview["items"]
+    return row
 
 
 def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
@@ -46,6 +64,11 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
             minimal.pop("color_names")
             minimal["basic_info"].pop("rated_capacity")
             minimal["content"] = {}
+            valid = [minimal]
+            for index, missing in enumerate([("batch_number",), ("manufacture_month",), ("batch_number", "manufacture_month")]):
+                record = {key: value for key, value in minimal.items() if key not in missing}
+                record.update(sheet=f"仅型号{index}", brand_model=f"SKU-{index}")
+                valid.append(record)
             invalid = []
             for index, (field, value) in enumerate([
                 ("brand_hint", ""), ("brand_model", ""), ("battery_category", ""), ("product_name", ""),
@@ -55,20 +78,27 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
             ], start=1):
                 record = deepcopy(minimal)
                 record.update(sheet=f"产品{index}", brand_model=f"M-{index}")
+                if field in {"batch_number", "manufacture_month"} and not value:
+                    record["color_names"] = ["红色"]
                 target = record["basic_info"] if field in record["basic_info"] else record
                 target[field] = value
                 invalid.append(record)
-            selection = {"items": [minimal, *invalid]}
+            selection = {"items": [*valid, *invalid]}
             validation = await response_data(await client.post(f"{path}/import-validate", json=selection))
-            first, *failed = validation["items"]
-            assert not first["errors"] and all(row["errors"] for row in failed)
+            assert all(not row["errors"] for row in validation["items"][:len(valid)])
+            failed = validation["items"][len(valid):]
+            assert len(failed) == len(invalid) and all(row["errors"] for row in failed)
             blocked = await client.post(f"{path}/import", json=selection, headers={"Idempotency-Key": uuid4().hex})
             assert blocked.status_code == 409 and blocked.json()["details"]["items"] == failed
             assert (await response_data(await client.get(path)))["total"] == 0
             result = await response_data(await client.post(
-                f"{path}/import", json={"items": [minimal]}, headers={"Idempotency-Key": uuid4().hex},
+                f"{path}/import", json={"items": valid}, headers={"Idempotency-Key": uuid4().hex},
             ), 201)
-            assert result["items"][0]["batch_ids"] == []
+            for record, created in zip(valid, result["items"], strict=True):
+                assert not created["batch_ids"] and not created["reused_model"]
+                saved = await response_data(await client.get(f"{path}/{created['model_id']}"))
+                assert saved["import_batch_code"] == record.get("batch_number")
+                assert saved["import_manufacture_month"] == record.get("manufacture_month")
 
     run(check())
 
@@ -78,6 +108,12 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
     workbook = load_workbook(templates / "欧盟电池法信息导入模板-空白版.xlsx")
     sheet = workbook.active
     assert len(workbook.worksheets) == 1 and all(cell.value is None for cell in sheet["C"][3:])
+    assert [cell.row for cell in sheet["E"] if cell.value == "必填"] == [4, 5, 7, 8, 10]
+    assert [cell.row for cell in sheet["E"] if cell.value == "有颜色时必填"] == [9, 11]
+    assert "黑色/白色/蓝色" in sheet["D12"].value and sheet["E37"].value == "选填"
+    assert (templates / "欧盟电池法信息导入模板-空白版.xlsx").read_bytes() == (
+        Path(__file__).resolve().parents[2] / "example/欧盟电池法信息导入模板-空白版.xlsx"
+    ).read_bytes()
     for row, value in {
         4: "VEGER", 5: "V100", 7: "Portable", 8: "Power bank", 9: "001aB", 10: "Dongguan", 11: "2026-12",
         12: "黑/白/蓝", 13: "Manufacturer", 15: "contact@example.org", 16: "https://example.org",
@@ -102,6 +138,7 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             assert data["brand_id"] == brand["id"] and not data["files"]
             row, = data["items"]
             assert not row["errors"] and len(row["warnings"]) == 1
+            assert [(field["cell"], field["value"]) for field in row["review_fields"]] == [("C31", "Hg 0%")]
             assert row["color_names"] == ["黑", "白", "蓝"]
             assert row["batch_number"] == "001aB" and row["manufacture_month"] == "2026-12"
             assert row["factory_model"] == "" and row["brand_model"] == "V100"
@@ -176,6 +213,20 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             assert uk["title"] == "英国授权代表" and [item["value"] for item in uk["fields"]] == [
                 "UK business", "London", "uk@example.org",
             ]
+            workbook.remove(second)
+            sheet["C9"], sheet["C12"] = "001aC", "黑"
+            sheet["C20"], sheet["C21"], sheet["C23"] = "UK updated", None, None
+            next_row, = (await preview())["items"]
+            assert not next_row["errors"]
+            new = await response_data(await client.post(
+                f"{models}/import", json={"items": [confirmed(next_row)]}, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            new_id, = new["items"][0]["batch_ids"]
+            new_content = await response_data(await client.get(f"{batches}/{new_id}/draft/content"))
+            assert new_content["basic_info"]["rated_voltage"] == "3.7V"
+            new_uk, = new_content["content"]["custom_sections"]
+            assert [item["value"] for item in new_uk["fields"]] == ["UK updated", "London", "uk@example.org"]
+            assert (await response_data(await client.get(f"{models}/{model_id}/draft/content"))) == saved
 
     run(check())
 
@@ -394,6 +445,131 @@ def test_import_detects_cross_file_duplicates_and_serializes_confirmations(datab
             ]}, headers={"Idempotency-Key": uuid4().hex})
             assert result.status_code == 409
             assert (await client.get(models)).json()["data"]["total"] == 1
+
+    run(check())
+
+
+def test_import_reuses_colors_and_applies_new_content_only_to_new_batch_drafts(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            verify_existing_domain(database_dsn, brand["id"])
+            prefix = f"{BRANDS}/{brand['id']}"
+            models, batches = f"{prefix}/models", f"{prefix}/batches"
+
+            async def save(row):
+                body = {"items": [confirmed(row)]}
+                validation = await response_data(await client.post(f"{models}/import-validate", json=body))
+                assert not validation["items"][0]["errors"]
+                key = {"Idempotency-Key": uuid4().hex}
+                result = await response_data(await client.post(f"{models}/import", json=body, headers=key), 201)
+                assert await response_data(await client.post(f"{models}/import", json=body, headers=key), 201) == result
+                return result["items"][0]
+
+            first = await preview_product(client, models, " 黑色 ／ 白色、黑色 / / 白色 / ")
+            assert not first["errors"] and first["color_names"] == ["黑色", "白色"]
+            assert first.get("existing_model_id") is None
+            assert first["color_matches"] == [{"name": name, "variant_id": None} for name in first["color_names"]]
+            original = await save(first)
+            assert not original["reused_model"] and len(original["batch_ids"]) == 2
+            model_id = original["model_id"]
+            model_path = f"{models}/{model_id}"
+            original_draft = await response_data(await client.get(f"{model_path}/draft/content"))
+            old_batch_path = f"{batches}/{original['batch_ids'][0]}/draft/content"
+            old_batch = await response_data(await client.get(old_batch_path))
+
+            async def variants():
+                result = await response_data(await client.get(f"{model_path}/variants"))
+                return {variant["color_name"]: variant for variant in result["items"]}
+
+            before = await variants()
+            assert set(before) == {"黑色", "白色"}
+            assert (await preview_product(client, models, None, batch=None, month=None))["errors"]
+            assert (await preview_product(client, models, "蓝色", factory="F-2"))["errors"]
+            duplicate = await preview_product(client, models, "黑色/蓝色", month="2026-11")
+            assert "黑色" in " ".join(duplicate["errors"])
+            conflict = await client.post(f"{models}/import", json={"items": [confirmed(duplicate)]},
+                                         headers={"Idempotency-Key": uuid4().hex})
+            assert conflict.status_code == 409 and await variants() == before
+            other_color = await preview_product(client, models, "蓝色")
+            assert not other_color["errors"] and other_color["existing_model_id"] == model_id
+            assert len((await save(other_color))["batch_ids"]) == 1
+
+            row = await preview_product(client, models, "黑色/绿色", batch="008-B", name="New product")
+            assert not row["errors"] and row["existing_model_id"] == model_id
+            assert row["color_matches"] == [
+                {"name": "黑色", "variant_id": before["黑色"]["id"]}, {"name": "绿色", "variant_id": None},
+            ]
+            same_model = {**confirmed(row), "sheet": "新工作表", "batch_number": "009-C"}
+            duplicates = await response_data(await client.post(
+                f"{models}/import-validate", json={"items": [confirmed(row), same_model]},
+            ))
+            assert all(issue["errors"] for issue in duplicates["items"])
+            result = await save(row)
+            assert result["reused_model"] and result["model_id"] == model_id
+            assert (await response_data(await client.get(models)))["total"] == 1
+            assert (await response_data(await client.get(batches)))["total"] == 5
+            after = await variants()
+            assert set(after) == {"黑色", "白色", "蓝色", "绿色"}
+            assert after["黑色"]["batch_count"] == 2
+            for key in ("id", "color_key", "route_slug"):
+                assert after["黑色"][key] == before["黑色"][key]
+            assert len({variant["route_slug"] for variant in after.values()}) == 4
+            for variant in after.values():
+                assert re.fullmatch(r"[a-z0-9]{12}", variant["route_slug"])
+                assert variant["color_key"] == variant["route_slug"]
+            unchanged = await response_data(await client.get(f"{model_path}/draft/content"))
+            for key in ("revision_id", "basic_info", "content"):
+                assert unchanged[key] == original_draft[key]
+            assert await response_data(await client.get(old_batch_path)) == old_batch
+            for color, batch_id in zip(row["color_names"], result["batch_ids"], strict=True):
+                saved = await response_data(await client.get(f"{batches}/{batch_id}/draft/content"))
+                assert saved["batch"]["variant_id"] == after[color]["id"]
+                assert saved["batch"]["batch_code"] == "008-B" and saved["batch"]["published_state"] == "unpublished"
+                assert saved["basic_info"]["product_name"] == "New product"
+                assert saved["content"]["sections"]["manufacturer"]["fields"]["name"]["value"] == "New product factory"
+            with psycopg.connect(database_dsn) as connection:
+                assert connection.execute(
+                    "SELECT count(*) FROM public.batch_routes WHERE brand_id = %s", (brand["id"],),
+                ).fetchone() == (0,)
+
+    run(check())
+
+
+def test_import_rechecks_model_and_color_matches_before_writing(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            models = f"{BRANDS}/{brand['id']}/models"
+            batches = f"{BRANDS}/{brand['id']}/batches"
+
+            async def submit(*rows):
+                return await client.post(f"{models}/import", json={"items": [confirmed(row) for row in rows]},
+                                         headers={"Idempotency-Key": uuid4().hex})
+
+            first = await preview_product(client, models, "黑色/白色")
+            assert not first["errors"] and first.get("existing_model_id") is None
+            model = await create(client, models, brand_model="M-01", factory_model="F-1")
+            assert (await submit(first)).status_code == 409
+            second = await preview_product(client, models, "黑色/白色")
+            assert not second["errors"] and second["existing_model_id"] == model["id"]
+            variants = f"{models}/{model['id']}/variants"
+            black = await create(client, variants, color_name="黑色", color_key="existing-black")
+            other = item("other.xlsx", 4, "F-2", "M-02")
+            assert (await submit(other, second)).status_code == 409
+            assert (await response_data(await client.get(models)))["total"] == 1
+            assert (await response_data(await client.get(variants)))["total"] == 1
+            assert (await response_data(await client.get(batches)))["total"] == 0
+
+            third = await preview_product(client, models, "黑色/白色")
+            assert third["color_matches"][0] == {"name": "黑色", "variant_id": black["id"]}
+            responses = await asyncio.gather(submit(third), submit(third))
+            assert sorted(response.status_code for response in responses) == [201, 409]
+            assert (await response_data(await client.get(batches)))["total"] == 2
+            colors = await response_data(await client.get(variants))
+            assert colors["total"] == 2
+            reused, = [v for v in colors["items"] if v["id"] == black["id"]]
+            assert reused["color_key"] == "existing-black" and reused["route_slug"] == black["route_slug"]
 
     run(check())
 

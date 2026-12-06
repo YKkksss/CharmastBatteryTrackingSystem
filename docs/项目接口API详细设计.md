@@ -261,19 +261,28 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | POST | `/brands/{brand}/models/{model}/copy` | 复制型号、颜色和资料至同品牌的新可编辑型号。需要 `Idempotency-Key`，成功返回 201 及新型号资料。独立生成型号与颜色标识，引用原资料的文件版本。批次、链接与发布历史归属原型号。 |
 | POST | `/models/import-preview` | 以 multipart 的 `files` 提交工作簿，按表内品牌匹配启用的品牌代码、内部名称或公开名称（含草稿）。全部匹配到同一品牌时返回 `brand_id`。缺失、歧义或多品牌时返回逐表问题。 |
 | POST | `/brands/{brand}/models/import-preview` | 以 multipart 的 `files` 字段提交 `.xlsx`，可附同品牌 `template_id`。按甲方样表读取 A 至 C 列，核对表内品牌。返回各条 `items` 的来源 `filename,sheet,row`、合并后的资料与附件、提示及错误。选用模板时另返回 `template` 的 `id,name,version` 和各条的 `template_revision_id`。 |
-| POST | `/brands/{brand}/models/import-validate` | 接收待确认的 `items`，核对型号、资料和所用的 `template_revision_id`，按来源返回问题。 |
-| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。沿用预检查中的 `template_revision_id`，同事务创建型号、扫码资料和按颜色拆分的量产批次。逐项返回来源、`model_id`、`batch_number`、`manufacture_month` 以及按颜色顺序排列的 `batch_ids`。 |
+| POST | `/brands/{brand}/models/import-validate` | 接收待确认的 `items`，复核品牌、型号、颜色匹配、批号、资料和所用的 `template_revision_id`，按来源返回问题。 |
+| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。同一事务中新增或复用型号和颜色、按颜色建立量产批次草稿。逐项返回来源、`model_id`、`reused_model`、`batch_number`、`manufacture_month` 和按颜色顺序排列的 `batch_ids`。没有批次时返回空数组。 |
 | GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
 | POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
 | POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |
 
 编辑记录包含 `locale`、`basic_info`、`content` 和 `attachments`。`content` 存储各栏显隐、字段、稳定明细标识、排序、自定义栏目及可选的 `removed_sections`。后者记录已删除的预设栏目，旧草稿省略该字段时仍保留完整预设。附件引用同品牌授权的文件版本，产品图和符号图需为图片，符合性声明文件需为 PDF。隐藏栏目保留草稿资料。删除栏目会同步移出排序及当前草稿的栏目字段，通过编辑器删除时也会移除该栏的草稿附件引用。
 
-Excel 导入要求源表填写品牌 `brand_hint`、内部型号 `brand_model`、批次/序列号 `batch_number`、生产日期 `manufacture_month` 以及 `basic_info` 中的 `battery_category`、`product_name` 和 `manufacture_location`。批号保留前导零和大小写，日期统一为 `YYYY-MM`。手选品牌和产品资料模板均不能替代源表必填值。工厂型号及其他选填项可空，资料模板补齐留空的扫码资料。
+**型号 Excel 竖表** · 每张产品工作表读取 A 至 C 列。源表须填写品牌 `brand_hint`、内部型号 `brand_model` 以及 `basic_info` 中的 `battery_category`、`product_name` 和 `manufacture_location`。手选品牌和产品资料模板均不能替代源表必填值。工厂型号选填。二维码链接不导入，填写时提示历史链接另行登记。完整的 5,000 行横表导入另见 §6.3。
 
-可选的「本批次生产颜色」由半角斜杠分隔，预检返回 `color_names` 数组，上限 100 项，拒绝空段和重复值。每个颜色对应独立批次，沿用同一原始批号和制造年月。无颜色时不建批次，型号保留 `import_batch_code` 和 `import_manufacture_month` 供手动建档预填。导入不触发发布或签发二维码。
+**颜色与批次校验** · 可选的「本批次生产颜色」按 `/`、`／` 或 `、` 切分，例如 `黑色/白色/蓝色`。去除首尾空白、忽略空段，以 Unicode NFKC、大小写折叠及空白规范化后的名称去重，保留第一个展示名和原顺序。预检返回 `color_names`，最多 100 个不同颜色。仅填写分隔符时报错。批次/序列号 `batch_number` 与生产日期 `manufacture_month` 在有颜色时同时必填，每种颜色沿用同一原始批号和制造年月。没有颜色时只允许新建型号，两项可以分别留空，已填项仍校验并保存在 `import_batch_code` 与 `import_manufacture_month` 中供手动建档预填。批号保留前导零和大小写，日期统一为 `YYYY-MM`。
 
-预检只读，工作台遇到任一 `files[].error` 或非空 `items[].errors` 时阻止整批提交。服务端复核品牌、必填值、重复型号及资料，任一写入失败整批回滚。新建或导入的型号保留模板修订来源和该版本的附件引用。后续编辑模板时，已经复制的型号资料与已经建档的批次继续使用各自独立保存的版本。
+**预检与确认** · 预检只读。同一次导入中一个品牌型号只能出现一次。仅当填写颜色且同品牌下唯一匹配到启用的品牌型号时允许复用。工厂型号可留空，填写时须与原记录一致。该型号下同名的启用颜色复用原记录，缺少的颜色新增。型号或颜色已归档、存在多个匹配时均阻止导入。同品牌、型号、颜色和批号的重复批次即使跨月也拦截。此跨月规则仅适用于型号 Excel 导入。
+
+| 预检条目字段 | 用途 | 复核与确认 |
+| --- | --- | --- |
+| `existing_model_id` | 复用的型号 ID | 按预检结果原样传回 |
+| `color_matches` | 按颜色顺序返回 `{name,variant_id}`，`variant_id` 指向复用的颜色，新增时为空 | 按预检结果原样传回 |
+| `template_revision_id` | 本次所选模板的修订版 | 选用模板时原样传回 |
+| `review_fields` | 仅在预检展示关键单元格的 `{cell,label,value}`，供核对电芯、有害物质、临界原材料、灭火介质、回收料和 UN38.3 报告编号 | 不传回，不用作写入依据 |
+
+工作台遇到任一 `files[].error` 或非空 `items[].errors` 时阻止整批提交。确认时服务端再次核对品牌、必填值、型号与颜色匹配、重复批次和资料。匹配已变化时重新预检，任一写入失败整批回滚。Excel 已填资料优先，留空的扫码资料采用选定模板，复用型号且未选模板时采用原默认资料。复用时合并结果只写入新批次草稿，原型号、颜色资料和已有批次保持不变。后续修改模板不会覆盖已建批次。按甲方 v1.5 §5.4、§5.7，导入不分配固定地址、不触发发布或签发二维码，子账号的改动仍须管理员审批后才公开。
 
 编辑器的预览接口跟随当前品牌的消费者页版式，保留可见栏目的空字段与空栏目占位。输入中的不完整 HTTPS 地址可作为文字预览，保存时仍按完整地址校验。正式发布使用同一渲染器读取已确认的版本，并省略未公开或没有可展示内容的栏目。当前接入中文和英文原文编辑，完整 25 语任务按 §4.2 实施。
 

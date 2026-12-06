@@ -19,10 +19,12 @@ export interface ModelImportInput extends ModelImportSource {
   batch_number: string;
   brand_hint?: string;
   brand_model: string;
+  color_matches?: { name: string; variant_id: null | string }[];
   color_names: string[];
   content: Omit<Partial<ProductContent>, 'sections'> & {
     sections?: Record<string, Partial<ContentSection>>;
   };
+  existing_model_id?: null | string;
   factory_model: string;
   locale: 'en' | 'zh-CN';
   manufacture_month: string;
@@ -36,6 +38,7 @@ export interface ModelImportIssue extends ModelImportSource {
 export interface ModelImportPreviewRow extends ModelImportInput {
   attachments?: BatchAttachment[];
   errors: string[];
+  review_fields?: { cell: string; label: string; value: string }[];
   warnings: string[];
 }
 
@@ -57,6 +60,7 @@ interface ModelImportResult {
     brand_model: string;
     factory_model: string;
     model_id: string;
+    reused_model: boolean;
   })[];
   total: number;
 }
@@ -105,9 +109,9 @@ export function modelImportRowKey(row: ModelImportSource) {
 }
 
 export function modelImportConflicts(error: unknown) {
-  const failure = error as {
+  const failure = error as null | {
     response?: { data?: { details?: { items?: ModelImportIssue[] } } };
-  } | null;
+  };
   const items = failure?.response?.data?.details?.items;
   return Array.isArray(items) ? items : undefined;
 }

@@ -1,10 +1,11 @@
 <script lang="ts" setup>
 import type { UploadProps } from 'ant-design-vue';
 
-import type { ModelImportPreview } from '#/api/core/model-import';
 import type { ImportProblem } from './model-import-batch';
 
-import { computed, ref, shallowRef, watch } from 'vue';
+import type { ModelImportPreview } from '#/api/core/model-import';
+
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 
 import {
   Check,
@@ -20,11 +21,12 @@ import {
 import {
   Alert,
   Button,
+  message,
   Modal,
   Select,
   Spin,
+  Tag,
   UploadDragger,
-  message,
 } from 'ant-design-vue';
 
 import {
@@ -46,6 +48,7 @@ import {
   prepareImport,
 } from './model-import-batch';
 import ModelImportDetails from './model-import-details.vue';
+import ModelImportReview from './model-import-review.vue';
 
 defineProps<{
   brands: { disabled: boolean; label: string; value: string }[];
@@ -58,6 +61,7 @@ const brandId = ref<string>();
 const templateId = ref<string>();
 const files = shallowRef<File[]>([]);
 const preview = shallowRef<ModelImportPreview>();
+const reviewPanel = ref<HTMLElement>();
 const conflicts = shallowRef<ImportProblem[]>([]);
 const showProblems = ref(false);
 const expanded = ref('');
@@ -166,6 +170,11 @@ watch(
           failure.value = $t('model-import.noModels');
         else if (!targetBrand.value)
           failure.value = $t('model-import.chooseBrand');
+        else {
+          await nextTick();
+          if (!request.signal.aborted)
+            reviewPanel.value?.scrollIntoView({ block: 'start' });
+        }
       } catch (reason) {
         if (!request.signal.aborted)
           failure.value = getApiMessage(reason, $t('model-import.checkFailed'));
@@ -200,8 +209,13 @@ async function submit() {
       (sum, item) => sum + item.batch_ids.length,
       0,
     );
+    const reused = result.items.filter((item) => item.reused_model).length;
     message.success(
-      $t('model-import.success', { count: result.total, batches }),
+      $t('model-import.success', {
+        created: result.total - reused,
+        reused,
+        batches,
+      }),
     );
     close();
     emit('imported', batch.brand);
@@ -246,9 +260,9 @@ defineExpose({ open });
           </p>
         </div>
         <Button :href="templateUrl" :download="templateName">
-          <template #icon
-            ><Download aria-hidden="true" class="size-4"
-          /></template>
+          <template #icon>
+            <Download aria-hidden="true" class="size-4" />
+          </template>
           {{ $t('model-import.download') }}
         </Button>
       </section>
@@ -331,9 +345,9 @@ defineExpose({ open });
               type="text"
               @click="removeFile(index)"
             >
-              <template #icon
-                ><Trash2 aria-hidden="true" class="size-4"
-              /></template>
+              <template #icon>
+                <Trash2 aria-hidden="true" class="size-4" />
+              </template>
             </Button>
           </li>
         </ul>
@@ -354,22 +368,28 @@ defineExpose({ open });
         >
           <template #action>
             <Button size="small" type="link" @click="showProblems = true">
-              <template #icon
-                ><Eye aria-hidden="true" class="size-4" /></template
-              >{{ $t('model-import.seeProblems') }}
+              <template #icon>
+                <Eye aria-hidden="true" class="size-4" />
+              </template>
+              {{ $t('model-import.seeProblems') }}
             </Button>
           </template>
         </Alert>
         <Alert v-if="failure" type="error" show-icon :message="failure">
           <template v-if="!prepared?.batch" #action>
             <Button size="small" @click="retry++">
-              <template #icon
-                ><RotateCw aria-hidden="true" class="size-4" /></template
-              >{{ $t('model-import.recheck') }}
+              <template #icon>
+                <RotateCw aria-hidden="true" class="size-4" />
+              </template>
+              {{ $t('model-import.recheck') }}
             </Button>
           </template>
         </Alert>
-        <div v-if="preview?.items.length" class="grid min-w-0 gap-2">
+        <div
+          v-if="preview?.items.length"
+          ref="reviewPanel"
+          class="grid min-w-0 gap-3"
+        >
           <p class="m-0 text-sm font-medium">
             {{
               $t('model-import.previewSummary', {
@@ -378,24 +398,28 @@ defineExpose({ open });
               })
             }}
           </p>
-          <div class="max-h-64 overflow-auto rounded-lg border border-border">
+          <div class="grid min-w-0 gap-3">
             <div
               v-for="row in preview.items"
               :key="modelImportRowKey(row)"
-              class="border-b border-border last:border-b-0"
+              class="min-w-0 overflow-hidden rounded-lg border border-border"
             >
               <div
                 class="flex items-start justify-between gap-3 px-4 py-3 hover:bg-primary/5"
               >
                 <div class="grid min-w-0 gap-1.5">
-                  <div class="break-all font-medium">
-                    {{ row.brand_model || '—'
-                    }}<span
+                  <div
+                    class="flex flex-wrap items-center gap-2 break-all font-medium"
+                  >
+                    <span>{{ row.brand_model || '—' }}</span>
+                    <Tag v-if="row.existing_model_id" color="blue" class="m-0">
+                      {{ $t('model-import.reuseModel') }}
+                    </Tag>
+                    <span
                       v-if="row.factory_model"
-                      class="ms-3 font-normal text-muted-foreground"
+                      class="font-normal text-muted-foreground"
                       >{{ $t('catalog.factoryModel') }}
-                      {{ row.factory_model }}</span
-                    >
+                      {{ row.factory_model }}</span>
                   </div>
                   <div class="break-all text-xs text-muted-foreground">
                     {{ row.filename }} / {{ row.sheet }}
@@ -414,33 +438,6 @@ defineExpose({ open });
                       {{ row.manufacture_month || '—' }}
                     </span>
                   </div>
-                  <div
-                    v-if="row.color_names.length"
-                    class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
-                  >
-                    <span class="wrap-anywhere">
-                      <span class="me-1 text-muted-foreground">{{
-                        $t('catalog.color')
-                      }}</span>
-                      {{ row.color_names.join(' / ') }}
-                    </span>
-                    <span
-                      v-if="prepared?.batch && !problems.length"
-                      class="text-primary"
-                    >
-                      {{
-                        $t('model-import.plannedBatches', {
-                          count: row.color_names.length,
-                        })
-                      }}
-                    </span>
-                  </div>
-                  <div
-                    v-else-if="!row.errors.length"
-                    class="text-sm text-muted-foreground"
-                  >
-                    {{ $t('model-import.noColors') }}
-                  </div>
                 </div>
                 <Button
                   class="shrink-0"
@@ -454,9 +451,9 @@ defineExpose({ open });
                         : modelImportRowKey(row)
                   "
                 >
-                  <template #icon
-                    ><Eye aria-hidden="true" class="size-4"
-                  /></template>
+                  <template #icon>
+                    <Eye aria-hidden="true" class="size-4" />
+                  </template>
                   {{
                     $t(
                       expanded === modelImportRowKey(row)
@@ -466,17 +463,14 @@ defineExpose({ open });
                   }}
                 </Button>
               </div>
+              <ModelImportReview
+                :row="row"
+                :ready="Boolean(prepared?.batch && !problems.length)"
+              />
               <div
                 v-if="expanded === modelImportRowKey(row)"
                 class="grid gap-3 bg-muted/30 p-3"
               >
-                <p
-                  v-for="warning in row.warnings"
-                  :key="warning"
-                  class="m-0 text-xs text-muted-foreground"
-                >
-                  {{ warning }}
-                </p>
                 <ModelImportDetails :item="row" :layout="layout" />
               </div>
             </div>
@@ -487,8 +481,10 @@ defineExpose({ open });
     <template #footer>
       <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
         <Button :disabled="saving" @click="dismiss">
-          <template #icon><X aria-hidden="true" class="size-4" /></template
-          >{{ $t('catalog.cancel') }}
+          <template #icon>
+            <X aria-hidden="true" class="size-4" />
+          </template>
+          {{ $t('catalog.cancel') }}
         </Button>
         <Button
           type="primary"
@@ -496,8 +492,10 @@ defineExpose({ open });
           :loading="saving"
           @click="submit"
         >
-          <template #icon><Upload aria-hidden="true" class="size-4" /></template
-          >{{ $t('model-import.confirm') }}
+          <template #icon>
+            <Upload aria-hidden="true" class="size-4" />
+          </template>
+          {{ $t('model-import.confirm') }}
         </Button>
       </div>
     </template>
@@ -508,7 +506,15 @@ defineExpose({ open });
     :title="$t('model-import.problemTitle')"
     width="min(600px, calc(100vw - 32px))"
   >
-    <p class="my-3 text-sm">{{ $t('model-import.problemHelp') }}</p>
+    <p class="my-3 text-sm">
+      {{
+        $t(
+          conflicts.length
+            ? 'model-import.conflictHelp'
+            : 'model-import.problemHelp',
+        )
+      }}
+    </p>
     <ol class="m-0 grid max-h-[50dvh] list-none gap-3 overflow-y-auto p-0">
       <li
         v-for="(problem, index) in problems"
@@ -525,9 +531,17 @@ defineExpose({ open });
       </li>
     </ol>
     <template #footer>
+      <Button v-if="conflicts.length" @click="retry++">
+        <template #icon>
+          <RotateCw aria-hidden="true" class="size-4" />
+        </template>
+        {{ $t('model-import.recheck') }}
+      </Button>
       <Button type="primary" @click="showProblems = false">
-        <template #icon><Check aria-hidden="true" class="size-4" /></template
-        >{{ $t('model-import.acknowledge') }}
+        <template #icon>
+          <Check aria-hidden="true" class="size-4" />
+        </template>
+        {{ $t('model-import.acknowledge') }}
       </Button>
     </template>
   </Modal>

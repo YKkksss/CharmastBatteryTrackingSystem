@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import TypeAdapter, ValidationError
 
-from app.modules.catalog.entry_schemas import EntryText, ModelCreate
+from app.modules.catalog.entry_schemas import EntryText
 from app.modules.catalog.product_content import ContentForm, secure_url
 
 
@@ -31,6 +31,7 @@ NUMERIC = re.compile(r"[+-]?\d+(?:\.\d+)?")
 EMAIL = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
 HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", re.I)
 EXAMPLE_ID = re.compile(r"(?:DOC|UN38\.3)-20\d{2}-001", re.I)
+REPORT_NUMBER = re.compile(r"(?:UN\s*38[.]?3\b|BCTC\d|[A-Z]{2,}[-_.]?\d{6,}[A-Z\d.-]*$)", re.I)
 HARMFUL = re.compile(r"(?:\bHg\b|\bCd\b|\bPb\b|汞|镉|铅)", re.I)
 MATERIALS = re.compile(r"钴酸锂|石墨|六氟磷酸锂|lithium cobalt|graphite", re.I)
 EXTINGUISHING = re.compile(r"water spray|dry powder|carbon dioxide|灭火|消防", re.I)
@@ -65,15 +66,24 @@ BATCH_FIELDS = {
     "batch_number": ("批次/序列号", "批次号", "生产批次", "实际批号", "批号", "序列号", "batch/serial no",
                      "batch number", "serial no", "serial number"),
     "manufacture_month": ("生产日期", "制造日期", "制造年月", "生产年月", "date of manufacture", "manufacture month"),
-    "color_names": ("本批次生产颜色", "production colors", "production colours"),
+    "color_names": ("本批次生产颜色", "batch colors", "batch colours", "production colors", "production colours"),
 }
 REQUIRED_BASIC_FIELDS = {"battery_category": "电池类别", "product_name": "商品名称", "manufacture_location": "产地"}
 REQUIRED_FIELDS = {
     "brand_hint": "品牌", "brand_model": "品牌型号（内部型号）", **REQUIRED_BASIC_FIELDS,
-    "batch_number": "批次/序列号", "manufacture_month": "生产日期",
 }
-OUTSIDE_SCOPE = ("颜色", "qr 码数据载体链接", "二维码链接", "colour", "color", "qr url")
+BATCH_REQUIRED_FIELDS = {"batch_number": "批次/序列号", "manufacture_month": "生产日期"}
+QR_LINKS = ("qr 码数据载体链接", "二维码链接", "qr url")
+REVIEW_FIELDS = {
+    "cell": ("电芯型号及供应商", "cell model & supplier", "cell model and supplier"),
+    "substances": ("受限/有害物质名称及浓度", "有害物质声明", "hazardous substances"),
+    "materials": ("临界原材料", "关键原材料", "critical raw materials"),
+    "extinguishing": ("灭火介质/火灾类别", "可用灭火剂", "extinguishing agent"),
+    "recycling": ("回收料含量", "recycled content", "recycled content, %"),
+    "reports": ("un38.3 报告编号", "un38.3报告编号", "un38.3 report no"),
+}
 IDENTITY_TEXT = TypeAdapter(EntryText)
+COLOR_SEPARATORS = re.compile(r"[/／、]")
 COLOR_DELIMITERS = re.compile(r"[，,、;；／\r\n]")
 PLACEHOLDERS = ("空着", "先空置", "待定", "网站展示", "按再生含量报告填写", "示例行", "qr 指向链接")
 
@@ -97,10 +107,11 @@ def match_field(key: str, aliases: dict[str, tuple[str, ...]]) -> str | None:
 
 def required_import_errors(item: dict, cells: dict[str, str] | None = None) -> list[str]:
     errors = []
-    for key in dict.fromkeys([*(cells or {}), *REQUIRED_FIELDS]):
-        if key not in REQUIRED_FIELDS:
+    required = REQUIRED_FIELDS | BATCH_REQUIRED_FIELDS if item.get("color_names") else REQUIRED_FIELDS
+    for key in dict.fromkeys([*(cells or {}), *required]):
+        if key not in required:
             continue
-        label = REQUIRED_FIELDS[key]
+        label = required[key]
         value = item.get("basic_info", {}).get(key) if key in REQUIRED_BASIC_FIELDS else item.get(key)
         if isinstance(value, str) and value.strip():
             continue
@@ -185,6 +196,7 @@ class ModelDraft:
     basic_info: dict[str, str] = field(default_factory=dict)
     sections: dict[str, dict] = field(default_factory=dict)
     pending: list[dict] = field(default_factory=list)
+    review_fields: list[dict[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     importers: dict[str, dict[str, dict]] = field(default_factory=dict)
@@ -223,21 +235,30 @@ class ModelDraft:
                 self.errors.append(f"{coordinate}「{label}」请填写不超过 120 个字符的单行批号。")
                 return
         else:
-            colors = [part.strip() for part in value.split("/")]
-            if not all(colors) or COLOR_DELIMITERS.search(value):
-                self.errors.append(f"{coordinate}「{label}」请用 / 分隔多个颜色，不能有空项，例如 黑/白/蓝。")
+            parts = COLOR_SEPARATORS.split(value)
+            colors = {}
+            for part in parts:
+                name = part.strip()
+                if not name:
+                    continue
+                if COLOR_DELIMITERS.search(name):
+                    self.errors.append(f"{coordinate}「{label}」请用半角斜杠、全角斜杠或顿号分隔颜色，例如黑色/白色/蓝色。")
+                    return
+                try:
+                    IDENTITY_TEXT.validate_python(name)
+                except ValidationError:
+                    self.errors.append(f"{coordinate}「{label}」每个颜色须为不超过 120 个字符的单行文字。")
+                    return
+                colors.setdefault(key_text(name), name)
+            if not colors:
+                self.errors.append(f"{coordinate}「{label}」请填写有效的颜色名称或留空，不能只填分隔符。")
                 return
             if len(colors) > 100:
                 self.errors.append(f"{coordinate}「{label}」一次最多填写 100 个颜色。")
                 return
-            try:
-                result = ModelCreate.validate_colors([IDENTITY_TEXT.validate_python(color) for color in colors])
-            except ValidationError:
-                self.errors.append(f"{coordinate}「{label}」每个颜色须为不超过 120 个字符的单行文字。")
-                return
-            except ValueError:
-                self.errors.append(f"{coordinate}「{label}」颜色名称不能重复。")
-                return
+            result = list(colors.values())
+            if len(result) != len(parts):
+                self.warnings.append(f"{coordinate}「{label}」已忽略空项或重复项，请核对识别出的 {len(result)} 个颜色。")
         if getattr(self, key) and getattr(self, key) != result:
             self.errors.append(f"{coordinate}「{label}」与同一工作表中的另一处填写值不同，请核对。")
         else:
@@ -299,6 +320,7 @@ class ModelDraft:
             "batch_number": self.batch_number,
             "manufacture_month": self.manufacture_month,
             "color_names": self.color_names,
+            "review_fields": self.review_fields,
             "locale": locale,
             "basic_info": self.basic_info,
             "content": content,
@@ -368,29 +390,33 @@ def add_contact(draft: ModelDraft, section: str, key: str, label: str, value: st
 def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coordinate: str) -> bool:
     if key.startswith(("外形尺寸", "dimensions", "可充电类型", "rechargeable")):
         draft.set_custom("specifications", label, value)
-    elif key in ("电芯型号及供应商", "cell model & supplier", "cell model and supplier"):
-        if len(HARMFUL.findall(value)) >= 2 or EXTINGUISHING.search(value):
-            draft.preserve(label, value, coordinate, "疑似填入其他字段的内容")
+    elif key in REVIEW_FIELDS["cell"]:
+        if len(HARMFUL.findall(value)) >= 2:
+            draft.preserve(label, value, coordinate, "疑似填入有害物质清单，请核对字段是否错位")
+        elif EXTINGUISHING.search(value):
+            draft.preserve(label, value, coordinate, "疑似填入灭火说明，请核对字段是否错位")
         else:
             draft.set_custom("composition", label, value)
-    elif key in ("受限/有害物质名称及浓度", "有害物质声明", "hazardous substances"):
+    elif key in REVIEW_FIELDS["substances"]:
         if not HARMFUL.search(value) and len(MATERIALS.findall(value)) >= 2:
             draft.preserve(label, value, coordinate, "疑似填入材料清单，请核对字段是否错位")
         else:
             draft.set_field("substances", "statement", label, value, coordinate)
-    elif key in ("临界原材料", "关键原材料", "critical raw materials"):
+    elif key in REVIEW_FIELDS["materials"]:
         if EXTINGUISHING.search(value):
             draft.preserve(label, value, coordinate, "疑似填入灭火说明，请核对字段是否错位")
         else:
             draft.set_field("composition", "description", label, value, coordinate)
-    elif key in ("灭火介质/火灾类别", "可用灭火剂", "extinguishing agent"):
+    elif key in REVIEW_FIELDS["extinguishing"]:
         draft.set_field("extinguishing", "instructions", label, value, coordinate)
-    elif key in ("回收料含量", "recycled content", "recycled content, %"):
-        if "%" in value or "％" in value or NUMERIC.fullmatch(value):
+    elif key in REVIEW_FIELDS["recycling"]:
+        if REPORT_NUMBER.match(value):
+            draft.preserve(label, value, coordinate, "疑似填入 UN38.3 报告编号，请核对字段是否错位")
+        elif "%" in value or "％" in value or NUMERIC.fullmatch(value):
             draft.set_custom("composition", label, value)
         else:
             draft.preserve(label, value, coordinate, "未填写可识别的比例")
-    elif key in ("un38.3 报告编号", "un38.3 report no"):
+    elif key in REVIEW_FIELDS["reports"]:
         if "无编号" in value or EXAMPLE_ID.fullmatch(value):
             draft.preserve(label, value, coordinate, "可能是示例或未提供有效编号")
         else:
@@ -415,8 +441,12 @@ def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coo
 
 def import_value(draft: ModelDraft, group: str, label: str, value: str, coordinate: str) -> None:
     key = field_key(label)
-    if key in OUTSIDE_SCOPE:
-        draft.warnings.append(f"{coordinate}「{label}」不参与导入，请在对应页面维护。")
+    if match_field(key, REVIEW_FIELDS):
+        draft.review_fields.append({"cell": coordinate, "label": label, "value": value})
+    if key in QR_LINKS:
+        draft.warnings.append(f"{coordinate}「{label}」不导入。正式链接由系统生成，历史链接请单独登记。")
+    elif key in ("颜色", "colour", "color"):
+        draft.warnings.append(f"{coordinate}「{label}」不参与导入。需要自动建档时请填写「本批次生产颜色」。")
     elif key in AMBIGUOUS_MODEL:
         draft.row = int(coordinate.lstrip("C"))
         draft.errors.append(f"{coordinate}「{label}」请将字段名改为品牌型号或工厂型号，并分开填写。")

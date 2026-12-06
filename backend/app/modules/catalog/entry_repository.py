@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 from hashlib import sha256
+from secrets import choice
+from string import ascii_lowercase, digits
 from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
@@ -55,7 +57,7 @@ MODEL = Entry(
 )
 VARIANT = Entry(
     "variant", "model_variants", "variant_default", f"""
-    {COMMON_COLUMNS}, e.model_id, e.color_key, e.color_name,
+    {COMMON_COLUMNS}, e.model_id, e.color_key, e.color_name, e.route_slug,
     s.id AS default_subject_id,
     (SELECT count(*) FROM public.production_batches b
      WHERE b.brand_id = e.brand_id AND b.variant_id = e.id AND b.status <> 'deleted_test') AS batch_count
@@ -421,15 +423,21 @@ def creation_conflict(entry: Entry) -> ApiError:
 
 
 async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
+    if entry is VARIANT:
+        color_key = values.get("color_key")
+        values = {**values, "route_slug": None}
     statement = sql.SQL("INSERT INTO public.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING id").format(
         sql.Identifier(entry.table), sql.SQL(", ").join(map(sql.Identifier, values)),
         sql.SQL(", ").join(sql.Placeholder() for _ in values),
     )
-    result = await connection.execute(statement, list(values.values()))
-    row = await result.fetchone()
-    if row is None:
-        raise creation_conflict(entry)
-    return row[0]
+    for _ in range(5 if entry is VARIANT else 1):
+        if entry is VARIANT:
+            slug = "".join(choice(ascii_lowercase + digits) for _ in range(12))
+            values.update(route_slug=slug, color_key=color_key or slug)
+        result = await connection.execute(statement, list(values.values()))
+        if row := await result.fetchone():
+            return row[0]
+    raise creation_conflict(entry)
 
 
 async def insert_entry(
@@ -446,7 +454,8 @@ async def insert_entry(
         values.update(factory_model=body.factory_model, brand_model=body.brand_model,
                       model_key=body.model_key or f"m-{uuid4().hex}")
         if import_batch is not None:
-            values.update(import_batch_code=import_batch[0], import_manufacture_month=parse_manufacture_month(import_batch[1]))
+            code, month = import_batch
+            values.update(import_batch_code=code or None, import_manufacture_month=parse_manufacture_month(month) if month else None)
         if body.product_template_id is not None:
             source = template_snapshot or await read_product_template_source(
                 connection, brand_id, template_id=body.product_template_id,
@@ -457,8 +466,9 @@ async def insert_entry(
     elif entry is VARIANT:
         model_id = parent_id
         await check_parent(connection, MODEL, brand_id, parent_id, write=True)
-        values.update(model_id=parent_id, color_name=body.color_name, color_key=body.color_key or f"c-{uuid4().hex}")
+        values.update(model_id=parent_id, color_name=body.color_name, color_key=body.color_key)
     else:
+        source = template_snapshot
         variant_id = body.variant_id
         _, model_id = await check_parent(connection, VARIANT, brand_id, variant_id, write=True)
         await check_parent(connection, MODEL, brand_id, model_id, write=True)

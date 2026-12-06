@@ -2,7 +2,11 @@ import type { ModelImportPreview } from '#/api/core/model-import';
 
 import { describe, expect, it } from 'vitest';
 
-import { fileIssue, prepareImport } from './model-import-batch';
+import {
+  fileIssue,
+  prepareImport,
+  reviewImportRow,
+} from './model-import-batch';
 
 function preview(): ModelImportPreview {
   return {
@@ -60,6 +64,65 @@ describe('型号 Excel 整批导入', () => {
         manufacture_month: '2026-12',
       },
     ]);
+  });
+  it.each([
+    ['', ''],
+    ['00067-A', ''],
+    ['', '2026-12'],
+  ])('未填颜色时允许批号和年月分别留空 [%s, %s]', (number, month) => {
+    const input = preview();
+    Object.assign(input.items[0]!, {
+      color_names: [],
+      color_matches: [],
+      existing_model_id: null,
+      batch_number: number,
+      manufacture_month: month,
+    });
+    expect(prepareImport(input).batch?.items[0]).toMatchObject({
+      batch_number: number,
+      manufacture_month: month,
+      color_matches: [],
+      existing_model_id: null,
+    });
+  });
+  it('确认导入时原样传递匹配结果，保留新增和复用颜色的顺序', () => {
+    const input = preview();
+    const row = input.items[0]!;
+    row.existing_model_id = 'model-1';
+    row.color_matches = row.color_names.map((name, i) => ({
+      name,
+      variant_id: i === 1 ? 'variant-1' : null,
+    }));
+    const item = prepareImport(input).batch?.items[0];
+    expect(reviewImportRow(row).colors).toEqual([
+      { name: '黑', reused: false },
+      { name: '白', reused: true },
+      { name: '蓝', reused: false },
+    ]);
+    expect(item).toMatchObject({
+      existing_model_id: 'model-1',
+      color_matches: row.color_matches,
+    });
+    expect(item).not.toHaveProperty('warnings');
+    expect(item).not.toHaveProperty('errors');
+  });
+  it('预检显示易错单元格原文并标红，不提交核对字段', () => {
+    const input = preview();
+    const row = input.items[0]!;
+    row.review_fields = [
+      { cell: 'C2', label: '电芯型号及供应商', value: 'TY 1066280' },
+      { cell: 'C28', label: '回收料含量', value: 'UN38.3-009' },
+    ];
+    row.errors = ['C28「回收料含量」疑似填入 UN38.3 报告编号'];
+    expect(reviewImportRow(row).fields).toMatchObject([
+      { invalid: false },
+      { invalid: true, value: 'UN38.3-009' },
+    ]);
+    expect(prepareImport(input).batch).toBeUndefined();
+    row.errors = [];
+    expect(prepareImport(input).batch?.items[0]).not.toHaveProperty(
+      'review_fields',
+    );
   });
   it('手动选品牌不能跳过表内必填项错误', () => {
     const input = preview();

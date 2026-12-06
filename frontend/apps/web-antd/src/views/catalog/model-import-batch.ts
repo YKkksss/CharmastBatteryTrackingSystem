@@ -2,12 +2,29 @@ import type {
   ModelImportInput,
   ModelImportIssue,
   ModelImportPreview,
+  ModelImportPreviewRow,
 } from '#/api/core/model-import';
 
 export interface ImportProblem {
   filename: string;
   reason: string;
   sheet?: string;
+}
+
+export function reviewImportRow(row: ModelImportPreviewRow) {
+  const matches = new Map(
+    row.color_matches?.map(({ name, variant_id }) => [name, variant_id]),
+  );
+  const colors = row.color_names.map((name) => ({
+    name,
+    reused: matches.has(name) ? Boolean(matches.get(name)) : undefined,
+  }));
+  const invalid = new Set(row.errors.map((error) => /^C\d+/u.exec(error)?.[0]));
+  const fields = row.review_fields?.map((field) => ({
+    ...field,
+    invalid: invalid.has(field.cell),
+  }));
+  return { colors, fields };
 }
 
 export function collectProblems(
@@ -41,6 +58,8 @@ export function prepareImport(
     batch_number: row.batch_number,
     manufacture_month: row.manufacture_month,
     color_names: row.color_names,
+    color_matches: row.color_matches,
+    existing_model_id: row.existing_model_id,
     locale: row.locale,
     basic_info: row.basic_info,
     content: row.content,

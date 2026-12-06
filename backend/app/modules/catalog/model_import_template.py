@@ -45,7 +45,15 @@ def apply_import_template(row: dict, snapshot: dict) -> dict:
         if custom:
             current["custom"] = merge_custom_fields(current.get("custom", []), custom)
     if excel.get("custom_sections"):
-        merged["custom_sections"] = [*merged.get("custom_sections", []), *excel["custom_sections"]]
+        custom_sections = merged.setdefault("custom_sections", [])
+        for incoming in excel["custom_sections"]:
+            title = incoming["title"]
+            matches = [section for section in custom_sections if section["title"] == title]
+            if title in {"英国授权代表", "进口商信息"} and len(matches) == 1:
+                target = matches[0]
+                target["fields"] = merge_custom_fields(target["fields"], incoming["fields"])
+            else:
+                custom_sections.append(incoming)
     for key in list(merged.get("removed_sections", [])):
         if key in filled_sections:
             merged["removed_sections"].remove(key)
