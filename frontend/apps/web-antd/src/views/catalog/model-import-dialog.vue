@@ -417,21 +417,9 @@ defineExpose({ open });
         show-icon
         type="warning"
       />
-      <div class="flex flex-wrap items-center gap-2">
-        <Button
-          :disabled="!brandId || !files.length || saving"
-          :loading="Boolean(previewRequest)"
-          @click="preview"
-        >
-          <template #icon
-            ><Search aria-hidden="true" class="size-4"
-          /></template>
-          {{ $t('model-import.preview') }}
-        </Button>
-        <p v-if="rows.length" class="m-0 text-sm text-muted-foreground">
-          {{ $t('model-import.reviewHint') }}
-        </p>
-      </div>
+      <p v-if="rows.length" class="m-0 text-sm text-muted-foreground">
+        {{ $t('model-import.reviewHint') }}
+      </p>
       <Alert v-if="error" :message="error" show-icon type="error" />
       <Alert
         v-if="validationError"
@@ -559,7 +547,11 @@ defineExpose({ open });
     </div>
     <template #footer>
       <div class="flex flex-wrap items-center justify-end gap-2">
-        <span v-if="rows.length" class="me-auto text-sm text-muted-foreground">
+        <span
+          v-if="rows.length"
+          class="me-auto text-start text-sm text-muted-foreground"
+          role="status"
+        >
           {{
             checked || !selectedRows.length || validationError
               ? $t('model-import.selected', {
@@ -569,11 +561,24 @@ defineExpose({ open });
               : $t('model-import.checking')
           }}
         </span>
+        <span
+          v-else-if="
+            brandId &&
+            files.length &&
+            !previewRequest &&
+            !error &&
+            !fileErrors.length
+          "
+          class="me-auto text-start text-sm text-muted-foreground"
+        >
+          {{ $t('model-import.previewHint') }}
+        </span>
         <Button :disabled="saving" @click="dismiss">
           <template #icon><X aria-hidden="true" class="size-4" /></template>
           {{ $t('catalog.cancel') }}
         </Button>
         <Button
+          v-if="rows.length"
           type="primary"
           :disabled="!canSave"
           :loading="saving"
@@ -581,6 +586,18 @@ defineExpose({ open });
         >
           <template #icon><Check aria-hidden="true" class="size-4" /></template>
           {{ $t('model-import.confirm') }}
+        </Button>
+        <Button
+          v-else
+          type="primary"
+          :disabled="!brandId || !files.length"
+          :loading="Boolean(previewRequest)"
+          @click="preview"
+        >
+          <template #icon
+            ><Search aria-hidden="true" class="size-4"
+          /></template>
+          {{ $t('model-import.preview') }}
         </Button>
       </div>
     </template>

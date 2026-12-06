@@ -7,6 +7,7 @@
   "removeFile": "Remove file {filename}",
   "rejected": "Skipped files with invalid formats, limits, or duplicate names.",
   "preview": "Check files",
+  "previewHint": "Check the files to review the models before importing.",
   "recheck": "Check again",
   "reviewHint": "Review the source and the data to import. Enter the factory and brand model names, or deselect rows to skip.",
   "source": "Source",

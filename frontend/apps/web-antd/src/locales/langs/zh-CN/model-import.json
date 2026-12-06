@@ -7,6 +7,7 @@
   "removeFile": "移除文件 {filename}",
   "rejected": "已跳过格式、大小、数量超限或同名的文件。",
   "preview": "预检查",
+  "previewHint": "点击预检查，读取并核对要导入的型号资料。",
   "recheck": "重新校验",
   "reviewHint": "请核对原表的型号与已带入的资料，补齐工厂型号、品牌型号，或取消勾选暂缓导入的行。",
   "source": "来源",
