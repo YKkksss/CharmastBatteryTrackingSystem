@@ -548,6 +548,8 @@ ETag: "1"
 
 `delivery=package` 时，`qr-export.zip` 根目录保留原文件名的 PNG、SVG、`manifest.csv` 和 `verification.json`，另附 `manifest.xlsx`。该工作簿每批一行，「二维码」列嵌入对应批次已核验的 PNG，实际批号按文本写入并保留前导零。Excel 仅随 ZIP 下载，Q06 和 Q07 的独立产物 ID 保持不变。
 
+提前印刷使用同一创建接口，提交 `purpose=preprint` 及以批次 ID 为键的 `confirmed_hosts`。管理端从批次链接读取可确认的 `preprint_host` 及拦截原因 `preprint_blocked_reason`。服务器核对确认值与登记的量产批次域名，在同一事务内补齐固定地址并排队出码。已有永久地址沿用。预印逐图独立解码，文件名带 `PREPRINT-`，逐批结果以 `sample_status=pending_publication` 表示本次未做线上回读。首次生成印刷码记录 `preprinted_at`，常规发布核验与签发字段仍由原流程维护。
+
 02.06 只完成占位。02.07 的 Q03/Q03A 只登记旧码和兼容路径，不解析公开旧码、不切换真实域名、不做回扫；03.05 才让公开页按当前激活快照提供内容并在 Q02 中返回 `publication_id`；04.01 完成首批真实域名、DNS 和 HTTPS 发布；04.02 实际签发二维码并写 `issued_at`；04.03 生成批量码包；04.04 完成独立解码与线上身份核验，更新链接响应和核验记录中的 `verified_at`、`verification_status`。后续段落保留这些完整设计，不在 02.06 提前执行。
 
 #### 历史旧码登记（Q03/Q03A，02.07）

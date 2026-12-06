@@ -18,7 +18,7 @@ from app.modules.catalog.publication_store import PublicationError, ReleaseRoute
 from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
 from app.modules.catalog.qr_images import QR_ERROR_LEVEL, QR_IMAGE_STANDARD, QR_QUIET_ZONE, QrDecodeError, encode_qr, verify_qr
-from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, safety_block, selection_pin, worker_links
+from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, preprint_identity, safety_block, selection_pin, worker_links
 from app.modules.catalog.qr_workbook import write_qr_workbook
 
 
@@ -32,7 +32,7 @@ CSV_COLUMNS = (
     "brand", "model", "color", "manufacture_month", "batch_code", "batch_id", "url",
     "publication_id", "exported_at", "test_only", "png_file", "png_sha256", "png_status",
     "svg_file", "svg_sha256", "svg_status", "sample_status",
-    "qr_version", "qr_error_level", "qr_modules", "qr_quiet_zone",
+    "qr_version", "qr_error_level", "qr_modules", "qr_quiet_zone", "purpose",
 )
 
 
@@ -49,6 +49,10 @@ def export_root(root: Path) -> Path:
 
 def export_folder(root: Path, job_id: UUID) -> Path:
     return export_root(root) / job_id.hex
+
+
+def artifact_prefix(payload: dict) -> str:
+    return ("TEST-" if payload["test_only"] else "") + ("PREPRINT-" if payload.get("purpose") == "preprint" else "")
 
 
 def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
@@ -69,7 +73,10 @@ def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: st
             VALUES (%s, 'employee', %s, %s, 'qr_export', %s, 'batch_qr_export', %s, %s, %s)
         """, (
             payload["actor_id"], payload["actor_name"], brand_id, str(job_id), outcome,
-            Jsonb({"count": count, "delivery": payload["delivery"], "test_only": payload["test_only"], "error": code}),
+            Jsonb({
+                "count": count, "delivery": payload["delivery"], "test_only": payload["test_only"], "error": code,
+                "purpose": payload.get("purpose", "publication"),
+            }),
             payload["request_id"],
         ))
 
@@ -79,14 +86,15 @@ def check_current(connection, payload: dict) -> list[dict]:
     pins = {pin["batch_id"]: pin for pin in payload["pins"]}
     if len(rows) != len(pins):
         raise QrExportFailure("QR_SELECTION_CHANGED")
+    purpose = payload.get("purpose", "publication")
     for row in rows:
-        pin = selection_pin(row)
-        if safety_block(row, isolation=payload["test_only"]) or pin != pins[pin["batch_id"]]:
+        pin = selection_pin(row, purpose=purpose)
+        if not pin["url"] or safety_block(row, isolation=payload["test_only"], purpose=purpose) or pin != pins.get(pin["batch_id"]):
             raise QrExportFailure("QR_SELECTION_CHANGED", [{"batch_id": pin["batch_id"], "error": "QR_SELECTION_CHANGED"}])
     return rows
 
 
-def lock_selected(connection, batch_ids: list[str]) -> None:
+def lock_selected(connection, batch_ids: list[str], *, preprint: bool) -> None:
     connection.execute("""
         SELECT b.id FROM public.production_batches b
         JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
@@ -94,12 +102,16 @@ def lock_selected(connection, batch_ids: list[str]) -> None:
         JOIN public.brand_workspaces w ON w.id = b.brand_id
         WHERE b.id = ANY(%s::uuid[]) ORDER BY b.id FOR UPDATE OF b FOR SHARE OF v, m, w
     """, (batch_ids,)).fetchall()
-    connection.execute("""
+    head_join = "" if preprint else (
+        "JOIN public.batch_publication_heads h ON h.brand_id = r.brand_id AND h.batch_id = r.batch_id"
+    )
+    shared = "d" if preprint else "d, h"
+    connection.execute(f"""
         SELECT r.id FROM public.batch_routes r
         JOIN public.brand_domains d ON d.brand_id = r.brand_id AND d.id = r.domain_id
-        JOIN public.batch_publication_heads h ON h.brand_id = r.brand_id AND h.batch_id = r.batch_id
+        {head_join}
         WHERE r.batch_id = ANY(%s::uuid[]) AND r.kind = 'primary'
-        ORDER BY r.batch_id FOR UPDATE OF r FOR SHARE OF d, h
+        ORDER BY r.batch_id FOR UPDATE OF r FOR SHARE OF {shared}
     """, (batch_ids,)).fetchall()
 
 
@@ -176,27 +188,33 @@ def build_files(
     directory: Path, rows: list[dict], payload: dict, *,
     publication_root: Path, verify_port: int, verify_ca_file: Path | None,
 ) -> tuple[list[dict], list[str]]:
-    samples = sample_batch_ids(rows)
-    try:
-        tls = ssl.create_default_context(cafile=str(verify_ca_file) if verify_ca_file else None)
-    except OSError as error:
-        raise QrExportFailure("PUBLICATION_ONLINE_TLS") from error
+    purpose = payload.get("purpose", "publication")
+    preprint = purpose == "preprint"
+    samples = set() if preprint else sample_batch_ids(rows)
+    tls = None
+    if samples:
+        try:
+            tls = ssl.create_default_context(cafile=str(verify_ca_file) if verify_ca_file else None)
+        except OSError as error:
+            raise QrExportFailure("PUBLICATION_ONLINE_TLS") from error
     deadline = monotonic() + VERIFY_SECONDS
     exported_at = datetime.now(timezone.utc).isoformat()
     items: list[dict] = []
     failure_code = None
     test_only = payload["test_only"]
     package = payload["delivery"] == "package"
+    prefix = artifact_prefix(payload)
     with ZipFile(directory / "qr-export.zip", "w", ZIP_DEFLATED) as archive:
         for row in rows:
-            pin = selection_pin(row)
-            identity = row["published_identity"]
-            stem = ("TEST-" if test_only else "") + f'b-{row["batch_id"].hex}'
+            pin = selection_pin(row, purpose=purpose)
+            identity = preprint_identity(row) if preprint else row["published_identity"]
+            stem = f'{prefix}b-{row["batch_id"].hex}'
             item = {
                 "brand": identity["brand_name"], "model": identity["model"], "color": identity["color"],
                 "manufacture_month": identity["manufacture_month"], "batch_code": identity["batch_code"],
-                "batch_id": pin["batch_id"], "url": pin["url"], "publication_id": pin["publication_id"],
-                "exported_at": exported_at, "test_only": test_only, "sample_status": "not_sampled",
+                "batch_id": pin["batch_id"], "url": pin["url"], "publication_id": pin.get("publication_id"),
+                "exported_at": exported_at, "test_only": test_only, "purpose": purpose,
+                "sample_status": "pending_publication" if preprint else "not_sampled",
             }
             try:
                 images = encode_qr(pin["url"])
@@ -231,7 +249,7 @@ def build_files(
                     archive.writestr(name, image)
                 else:
                     (directory / f"batch.{file_format}").write_bytes(image)
-            if row["batch_id"] in samples:
+            if tls is not None and row["batch_id"] in samples:
                 try:
                     verify_online(row, pin, publication_root=publication_root, port=verify_port, tls=tls, deadline=deadline)
                     item["sample_status"] = "passed"
@@ -260,6 +278,7 @@ def build_qr_export(
         raise QrExportFailure("QR_ENVIRONMENT_MISMATCH")
     if not actor_current(connection, payload):
         raise QrExportFailure("QR_ACCESS_CHANGED")
+    preprint = payload.get("purpose") == "preprint"
     rows = check_current(connection, payload)
     parent = export_root(root)
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -271,17 +290,24 @@ def build_qr_export(
         )
         if not actor_current(connection, payload, lock=True):
             raise QrExportFailure("QR_ACCESS_CHANGED")
-        lock_selected(connection, payload["batch_ids"])
+        lock_selected(connection, payload["batch_ids"], preprint=preprint)
         check_current(connection, payload)
         if not payload["test_only"]:
-            connection.execute("""
-                UPDATE public.batch_routes r SET state = 'serving',
-                    issued_at = COALESCE(issued_at, clock_timestamp()), qr_verified_at = clock_timestamp(),
-                    qr_confirmation_id = p.publication_id, version = version + 1
-                FROM unnest(%s::uuid[], %s::uuid[]) AS p(route_id, publication_id)
-                WHERE r.id = p.route_id
-            """, ([pin["route_id"] for pin in payload["pins"]], [pin["publication_id"] for pin in payload["pins"]]))
-        label = ("TEST-" if payload["test_only"] else "") + (
+            if preprint:
+                connection.execute("""
+                    UPDATE public.batch_routes
+                    SET preprinted_at = clock_timestamp(), version = version + 1
+                    WHERE id = ANY(%s::uuid[]) AND preprinted_at IS NULL
+                """, ([pin["route_id"] for pin in payload["pins"]],))
+            else:
+                connection.execute("""
+                    UPDATE public.batch_routes r SET state = 'serving',
+                        issued_at = COALESCE(issued_at, clock_timestamp()), qr_verified_at = clock_timestamp(),
+                        qr_confirmation_id = p.publication_id, version = version + 1
+                    FROM unnest(%s::uuid[], %s::uuid[]) AS p(route_id, publication_id)
+                    WHERE r.id = p.route_id
+                """, ([pin["route_id"] for pin in payload["pins"]], [pin["publication_id"] for pin in payload["pins"]]))
+        label = artifact_prefix(payload) + (
             f'b-{rows[0]["batch_id"].hex}' if payload["delivery"] == "single" else f"qr-{job_id.hex}"
         )
         artifacts = collect_artifacts(directory, files, label)

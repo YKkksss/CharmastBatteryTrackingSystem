@@ -38,6 +38,19 @@
   "previewFailed": "Unable to load the verified QR code. Export it again.",
   "retry": "Export again",
   "errorCode": "The export failed with code {code}",
+  "preprint": {
+    "single": "Generate print code early",
+    "exportPackage": "Export early print codes",
+    "confirmButton": "Confirm domain and generate",
+    "confirmHint": "Check the production domain before confirming. It will be saved in the permanent batch link and reused on publication. The scan page is verified after it goes live.",
+    "domain": "Production domain {host}",
+    "selection": "Print codes will be generated for the {count} selected batches.",
+    "eligible": "Early printing available",
+    "preprinted": "Print code generated",
+    "pending": "These print codes use permanent batch links. Online verification follows publication.",
+    "verified": "QR image verified",
+    "runTitle": "Print code export results"
+  },
   "state": {
     "unassigned": "Unassigned",
     "reserved": "Registered",
@@ -48,7 +61,8 @@
     "not_checked": "Unchecked",
     "passed": "Passed",
     "failed": "Failed",
-    "not_sampled": "Not sampled"
+    "not_sampled": "Not sampled",
+    "pending_publication": "Online verification pending"
   },
   "block": {
     "test_batch": "Test batch",

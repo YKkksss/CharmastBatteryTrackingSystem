@@ -10,8 +10,10 @@ from starlette.responses import FileResponse
 
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
+from app.modules.catalog.batch_links import reserve_batch_link
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, write_brand_audit
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
+from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD
 from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, list_links, public_link, safety_block, selected_links, selection_pin
 from app.modules.catalog.qr_tasks import ARTIFACT_TYPES, artifact_sha256, export_folder
@@ -40,6 +42,8 @@ class QrSelection(EntryInput):
 class QrExportInput(EntryInput):
     delivery: Literal["single", "package"]
     selection: QrSelection
+    purpose: Literal["publication", "preprint"] = "publication"
+    confirmed_hosts: Annotated[dict[UUID, str], Field(max_length=MAX_QR_BATCHES)] | None = None
 
     @model_validator(mode="after")
     def validate_selection(self):
@@ -48,12 +52,19 @@ class QrExportInput(EntryInput):
             raise ValueError("批次选择不能重复。")
         if self.delivery == "single" and len(ids) != 1:
             raise ValueError("单批下载只能选择一个批次。")
+        if self.purpose == "preprint":
+            if self.confirmed_hosts is None or set(self.confirmed_hosts) != set(ids):
+                raise ValueError("请核对所选批次的全部印刷域名。")
+            if any(canonical_public_host(host) != host for host in self.confirmed_hosts.values()):
+                raise ValueError("请核对印刷域名。")
+        elif self.confirmed_hosts is not None:
+            raise ValueError("印刷域名仅用于提前出码。")
         return self
 
 
 class QrItemsQuery(PaginationQuery):
     decode_status: Literal["passed", "failed"] | None = None
-    sample_status: Literal["passed", "failed", "not_sampled"] | None = None
+    sample_status: Literal["passed", "failed", "not_sampled", "pending_publication"] | None = None
 
 
 def test_environment(request: Request) -> bool:
@@ -83,25 +94,46 @@ async def get_batch_qr_link(request: Request, batch_id: UUID, session: Admin):
             raise ApiError(404, "RESOURCE_NOT_FOUND", "找不到该批次。")
         row = rows[0]
         link = public_link(row, isolation=test_only)
-        run_id = None
-        if link["blocked_reason"] is None:
+        run_ids = {"publication": None, "preprint": None}
+        for purpose in run_ids:
+            if row["route_id"] is None or safety_block(row, isolation=test_only, purpose=purpose):
+                continue
             identity = {
                 "actor_id": str(session.user_id), "batch_ids": [str(batch_id)],
-                "delivery": "single", "pins": [selection_pin(row)], "test_only": test_only,
+                "delivery": "single", "pins": [selection_pin(row, purpose=purpose)], "test_only": test_only,
                 "image_standard": QR_IMAGE_STANDARD,
             }
             result = await connection.execute("""
                 SELECT id FROM public.background_jobs
                 WHERE kind = %s AND payload @> %s
+                  AND COALESCE(payload->>'purpose', 'publication') = %s
                   AND (state IN ('queued', 'running')
                        OR (state = 'succeeded' AND result->>'image_standard' = %s
                            AND finished_at + %s * interval '1 day' > CURRENT_TIMESTAMP))
                 ORDER BY created_at DESC, id DESC LIMIT 1
-            """, (QR_JOB, Jsonb(identity), QR_IMAGE_STANDARD, RETENTION_DAYS))
+            """, (QR_JOB, Jsonb(identity), purpose, QR_IMAGE_STANDARD, RETENTION_DAYS))
             previous = await result.fetchone()
             if previous:
-                run_id = previous[0]
-    return success(request, {"link": link, "single_run_id": run_id, "test_only": test_only})
+                run_ids[purpose] = previous[0]
+    return success(request, {
+        "link": link, "single_run_id": run_ids["publication"], "preprint_run_id": run_ids["preprint"], "test_only": test_only,
+    })
+
+
+def check_export_rows(
+    rows: list[dict], batch_ids: list[UUID], *, isolation: bool, purpose: str, hosts: dict[str, str] | None,
+) -> None:
+    if len(rows) != len(batch_ids):
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "所选批次中有记录已无法访问。")
+    blocked = [
+        {"batch_id": row["batch_id"], "reason": reason}
+        for row in rows
+        if (reason := safety_block(row, isolation=isolation, purpose=purpose))
+    ]
+    if blocked:
+        raise ApiError(409, "QR_NOT_READY", "所选批次中有记录尚未达到二维码导出条件。", details={"items": blocked})
+    if hosts is not None and any(hosts[str(row["batch_id"])] != row["preprint_host"] for row in rows):
+        raise ApiError(409, "PREPRINT_DOMAIN_CHANGED", "印刷域名已变化，请重新核对所选批次的域名。")
 
 
 @router.post(EXPORTS, status_code=202)
@@ -111,6 +143,8 @@ async def create_qr_export(request: Request, body: QrExportInput, session: Admin
     batch_ids = sorted(body.selection.batch_ids)
     selection = [str(batch_id) for batch_id in batch_ids]
     test_only = test_environment(request)
+    purpose = body.purpose
+    hosts = {str(batch_id): host for batch_id, host in body.confirmed_hosts.items()} if body.confirmed_hosts else None
     async with brand_connection(request) as connection, connection.transaction():
         await lock_brand_admin(connection, session)
         await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (job_key,))
@@ -120,22 +154,29 @@ async def create_qr_export(request: Request, body: QrExportInput, session: Admin
         previous = await existing.fetchone()
         if previous:
             run_id, payload = previous
-            if (payload["batch_ids"], payload["delivery"], payload["test_only"]) != (selection, body.delivery, test_only):
+            if (
+                payload["batch_ids"], payload["delivery"], payload["test_only"],
+                payload.get("purpose", "publication"), payload.get("confirmed_hosts"),
+            ) != (selection, body.delivery, test_only, purpose, hosts):
                 raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔二维码导出。")
         else:
             rows = await selected_links(connection, batch_ids)
-            if len(rows) != len(batch_ids):
-                raise ApiError(404, "RESOURCE_NOT_FOUND", "所选批次中有记录已无法访问。")
-            blocked = [
-                {"batch_id": row["batch_id"], "reason": reason}
-                for row in rows if (reason := safety_block(row, isolation=test_only))
-            ]
-            if blocked:
-                raise ApiError(409, "QR_NOT_READY", "所选批次中有记录尚未达到二维码导出条件。", details={"items": blocked})
+            check_export_rows(rows, batch_ids, isolation=test_only, purpose=purpose, hosts=hosts)
+            if hosts is not None:
+                for row in sorted(rows, key=lambda item: (item["brand_id"], item["batch_id"])):
+                    if row["route_id"] is None:
+                        await reserve_batch_link(
+                            connection, row["brand_id"], row["batch_id"], session, request.state.request_id,
+                            preprint_host=hosts[str(row["batch_id"])],
+                        )
+                rows = await selected_links(connection, batch_ids)
+                check_export_rows(rows, batch_ids, isolation=test_only, purpose=purpose, hosts=hosts)
             payload = {
                 "actor_id": str(session.user_id), "actor_name": session.display_name, "auth_version": session.auth_version,
                 "request_id": request.state.request_id, "batch_ids": selection,
-                "pins": [selection_pin(row) for row in rows], "delivery": body.delivery, "test_only": test_only,
+                "pins": [selection_pin(row, purpose=purpose) for row in rows], "delivery": body.delivery, "test_only": test_only,
+                "purpose": purpose,
+                **({"confirmed_hosts": hosts} if hosts is not None else {}),
                 "image_standard": QR_IMAGE_STANDARD,
             }
             created = await connection.execute("""
@@ -177,6 +218,7 @@ async def get_qr_export(request: Request, run_id: UUID, session: Admin):
     return success(request, {
         **job, "batch_ids": payload["batch_ids"], "total": len(payload["batch_ids"]),
         "delivery": payload["delivery"], "test_only": payload["test_only"],
+        "purpose": payload.get("purpose", "publication"), "confirmed_hosts": payload.get("confirmed_hosts"),
         "requires_regeneration": outdated,
     })
 
@@ -229,8 +271,9 @@ async def download_qr_artifact(
         if payload["test_only"] != test_environment(request):
             raise ApiError(409, "QR_ENVIRONMENT_MISMATCH", "二维码文件来自另一种核验环境。")
         rows = await selected_links(connection, [UUID(batch_id) for batch_id in payload["batch_ids"]])
-        if [selection_pin(row) for row in rows] != payload["pins"] or any(
-            safety_block(row, isolation=payload["test_only"]) for row in rows
+        purpose = payload.get("purpose", "publication")
+        if [selection_pin(row, purpose=purpose) for row in rows] != payload["pins"] or any(
+            safety_block(row, isolation=payload["test_only"], purpose=purpose) for row in rows
         ):
             raise ApiError(409, "QR_SELECTION_CHANGED", "批次发布状态或版本已变化，请重新导出。")
         path = export_folder(request.app.state.settings.file_root, run_id) / artifact_id
@@ -245,7 +288,7 @@ async def download_qr_artifact(
                 await write_brand_audit(
                     connection, request.state.request_id, session, brand_id,
                     action="batch_qr_download", object_kind="qr_export", object_id=run_id,
-                    changes={"artifact": artifact_id, "test_only": payload["test_only"]},
+                    changes={"artifact": artifact_id, "test_only": payload["test_only"], "purpose": purpose},
                 )
     return FileResponse(
         path, filename=artifact["filename"], media_type=ARTIFACT_TYPES[artifact_id],

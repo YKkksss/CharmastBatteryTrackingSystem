@@ -7,10 +7,14 @@ from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audit
 from app.modules.catalog.entry_repository import resource_not_found
-from app.modules.catalog.identity import BatchIdentity, BrandDomainBinding, IdentityInputError, propose_batch_route
+from app.modules.catalog.identity import (
+    BatchIdentity, BatchRouteAddress, BrandDomainBinding, IdentityInputError, canonical_public_host,
+    production_host, propose_batch_route, short_batch_path,
+)
 
 
 ROUTE_COLUMNS = "id, domain_id, host, exact_path, issued_query, state, version, issued_at"
+PLANNED_DOMAIN_ORDER = "(state = 'verified' AND active_for_new_routes) DESC, created_at, id"
 
 
 async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bool = False) -> dict:
@@ -19,7 +23,7 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
         await cursor.execute(f"""
             SELECT e.brand_id, e.id AS batch_id, v.model_id, v.id AS variant_id,
                    v.route_slug AS color_slug, e.route_slug AS batch_slug,
-                   m.brand_model AS product_label, v.color_name AS color_label, e.batch_code,
+                   m.brand_model AS product_label, v.color_name AS color_label, e.batch_code, e.usage_class,
                    e.lock_version + v.lock_version + m.lock_version AS identity_version,
                    e.status AS batch_status, v.status AS variant_status,
                    m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route,
@@ -81,31 +85,48 @@ async def read_batch_link(connection, brand_id: UUID, batch_id: UUID) -> dict:
 
 async def reserve_batch_link(
     connection, brand_id: UUID, batch_id: UUID, session: StaffSession, request_id: str,
+    *, preprint_host: str | None = None,
 ) -> tuple[dict, bool]:
     await lock_brand_admin(connection, session)
     target = await route_target(connection, brand_id, batch_id, locked=True)
     existing = await current_route(connection, brand_id, batch_id)
     if existing:
+        if preprint_host is not None and existing["host"] != preprint_host:
+            raise ApiError(409, "PREPRINT_DOMAIN_CHANGED", "该批次的固定地址已分配，请重新核对印刷域名。")
         return await read_batch_link(connection, brand_id, batch_id), False
 
     if any(target[key] != "active" for key in ("brand_status", "model_status", "variant_status", "batch_status")):
         raise ApiError(409, "STATE_CONFLICT", "只有启用品牌、型号和颜色下的有效批次可以分配固定链接。")
 
-    result = await connection.execute("""
-        SELECT id, brand_id, host FROM public.brand_domains
-        WHERE brand_id = %s AND state = 'verified' AND active_for_new_routes
-          AND tls_expires_at > CURRENT_TIMESTAMP
-        FOR NO KEY UPDATE
-    """, (brand_id,))
+    if preprint_host is not None:
+        if target["usage_class"] != "production" or not production_host(preprint_host):
+            raise ApiError(409, "QR_NOT_READY", "提前印刷需要量产批次及已登记的正式品牌域名。")
+        result = await connection.execute(f"""
+            SELECT id, brand_id, host FROM public.brand_domains
+            WHERE brand_id = %s AND state <> 'retired'
+            ORDER BY {PLANNED_DOMAIN_ORDER} LIMIT 1 FOR NO KEY UPDATE
+        """, (brand_id,))
+    else:
+        result = await connection.execute("""
+            SELECT id, brand_id, host FROM public.brand_domains
+            WHERE brand_id = %s AND state = 'verified' AND active_for_new_routes
+              AND tls_expires_at > CURRENT_TIMESTAMP
+            FOR NO KEY UPDATE
+        """, (brand_id,))
     domain = await result.fetchone()
+    if preprint_host is not None and (domain is None or domain[2] != preprint_host):
+        raise ApiError(409, "PREPRINT_DOMAIN_CHANGED", "品牌子域名已变化或未配置，请重新核对印刷域名。")
     if domain is None:
         raise ApiError(409, "PUBLIC_DOMAIN_NOT_VERIFIED", "该品牌需要先启用已完成 DNS 和 HTTPS 验证的正式域名。")
 
     identity = BatchIdentity(brand_id, target["model_id"], target["variant_id"], batch_id)
     try:
-        address = propose_batch_route(
-            identity, BrandDomainBinding(domain[1], domain[2], True), target["color_slug"], target["batch_slug"],
-        )
+        if preprint_host is not None:
+            address = BatchRouteAddress(canonical_public_host(domain[2]), short_batch_path(target["color_slug"], target["batch_slug"]))
+        else:
+            address = propose_batch_route(
+                identity, BrandDomainBinding(domain[1], domain[2], True), target["color_slug"], target["batch_slug"],
+            )
     except IdentityInputError as exc:
         raise ApiError(409, exc.code, "该品牌的正式域名暂时不能用于分配固定链接。") from exc
 
@@ -132,7 +153,10 @@ async def reserve_batch_link(
     """, (session.user_id, brand_id, batch_id))
     await write_brand_audit(
         connection, request_id, session, brand_id, action="batch_route_reserve", object_kind="batch_routes",
-        object_id=route["id"], changes={"batch_id": batch_id, "canonical_url": address.url},
+        object_id=route["id"], changes={
+            "batch_id": batch_id, "canonical_url": address.url,
+            **({"purpose": "preprint"} if preprint_host is not None else {}),
+        },
     )
     target["identity_version"] += 1
     return link_view(target, route), True

@@ -38,6 +38,19 @@
   "previewFailed": "无法读取核验后的码图，请重新导出。",
   "retry": "重新导出",
   "errorCode": "本次导出未通过，原因代码 {code}",
+  "preprint": {
+    "single": "提前生成印刷码",
+    "exportPackage": "提前导出印刷码",
+    "confirmButton": "确认域名并生成",
+    "confirmHint": "请核对正式子域名。系统会将域名保存到批次固定地址，供后续发布使用。扫码页待上线后验证。",
+    "domain": "正式子域名 {host}",
+    "selection": "将为所选 {count} 个批次生成印刷码。",
+    "eligible": "可提前出码",
+    "preprinted": "已生成印刷码",
+    "pending": "提前印刷码采用批次固定地址，扫码页上线后仍需线上核验。",
+    "verified": "码图校验通过",
+    "runTitle": "印刷码导出结果"
+  },
   "state": {
     "unassigned": "未分配",
     "reserved": "已登记",
@@ -48,7 +61,8 @@
     "not_checked": "未核验",
     "passed": "通过",
     "failed": "失败",
-    "not_sampled": "未抽查"
+    "not_sampled": "未抽查",
+    "pending_publication": "线上待核验"
   },
   "block": {
     "test_batch": "测试批次",

@@ -69,7 +69,10 @@ def assert_qr_workbook(archive, items):
             assert cells[2].data_type == "s"
             assert cells[3].data_type == "s" and cells[3].number_format == "@"
             assert cells[6].value == item["url"] and cells[6].hyperlink.target == item["url"]
-            assert cells[7].value == ("测试包\n码图通过" if item["test_only"] else "码图通过")
+            expected_status = "测试包\n码图通过" if item["test_only"] else "码图通过"
+            if item.get("purpose") == "preprint":
+                expected_status += "\n线上待核验"
+            assert cells[7].value == expected_status
             assert [cell.value for cell in cells[8:10]] == [item["png_file"], item["svg_file"]]
             image = images[row_no - 1, 5]
             assert image.anchor.editAs == "twoCell"

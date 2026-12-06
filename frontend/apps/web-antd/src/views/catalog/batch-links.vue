@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { TableColumnsType, TableProps } from 'ant-design-vue';
 
-import type { BatchLink, QrDelivery } from '#/api/core/qr';
+import type { BatchLink, QrDelivery, QrPurpose } from '#/api/core/qr';
 
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -20,7 +20,12 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { maxQrBatches, qrApi } from '#/api/core/qr';
+import {
+  canPreprintLink,
+  maxQrBatches,
+  preprintOptions,
+  qrApi,
+} from '#/api/core/qr';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
@@ -55,8 +60,19 @@ const brandKey = computed(() => paramText(route.query.brand));
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
 const selections = shallowRef(new Map<string, BatchLink>());
+const selectedRows = computed(() => [...selections.value.values()]);
+const canExportSelection = computed(
+  () =>
+    selectedRows.value.length > 0 && selectedRows.value.every(canExportLink),
+);
+const canPreprintSelection = computed(
+  () =>
+    selectedRows.value.some((row) => !canExportLink(row)) &&
+    selectedRows.value.every(canPreprintLink),
+);
 const exportRows = shallowRef<BatchLink[]>([]);
 const delivery = ref<QrDelivery>('package');
+const exportPurpose = ref<QrPurpose>('publication');
 const saving = ref(false);
 const exportError = ref('');
 let requestKey = '';
@@ -131,7 +147,7 @@ const columns = computed<TableColumnsType<BatchLink>>(() => [
 const rowSelection = computed<TableProps<BatchLink>['rowSelection']>(() => ({
   selectedRowKeys: [...selections.value.keys()],
   preserveSelectedRowKeys: true,
-  getCheckboxProps: (row) => ({ disabled: Boolean(row.blocked_reason) }),
+  getCheckboxProps: (row) => ({ disabled: !canSelectLink(row) }),
   onChange(keys, rows) {
     if (keys.length > maxQrBatches) {
       message.warning($t('qr.selectionLimit', { count: maxQrBatches }));
@@ -144,7 +160,7 @@ const rowSelection = computed<TableProps<BatchLink>['rowSelection']>(() => ({
     selections.value = new Map(
       keys.flatMap((id) => {
         const row = available.get(String(id));
-        return row && !row.blocked_reason ? [[row.batch_id, row] as const] : [];
+        return row && canSelectLink(row) ? [[row.batch_id, row] as const] : [];
       }),
     );
   },
@@ -178,7 +194,7 @@ watch(data, (result) => {
   const next = new Map(selections.value);
   for (const row of result?.items ?? []) {
     if (next.has(row.batch_id)) {
-      if (row.blocked_reason) next.delete(row.batch_id);
+      if (!canSelectLink(row)) next.delete(row.batch_id);
       else next.set(row.batch_id, row);
     }
   }
@@ -232,9 +248,23 @@ async function copyLink(target: string | null) {
   }
 }
 
-function openExport(mode: QrDelivery, rows: BatchLink[]) {
-  if (!rows.length) return;
+function canExportLink(row: BatchLink) {
+  return row.blocked_reason === null;
+}
+
+function canSelectLink(row: BatchLink) {
+  return canExportLink(row) || canPreprintLink(row);
+}
+
+function openExport(
+  mode: QrDelivery,
+  rows: BatchLink[],
+  purpose: QrPurpose = 'publication',
+) {
+  const eligible = purpose === 'preprint' ? canPreprintLink : canExportLink;
+  if (!rows.length || !rows.every(eligible)) return;
   delivery.value = mode;
+  exportPurpose.value = purpose;
   exportRows.value = rows;
   requestKey = crypto.randomUUID();
   exportError.value = '';
@@ -250,6 +280,9 @@ async function submitExport() {
       exportRows.value.map((row) => row.batch_id),
       delivery.value,
       requestKey,
+      exportPurpose.value === 'preprint'
+        ? preprintOptions(exportRows.value)
+        : undefined,
     );
     saving.value = false;
     await confirmModalApi.close();
@@ -277,9 +310,16 @@ async function submitExport() {
   >
     <template #actions>
       <Button
+        :disabled="!canPreprintSelection"
+        @click="openExport('package', selectedRows, 'preprint')"
+      >
+        <template #icon><Download class="size-4" /></template>
+        {{ $t('qr.preprint.exportPackage') }}
+      </Button>
+      <Button
         type="primary"
-        :disabled="!selections.size"
-        @click="openExport('package', [...selections.values()])"
+        :disabled="!canExportSelection"
+        @click="openExport('package', selectedRows)"
       >
         <template #icon><Download class="size-4" /></template>
         {{ $t('qr.exportPackage') }}
@@ -433,9 +473,29 @@ async function submitExport() {
             >
           </template>
           <template v-else-if="column.key === 'readiness'">
-            <Tag v-if="record.blocked_reason" class="m-0">{{
-              $t('qr.block.' + record.blocked_reason)
-            }}</Tag>
+            <div
+              v-if="record.blocked_reason"
+              class="flex flex-wrap justify-center gap-1"
+            >
+              <Tag class="m-0">{{
+                $t('qr.block.' + record.blocked_reason)
+              }}</Tag>
+              <Tag
+                v-if="
+                  record.preprinted_at || canPreprintLink(record as BatchLink)
+                "
+                class="m-0"
+                color="warning"
+              >
+                {{
+                  $t(
+                    record.preprinted_at
+                      ? 'qr.preprint.preprinted'
+                      : 'qr.preprint.eligible',
+                  )
+                }}
+              </Tag>
+            </div>
             <Tag
               v-else
               :color="
@@ -469,12 +529,25 @@ async function submitExport() {
               <Button
                 size="small"
                 type="link"
-                :disabled="Boolean(record.blocked_reason)"
-                @click="openExport('single', [record as BatchLink])"
+                :disabled="!canSelectLink(record as BatchLink)"
+                @click="
+                  openExport(
+                    'single',
+                    [record as BatchLink],
+                    record.blocked_reason ? 'preprint' : 'publication',
+                  )
+                "
                 ><template #icon
                   ><Download aria-hidden="true" class="size-4"
                 /></template>
-                {{ $t('qr.single') }}
+                {{
+                  $t(
+                    record.blocked_reason &&
+                      canPreprintLink(record as BatchLink)
+                      ? 'qr.preprint.single'
+                      : 'qr.single',
+                  )
+                }}
               </Button>
             </div>
           </template>
@@ -496,8 +569,24 @@ async function submitExport() {
       open-auto-focus
       :fullscreen-button="false"
       :submitting="saving"
-      :confirm-text="$t('qr.createExport')"
-      :title="$t(delivery === 'single' ? 'qr.single' : 'qr.exportPackage')"
+      :confirm-text="
+        $t(
+          exportPurpose === 'preprint'
+            ? 'qr.preprint.confirmButton'
+            : 'qr.createExport',
+        )
+      "
+      :title="
+        $t(
+          exportPurpose === 'preprint'
+            ? delivery === 'single'
+              ? 'qr.preprint.single'
+              : 'qr.preprint.exportPackage'
+            : delivery === 'single'
+              ? 'qr.single'
+              : 'qr.exportPackage',
+        )
+      "
     >
       <Alert
         v-if="exportError"
@@ -513,8 +602,22 @@ async function submitExport() {
         show-icon
         type="warning"
       />
+      <Alert
+        v-if="exportPurpose === 'preprint'"
+        class="mb-3"
+        :message="$t('qr.preprint.confirmHint')"
+        show-icon
+        type="warning"
+      />
       <p class="mb-3 text-sm text-muted-foreground">
-        {{ $t('qr.confirmCopy', { count: exportRows.length }) }}
+        {{
+          $t(
+            exportPurpose === 'preprint'
+              ? 'qr.preprint.selection'
+              : 'qr.confirmCopy',
+            { count: exportRows.length },
+          )
+        }}
       </p>
       <ul
         class="max-h-64 space-y-2 overflow-y-auto rounded-md border border-border p-3"
@@ -525,7 +628,11 @@ async function submitExport() {
             {{ row.color_label }} · {{ row.batch_code }}</span
           >
           <div class="break-all text-xs text-muted-foreground">
-            {{ row.qr_url }}
+            {{
+              exportPurpose === 'preprint'
+                ? $t('qr.preprint.domain', { host: row.preprint_host })
+                : row.qr_url
+            }}
           </div>
         </li>
       </ul>

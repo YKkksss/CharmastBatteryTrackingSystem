@@ -239,7 +239,8 @@ async def delete_brand(connection, brand_id: UUID, expected: int, session, reque
                     SELECT 1 FROM public.batch_publication_heads h WHERE h.brand_id = target.brand_id
                 ) THEN 'published_brand'
                 WHEN EXISTS (
-                    SELECT 1 FROM public.batch_routes r WHERE r.brand_id = target.brand_id AND r.issued_at IS NOT NULL
+                    SELECT 1 FROM public.batch_routes r WHERE r.brand_id = target.brand_id
+                    AND (r.issued_at IS NOT NULL OR r.preprinted_at IS NOT NULL)
                 ) THEN 'issued_qr'
                 WHEN EXISTS (
                     SELECT 1 FROM public.legacy_qr_routes l WHERE l.brand_id = target.brand_id

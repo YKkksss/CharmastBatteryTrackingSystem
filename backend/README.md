@@ -224,6 +224,8 @@ docker compose --env-file docker/.env -f docker/docker-compose.yaml -f docker/do
 
 批量下载 `qr-export.zip` 后，根目录包含沿用原文件名的 PNG 和 SVG、UTF-8 清单 `manifest.csv`、原值核验记录 `verification.json` 和 Excel 清单 `manifest.xlsx`。Excel 每批一行，「二维码」列嵌入该批已核验的 PNG，实际批号按文本写入，保留前导零。Excel 仅随 ZIP 交付，原有单码和 CSV 下载接口保持不变。
 
+应用 [0025 迁移](./migrations/0025_qr_preprint.sql) 后，管理员可确认登记的正式子域名，提前生成和批量导出量产批次的印刷码。系统保存固定地址并逐张核验码图，以 `PREPRINT-` 文件名和线上待核验状态区分此批产物。正式环境完成预印后记录 `preprinted_at`，正式签发与线上核验时间仍由发布和正式导出流程记录。旧地址保护同时覆盖提前印刷的批次。
+
 使用相同版本的 API 与 Compose worker，双方通过现有私有文件卷读写 `qr-exports/`。任务成功后发起人可在 7 天内鉴权下载，下载时复核批次发布状态及文件摘要。作业重试复用稳定批次地址，正式首发时间仅记录一次。测试 CA 或非默认核验端口需要 API 与 worker 同时设置，对应产物会加 `TEST-` 标记并保留正式签发字段。验证二维码与签发的区别、接口和证据见[开发规划](../docs/项目模块开发规划文档.md#p04)与[隔离库回归](./tests/test_qr_exports.py)。
 
 ## 调试 worker 与运行测试

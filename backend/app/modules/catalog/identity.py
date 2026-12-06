@@ -106,6 +106,19 @@ def new_route_slug() -> str:
     return "".join(choice(ascii_lowercase + digits) for _ in range(ROUTE_SLUG_LENGTH))
 
 
+def production_host(host: str) -> bool:
+    return (
+        host.rsplit(".", 1)[-1] not in {"test", "example", "invalid", "localhost", "local", "internal"}
+        and not any(host == root or host.endswith("." + root) for root in ("example.com", "example.net", "example.org"))
+    )
+
+
+def short_batch_path(color_slug: str, batch_slug: str) -> str:
+    if not ROUTE_SLUG_PATTERN.fullmatch(color_slug) or not ROUTE_SLUG_PATTERN.fullmatch(batch_slug):
+        raise IdentityInputError("route_slug", "INVALID_BATCH_ROUTE_SLUG")
+    return f"/battery-info/{color_slug}/{batch_slug}"
+
+
 def propose_batch_route(
     identity: BatchIdentity, domain: BrandDomainBinding, color_slug: str, batch_slug: str,
 ) -> BatchRouteAddress:
@@ -114,7 +127,4 @@ def propose_batch_route(
     if not domain.verified:
         raise IdentityInputError("domain", "PUBLIC_DOMAIN_NOT_VERIFIED")
     host = canonical_public_host(domain.host)
-    if not ROUTE_SLUG_PATTERN.fullmatch(color_slug) or not ROUTE_SLUG_PATTERN.fullmatch(batch_slug):
-        raise IdentityInputError("route_slug", "INVALID_BATCH_ROUTE_SLUG")
-    path = f"/battery-info/{color_slug}/{batch_slug}"
-    return BatchRouteAddress(host, path)
+    return BatchRouteAddress(host, short_batch_path(color_slug, batch_slug))

@@ -45,6 +45,8 @@ def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile) -> None:
     for row_number, item in enumerate(items, 2):
         sheet.row_dimensions[row_number].height = 111
         status = "测试包\n码图通过" if item["test_only"] else "码图通过"
+        if item.get("purpose") == "preprint":
+            status += "\n线上待核验"
         values = (
             item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
             None, item["url"], status, item["png_file"], item["svg_file"],

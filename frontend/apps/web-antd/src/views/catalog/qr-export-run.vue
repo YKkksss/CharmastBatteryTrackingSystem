@@ -111,6 +111,9 @@ async function retry() {
       current.batch_ids,
       current.delivery,
       retryKey,
+      current.purpose === 'preprint' && current.confirmed_hosts
+        ? { confirmed_hosts: current.confirmed_hosts, purpose: 'preprint' }
+        : undefined,
     );
     await router.push({
       name: 'CatalogQrExport',
@@ -139,7 +142,13 @@ async function retry() {
           {{ $t('qr.back') }}
         </Button>
         <h1 class="text-[26px] font-semibold leading-tight">
-          {{ $t('qr.runTitle') }}
+          {{
+            $t(
+              job?.purpose === 'preprint'
+                ? 'qr.preprint.runTitle'
+                : 'qr.runTitle',
+            )
+          }}
         </h1>
       </div>
       <Button @click="reload"
@@ -158,10 +167,21 @@ async function retry() {
         show-icon
         type="warning"
       />
+      <Alert
+        v-if="job.purpose === 'preprint'"
+        class="mb-4"
+        :message="$t('qr.preprint.pending')"
+        show-icon
+        type="warning"
+      />
       <Card class="mb-4">
         <div class="flex flex-wrap items-center gap-3">
           <Tag :color="colorForState[job.state]" class="m-0">{{
-            $t('qr.job.' + job.state)
+            $t(
+              job.purpose === 'preprint' && job.state === 'succeeded'
+                ? 'qr.preprint.verified'
+                : 'qr.job.' + job.state,
+            )
           }}</Tag>
           <span>{{
             $t('qr.processed', { count: job.processed, total: job.total })
@@ -208,7 +228,10 @@ async function retry() {
           {{ $t('qr.expired') }}
         </p>
         <Button
-          v-if="job.state === 'failed' || job.expired"
+          v-if="
+            (job.state === 'failed' || job.expired) &&
+            (job.purpose !== 'preprint' || job.confirmed_hosts)
+          "
           class="mt-3"
           :loading="retrying"
           @click="retry"

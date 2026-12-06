@@ -20,6 +20,7 @@ from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import lock_brand_admin, match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_fields
 from app.modules.catalog.entry_repository import BATCH, fetch_entry
+from app.modules.catalog.identity import production_host
 from app.modules.catalog.entry_schemas import EntryInput
 from app.modules.catalog.product_content import visible_files
 from app.modules.catalog.publication_page import project_for_page
@@ -52,13 +53,6 @@ def visible_basic_info(document: dict) -> list[dict]:
         if (field := fields.get(key)) and field.get("type") == "text" and field.get("visible", True)
         and isinstance(field.get("value"), str) and field["value"].strip()
     ]
-
-
-def production_host(host: str) -> bool:
-    return (
-        host.rsplit(".", 1)[-1] not in {"test", "example", "invalid", "localhost", "local", "internal"}
-        and not any(host == root or host.endswith("." + root) for root in ("example.com", "example.net", "example.org"))
-    )
 
 
 async def bound_domain(connection, brand_id: UUID, route: dict, *, locked: bool) -> dict:

@@ -2,18 +2,21 @@ from uuid import UUID
 
 from psycopg.rows import dict_row
 
-from app.modules.catalog.batch_publication import production_host
+from app.modules.catalog.batch_links import PLANNED_DOMAIN_ORDER
+from app.modules.catalog.identity import production_host
 
 
 MAX_QR_BATCHES = 1000
 QR_JOB = "catalog.qr_export"
 RETENTION_DAYS = 7
 
-LINKS = """
+LINKS = f"""
     SELECT b.id AS batch_id, b.brand_id, w.internal_name AS brand_name,
            m.id AS model_id, m.brand_model AS product_label, v.id AS variant_id,
            v.color_name AS color_label, b.batch_code, b.manufacture_month, b.usage_class,
-           r.id AS route_id, r.host, r.exact_path, r.issued_query, r.issued_at,
+           r.id AS route_id, r.host, r.exact_path, r.issued_query, r.issued_at, r.preprinted_at,
+           CASE WHEN r.id IS NOT NULL AND d.state <> 'retired' THEN r.host
+                WHEN r.id IS NULL THEN planned.host END AS preprint_host,
            r.qr_verified_at, r.qr_confirmation_id, h.confirmation_id AS publication_id,
            h.generation, h.manifest_sha256, h.verified_at AS publication_verified_at,
            c.review_data->'identity' AS published_identity,
@@ -38,6 +41,11 @@ LINKS = """
     JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
     LEFT JOIN public.batch_routes r ON r.brand_id = b.brand_id AND r.batch_id = b.id AND r.kind = 'primary'
     LEFT JOIN public.brand_domains d ON d.brand_id = r.brand_id AND d.id = r.domain_id AND d.host = r.host
+    LEFT JOIN LATERAL (
+        SELECT host FROM public.brand_domains
+        WHERE brand_id = b.brand_id AND state <> 'retired'
+        ORDER BY {PLANNED_DOMAIN_ORDER} LIMIT 1
+    ) AS planned ON r.id IS NULL
     LEFT JOIN public.batch_publication_heads h ON h.brand_id = b.brand_id AND h.batch_id = b.id
     LEFT JOIN public.emergency_publication_confirmations c
         ON c.brand_id = h.brand_id AND c.batch_id = h.batch_id AND c.id = h.confirmation_id
@@ -45,7 +53,13 @@ LINKS = """
 """
 
 
-def safety_block(row: dict, *, isolation: bool) -> str | None:
+def safety_block(row: dict, *, isolation: bool, purpose: str = "publication") -> str | None:
+    if purpose == "preprint":
+        if row["blocked_reason"] in {"test_batch", "inactive", "route_withdrawn"}:
+            return row["blocked_reason"]
+        if row["preprint_host"] is None or not production_host(row["preprint_host"]):
+            return "domain_unverified"
+        return None
     if row["blocked_reason"]:
         return row["blocked_reason"]
     if not production_host(row["host"]) and not isolation:
@@ -72,18 +86,32 @@ def public_link(row: dict, *, isolation: bool) -> dict:
     result["canonical_url"] = f'https://{row["host"]}{row["exact_path"]}' if row["host"] else None
     result["qr_url"] = qr_payload(row)
     result["blocked_reason"] = safety_block(row, isolation=isolation)
+    result["preprint_blocked_reason"] = safety_block(row, isolation=isolation, purpose="preprint")
+    result["preprint_host"] = row["preprint_host"]
+    result["preprinted_at"] = row["preprinted_at"]
     is_verified = row["qr_confirmation_id"] is not None and row["qr_confirmation_id"] == row["publication_id"]
     result["verified_at"] = row["qr_verified_at"] if is_verified else None
     result["verification_status"] = "passed" if is_verified else "not_checked"
     return result
 
 
-def selection_pin(row: dict) -> dict:
+def preprint_identity(row: dict) -> dict:
     return {
-        "batch_id": str(row["batch_id"]), "brand_id": str(row["brand_id"]),
-        "route_id": str(row["route_id"]), "publication_id": str(row["publication_id"]),
-        "url": qr_payload(row), "generation": row["generation"], "manifest_sha256": row["manifest_sha256"],
+        "brand_name": row["brand_name"], "model": row["product_label"], "color": row["color_label"],
+        "manufacture_month": row["manufacture_month"].isoformat()[:7], "batch_code": row["batch_code"],
+        "usage_class": row["usage_class"],
     }
+
+
+def selection_pin(row: dict, *, purpose: str = "publication") -> dict:
+    pin = {
+        "batch_id": str(row["batch_id"]), "brand_id": str(row["brand_id"]),
+        "route_id": str(row["route_id"]), "url": qr_payload(row),
+    }
+    if purpose == "preprint":
+        return {**pin, "publication_id": None, "identity": preprint_identity(row)}
+    return {**pin, "publication_id": str(row["publication_id"]), "generation": row["generation"],
+            "manifest_sha256": row["manifest_sha256"]}
 
 
 async def selected_links(connection, batch_ids: list[UUID]) -> list[dict]:
