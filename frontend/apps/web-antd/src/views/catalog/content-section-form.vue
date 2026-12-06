@@ -32,7 +32,6 @@ import { $t } from '#/locales';
 import ReadonlyValue from '#/components/readonly-value.vue';
 
 import BasicInfoFields from './basic-info-fields.vue';
-import { basicFields } from './catalog-state';
 import { contentAttachmentRole } from './content-attachment-role';
 import ContentAttachments from './content-attachments.vue';
 
@@ -42,7 +41,6 @@ const props = defineProps<{
   brandId: string;
   brandName: string;
   disabled: boolean;
-  grouped?: boolean;
   identity?: Record<string, string>;
   layout: ContentLayout;
 }>();
@@ -77,22 +75,6 @@ const customFields = computed(
   () => section.value?.custom ?? customSection.value?.fields ?? [],
 );
 const role = computed(() => contentAttachmentRole[props.active]);
-const specificationFields: readonly (keyof BatchBasicInfo)[] = [
-  'rated_voltage',
-  'rated_capacity',
-  'nominal_energy',
-  'approximate_weight',
-];
-const moveSpecifications = computed(
-  () => props.grouped && Boolean(content.value.sections.specifications),
-);
-const fieldsForSection = computed(() =>
-  props.active === 'specifications'
-    ? specificationFields
-    : moveSpecifications.value
-      ? basicFields.filter((field) => !specificationFields.includes(field))
-      : basicFields,
-);
 const fieldKinds = computed(() =>
   ['text', 'textarea', 'https', 'date'].map((value) => ({
     label: $t(`content-editor.${value}`),
@@ -157,53 +139,47 @@ function addField(block: ContentSection | CustomSection) {
           }}</Checkbox>
         </FormItem>
         <template v-if="descriptor && section">
-          <BasicInfoFields
-            v-if="
-              active === 'basic' ||
-              (active === 'specifications' && moveSpecifications)
-            "
-            id-prefix="scan-content"
-            :fields="fieldsForSection"
-            :values="basic"
-            @change="(key, value) => (basic[key] = value)"
-          >
-            <template #field-extra="{ field }">
-              <Checkbox
-                :checked="!content.basic_hidden.includes(field)"
-                class="mt-2"
-                @update:checked="hideBasic(field, !$event)"
-                >{{ $t('content-editor.visible') }}</Checkbox
-              >
-            </template>
-          </BasicInfoFields>
-          <fieldset
-            v-if="active === 'basic' && identity"
-            class="min-w-0 border-0 p-0"
-          >
-            <legend class="mb-3 text-sm font-medium">
-              {{ $t('catalog.batchIdentity') }}
-            </legend>
-            <div class="dialog-form-fields sm:grid-cols-2">
-              <FormItem
-                v-for="item in layout.identity"
-                :key="item.key"
-                :label="label(item)"
-              >
-                <ReadonlyValue
-                  :label="label(item)"
-                  :value="identity[item.key]"
-                />
+          <template v-if="active === 'basic'">
+            <BasicInfoFields
+              id-prefix="scan-content"
+              :values="basic"
+              @change="(key, value) => (basic[key] = value)"
+            >
+              <template #field-extra="{ field }">
                 <Checkbox
-                  :checked="!content.basic_hidden.includes(item.key)"
+                  :checked="!content.basic_hidden.includes(field)"
                   class="mt-2"
-                  @update:checked="hideBasic(item.key, !$event)"
+                  @update:checked="hideBasic(field, !$event)"
                   >{{ $t('content-editor.visible') }}</Checkbox
                 >
-              </FormItem>
-            </div>
-          </fieldset>
+              </template>
+            </BasicInfoFields>
+            <fieldset v-if="identity" class="min-w-0 border-0 p-0">
+              <legend class="mb-3 text-sm font-medium">
+                {{ $t('catalog.batchIdentity') }}
+              </legend>
+              <div class="dialog-form-fields sm:grid-cols-2">
+                <FormItem
+                  v-for="item in layout.identity"
+                  :key="item.key"
+                  :label="label(item)"
+                >
+                  <ReadonlyValue
+                    :label="label(item)"
+                    :value="identity[item.key]"
+                  />
+                  <Checkbox
+                    :checked="!content.basic_hidden.includes(item.key)"
+                    class="mt-2"
+                    @update:checked="hideBasic(item.key, !$event)"
+                    >{{ $t('content-editor.visible') }}</Checkbox
+                  >
+                </FormItem>
+              </div>
+            </fieldset>
+          </template>
           <Alert
-            v-if="active === 'specifications' && !moveSpecifications"
+            v-if="active === 'specifications'"
             show-icon
             type="info"
             :message="$t('content-editor.inheritedSpecifications')"

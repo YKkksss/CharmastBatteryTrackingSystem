@@ -8,7 +8,6 @@ import { $t } from '#/locales';
 import { basicFields } from './catalog-state';
 
 defineProps<{
-  fields?: readonly (keyof BatchBasicInfo)[];
   idPrefix: string;
   placeholders?: BatchBasicInfo;
   values: BatchBasicInfo;
@@ -21,7 +20,7 @@ const emit = defineEmits<{
 <template>
   <div class="dialog-form-fields sm:grid-cols-2">
     <FormItem
-      v-for="field in fields ?? basicFields"
+      v-for="field in basicFields"
       :key="field"
       :html-for="`${idPrefix}-${field}`"
       :label="$t(`catalog.${field}`)"
