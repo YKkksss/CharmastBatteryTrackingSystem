@@ -371,9 +371,13 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <nav aria-label="{labels.contents}"><ul>{nav}</ul></nav></details>{documents}</div>"""
     content = "".join(render_section(section, labels, locale, show_empty_fields=model_preview) for section in sections)
     regulation = summary_fields.get("regulation") or (labels.heading if product and not page_content else "")
+    description = summary_fields.get("subtitle")
+    if brand_code == "orfeika":
+        description = " · ".join(part for part in (regulation, description) if part)
+        regulation = ""
     kicker = f'<p class="category">{escape(regulation)}</p>' if regulation else ""
     product_name = f'<p class="product-name">{escape(product)}</p>' if product and page_content else ""
-    subtitle = f'<p class="hero-description">{escape(summary_fields["subtitle"])}</p>' if summary_fields.get("subtitle") else ""
+    subtitle = f'<p class="hero-description">{escape(description)}</p>' if description else ""
     manufacturer = next((row.value for section in sections if section.anchor == "manufacturer"
                          for row in section.rows if row.key == "name" and row.value), "")
     maker_label = "制造商" if locale == "zh-CN" else "Manufacturer"

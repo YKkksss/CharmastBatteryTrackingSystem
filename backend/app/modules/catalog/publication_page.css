@@ -98,7 +98,6 @@ body {
   --hero-line: #ccd6e6;
   --heading-font: "Source Serif 4", Georgia, serif;
   --corner: 3px;
-  --hero-height: 372px;
 }
 
 [data-brand="coowisty"] {
@@ -265,8 +264,22 @@ a { color: var(--link); text-underline-offset: .2em; }
   align-self: end;
 }
 
-:is([data-brand="veger"], [data-brand="orfeika"]) .hero { border: 1px solid var(--line); }
-[data-brand="orfeika"] .hero { border-top: 3px solid var(--brand-accent); }
+[data-brand="veger"] .hero { border: 1px solid var(--line); }
+[data-brand="orfeika"] .hero {
+  grid-template-columns: minmax(0, 1.58fr) minmax(0, 1fr);
+  column-gap: clamp(24px, 7.66vw, 95px);
+  min-height: 0;
+  padding-block: 55px;
+  border-block: 1px solid var(--brand-accent);
+  border-radius: 0;
+}
+[data-brand="orfeika"] .hero-intro { align-self: center; gap: 18px; }
+[data-brand="orfeika"] .hero h1 { font-size: clamp(2.1rem, 4.4vw, 3.9375rem); }
+[data-brand="orfeika"] .hero-description { max-width: 500px; }
+[data-brand="orfeika"] .hero-manufacturer { font-size: .875rem; font-weight: 550; }
+[data-brand="orfeika"] .identity > div { padding: 15px 16px; border-radius: 0; background: var(--surface); }
+[data-brand="orfeika"] .identity dt { font-size: .75rem; font-weight: 600; }
+[data-brand="orfeika"] .identity dd { margin-top: 6px; font-size: 1.0625rem; font-weight: 660; }
 :is([data-brand="veger"], [data-brand="coowisty"]) .hero:not(:has(.hero-image)) .hero-intro { grid-column: 1 / -1; }
 [data-brand="viyisi"] :is(.identity, .section-number, .toc-number) { font-family: "IBM Plex Mono", ui-monospace, monospace; }
 [data-brand="viyisi"] .identity { gap: 0; border: 1px solid var(--hero-line); }
@@ -432,6 +445,13 @@ td { border-top: 1px solid var(--line); }
   .identity > div { padding: 9px 10px; }
   .identity dt { font-size: .75rem; }
   .identity dd { font-size: .8125rem; }
+  [data-brand="orfeika"] .hero { grid-template-columns: minmax(0, 1fr); padding-block: 23px; }
+  [data-brand="orfeika"] .hero-intro { gap: 14px; }
+  [data-brand="orfeika"] .hero h1 { font-size: 2rem; }
+  [data-brand="orfeika"] .product-name { font-size: 1.1875rem; }
+  [data-brand="orfeika"] .hero-manufacturer { font-size: .8125rem; }
+  [data-brand="orfeika"] .identity > div { padding: 10px 9px; }
+  [data-brand="orfeika"] .identity dd { font-size: .8125rem; }
   [data-brand="veger"] .hero-image { display: none; }
   [data-brand="coowisty"] .hero-image { height: 146px; }
   [data-brand="viyisi"] .identity > div:nth-child(odd) { border-inline-start: 0; }
