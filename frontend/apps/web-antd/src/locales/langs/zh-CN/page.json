@@ -77,5 +77,8 @@
     "shortcuts": "常用入口",
     "viewBatches": "查看批次",
     "workspace": "工作台"
+  },
+  "team": {
+    "membersAndRoles": "成员和角色管理"
   }
 }

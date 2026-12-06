@@ -1,0 +1,39 @@
+{
+  "description": "Manage staff accounts and view role permissions.",
+  "membersTab": "Members",
+  "rolesTab": "Roles and permissions",
+  "create": "Add member",
+  "created": "Account {username} created",
+  "createFailed": "Could not create the account. Try again.",
+  "forbidden": "Only administrators can manage members and roles.",
+  "username": "Username",
+  "usernameHint": "Use 3–64 letters, numbers, dots, underscores, or hyphens. Start with a letter or number.",
+  "displayName": "Display name",
+  "initialPassword": "Initial password",
+  "passwordHint": "Use at least 12 characters. Members can change their password after signing in.",
+  "passwordLength": "Enter a password of 12–1024 characters.",
+  "createdAt": "Created",
+  "search": "Search username or display name",
+  "allRoles": "All roles",
+  "allStatuses": "All statuses",
+  "roleHelp": "Assign a role when creating an account. Both roles can view records for all brands.",
+  "allowed": "Allowed",
+  "restricted": "Restricted",
+  "role": { "label": "Role", "admin": "Administrator", "editor": "Editor" },
+  "status": {
+    "label": "Account status",
+    "active": "Active",
+    "disabled": "Disabled",
+    "invited": "Pending activation"
+  },
+  "permission": {
+    "label": "Permission",
+    "readCatalog": "View records, files, and activity logs",
+    "maintainDrafts": "Maintain models, colors, and batch drafts",
+    "changePassword": "Change own password",
+    "manageFiles": "Upload files to the library",
+    "publishBatches": "Confirm or retry batch publication",
+    "manageBrands": "Manage brand information",
+    "manageMembers": "Create and view staff accounts"
+  }
+}

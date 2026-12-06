@@ -18,7 +18,7 @@ from app.modules.auth.repository import (
     create_session,
     find_account,
     find_session,
-    reserve_login_attempt,
+    reserve_credential_attempt,
     revoke_session,
 )
 from app.modules.auth.security import COOKIE_TOKEN, cookie_digest, csrf_token, normalize_username, verify_csrf, verify_password
@@ -49,11 +49,22 @@ class LoginBody(BaseModel):
     @field_validator("password")
     @classmethod
     def validate_password(cls, value: str) -> str:
-        try:
-            value.encode("utf-8")
-        except UnicodeEncodeError:
-            raise ValueError("密码必须为有效的文本。") from None
-        return value
+        return validate_password_text(value)
+
+
+def validate_password_text(value: str) -> str:
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("密码必须为有效的文本。") from None
+    return value
+
+
+def password_slots(request: Request) -> Semaphore:
+    slots = getattr(request.app.state, "auth_password_slots", None)
+    if slots is None:
+        request.app.state.auth_password_slots = slots = Semaphore(2)
+    return slots
 
 
 @asynccontextmanager
@@ -188,17 +199,14 @@ async def login(request: Request, body: LoginBody) -> Response:
 
     source = request.client.host if request.client else "unknown"
     async with auth_connection(request) as connection:
-        await reserve_login_attempt(
+        await reserve_credential_attempt(
             connection, datetime.now(timezone.utc),
             f"ip:{cookie_digest(source).hex()}", f"account:{cookie_digest(body.username).hex()}",
         )
         account = await find_account(connection, body.username)
 
-    usable = account is not None and account.role == "admin" and account.status == "active"
-    slots = getattr(request.app.state, "auth_password_slots", None)
-    if slots is None:
-        request.app.state.auth_password_slots = slots = Semaphore(2)
-    async with slots:
+    usable = account is not None and account.role in {"admin", "editor"} and account.status == "active"
+    async with password_slots(request):
         verified = await to_thread(verify_password, body.password, account.password_hash if usable else None)
     if not usable or not verified:
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")

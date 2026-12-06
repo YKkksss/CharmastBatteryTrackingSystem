@@ -38,6 +38,17 @@ export function getSessionApi() {
   return authRequestClient.get<StaffSession>('/auth/session');
 }
 
+export async function changePasswordApi(
+  currentPassword: string,
+  newPassword: string,
+): Promise<void> {
+  await authRequestClient.post(
+    '/me/password',
+    { current_password: currentPassword, new_password: newPassword },
+    { responseReturn: 'raw' },
+  );
+}
+
 export async function logoutApi(): Promise<void> {
   await authRequestClient.post('/auth/logout', undefined, {
     responseReturn: 'raw',

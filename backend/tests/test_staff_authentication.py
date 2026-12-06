@@ -4,7 +4,7 @@ import sys
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -191,7 +191,7 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
                 assert first_session and second_session and first_session != second_session
                 session = (await second.get("/api/v1/auth/session")).json()["data"]
                 assert session["user"] == user
-                assert session["capabilities"] == ["catalog.read"]
+                assert session["capabilities"] == ["catalog.read", "team.manage"]
                 with psycopg.connect(database_dsn) as verification:
                     rows = verification.execute(
                         "SELECT token_digest, expires_at - created_at FROM user_sessions"
@@ -219,6 +219,107 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
         with psycopg.connect(database_dsn) as connection:
             rows = connection.execute("SELECT action, COUNT(*) FROM audit_events GROUP BY action").fetchall()
             assert dict(rows) == {"bootstrap_admin": 1, "login": 2, "logout": 1}
+
+    run(check())
+
+
+def test_admin_creates_members_and_editor_can_only_change_own_password(database_dsn):
+    admin_password = "t-" + uuid4().hex
+    editor_password = "t-" + uuid4().hex
+    replacement_password = "t-" + uuid4().hex
+    admin_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", admin_password)
+    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn)
+    app = create_app(settings)
+    users_path = "/api/v1/team/users"
+    password_path = "/api/v1/me/password"
+    session_path = "/api/v1/auth/session"
+
+    async def write_headers(client):
+        response = await client.get("/api/v1/auth/csrf")
+        assert response.status_code == 200
+        return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["data"]["csrf_token"]}
+
+    async def login(client, username, password):
+        return await client.post("/api/v1/auth/login", headers=await write_headers(client), json={
+            "username": username, "password": password,
+        })
+
+    async def check():
+        transport = httpx.ASGITransport(app=app)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=transport, base_url=ORIGIN) as admin,
+            httpx.AsyncClient(transport=transport, base_url=ORIGIN) as editor,
+            httpx.AsyncClient(transport=transport, base_url=ORIGIN) as second_editor,
+        ):
+            assert (await admin.get(users_path)).status_code == 401
+            assert (await login(admin, USERNAME, admin_password)).status_code == 200
+            entry = {"username": "  Editor.01 ", "password": editor_password}
+            assert (await admin.post(users_path, headers={"Origin": ORIGIN}, json=entry)).status_code == 403
+            admin_headers = await write_headers(admin)
+            response = await admin.post(users_path, headers=admin_headers, json=entry)
+            assert response.status_code == 201
+            assert editor_password not in response.text and "password_hash" not in response.text
+            member = response.json()["data"]
+            assert set(member) == {"id", "username", "display_name", "role", "status", "created_at", "updated_at"}
+            assert (member["username"], member["display_name"], member["role"], member["status"]) == (
+                "editor.01", "editor.01", "editor", "active",
+            )
+            duplicate = await admin.post(users_path, headers=admin_headers, json=entry)
+            assert (duplicate.status_code, duplicate.json()["code"]) == (409, "USERNAME_TAKEN")
+            next_admin = await admin.post(users_path, headers=admin_headers, json={
+                "username": "admin.02", "password": "t-" + uuid4().hex, "role": "admin",
+            })
+            assert next_admin.status_code == 201 and next_admin.json()["data"]["role"] == "admin"
+            members = await admin.get(users_path, params={"q": "EDITOR", "role": "editor", "status": "active", "page_size": 10})
+            assert members.status_code == 200
+            listed = members.json()["data"]
+            assert listed["total"] == 1 and listed["page_size"] == 10 and listed["items"][0]["id"] == member["id"]
+            assert editor_password not in members.text and "password_hash" not in members.text
+
+            for client in (editor, second_editor):
+                assert (await login(client, member["username"], editor_password)).status_code == 200
+            assert (await editor.get(session_path)).json()["data"]["capabilities"] == ["catalog.read"]
+            brands = await editor.get("/api/v1/brands")
+            assert brands.status_code == 200
+            brand_id = brands.json()["data"]["items"][0]["id"]
+            assert (await editor.get(users_path)).status_code == 403
+            editor_headers = await write_headers(editor)
+            draft_model = await editor.post(f"/api/v1/brands/{brand_id}/models", headers={
+                **editor_headers, "Idempotency-Key": uuid4().hex,
+            }, json={"factory_model": "TEST-STAFF-DRAFT", "brand_model": "专员测试型号"})
+            assert draft_model.status_code == 201
+            assert (await editor.post(users_path, headers=editor_headers, json={
+                "username": "editor-raises-role", "password": "t-" + uuid4().hex, "role": "admin",
+            })).status_code == 403
+            assert (await editor.post("/api/v1/brands", headers=editor_headers, json={})).status_code == 403
+            publish_path = f"/api/v1/brands/{uuid4()}/batches/{uuid4()}/confirm-publish"
+            assert (await editor.post(publish_path, headers=editor_headers, json={})).status_code == 403
+
+            change = {"current_password": editor_password, "new_password": replacement_password}
+            assert (await editor.post(password_path, headers={"Origin": ORIGIN}, json=change)).status_code == 403
+            invalid = await editor.post(password_path, headers=editor_headers, json={**change, "current_password": "wrong"})
+            assert (invalid.status_code, invalid.json()["code"]) == (403, "CURRENT_PASSWORD_INVALID")
+            assert (await editor.post(password_path, headers=editor_headers, json={**change, "new_password": editor_password})).status_code == 422
+            changed = await editor.post(password_path, headers=editor_headers, json=change)
+            assert changed.status_code == 204 and not editor.cookies.get(SESSION_COOKIE)
+            assert (await second_editor.get(session_path)).status_code == 401
+            assert (await admin.get(session_path)).status_code == 200
+            assert (await login(editor, member["username"], editor_password)).status_code == 401
+            assert (await login(editor, member["username"], replacement_password)).status_code == 200
+        with psycopg.connect(database_dsn) as connection:
+            account = connection.execute(
+                "SELECT password_hash, auth_version FROM app_users WHERE id = %s", (member["id"],),
+            ).fetchone()
+            assert account[0].startswith("scrypt-v1$") and replacement_password not in account[0] and account[1] == 2
+            audit = connection.execute("""
+                SELECT action, actor_id, changes FROM audit_events
+                WHERE object_id = %s ORDER BY occurred_at
+            """, (member["id"],)).fetchall()
+            assert audit == [
+                ("member_create", admin_id, {"after": {"username": "editor.01", "role": "editor", "status": "active"}}),
+                ("password_change", UUID(member["id"]), {}),
+            ]
 
     run(check())
 

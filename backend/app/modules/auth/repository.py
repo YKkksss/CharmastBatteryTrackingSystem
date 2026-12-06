@@ -3,7 +3,8 @@ from datetime import datetime, timedelta
 from uuid import UUID
 
 from psycopg import AsyncConnection
-from psycopg.rows import class_row
+from psycopg.rows import class_row, dict_row
+from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
 
@@ -13,6 +14,7 @@ AUDIT_SQL = """
         (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, correlation_id)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
 """
+MEMBER_COLUMNS = "id, username, display_name, role, status, created_at, updated_at"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,20 +65,23 @@ class StaffSession:
                 "role": self.role,
                 "status": self.status,
             },
-            "capabilities": ["catalog.read"],
+            "capabilities": ["catalog.read", "team.manage"] if self.role == "admin" else ["catalog.read"],
             "mfa_verified_at": self.mfa_verified_at,
         }
 
 
-async def reserve_login_attempt(
+async def reserve_credential_attempt(
     connection: AsyncConnection,
     now: datetime,
     source_bucket: str,
     account_bucket: str,
+    *,
+    password_change: bool = False,
 ) -> None:
     window_start = now.replace(second=0, microsecond=0)
+    global_bucket = "change-password:all" if password_change else "all"
     async with connection.transaction():
-        for bucket, limit in [("all", 90), (source_bucket, 30), (account_bucket, 6)]:
+        for bucket, limit in [(global_bucket, 90), (source_bucket, 30), (account_bucket, 6)]:
             result = await connection.execute("""
                 INSERT INTO public.auth_login_limits (bucket, window_start, attempts)
                 VALUES (%s, %s, 1)
@@ -87,10 +92,11 @@ async def reserve_login_attempt(
             """, (bucket, window_start, limit))
             row = await result.fetchone()
             if row is None:
-                raise ApiError(429, "RATE_LIMITED", "登录尝试过于频繁，请稍后再试。", headers={
+                message = "修改密码尝试过于频繁，请稍后再试。" if password_change else "登录尝试过于频繁，请稍后再试。"
+                raise ApiError(429, "RATE_LIMITED", message, headers={
                     "Retry-After": str(60 - now.second),
                 })
-            if bucket == "all" and row[0] == 1:
+            if bucket == global_bucket and row[0] == 1:
                 await connection.execute(
                     "DELETE FROM public.auth_login_limits WHERE window_start < %s",
                     (window_start - timedelta(hours=1),),
@@ -119,7 +125,7 @@ async def find_session(
             FROM public.user_sessions AS s
             JOIN public.app_users AS u ON u.id = s.user_id
             WHERE s.token_digest = %s AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP
-              AND u.status = 'active' AND u.role = 'admin' AND u.auth_version = s.auth_version
+              AND u.status = 'active' AND u.role IN ('admin', 'editor') AND u.auth_version = s.auth_version
         """, (token_digest,))
         session = await cursor.fetchone()
 
@@ -150,10 +156,10 @@ async def create_session(
             await cursor.execute("""
                 SELECT id, username, display_name, role, status, password_hash, auth_version
                 FROM public.app_users
-                WHERE id = %s AND status = 'active' AND role = 'admin'
+                WHERE id = %s AND status = 'active' AND role = %s
                       AND auth_version = %s AND password_hash = %s
                 FOR UPDATE
-            """, (account.id, account.auth_version, account.password_hash))
+            """, (account.id, account.role, account.auth_version, account.password_hash))
             current = await cursor.fetchone()
         if current is None:
             return None
@@ -190,4 +196,86 @@ async def revoke_session(connection: AsyncConnection, session: StaffSession, req
             AUDIT_SQL,
             (session.user_id, "employee", session.display_name, "user_session", str(session.id),
              "logout", "success", request_id),
+        )
+
+
+async def list_members(
+    connection: AsyncConnection, q: str, role: str | None, status: str | None, page: int, page_size: int,
+) -> dict:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            WITH matches AS NOT MATERIALIZED (
+                SELECT {MEMBER_COLUMNS} FROM public.app_users
+                WHERE (%s::text IS NULL OR role = %s)
+                  AND (%s::text IS NULL OR status = %s)
+                  AND (%s = '' OR strpos(lower(username), lower(%s)) > 0
+                               OR strpos(lower(display_name), lower(%s)) > 0)
+            ), page AS (
+                SELECT * FROM matches ORDER BY created_at DESC, id LIMIT %s OFFSET %s
+            )
+            SELECT (SELECT count(*) FROM matches) AS total,
+                   COALESCE((SELECT jsonb_agg(page ORDER BY created_at DESC, id) FROM page), '[]') AS items
+        """, (role, role, status, status, q, q, q, page_size, (page - 1) * page_size))
+        result = await cursor.fetchone()
+    return {**result, "page": page, "page_size": page_size}
+
+
+async def create_member(
+    connection: AsyncConnection, session: StaffSession, username: str, role: str, password_hash: str, request_id: UUID,
+) -> dict:
+    async with connection.transaction():
+        actor = await connection.execute("""
+            SELECT 1 FROM public.app_users
+            WHERE id = %s AND status = 'active' AND role = 'admin' AND auth_version = %s
+            FOR SHARE
+        """, (session.user_id, session.auth_version))
+        if await actor.fetchone() is None:
+            raise ApiError(403, "ACCESS_DENIED", "只有管理员可以创建成员账号。")
+        async with connection.cursor(row_factory=dict_row) as cursor:
+            await cursor.execute(f"""
+                INSERT INTO public.app_users (username, display_name, role, status, password_hash)
+                VALUES (%s, %s, %s, 'active', %s)
+                ON CONFLICT (username) DO NOTHING
+                RETURNING {MEMBER_COLUMNS}
+            """, (username, username, role, password_hash))
+            member = await cursor.fetchone()
+        if member is None:
+            raise ApiError(409, "USERNAME_TAKEN", "该用户名已存在。")
+        await connection.execute("""
+            INSERT INTO public.audit_events
+                (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
+            VALUES (%s, 'employee', %s, 'app_user', %s, 'member_create', 'success', %s, %s)
+        """, (session.user_id, session.display_name, str(member["id"]), Jsonb({
+            "after": {"username": username, "role": role, "status": "active"},
+        }), request_id))
+        return member
+
+
+async def change_password(
+    connection: AsyncConnection, session: StaffSession, current_hash: str, new_hash: str, request_id: UUID,
+) -> None:
+    async with connection.transaction():
+        result = await connection.execute("""
+            UPDATE public.app_users
+            SET password_hash = %s, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND status = 'active' AND role = %s AND auth_version = %s AND password_hash = %s
+            RETURNING id
+        """, (new_hash, session.user_id, session.role, session.auth_version, current_hash))
+        if await result.fetchone() is None:
+            raise ApiError(401, "SESSION_EXPIRED", "登录会话已失效，请重新登录。")
+        current_session = await connection.execute("""
+            SELECT 1 FROM public.user_sessions
+            WHERE id = %s AND user_id = %s AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+            FOR UPDATE
+        """, (session.id, session.user_id))
+        if await current_session.fetchone() is None:
+            raise ApiError(401, "SESSION_EXPIRED", "登录会话已失效，请重新登录。")
+        await connection.execute("""
+            UPDATE public.user_sessions SET revoked_at = CURRENT_TIMESTAMP
+            WHERE user_id = %s AND revoked_at IS NULL
+        """, (session.user_id,))
+        await connection.execute(
+            AUDIT_SQL,
+            (session.user_id, "employee", session.display_name, "app_user", str(session.user_id),
+             "password_change", "success", request_id),
         )

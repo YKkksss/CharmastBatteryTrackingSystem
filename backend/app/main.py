@@ -21,6 +21,7 @@ from app.errors import (
     validation_error_handler,
 )
 from app.modules.audit_routes import router as audit_router
+from app.modules.auth.member_routes import router as member_router
 from app.modules.auth.routes import router as auth_router
 from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.batch_publication_routes import router as batch_publication_router
@@ -128,6 +129,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         )
     app.add_middleware(RequestMetadata)
     app.include_router(auth_router)
+    app.include_router(member_router)
     app.include_router(audit_router)
     app.include_router(catalog_router)
     app.include_router(entry_router)

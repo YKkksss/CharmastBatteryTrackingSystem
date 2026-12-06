@@ -1,0 +1,39 @@
+{
+  "description": "管理员工账号，查看各角色的权限。",
+  "membersTab": "成员",
+  "rolesTab": "角色与权限",
+  "create": "新增成员",
+  "created": "已创建账号 {username}",
+  "createFailed": "创建账号失败，请重试。",
+  "forbidden": "仅管理员可管理成员和角色。",
+  "username": "用户名",
+  "usernameHint": "用户名须为 3–64 位字母、数字、点、下划线或连字符，并以字母或数字开头。",
+  "displayName": "展示名称",
+  "initialPassword": "初始密码",
+  "passwordHint": "至少 12 个字符，成员登录后可自行修改。",
+  "passwordLength": "密码长度须为 12–1024 个字符。",
+  "createdAt": "创建时间",
+  "search": "搜索用户名或展示名称",
+  "allRoles": "全部角色",
+  "allStatuses": "全部状态",
+  "roleHelp": "创建账号时选择角色。两种角色都可以查看所有品牌的业务资料。",
+  "allowed": "允许",
+  "restricted": "无权限",
+  "role": { "label": "角色", "admin": "管理员", "editor": "维护专员" },
+  "status": {
+    "label": "账号状态",
+    "active": "启用",
+    "disabled": "停用",
+    "invited": "待激活"
+  },
+  "permission": {
+    "label": "权限",
+    "readCatalog": "查看业务资料、文件和操作日志",
+    "maintainDrafts": "维护型号、颜色和批次草稿",
+    "changePassword": "修改自己的密码",
+    "manageFiles": "上传文件并入库",
+    "publishBatches": "确认或重试批次发布",
+    "manageBrands": "管理品牌资料",
+    "manageMembers": "创建和查看成员账号"
+  }
+}

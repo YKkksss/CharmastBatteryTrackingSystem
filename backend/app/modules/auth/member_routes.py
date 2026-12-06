@@ -1,0 +1,129 @@
+from asyncio import to_thread
+from datetime import datetime, timezone
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, Response
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.errors import ApiError
+from app.modules.auth.repository import (
+    StaffSession, change_password, create_member, find_account, list_members, reserve_credential_attempt,
+)
+from app.modules.auth.routes import (
+    LoginBody, auth_connection, auth_context, auth_cookie_names, clear_cookie, password_slots, require_staff,
+    validate_password_text,
+)
+from app.modules.auth.security import cookie_digest, hash_password, verify_password
+from app.responses import success
+
+
+router = APIRouter(prefix="/api/v1", tags=["成员管理"])
+Role = Literal["admin", "editor"]
+Status = Literal["active", "disabled", "invited"]
+Staff = Annotated[StaffSession, Depends(require_staff)]
+
+
+def validate_new_password(value: str) -> str:
+    if not value.strip():
+        raise ValueError("密码不能只含空白字符。")
+    return validate_password_text(value)
+
+
+NewPassword = Annotated[str, Field(min_length=12, max_length=1024), AfterValidator(validate_new_password)]
+CurrentPassword = Annotated[str, Field(min_length=1, max_length=1024), AfterValidator(validate_password_text)]
+
+
+class MemberQuery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    q: str = Field(default="", max_length=120)
+    role: Role | None = None
+    status: Status | None = None
+    page: int = Field(default=1, ge=1, le=1_000_000)
+    page_size: int = Field(default=20, ge=1, le=100)
+
+    @field_validator("q")
+    @classmethod
+    def normalize_search(cls, value: str) -> str:
+        if "\x00" in value:
+            raise ValueError("查询关键字包含无效字符。")
+        return value.strip()
+
+    @field_validator("page_size")
+    @classmethod
+    def validate_page_size(cls, value: int) -> int:
+        if value not in {10, 20, 50, 100}:
+            raise ValueError("每页数量只支持 10、20、50、100。")
+        return value
+
+
+class CreateMemberBody(LoginBody):
+    password: NewPassword = Field(repr=False)
+    role: Role = "editor"
+
+
+class ChangePasswordBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    current_password: CurrentPassword = Field(repr=False)
+    new_password: NewPassword = Field(repr=False)
+
+    @model_validator(mode="after")
+    def require_different_password(self):
+        if self.current_password == self.new_password:
+            raise ValueError("新密码须与当前密码不同。")
+        return self
+
+
+async def require_member_admin(session: Staff) -> StaffSession:
+    if session.role != "admin":
+        raise ApiError(403, "ACCESS_DENIED", "只有管理员可以管理成员账号。")
+    return session
+
+
+Admin = Annotated[StaffSession, Depends(require_member_admin)]
+
+
+@router.get("/team/users")
+async def get_members(request: Request, query: Annotated[MemberQuery, Query()], _session: Admin) -> Response:
+    async with auth_connection(request) as connection:
+        data = await list_members(connection, query.q, query.role, query.status, query.page, query.page_size)
+    return success(request, data)
+
+
+@router.post("/team/users", status_code=201)
+async def post_member(request: Request, body: CreateMemberBody, session: Admin) -> Response:
+    async with password_slots(request):
+        password_hash = await to_thread(hash_password, body.password)
+    async with auth_connection(request) as connection:
+        member = await create_member(
+            connection, session, body.username, body.role, password_hash, UUID(request.state.request_id),
+        )
+    return success(request, member, status_code=201)
+
+
+@router.post("/me/password", status_code=204)
+async def post_password(request: Request, body: ChangePasswordBody, session: Staff) -> Response:
+    _, secure = auth_context(request, require_header=True)
+    source = request.client.host if request.client else "unknown"
+    async with auth_connection(request) as connection:
+        await reserve_credential_attempt(
+            connection, datetime.now(timezone.utc), f"change-password:ip:{cookie_digest(source).hex()}",
+            f"change-password:account:{session.user_id}", password_change=True,
+        )
+        account = await find_account(connection, session.username)
+    if (account is None or account.id != session.user_id or account.status != "active"
+            or account.role != session.role or account.auth_version != session.auth_version or not account.password_hash):
+        raise ApiError(401, "SESSION_EXPIRED", "登录会话已失效，请重新登录。")
+    async with password_slots(request):
+        if not await to_thread(verify_password, body.current_password, account.password_hash):
+            raise ApiError(403, "CURRENT_PASSWORD_INVALID", "当前密码不正确。")
+        new_hash = await to_thread(hash_password, body.new_password)
+    async with auth_connection(request) as connection:
+        await change_password(connection, session, account.password_hash, new_hash, UUID(request.state.request_id))
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    session_cookie, preauth_cookie = auth_cookie_names(request, secure)
+    clear_cookie(response, session_cookie, secure)
+    clear_cookie(response, preauth_cookie, secure)
+    return response

@@ -191,6 +191,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     $reset,
     authLogin,
+    clearLocalSession: () => leaveSession(false),
     expireSession,
     loginLoading,
     logout,

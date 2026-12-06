@@ -1,12 +1,14 @@
 <script lang="ts" setup>
-import { computed, watch } from 'vue';
+import { computed, useTemplateRef, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 
 import { useWatermark } from '@vben/hooks';
+import { LockKeyhole } from '@vben/icons';
 import { BasicLayout, UserDropdown } from '@vben/layouts';
 import { preferences } from '@vben/preferences';
 import { useUserStore } from '@vben/stores';
 
+import ChangePasswordDialog from '#/components/change-password-dialog.vue';
 import PlatformMark from '#/components/platform-mark.vue';
 import { $t } from '#/locales';
 import { useAuthStore } from '#/store';
@@ -19,6 +21,14 @@ const { destroyWatermark, updateWatermark } = useWatermark();
 const avatar = computed(
   () => userStore.userInfo?.avatar || preferences.app.defaultAvatar,
 );
+const passwordDialog = useTemplateRef('passwordDialog');
+const userMenus = computed(() => [
+  {
+    handler: () => passwordDialog.value?.open(),
+    icon: LockKeyhole,
+    text: $t('account-security.changePassword'),
+  },
+]);
 
 function handleLogout() {
   return authStore.logout();
@@ -87,12 +97,14 @@ watch(
     <template #user-dropdown>
       <UserDropdown
         :avatar
+        :menus="userMenus"
         :text="userStore.userInfo?.realName"
         @clear-preferences-and-logout="handleLogout"
         @logout="handleLogout"
       />
     </template>
   </BasicLayout>
+  <ChangePasswordDialog ref="passwordDialog" />
 </template>
 
 <style scoped>

@@ -77,5 +77,8 @@
     "shortcuts": "Shortcuts",
     "viewBatches": "View batches",
     "workspace": "Dashboard"
+  },
+  "team": {
+    "membersAndRoles": "Members and roles"
   }
 }

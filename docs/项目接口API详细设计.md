@@ -125,7 +125,7 @@ ETag: "7"
 | A12 | POST | `/api/v1/me/mfa/enrollments/{factor_id}/confirm` | 登录管理员本人 / 一期 | `code` | 200 `enabled,recovery_codes`。恢复码一次生成、一次展示。新因素完成验证后才替换旧因素。 |
 | A13 | DELETE | `/api/v1/me/mfa/factors/{factor_id}` | 登录管理员本人 / 一期 | 最近再次认证的会话 | 204，依据公司 MFA 策略停用因素、失效恢复码并留痕。 |
 | A14 | GET | `/api/v1/team/users` | admin / 一期 | `q,role,status`，分页 | 200 员工管理列表。支持按规范化用户名精确查找及按展示名检索。 |
-| A15 | POST | `/api/v1/team/users` | admin / 一期 | `username,display_name,role` 和幂等键 | 201 员工详情，状态 invited，通过甲方确认的受控渠道交付开户凭证。 |
+| A15 | POST | `/api/v1/team/users` | admin | `username,password,role`，角色可省略，默认 `editor` | 201 成员记录并立即启用，展示名取规范化后的用户名。 |
 | A16 | GET | `/api/v1/team/users/{user_id}` | admin / 一期 | 路径 ID | 200 员工详情及 ETag。 |
 | A17 | PATCH | `/api/v1/team/users/{user_id}` | admin / 一期 | `display_name,role,status` 部分更新，If-Match | 200 用户及新版本。升降级或停用使旧会话失效；保留最后一名有效管理员。 |
 | A18 | POST | `/api/v1/team/users/{user_id}/resend-invitation` | admin / 一期 | 幂等键，目标为 invited | 204，替换邀请凭证、发起通知，旧邀请失效。 |
@@ -134,8 +134,11 @@ ETag: "7"
 | A21 | GET | `/api/v1/staff-options` | staff / 紧急 | `q,page,page_size` | 200 负责人选项 `id,display_name,status`；新增分工只允许有效员工。 |
 | A22 | GET | `/api/v1/audit-events` | staff / 紧急 | 可按 `brand_id,actor_id,object_kind,object_id,action,outcome,from,to` 筛选，`actor_id_contains` 和 `object_id_contains` 支持 ID 片段。默认第 1 页、20 条，支持 10、20、50、100 条。 | 200 `{items,total,page,page_size}`，按发生时间降序和 ID 升序。摘要含 `id,occurred_at,actor,brand_id,object,action,outcome`。 |
 | A23 | GET | `/api/v1/audit-events/{event_id}` | staff / 紧急 | 路径 ID | 200 摘要及 `reason,correlation_id`。安全日志或未知 ID 均返回 404。 |
+| A24 | POST | `/api/v1/me/password` | staff 本人 | `current_password,new_password` | 204，校验原密码后更新密码、撤销旧会话并清除会话 Cookie。 |
 
-A22/A23 根据有效员工会话授权并默认跨品牌查询。紧急版登录开放给管理员，维护专员登录随 05.06 开放。`actor_id` 和 `object_id` 用于精确筛选，`actor_id_contains` 和 `object_id_contains` 匹配不区分大小写的 ID 片段。`from` 包含下界，`to` 排除上界，时间参数须带时区，响应时间为 UTC。`actor` 为 `{id,kind,name}`，显示名取写入事件时的快照。`object` 为 `{kind,id}`。02.08 读取品牌维护、型号颜色批次新增与修改、首批多行录入、地址占位、历史登记和测试批次删除。两种查询共用业务动作范围，排除登录、退出和开户，原始变更 JSON 留在服务端。实际发布与二维码导出接入后登记各自结果。更完整的脱敏差异、审核与防篡改留存见 05.10。
+A14 和 A15 的成员项包括 `id,username,display_name,role,status,created_at,updated_at`。A15 和 A24 采用现有的密码散列与会话权限校验，开户和改密登记安全审计。密码只在受控后台入口提交。
+
+A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维护专员均可在账号启用后登录。`actor_id` 和 `object_id` 用于精确筛选，`actor_id_contains` 和 `object_id_contains` 匹配不区分大小写的 ID 片段。`from` 包含下界，`to` 排除上界，时间参数须带时区，响应时间为 UTC。`actor` 为 `{id,kind,name}`，显示名取写入事件时的快照。`object` 为 `{kind,id}`。02.08 读取品牌维护、型号颜色批次新增与修改、首批多行录入、地址占位、历史登记和测试批次删除。两种查询共用业务动作范围，排除登录、退出和开户，原始变更 JSON 留在服务端。实际发布与二维码导出接入后登记各自结果。更完整的脱敏差异、审核与防篡改留存见 05.10。
 
 初始管理员通过受控部署命令的 `--username` 参数建立并记录审计。紧急版使用员工用户名和至少 12 字符的密码。用户名先去除首尾空白再转小写，长度为 3–64 个字符，以英文字母或数字开头，只允许英文字母、数字、点、下划线和连字符。规范化用户名在管理系统内唯一。新会话自登录起 7 天到期，会话 Cookie 的 `Max-Age` 为 604800 秒。已签发的会话按其记录的时间到期。CSRF 值有效期最长 10 分钟。登录限流按全局、来源和规范化用户名分桶，错误密码、未知或停用账号使用一致的外部提示。[开户与会话联调](../backend/README.md#本机开发)
 

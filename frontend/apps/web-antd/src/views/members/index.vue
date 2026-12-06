@@ -1,0 +1,312 @@
+<script lang="ts" setup>
+import type { TableColumnsType } from 'ant-design-vue';
+
+import type {
+  MemberQuery,
+  MemberRole,
+  MemberStatus,
+  TeamMember,
+} from '#/api/core/members';
+
+import { computed, reactive, ref, shallowRef, useTemplateRef } from 'vue';
+
+import { Check, Eraser, Plus, RotateCw, Search } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
+
+import {
+  Alert,
+  Button,
+  Empty,
+  Input,
+  Select,
+  Skeleton,
+  Table,
+  TabPane,
+  Tabs,
+  Tag,
+} from 'ant-design-vue';
+
+import { listMembers } from '#/api/core/members';
+import StaffPage from '#/components/staff-page.vue';
+import { $t } from '#/locales';
+
+import CatalogPagination from '../catalog/catalog-pagination.vue';
+import {
+  displayTime,
+  useCatalogLoad,
+  useTableSearch,
+} from '../catalog/catalog-state';
+import CreateMemberDialog from './create-member-dialog.vue';
+
+const userStore = useUserStore();
+const canManage = computed(
+  () => userStore.userInfo?.roles?.includes('admin') ?? false,
+);
+const activeTab = ref('members');
+const editor = useTemplateRef('editor');
+const filters = reactive<{
+  role: MemberRole | undefined;
+  search: string;
+  status: MemberStatus | undefined;
+}>({
+  role: undefined,
+  search: '',
+  status: undefined,
+});
+const query = shallowRef<MemberQuery>({ page: 1, page_size: 20 });
+const { data, error, loading, reload } = useCatalogLoad(
+  computed(() => (canManage.value ? query.value : undefined)),
+  listMembers,
+);
+const { apply, schedule } = useTableSearch(applyFilters);
+const filtered = computed(() =>
+  Boolean(query.value.q || query.value.role || query.value.status),
+);
+const roles = computed(() => [
+  { label: $t('members.role.admin'), value: 'admin' },
+  { label: $t('members.role.editor'), value: 'editor' },
+]);
+const statuses = computed(() => [
+  { label: $t('members.status.active'), value: 'active' },
+  { label: $t('members.status.disabled'), value: 'disabled' },
+]);
+const columns = computed<TableColumnsType<TeamMember>>(() => [
+  { dataIndex: 'username', title: $t('members.username'), width: 180 },
+  { dataIndex: 'display_name', title: $t('members.displayName'), width: 165 },
+  { key: 'role', title: $t('members.role.label'), width: 125 },
+  { key: 'status', title: $t('members.status.label'), width: 115 },
+  { key: 'created_at', title: $t('members.createdAt'), width: 175 },
+]);
+const permissions = [
+  { key: 'readCatalog', editor: true },
+  { key: 'maintainDrafts', editor: true },
+  { key: 'changePassword', editor: true },
+  { key: 'manageFiles', editor: false },
+  { key: 'publishBatches', editor: false },
+  { key: 'manageBrands', editor: false },
+  { key: 'manageMembers', editor: false },
+];
+const permissionColumns = computed<
+  TableColumnsType<(typeof permissions)[number]>
+>(() => [
+  { key: 'permission', title: $t('members.permission.label'), width: 330 },
+  { key: 'admin', title: $t('members.role.admin'), width: 135 },
+  { key: 'editor', title: $t('members.role.editor'), width: 135 },
+]);
+
+function applyFilters() {
+  const q = filters.search.trim();
+  const { role, status } = filters;
+  const current = query.value;
+  if (
+    q === (current.q ?? '') &&
+    role === current.role &&
+    status === current.status &&
+    current.page === 1
+  )
+    return;
+  query.value = {
+    page: 1,
+    page_size: current.page_size,
+    ...(q && { q }),
+    ...(role && { role }),
+    ...(status && { status }),
+  };
+}
+
+function resetFilters() {
+  filters.search = '';
+  filters.role = undefined;
+  filters.status = undefined;
+  apply();
+}
+
+function paginate(page: number, size: number) {
+  query.value = { ...query.value, page, page_size: size };
+}
+</script>
+
+<template>
+  <StaffPage>
+    <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <h1 class="text-2xl font-semibold">
+          {{ $t('page.team.membersAndRoles') }}
+        </h1>
+        <p class="mt-1 text-sm text-muted-foreground">
+          {{ $t('members.description') }}
+        </p>
+      </div>
+      <Button
+        v-if="canManage && activeTab === 'members'"
+        type="primary"
+        @click="editor?.open()"
+      >
+        <template #icon><Plus aria-hidden="true" class="size-4" /></template>
+        {{ $t('members.create') }}
+      </Button>
+    </div>
+
+    <Alert
+      v-if="!canManage"
+      :message="$t('members.forbidden')"
+      show-icon
+      type="warning"
+    />
+    <Tabs v-else v-model:active-key="activeTab">
+      <TabPane key="members" :tab="$t('members.membersTab')">
+        <section
+          class="overflow-hidden rounded-lg border border-border bg-card"
+        >
+          <form
+            class="flex flex-wrap items-center gap-2 p-3"
+            @submit.prevent="apply"
+          >
+            <Input
+              v-model:value="filters.search"
+              :aria-label="$t('members.search')"
+              :placeholder="$t('members.search')"
+              class="w-64 max-w-full"
+              :maxlength="120"
+              allow-clear
+              @update:value="() => schedule()"
+            >
+              <template #prefix
+                ><Search
+                  aria-hidden="true"
+                  class="size-4 text-muted-foreground"
+              /></template>
+            </Input>
+            <Select
+              v-model:value="filters.role"
+              :aria-label="$t('members.role.label')"
+              :options="roles"
+              :placeholder="$t('members.allRoles')"
+              class="w-36"
+              allow-clear
+              @update:value="apply"
+            />
+            <Select
+              v-model:value="filters.status"
+              :aria-label="$t('members.status.label')"
+              :options="statuses"
+              :placeholder="$t('members.allStatuses')"
+              class="w-36"
+              allow-clear
+              @update:value="apply"
+            />
+            <Button html-type="submit">
+              <template #icon
+                ><Search aria-hidden="true" class="size-4"
+              /></template>
+              {{ $t('catalog.filter') }}
+            </Button>
+            <Button @click="resetFilters">
+              <template #icon
+                ><Eraser aria-hidden="true" class="size-4"
+              /></template>
+              {{ $t('catalog.clear') }}
+            </Button>
+          </form>
+          <Alert
+            v-if="error"
+            :message="error"
+            class="mx-3 mb-3"
+            show-icon
+            type="error"
+          >
+            <template #action>
+              <Button size="small" @click="reload">
+                <template #icon
+                  ><RotateCw aria-hidden="true" class="size-4"
+                /></template>
+                {{ $t('catalog.reload') }}
+              </Button>
+            </template>
+          </Alert>
+          <Skeleton v-if="loading && !data" class="p-4" active />
+          <Table
+            v-else-if="data"
+            :columns="columns"
+            :data-source="data.items"
+            :loading="{ spinning: loading, delay: 200 }"
+            :pagination="false"
+            :scroll="{ x: 760 }"
+            row-key="id"
+          >
+            <template #emptyText>
+              <Empty
+                :description="
+                  $t(filtered ? 'catalog.noMatch' : 'catalog.noItems')
+                "
+                :image="Empty.PRESENTED_IMAGE_SIMPLE"
+              />
+            </template>
+            <template #bodyCell="{ column, record }">
+              <Tag
+                v-if="column.key === 'role'"
+                :color="record.role === 'admin' ? 'blue' : undefined"
+                class="m-0"
+              >
+                {{ $t(`members.role.${record.role}`) }}
+              </Tag>
+              <Tag
+                v-else-if="column.key === 'status'"
+                :color="record.status === 'active' ? 'success' : undefined"
+                class="m-0"
+              >
+                {{ $t(`members.status.${record.status}`) }}
+              </Tag>
+              <span v-else-if="column.key === 'created_at'">{{
+                displayTime(record.created_at)
+              }}</span>
+            </template>
+          </Table>
+          <CatalogPagination
+            v-if="data"
+            :current="data.page"
+            :page-size="data.page_size"
+            :total="data.total"
+            @change="paginate"
+          />
+        </section>
+      </TabPane>
+
+      <TabPane key="roles" :tab="$t('members.rolesTab')">
+        <section
+          class="overflow-hidden rounded-lg border border-border bg-card"
+        >
+          <p class="px-4 py-3 text-sm text-muted-foreground">
+            {{ $t('members.roleHelp') }}
+          </p>
+          <Table
+            :columns="permissionColumns"
+            :data-source="permissions"
+            :pagination="false"
+            :scroll="{ x: 600 }"
+            row-key="key"
+          >
+            <template #bodyCell="{ column, record }">
+              <span v-if="column.key === 'permission'">{{
+                $t(`members.permission.${record.key}`)
+              }}</span>
+              <span
+                v-else
+                class="inline-flex items-center justify-center gap-1.5"
+              >
+                <template v-if="column.key === 'admin' || record.editor">
+                  <Check aria-hidden="true" class="size-4 text-success" />
+                  {{ $t('members.allowed') }}
+                </template>
+                <span v-else class="text-muted-foreground">{{
+                  $t('members.restricted')
+                }}</span>
+              </span>
+            </template>
+          </Table>
+        </section>
+      </TabPane>
+    </Tabs>
+    <CreateMemberDialog v-if="canManage" ref="editor" @created="reload" />
+  </StaffPage>
+</template>
