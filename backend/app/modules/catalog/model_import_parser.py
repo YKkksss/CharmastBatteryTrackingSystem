@@ -54,9 +54,10 @@ CONTACT_FIELDS = {
     "postal_code": ("邮政编码", "邮编", "postal code"),
     "contact": ("联系方式", "进口商联系方式", "contact", "importer contact"),
 }
-BRAND_MODEL = ("品牌型号", "品牌产品型号", "产品型号", "零售型号", "brand model", "product model", "retail model")
+BRAND_MODEL = ("品牌型号", "品牌产品型号", "产品型号", "零售型号", "内部型号",
+               "brand model", "product model", "retail model", "internal model")
 FACTORY_MODEL = ("工厂型号", "工厂产品型号", "制造商型号", "factory model", "manufacturer model")
-AMBIGUOUS_MODEL = ("内部型号", "电池型号", "型号", "internal model", "battery model", "model")
+AMBIGUOUS_MODEL = ("电池型号", "型号", "battery model", "model")
 OUTSIDE_SCOPE = (
     "批次/序列号", "批次号", "生产批次", "序列号", "颜色", "生产日期", "制造日期", "制造年月", "qr 码数据载体链接", "二维码链接",
     "batch/serial no", "batch number", "serial no", "serial number", "date of manufacture", "colour", "color", "qr url",

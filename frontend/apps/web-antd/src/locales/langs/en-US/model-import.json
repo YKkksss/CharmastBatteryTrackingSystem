@@ -10,7 +10,7 @@
   "previewHint": "Check the files to review the models before importing.",
   "recheck": "Check again",
   "previewSummary": "Excel files selected: {files}. Models found: {models}.",
-  "reviewHint": "Each product worksheet represents one model. Review the data, enter both model names, or deselect rows to skip.",
+  "reviewHint": "Each product worksheet represents one model. The internal model fills the brand model field. Review the data and fill in missing fields. Deselect any rows you want to skip.",
   "source": "Worksheet",
   "sourceFile": "File: {filename} · Row {row}",
   "brandHint": "Source brand: {name}",

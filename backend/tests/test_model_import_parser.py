@@ -45,9 +45,9 @@ def test_excel_model_import_maps_only_the_first_three_columns():
     assert first["filename"] == "产品.xlsx"
     assert first["row"] == 3
     assert first["brand_hint"] == "VEGER"
-    assert first["brand_model"] == ""
+    assert first["brand_model"] == "A101/销售称呼"
     assert first["factory_model"] == ""
-    assert any("C3" in warning and "A101/销售称呼" in warning for warning in first["warnings"])
+    assert all("C3" not in warning for warning in first["warnings"])
     assert first["basic_info"] == {"product_name": "便携电池 / Portable battery", "nominal_energy": "38.5 Wh"}
     assert first["content"]["sections"]["manufacturer"]["fields"]["name"]["value"] == "便携电池厂"
     assert first["content"]["sections"]["representative"]["fields"]["name"]["value"] == "服务公司"

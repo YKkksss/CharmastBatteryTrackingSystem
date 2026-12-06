@@ -10,7 +10,7 @@
   "previewHint": "点击预检查，读取并核对要导入的型号资料。",
   "recheck": "重新校验",
   "previewSummary": "已选 {files} 个 Excel 文件，识别出 {models} 条型号",
-  "reviewHint": "每张产品工作表对应一条型号。请核对资料，补齐工厂型号和品牌型号，暂缓导入的行可以取消勾选。",
+  "reviewHint": "每张产品工作表对应一条型号。内部型号会带入品牌型号，请核对资料并补齐缺失项。暂缓导入的行可以取消勾选。",
   "source": "工作表",
   "sourceFile": "文件：{filename} · 第 {row} 行",
   "brandHint": "表内品牌：{name}",
