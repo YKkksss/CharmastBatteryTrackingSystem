@@ -18,21 +18,17 @@ import {
 } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
+import { RotateCw, SquarePen } from '@vben/icons';
 
-import { Eye, RotateCw, SquarePen } from '@vben/icons';
 import {
   Alert,
   Button,
   Card,
   DatePicker,
-  Descriptions,
-  DescriptionsItem,
   Form,
   FormItem,
   Input,
   Select,
-  Skeleton,
-  Tag,
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
@@ -41,15 +37,10 @@ import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
-import {
-  describeDraftSource,
-  modelOptions,
-  ownerOptions,
-  variantOptions,
-} from './catalog-choices';
+import { modelOptions, ownerOptions, variantOptions } from './catalog-choices';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
-import { basicFields, useCatalogLoad } from './catalog-state';
+import { useCatalogLoad } from './catalog-state';
 
 const props = defineProps<{
   brand?: BrandWorkspace;
@@ -86,7 +77,6 @@ const fields = reactive<{
 const opened = ref(false);
 const reading = ref(false);
 const reloaded = ref(false);
-const showDefaults = ref(false);
 const sourceChanged = ref(false);
 let controller: AbortController | undefined;
 let initialFields = '';
@@ -115,7 +105,7 @@ const {
   modelId,
   variantId,
 }));
-const previewDefaults = computed(() => {
+const selectedDefaults = computed(() => {
   const result = defaultsResult.value;
   return result &&
     result.modelId === fields.modelId &&
@@ -123,13 +113,7 @@ const previewDefaults = computed(() => {
     ? result.defaults
     : undefined;
 });
-const defaultRows = computed(() =>
-  basicFields.flatMap((field) => {
-    const value = previewDefaults.value?.basic_info[field];
-    return value ? [{ field, value }] : [];
-  }),
-);
-watch(previewDefaults, (current) => {
+watch(selectedDefaults, (current) => {
   if (current && sourceChanged.value) {
     sourceChanged.value = false;
     reloaded.value = true;
@@ -229,7 +213,6 @@ function openForm(batch?: CatalogBatch) {
   reading.value = false;
   reloaded.value = false;
   sourceChanged.value = false;
-  showDefaults.value = false;
   fill(batch);
   modalApi.open();
 }
@@ -262,7 +245,6 @@ function changeVariant(value?: string) {
   error.value = '';
   sourceChanged.value = false;
   reloaded.value = false;
-  showDefaults.value = false;
 }
 
 async function reload() {
@@ -356,7 +338,7 @@ async function save(editContent = false) {
     return;
   }
 
-  const defaults = previewDefaults.value;
+  const defaults = selectedDefaults.value;
   if (
     !defaults ||
     defaultsLoading.value ||
@@ -414,21 +396,32 @@ defineExpose({ open, openForVariant });
       {{ $t('catalog.batchDescriptionEditor') }}
     </p>
     <Alert
-      v-if="error && !sourceChanged"
-      :message="error"
+      v-if="!editing && (sourceChanged || defaultsError)"
+      :message="defaultsError || $t('catalog.defaultsChanged')"
       show-icon
-      type="error"
+      :type="defaultsError ? 'error' : 'warning'"
     >
+      <template #action>
+        <Button size="small" :loading="defaultsLoading" @click="reloadDefaults">
+          <template #icon>
+            <RotateCw aria-hidden="true" class="size-4" />
+          </template>
+          {{ $t('catalog.reload') }}
+        </Button>
+      </template>
+    </Alert>
+    <Alert v-else-if="error" :message="error" show-icon type="error">
       <template v-if="stale" #action>
-        <Button size="small" @click="reload"
-          ><template #icon
-            ><RotateCw aria-hidden="true" class="size-4" /></template
-          >{{ $t('catalog.reload') }}</Button
-        >
+        <Button size="small" @click="reload">
+          <template #icon>
+            <RotateCw aria-hidden="true" class="size-4" />
+          </template>
+          {{ $t('catalog.reload') }}
+        </Button>
       </template>
     </Alert>
     <Alert
-      v-else-if="reloaded && !sourceChanged"
+      v-else-if="reloaded"
       :message="$t('catalog.reloadedWithEdits')"
       show-icon
       type="info"
@@ -583,75 +576,6 @@ defineExpose({ open, openForVariant });
           </FormItem>
         </div>
       </Card>
-      <Card
-        v-if="!editing"
-        :title="$t('catalog.batchDefaults')"
-        class="dialog-form-section"
-        size="small"
-      >
-        <p v-if="!defaultsKey" class="text-sm text-muted-foreground">
-          {{ $t('catalog.chooseDefaultsScope') }}
-        </p>
-        <Skeleton v-else-if="defaultsLoading" :paragraph="false" active />
-        <Alert
-          v-else-if="sourceChanged || defaultsError"
-          :message="defaultsError || $t('catalog.defaultsChanged')"
-          show-icon
-          :type="defaultsError ? 'error' : 'warning'"
-        >
-          <template #action>
-            <Button size="small" @click="reloadDefaults"
-              ><template #icon
-                ><RotateCw aria-hidden="true" class="size-4" /></template
-              >{{ $t('catalog.reload') }}</Button
-            >
-          </template>
-        </Alert>
-        <template v-else-if="previewDefaults">
-          <p v-if="previewDefaults.source" class="mb-2">
-            <Tag color="blue">{{
-              describeDraftSource(previewDefaults.source)
-            }}</Tag>
-          </p>
-          <p v-if="!defaultRows.length" class="text-sm text-muted-foreground">
-            {{ $t('catalog.noDefaultBasics') }}
-          </p>
-          <template v-else>
-            <div class="flex flex-wrap gap-2">
-              <Button
-                size="small"
-                :aria-expanded="showDefaults"
-                @click="showDefaults = !showDefaults"
-                ><template #icon
-                  ><Eye aria-hidden="true" class="size-4"
-                /></template>
-                {{
-                  $t(
-                    showDefaults
-                      ? 'catalog.hideDefaults'
-                      : 'catalog.viewDefaults',
-                  )
-                }}
-              </Button>
-            </div>
-            <Descriptions
-              v-if="showDefaults"
-              class="readonly-descriptions mt-3"
-              :column="{ xs: 1, sm: 2 }"
-              layout="vertical"
-              size="small"
-            >
-              <DescriptionsItem
-                v-for="{ field, value } in defaultRows"
-                :key="field"
-                :label="$t(`catalog.${field}`)"
-              >
-                <ReadonlyValue :label="$t(`catalog.${field}`)" :value="value" />
-              </DescriptionsItem>
-            </Descriptions>
-          </template>
-        </template>
-      </Card>
     </Form>
     <template #prepend-footer>
       <Button
@@ -659,9 +583,10 @@ defineExpose({ open, openForVariant });
         class="max-sm:w-full"
         :disabled="saving || defaultsLoading || stale || sourceChanged"
         @click="save(true)"
-        ><template #icon
-          ><SquarePen aria-hidden="true" class="size-4"
-        /></template>
+      >
+        <template #icon>
+          <SquarePen aria-hidden="true" class="size-4" />
+        </template>
         {{ $t('content-editor.afterCreate') }}
       </Button>
     </template>
