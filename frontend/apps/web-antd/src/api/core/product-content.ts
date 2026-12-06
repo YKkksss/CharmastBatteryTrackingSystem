@@ -83,6 +83,11 @@ export interface ModelContentDraft extends ContentDraft {
   model: CatalogModel;
   source: 'model' | 'product_template';
 }
+export type ModelNames = Pick<CatalogModel, 'brand_model' | 'factory_model'>;
+export interface ModelContentInput extends ContentInput {
+  model_identity?: ModelNames & { version: number };
+  save_content?: boolean;
+}
 export interface ProductTemplate {
   brand_id: string;
   description: string;
@@ -161,7 +166,12 @@ export const contentApi = {
       signal,
     });
   },
-  saveModel(brand: string, id: string, version: number, input: ContentInput) {
+  saveModel(
+    brand: string,
+    id: string,
+    version: number,
+    input: ModelContentInput,
+  ) {
     return requestClient.put<ModelContentDraft>(modelPath(brand, id), input, {
       headers: versionHeader(version),
     });
@@ -169,7 +179,7 @@ export const contentApi = {
   previewModel(
     brand: string,
     id: string,
-    input: ContentInput,
+    input: ContentInput & { model_identity?: ModelNames },
     signal: AbortSignal,
   ) {
     return requestClient.post<{ html: string }>(

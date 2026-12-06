@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
@@ -11,8 +11,8 @@ from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_att
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
-from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, lock_actor, read_brand_status
-from app.modules.catalog.entry_schemas import PageQuery
+from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, lock_actor, read_brand_status, update_catalog_entry
+from app.modules.catalog.entry_schemas import EntryInput, EntryText, ModelPatch, PageQuery
 from app.modules.catalog.product_content import IDENTITY, LAYOUT, PreviewProductContent, apply_form, visible_files
 from app.modules.catalog.product_templates import (
     ContentEdit, ProductTemplateWrite, TemplateBinding, append_content, bind_product_template,
@@ -38,6 +38,30 @@ class PreviewAttachment(BatchAttachment):
 class ContentPreview(ContentEdit):
     attachments: Annotated[list[PreviewAttachment], Field(max_length=100)]
     content: PreviewProductContent
+
+
+class ModelIdentityValues(EntryInput):
+    factory_model: EntryText
+    brand_model: EntryText
+
+
+class ModelIdentityEdit(ModelIdentityValues):
+    version: Annotated[int, Field(ge=1)]
+
+
+class ModelContentEdit(ContentEdit):
+    model_identity: ModelIdentityEdit | None = None
+    save_content: bool = True
+
+    @model_validator(mode="after")
+    def require_changes(self):
+        if not self.save_content and self.model_identity is None:
+            raise ValueError("请提供要保存的型号身份。")
+        return self
+
+
+class ModelContentPreview(ContentPreview):
+    model_identity: ModelIdentityValues | None = None
 
 
 @router.get("/catalog/content-layout")
@@ -102,30 +126,40 @@ async def get_model_content(request: Request, brand_id: UUID, model_id: UUID):
 
 
 @router.put(f"{MODEL_PATH}/draft/content")
-async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, body: ContentEdit, session: Staff):
+async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, body: ModelContentEdit, session: Staff):
     expected = require_version(request)
+    identity = body.model_identity
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_actor(connection, session)
-        await read_brand_status(connection, brand_id, write=True)
-        model = await fetch_entry(connection, MODEL, brand_id, model_id, locked=True)
+        if identity is None:
+            await lock_actor(connection, session)
+            await read_brand_status(connection, brand_id, write=True)
+            model = await fetch_entry(connection, MODEL, brand_id, model_id, locked=True)
+        else:
+            model = await update_catalog_entry(
+                connection, MODEL, brand_id, model_id,
+                ModelPatch(factory_model=identity.factory_model, brand_model=identity.brand_model),
+                identity.version, session, request.state.request_id,
+            )
         if model["status"] != "active":
             raise ApiError(409, "STATE_CONFLICT", "当前型号资料只读。")
         row = await model_content_row(connection, brand_id, model_id, locked=True)
         match_version(expected, row["draft_version"])
-        revision_id, changed = await append_content(
-            connection, brand_id, row, body, session.user_id,
-            adopted=True, force=row["adopted_revision_id"] != row["id"],
-        )
-        if changed:
-            await connection.execute("""
-                UPDATE public.product_models SET lock_version = lock_version + 1,
-                    updated_by = %s, updated_at = CURRENT_TIMESTAMP WHERE brand_id = %s AND id = %s
-            """, (session.user_id, brand_id, model_id))
-            await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_content_update",
-                                    object_kind="product_models", object_id=model_id,
-                                    changes={"before_revision_id": row["id"], "revision_id": revision_id})
-            row = await model_content_row(connection, brand_id, model_id)
-            model = await fetch_entry(connection, MODEL, brand_id, model_id)
+        if body.save_content:
+            revision_id, changed = await append_content(
+                connection, brand_id, row, body, session.user_id,
+                adopted=True, force=row["adopted_revision_id"] != row["id"],
+            )
+            if changed:
+                if identity is None or model["version"] == identity.version:
+                    await connection.execute("""
+                        UPDATE public.product_models SET lock_version = lock_version + 1,
+                            updated_by = %s, updated_at = CURRENT_TIMESTAMP WHERE brand_id = %s AND id = %s
+                    """, (session.user_id, brand_id, model_id))
+                    model = await fetch_entry(connection, MODEL, brand_id, model_id)
+                await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_content_update",
+                                        object_kind="product_models", object_id=model_id,
+                                        changes={"before_revision_id": row["id"], "revision_id": revision_id})
+                row = await model_content_row(connection, brand_id, model_id)
         data = await model_content_view(connection, brand_id, model, row)
     return version_response(request, data)
 
@@ -229,11 +263,12 @@ async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UU
 
 
 @router.post(f"{MODEL_PATH}/draft/content-preview")
-async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UUID, body: ContentPreview):
+async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UUID, body: ModelContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
+        identity = body.model_identity.model_dump() if body.model_identity else model
         html = await preview_page(connection, brand_id, body, {
-            "model": model["brand_model"], "factory_model": model["factory_model"],
+            "model": identity["brand_model"], "factory_model": identity["factory_model"],
         })
     return success(request, {"html": html})
 

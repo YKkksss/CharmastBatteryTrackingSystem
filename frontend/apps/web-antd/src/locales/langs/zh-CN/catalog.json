@@ -122,6 +122,8 @@
   "publishing": "正在发布",
   "publicationFailed": "发布失败",
   "recentChange": "更改时间",
+  "lastModifiedAt": "最近修改时间",
+  "lastModifiedBy": "最近修改人",
   "rejected": "已退回",
   "relatedBatches": "关联批次",
   "reload": "重新加载",

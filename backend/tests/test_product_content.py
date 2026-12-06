@@ -266,6 +266,55 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
     run(check())
 
 
+def test_model_scan_content_saves_identity_and_draft_atomically(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            prefix = f"{BRANDS}/{brand['id']}"
+            model_path, model, _ = await sample(client, prefix)
+            path = f"{model_path}/draft/content"
+            source = content_form()
+            template = await response_data(await client.post(f"{prefix}/product-templates", json={
+                **source, "name": "Reusable identity example",
+            }, headers={"Idempotency-Key": uuid4().hex}), 201)
+            linked = await response_data(await client.put(f"{model_path}/product-template", json={
+                "template_id": template["id"],
+            }, headers={"If-Match": f'"{model["version"]}"'}))
+            seeded = await response_data(await client.get(path))
+            headers = {"If-Match": f'"{seeded["version"]}"'}
+
+            names = {"brand_model": "New display model", "factory_model": "New factory model"}
+            preview = await response_data(await client.post(f"{path}-preview", json={**source, "model_identity": names}))
+            assert all(value in preview["html"] for value in names.values())
+            assert await response_data(await client.get(path)) == seeded
+
+            renamed = await response_data(await client.put(path, json={
+                **source, "save_content": False, "model_identity": {**names, "version": linked["version"]},
+            }, headers=headers))
+            assert renamed["version"] == seeded["version"] and renamed["revision_id"] == seeded["revision_id"]
+            assert renamed["model"]["version"] == linked["version"] + 1
+            assert renamed["model"]["model_key"] == model["model_key"]
+            assert renamed["source"] == "product_template" and not renamed["has_saved_content"]
+
+            names = {"brand_model": "Final display model", "factory_model": "Final factory model"}
+            source["basic_info"]["rated_capacity"] = "7500 mAh"
+            pending = {**source, "model_identity": {**names, "version": renamed["model"]["version"]}}
+            stale_identity = {**pending, "model_identity": {**names, "version": linked["version"]}}
+            assert (await client.put(path, json=stale_identity, headers=headers)).status_code == 412
+            stale_headers = {"If-Match": f'"{seeded["version"] + 1}"'}
+            assert (await client.put(path, json=pending, headers=stale_headers)).status_code == 412
+            assert await response_data(await client.get(path)) == renamed
+
+            saved = await response_data(await client.put(path, json=pending, headers=headers))
+            assert saved["version"] == seeded["version"] + 1 and saved["has_saved_content"]
+            assert saved["model"]["version"] == renamed["model"]["version"] + 1
+            assert saved["model"]["model_key"] == model["model_key"]
+            assert all(saved["model"][name] == value for name, value in names.items())
+            assert saved["basic_info"]["rated_capacity"] == "7500 mAh"
+
+    run(check())
+
+
 def test_product_template_versions_and_batch_editor_share_the_public_renderer(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)})

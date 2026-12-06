@@ -160,8 +160,8 @@ const columns = computed<TableColumnsType<CatalogModel>>(() => [
   { title: $t('catalog.brandModel'), dataIndex: 'brand_model', width: 170 },
   { title: $t('catalog.factoryModel'), dataIndex: 'factory_model', width: 165 },
   { title: $t('catalog.color'), key: 'colors', width: 155 },
-  { title: $t('catalog.recentChange'), key: 'updated_at', width: 155 },
-  { title: $t('catalog.updatedBy'), key: 'updated_by', width: 135 },
+  { title: $t('catalog.lastModifiedAt'), key: 'updated_at', width: 155 },
+  { title: $t('catalog.lastModifiedBy'), key: 'updated_by', width: 135 },
   { title: $t('catalog.operations'), key: 'action', width: 220 },
 ]);
 const states = computed(() => [

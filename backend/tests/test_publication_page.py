@@ -61,6 +61,24 @@ def test_consumer_language_and_empty_attachment_section():
     assert 'unapproved.example' not in html
 
 
+@pytest.mark.parametrize("model_preview", [False, True])
+def test_summary_identity_respects_basic_visibility(model_preview):
+    approved = approved_page()
+    hidden = ["model", "color", "manufacture_month"]
+    document = {"product_content": {"basic_hidden": hidden}}
+    approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en")
+
+    html = render_page(approved, {}, model_preview=model_preview).decode()
+    assert '<dl class="identity"><div><dt>Batch number</dt><dd>0001</dd></div></dl>' in html
+    assert all(value not in html for value in ("PB100", "Yellow", "2026-12"))
+
+    hidden.append("batch_code")
+    approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en")
+    html = render_page(approved, {}, model_preview=model_preview).decode()
+    assert '<dl class="identity">' not in html
+    assert "<h1>Battery information</h1>" in html
+
+
 def test_brand_pages_preview_uses_full_layout_and_visible_values():
     approved = approved_page()
     approved["identity"]["brand_name"] = "Renamed brand"

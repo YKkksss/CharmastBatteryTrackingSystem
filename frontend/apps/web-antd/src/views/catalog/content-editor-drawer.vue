@@ -6,6 +6,8 @@ import type {
   ContentLayout,
   Labelled,
   ModelContentDraft,
+  ModelContentInput,
+  ModelNames,
   ProductContent,
   ProductTemplate,
   TemplateDraft,
@@ -56,6 +58,7 @@ import {
   Tooltip,
 } from 'ant-design-vue';
 
+import { getBrandProfileApi } from '#/api/core/brands';
 import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -70,6 +73,7 @@ import {
 } from './content-attachment-role';
 import { contentLanguageOptions } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
+import ModelIdentificationFields from './model-identification-fields.vue';
 
 interface TargetBrand {
   brandCode: string;
@@ -96,6 +100,8 @@ const form = ref<
 >();
 const batch = shallowRef<BatchContentDraft['batch']>();
 const model = shallowRef<ModelContentDraft['model']>();
+const modelNames = ref<ModelNames>();
+const initialModelIdentity = shallowRef<ModelContentInput['model_identity']>();
 const hasSavedModelContent = ref(false);
 const template = shallowRef<ProductTemplate>();
 const version = ref(0);
@@ -127,23 +133,20 @@ const resources = useCatalogLoad(target, async (record, signal) => {
     model: contentApi.model,
     template: contentApi.template,
   }[record.mode];
-  const [layout, loaded] = await Promise.all([
+  const [layout, loaded, profile] = await Promise.all([
     contentApi.layout(signal),
     record.id ? getDraft(record.brandId, record.id, signal) : undefined,
+    record.mode === 'model'
+      ? getBrandProfileApi(record.brandId, signal)
+      : undefined,
   ]);
-  return { layout, loaded };
-});
-const layout = computed(() => resources.data.value?.layout);
-const fieldLayout = computed(() => {
-  const current = layout.value;
-  if (!current || target.value?.mode !== 'model') return current;
   return {
-    ...current,
-    identity: current.identity.filter(({ key }) =>
-      ['brand_name', 'factory_model', 'model'].includes(key),
-    ),
+    layout,
+    loaded,
+    publicBrandName: profile?.public_name || record.brandCode,
   };
 });
+const layout = computed(() => resources.data.value?.layout);
 const payload = computed<ContentInput | undefined>(() => {
   if (!form.value) return undefined;
   const { attachments, ...data } = form.value;
@@ -178,8 +181,28 @@ const signature = computed(() =>
     templateDescription.value,
   ]),
 );
-const changed = computed(() =>
+const contentChanged = computed(() =>
   Boolean(form.value && baseline.value && signature.value !== baseline.value),
+);
+const modelIdentityChange = computed(() => {
+  const initial = initialModelIdentity.value;
+  const names = modelNames.value;
+  if (!names || !initial) return undefined;
+  const brandModel = names.brand_model.trim();
+  const factoryModel = names.factory_model.trim();
+  if (
+    brandModel === initial.brand_model &&
+    factoryModel === initial.factory_model
+  )
+    return undefined;
+  return {
+    brand_model: brandModel,
+    factory_model: factoryModel,
+    version: initial.version,
+  };
+});
+const changed = computed(() =>
+  Boolean(form.value && (contentChanged.value || modelIdentityChange.value)),
 );
 const readOnly = computed(() =>
   Boolean(target.value?.readonly || model.value?.status === 'archived'),
@@ -187,23 +210,25 @@ const readOnly = computed(() =>
 const editorDisabled = computed(() =>
   Boolean(readOnly.value || saving.value || stale.value),
 );
-const modelPreviewSignature = computed(() =>
-  model.value
-    ? JSON.stringify([model.value.brand_model, model.value.factory_model])
-    : '',
-);
+const previewModelIdentity = computed<ModelNames | undefined>(() => {
+  const initial = initialModelIdentity.value;
+  const edited = modelIdentityChange.value;
+  if (!initial || !edited) return undefined;
+  return {
+    brand_model: edited.brand_model || initial.brand_model,
+    factory_model: edited.factory_model || initial.factory_model,
+  };
+});
 const source = computed(() =>
   batch.value?.source ? describeDraftSource(batch.value.source) : '',
 );
 const editorIdentity = computed((): Record<string, string> | undefined => {
-  const record = batch.value ?? model.value;
+  const record = batch.value;
   if (!record) return undefined;
   return {
-    ...(batch.value && {
-      batch_code: batch.value.batch_code,
-      color: batch.value.color_name,
-      manufacture_month: batch.value.manufacture_month,
-    }),
+    batch_code: record.batch_code,
+    color: record.color_name,
+    manufacture_month: record.manufacture_month,
     brand_name: target.value?.brandName ?? '',
     factory_model: record.factory_model,
     model: record.brand_model,
@@ -212,11 +237,16 @@ const editorIdentity = computed((): Record<string, string> | undefined => {
 const nav = computed(() => {
   const draft = form.value?.content;
   if (!draft || !layout.value) return [];
+  const isModel = target.value?.mode === 'model';
   const labels = new Map(
     layout.value.sections.map((entry) => [
       entry.key,
       {
-        label: draft.sections[entry.key]?.title.trim() || displayLabel(entry),
+        label:
+          draft.sections[entry.key]?.title.trim() ||
+          (isModel && entry.key === 'basic'
+            ? $t('content-editor.identificationManufacturing')
+            : displayLabel(entry)),
         visible: draft.sections[entry.key]?.visible,
       },
     ]),
@@ -226,12 +256,21 @@ const nav = computed(() => {
       label: item.title.trim() || $t('content-editor.addSection'),
       visible: item.visible,
     });
-  return ['summary', ...draft.order].flatMap((key, position) => {
+  const entries = ['summary', ...draft.order].flatMap((key, position) => {
     const item = labels.get(key);
     const number =
       position === 0 ? undefined : String(position).padStart(2, '0');
     return item ? [{ key, number, ...item }] : [];
   });
+  if (isModel && !draft.order.includes('basic')) {
+    entries.splice(1, 0, {
+      key: 'basic',
+      label: $t('content-editor.identificationManufacturing'),
+      number: undefined,
+      visible: undefined,
+    });
+  }
+  return entries;
 });
 const sectionMoveActions = computed(() => {
   const order = form.value?.content.order ?? [];
@@ -329,8 +368,7 @@ watch(resources.data, (value) => {
   version.value = loaded?.version ?? 0;
   batch.value = loaded && 'batch' in loaded ? loaded.batch : undefined;
   if (loaded && 'model' in loaded) {
-    updateModel(loaded.model);
-    hasSavedModelContent.value = loaded.has_saved_content;
+    loadModelContent(loaded);
   }
   template.value = loaded && 'name' in loaded ? loaded : undefined;
   templateName.value = template.value?.name ?? '';
@@ -349,7 +387,7 @@ watch(resources.data, (value) => {
 });
 
 watch(
-  [target, previewSignature, previewRefresh, modelPreviewSignature],
+  [target, previewSignature, previewRefresh, previewModelIdentity, model],
   ([record], _previous, onCleanup) => {
     const input = payload.value;
     if (!record || !input) return;
@@ -362,7 +400,12 @@ watch(
           ? contentApi.previewModel(
               record.brandId,
               record.id,
-              input,
+              {
+                ...input,
+                ...(previewModelIdentity.value
+                  ? { model_identity: previewModelIdentity.value }
+                  : {}),
+              },
               controller.signal,
             )
           : contentApi.preview(
@@ -419,6 +462,8 @@ function clear() {
   target.value = undefined;
   batch.value = undefined;
   model.value = undefined;
+  modelNames.value = undefined;
+  initialModelIdentity.value = undefined;
   hasSavedModelContent.value = false;
   template.value = undefined;
   form.value = undefined;
@@ -454,6 +499,14 @@ function updateModel(current: ModelContentDraft['model']) {
   ) {
     model.value = current;
   }
+}
+
+function loadModelContent(draft: ModelContentDraft) {
+  const { brand_model, factory_model, version } = draft.model;
+  updateModel(draft.model);
+  modelNames.value = { brand_model, factory_model };
+  initialModelIdentity.value = { brand_model, factory_model, version };
+  hasSavedModelContent.value = draft.has_saved_content;
 }
 
 function moveSection(offset: number, event: MouseEvent) {
@@ -530,7 +583,10 @@ function confirmSectionRemoval(key: string) {
         );
       }
       content.order.splice(position, 1);
-      if (selectedSection.value === key) {
+      if (
+        selectedSection.value === key &&
+        !(target.value?.mode === 'model' && key === 'basic')
+      ) {
         selectedSection.value =
           content.order[position] ?? content.order[position - 1] ?? 'summary';
       }
@@ -551,6 +607,15 @@ async function save() {
   const record = target.value;
   const input = payload.value;
   if (!record || !input || editorDisabled.value) return;
+  const changedIdentity = modelIdentityChange.value;
+  if (
+    changedIdentity &&
+    (!changedIdentity.brand_model || !changedIdentity.factory_model)
+  ) {
+    selectedSection.value = 'basic';
+    error.value = $t('content-editor.requiredModelNames');
+    return;
+  }
   if (record.mode === 'template' && !templateName.value.trim()) {
     error.value = $t('content-editor.requiredName');
     return;
@@ -581,11 +646,16 @@ async function save() {
           record.brandId,
           record.id,
           version.value,
-          input,
+          {
+            ...input,
+            ...(changedIdentity && {
+              model_identity: changedIdentity,
+              save_content: contentChanged.value,
+            }),
+          },
         );
         version.value = result.version;
-        updateModel(result.model);
-        hasSavedModelContent.value = result.has_saved_content;
+        loadModelContent(result);
       } else {
         const templateInput = {
           ...input,
@@ -877,6 +947,16 @@ defineExpose({
             >
           </nav>
           <div class="min-w-0 space-y-3">
+            <ModelIdentificationFields
+              v-if="model && modelNames && selectedSection === 'basic'"
+              v-model:names="modelNames"
+              v-model:hidden="form.content.basic_hidden"
+              :brand-name="
+                resources.data.value?.publicBrandName ?? target.brandCode
+              "
+              :disabled="editorDisabled"
+              :model="model"
+            />
             <ContentSectionForm
               v-model="form.content"
               v-model:attachments="form.attachments"
@@ -886,8 +966,7 @@ defineExpose({
               :brand-name="target.brandName"
               :disabled="editorDisabled"
               :identity="editorIdentity"
-              :identity-title="model ? $t('catalog.modelIdentity') : undefined"
-              :layout="fieldLayout ?? layout"
+              :layout="layout"
             />
           </div>
         </div>

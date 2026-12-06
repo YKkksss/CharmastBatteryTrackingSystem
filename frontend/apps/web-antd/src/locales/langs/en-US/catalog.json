@@ -122,6 +122,8 @@
   "publishing": "Publishing",
   "publicationFailed": "Publication failed",
   "recentChange": "Last changed",
+  "lastModifiedAt": "Last modified",
+  "lastModifiedBy": "Last modified by",
   "rejected": "Returned",
   "relatedBatches": "Related batches",
   "reload": "Reload",

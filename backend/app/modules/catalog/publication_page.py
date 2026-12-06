@@ -340,7 +340,8 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     product = next((item["value"] for item in approved["basic_info"] if item["key"] == "product_name"), "")
     page_content = approved.get("page_content") or {}
     summary_fields = page_content.get("summary", {})
-    if not page_content.get("summary_visible", True) or "product_name" in page_content.get("basic_hidden", []):
+    basic_hidden = set(page_content.get("basic_hidden", []))
+    if not page_content.get("summary_visible", True) or "product_name" in basic_hidden:
         product = ""
     title = escape(summary_fields.get("heading") or (product if not page_content else "") or labels.heading)
     browser_title = escape(summary_fields["page_title"]) if summary_fields.get("page_title") else title
@@ -353,11 +354,12 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
         mark = f'<a href="{destination}"{link_target}>{mark}</a>'
         website_link = f'<a class="website" href="{destination}"{link_target}>{labels.brand_website} <span aria-hidden="true">↗</span></a>'
     summary_values = {**identity, "manufacture_month": display_month(identity.get("manufacture_month") or "", locale)}
-    summary = "".join(
+    identity_rows = "".join(
         f'<div><dt>{label}</dt><dd>{escape(summary_values.get(key) or "—")}</dd></div>'
         for label, key in zip(labels.identity, IDENTITY_KEYS, strict=True)
-        if not model_preview or summary_values.get(key)
+        if key not in basic_hidden and (not model_preview or summary_values.get(key))
     )
+    summary = f'<dl class="identity">{identity_rows}</dl>' if identity_rows else ""
     fragment_base = "about:srcdoc" if model_preview else ""
     documents = (
         f'<a class="document-jump" href="{fragment_base}#documents">{labels.view_documents}<span aria-hidden="true">↓</span></a>'
@@ -419,7 +421,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 {language_notice}
 <main id="content">
 <div class="hero-shell"><div class="wrap hero"><div class="hero-intro"><h1>{title}</h1>{product_name}{kicker}{subtitle}{maker}</div>
-{hero_image}<dl class="identity">{summary}</dl></div></div>
+{hero_image}{summary}</div></div>
 <div class="wrap reading-layout">
 {contents}
 <div class="sections">{content}</div>

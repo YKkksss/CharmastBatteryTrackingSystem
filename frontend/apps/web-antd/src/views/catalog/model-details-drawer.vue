@@ -12,9 +12,6 @@ import { Download, List, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
 import {
   Alert,
   Button,
-  Card,
-  Descriptions,
-  DescriptionsItem,
   Empty,
   Input,
   Skeleton,
@@ -27,7 +24,6 @@ import {
 import { getBrandApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
 import { contentApi } from '#/api/core/product-content';
-import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
@@ -36,11 +32,10 @@ import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
 import ContentEditorDrawer from './content-editor-drawer.vue';
 import IdentityEditor from './identity-editor.vue';
-import { displayTime, useCatalogLoad, useTableSearch } from './catalog-state';
+import { useCatalogLoad, useTableSearch } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
-const modelEditor = useTemplateRef('modelEditor');
 const variantEditor = useTemplateRef('variantEditor');
 const scanEditor = useTemplateRef('scanEditor');
 const selection = shallowRef<readonly [brandId: string, modelId: string]>();
@@ -428,43 +423,6 @@ defineExpose({ open });
             />
           </section>
         </TabPane>
-        <TabPane key="identity" :tab="$t('catalog.modelIdentity')">
-          <Card
-            size="small"
-            :title="$t('catalog.modelIdentity')"
-            class="dialog-form-section"
-          >
-            <template v-if="canEdit" #extra>
-              <Button @click="modelEditor?.open(model)"
-                ><template #icon
-                  ><SquarePen aria-hidden="true" class="size-4" /></template
-                >{{ $t('catalog.editModel') }}</Button
-              >
-            </template>
-            <Descriptions
-              :column="{ xs: 1, sm: 2 }"
-              class="readonly-descriptions"
-              layout="vertical"
-              size="small"
-            >
-              <DescriptionsItem
-                v-for="{ key, value } in [
-                  { key: 'factoryModel', value: model.factory_model },
-                  { key: 'brandModel', value: model.brand_model },
-                  { key: 'modelKey', value: model.model_key },
-                  {
-                    key: 'recentChange',
-                    value: `${model.updated_by_name ?? '—'} · ${displayTime(model.updated_at)}`,
-                  },
-                ]"
-                :key="key"
-                :label="$t(`catalog.${key}`)"
-              >
-                <ReadonlyValue :label="$t(`catalog.${key}`)" :value="value" />
-              </DescriptionsItem>
-            </Descriptions>
-          </Card>
-        </TabPane>
         <TabPane key="scan" :tab="$t('content-editor.scanPage')">
           <div :inert="binding.saving.value">
             <ContentEditorDrawer
@@ -548,12 +506,6 @@ defineExpose({ open });
           </div>
         </TabPane>
       </Tabs>
-      <IdentityEditor
-        :key="`model-${model.id}`"
-        ref="modelEditor"
-        :brand="brand"
-        @saved="onModelSaved"
-      />
       <IdentityEditor
         :key="`color-${model.id}`"
         ref="variantEditor"

@@ -42,7 +42,6 @@ const props = defineProps<{
   brandName: string;
   disabled: boolean;
   identity?: Record<string, string>;
-  identityTitle?: string;
   layout: ContentLayout;
 }>();
 const content = defineModel<ProductContent>({ required: true });
@@ -157,7 +156,7 @@ function addField(block: ContentSection | CustomSection) {
             </BasicInfoFields>
             <fieldset v-if="identity" class="min-w-0 border-0 p-0">
               <legend class="mb-3 text-sm font-medium">
-                {{ identityTitle ?? $t('catalog.batchIdentity') }}
+                {{ $t('catalog.batchIdentity') }}
               </legend>
               <div class="dialog-form-fields sm:grid-cols-2">
                 <FormItem
