@@ -148,7 +148,7 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
     password = "t-" + uuid4().hex
     user_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", password)
     user = {"id": str(user_id), "username": USERNAME, "display_name": "测试管理员", "role": "admin", "status": "active"}
-    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn)
+    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn, port=5715)
     app = create_app(settings)
 
     async def csrf(client) -> str:
@@ -219,6 +219,67 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
         with psycopg.connect(database_dsn) as connection:
             rows = connection.execute("SELECT action, COUNT(*) FROM audit_events GROUP BY action").fetchall()
             assert dict(rows) == {"bootstrap_admin": 1, "login": 2, "logout": 1}
+
+    run(check())
+
+
+def test_local_backends_on_different_ports_keep_independent_sessions(database_dsn):
+    password = "t-" + uuid4().hex
+    bootstrap_administrator(database_dsn, USERNAME, "测试管理员", password)
+    settings = replace(read_settings({
+        "DATABASE_URL": TEST_DATABASE, "PBDMPS_ALLOW_INSECURE_LOCAL_AUTH": "1",
+    }), database_url=database_dsn)
+    primary = create_app(settings)
+    preview = create_app(replace(settings, port=5715))
+    primary_origin = "http://127.0.0.1:5666"
+    preview_origin = "http://127.0.0.1:5776"
+    session_path = "/api/v1/auth/session"
+    credentials = {"username": USERNAME, "password": password}
+
+    async def auth_headers(client, origin):
+        response = await client.get(f"{origin}/api/v1/auth/csrf")
+        assert response.status_code == 200
+        return {"Origin": origin, "X-CSRF-Token": response.json()["data"]["csrf_token"]}
+
+    async def check():
+        async with (
+            primary.router.lifespan_context(primary),
+            preview.router.lifespan_context(preview),
+            httpx.AsyncClient(mounts={
+                primary_origin: httpx.ASGITransport(app=primary),
+                preview_origin: httpx.ASGITransport(app=preview),
+            }) as browser,
+        ):
+            primary_headers = await auth_headers(browser, primary_origin)
+            preview_headers = await auth_headers(browser, preview_origin)
+            assert browser.cookies.get(PREAUTH_COOKIE)
+            assert browser.cookies.get(f"{PREAUTH_COOKIE}_5715")
+            first_login = await browser.post(f"{primary_origin}/api/v1/auth/login", headers=primary_headers, json=credentials)
+            assert first_login.status_code == 200
+            primary_session = (await browser.get(primary_origin + session_path)).json()["data"]["id"]
+            assert (await browser.get(preview_origin + session_path)).status_code == 401
+
+            preview_login = await browser.post(f"{preview_origin}/api/v1/auth/login", headers=preview_headers, json=credentials)
+            assert preview_login.status_code == 200
+            assert browser.cookies.get(SESSION_COOKIE)
+            assert browser.cookies.get(f"{SESSION_COOKIE}_5715")
+            assert (await browser.get(preview_origin + session_path)).status_code == 200
+            preview_logout = await browser.post(f"{preview_origin}/api/v1/auth/logout", headers=await auth_headers(browser, preview_origin))
+            assert preview_logout.status_code == 204
+            assert (await browser.get(preview_origin + session_path)).status_code == 401
+
+            with psycopg.connect(database_dsn) as verification:
+                verification.execute("""
+                    UPDATE user_sessions
+                    SET created_at = created_at - interval '16 minutes',
+                        last_seen_at = last_seen_at - interval '16 minutes',
+                        expires_at = expires_at - interval '16 minutes'
+                    WHERE id = %s
+                """, (primary_session,))
+            session = await browser.get(primary_origin + session_path)
+            assert session.status_code == 200
+            assert session.json()["data"]["id"] == primary_session
+            assert not browser.cookies.get(f"{SESSION_COOKIE}_5715")
 
     run(check())
 

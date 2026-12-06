@@ -29,6 +29,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["员工认证"])
 SESSION_COOKIE = "pbdmps_session"
 PREAUTH_COOKIE = "pbdmps_preauth"
 COOKIE_PATH = "/api/v1"
+DEFAULT_LOCAL_AUTH_PORT = 3000
 SESSION_SECONDS = 7 * 24 * 60 * 60
 PREAUTH_SECONDS = 15 * 60
 CSRF_SECONDS = 10 * 60
@@ -110,6 +111,13 @@ def cookie_value(request: Request, key: str) -> str | None:
     return value if COOKIE_TOKEN.fullmatch(value) else None
 
 
+def auth_cookie_names(request: Request, secure: bool) -> tuple[str, str]:
+    port = request.app.state.settings.port
+    if secure or port == DEFAULT_LOCAL_AUTH_PORT:
+        return SESSION_COOKIE, PREAUTH_COOKIE
+    return f"{SESSION_COOKIE}_{port}", f"{PREAUTH_COOKIE}_{port}"
+
+
 def set_cookie(response: Response, key: str, value: str, max_age: int, secure: bool) -> None:
     response.set_cookie(
         key=key, value=value, max_age=max_age, path=COOKIE_PATH, secure=secure, httponly=True, samesite="lax",
@@ -135,8 +143,9 @@ async def load_session(request: Request, cookie: str | None, touch: bool = False
 
 async def require_staff(request: Request) -> StaffSession:
     write = request.method not in {"GET", "HEAD", "OPTIONS"}
-    origin, _ = auth_context(request, require_header=write)
-    cookie = cookie_value(request, SESSION_COOKIE)
+    origin, secure = auth_context(request, require_header=write)
+    session_name, _ = auth_cookie_names(request, secure)
+    cookie = cookie_value(request, session_name)
     session = await load_session(request, cookie, touch=True)
     if session is None:
         code = "SESSION_EXPIRED" if cookie else "SESSION_REQUIRED"
@@ -149,7 +158,8 @@ async def require_staff(request: Request) -> StaffSession:
 @router.get("/csrf")
 async def get_csrf(request: Request) -> Response:
     origin, secure = auth_context(request)
-    session_cookie = cookie_value(request, SESSION_COOKIE)
+    session_name, preauth_name = auth_cookie_names(request, secure)
+    session_cookie = cookie_value(request, session_name)
     session = await load_session(request, session_cookie)
     expires_at = int(time()) + CSRF_SECONDS
     preauth = None
@@ -157,21 +167,22 @@ async def get_csrf(request: Request) -> Response:
         expires_at = min(expires_at, int(session.expires_at.timestamp()))
         token = csrf_token(session_cookie, "session", origin, expires_at)
     else:
-        preauth = cookie_value(request, PREAUTH_COOKIE) or token_urlsafe(32)
+        preauth = cookie_value(request, preauth_name) or token_urlsafe(32)
         token = csrf_token(preauth, "preauth", origin, expires_at)
     response = success(request, {"csrf_token": token, "expires_at": datetime.fromtimestamp(expires_at, timezone.utc)})
     if preauth is not None:
-        set_cookie(response, PREAUTH_COOKIE, preauth, PREAUTH_SECONDS, secure)
+        set_cookie(response, preauth_name, preauth, PREAUTH_SECONDS, secure)
     return response
 
 
 @router.post("/login")
 async def login(request: Request, body: LoginBody) -> Response:
     origin, secure = auth_context(request, require_header=True)
-    session_cookie = cookie_value(request, SESSION_COOKIE)
+    session_name, preauth_name = auth_cookie_names(request, secure)
+    session_cookie = cookie_value(request, session_name)
     session = await load_session(request, session_cookie)
     if session is None:
-        require_csrf(request, cookie_value(request, PREAUTH_COOKIE), "preauth", origin)
+        require_csrf(request, cookie_value(request, preauth_name), "preauth", origin)
     else:
         require_csrf(request, session_cookie, "session", origin)
 
@@ -202,8 +213,8 @@ async def login(request: Request, body: LoginBody) -> Response:
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")
     current, expires_at = created
     response = success(request, {"step": "authenticated", "user": current.summary(), "expires_at": expires_at})
-    set_cookie(response, SESSION_COOKIE, token, SESSION_SECONDS, secure)
-    clear_cookie(response, PREAUTH_COOKIE, secure)
+    set_cookie(response, session_name, token, SESSION_SECONDS, secure)
+    clear_cookie(response, preauth_name, secure)
     return response
 
 
@@ -216,13 +227,14 @@ async def get_current_session(request: Request) -> Response:
 @router.post("/logout", status_code=204)
 async def logout(request: Request) -> Response:
     origin, secure = auth_context(request, require_header=True)
-    cookie = cookie_value(request, SESSION_COOKIE)
+    session_name, preauth_name = auth_cookie_names(request, secure)
+    cookie = cookie_value(request, session_name)
     session = await load_session(request, cookie)
     if session is not None:
         require_csrf(request, cookie, "session", origin)
         async with auth_connection(request) as connection:
             await revoke_session(connection, session, UUID(request.state.request_id))
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
-    clear_cookie(response, SESSION_COOKIE, secure)
-    clear_cookie(response, PREAUTH_COOKIE, secure)
+    clear_cookie(response, session_name, secure)
+    clear_cookie(response, preauth_name, secure)
     return response
