@@ -4,6 +4,7 @@ import type {
   BatchAttachment,
   LibraryFile,
 } from '#/api/core/files';
+import type { ContentAttachmentRole } from './content-attachment-role';
 
 import { computed, ref } from 'vue';
 
@@ -36,12 +37,13 @@ import UploadDialog from '#/views/files/upload-dialog.vue';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
 import { useCatalogLoad } from './catalog-state';
+import { belongsToContentRole } from './content-attachment-role';
 
 const props = defineProps<{
   brandId: string;
   brandName: string;
   disabled: boolean;
-  role: 'declaration' | 'product_image' | 'report' | 'symbol';
+  role: ContentAttachmentRole;
 }>();
 const attachments = defineModel<BatchAttachment[]>({ required: true });
 const user = useUserStore();
@@ -55,11 +57,7 @@ const categories = useCatalogLoad(
   (_brand, signal) => libraryApi.categories(signal),
 );
 const items = computed(() =>
-  attachments.value.filter((item) =>
-    props.role === 'report'
-      ? !item.role || ['attachment', 'report', 'manual'].includes(item.role)
-      : item.role === props.role,
-  ),
+  attachments.value.filter((item) => belongsToContentRole(item, props.role)),
 );
 
 function openPicker(slot?: string) {
@@ -171,20 +169,22 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           <Space v-if="!disabled" wrap>
             <Button
               size="small"
+              :aria-label="$t('content-editor.moveUp')"
+              :title="$t('content-editor.moveUp')"
               :disabled="index === 0"
               @click="move(item, items[index - 1])"
               ><template #icon
                 ><ArrowUp aria-hidden="true" class="size-4" /></template
-              >{{ $t('content-editor.moveUp') }}</Button
-            >
+            ></Button>
             <Button
               size="small"
+              :aria-label="$t('content-editor.moveDown')"
+              :title="$t('content-editor.moveDown')"
               :disabled="index === items.length - 1"
               @click="move(item, items[index + 1])"
               ><template #icon
                 ><ArrowDown aria-hidden="true" class="size-4" /></template
-              >{{ $t('content-editor.moveDown') }}</Button
-            >
+            ></Button>
             <Button size="small" @click="openPicker(item.slot_key)"
               ><template #icon
                 ><ArrowRightLeft aria-hidden="true" class="size-4" /></template

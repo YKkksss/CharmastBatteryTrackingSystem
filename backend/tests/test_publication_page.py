@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.modules.catalog.publication_page import render_page
+from app.modules.catalog.publication_page import BRAND_HOSTS, project_for_page, render_page
 from app.modules.catalog.publication_store import (
     RELEASE_LAYOUT, PublicationError, ReleaseRoute, attachment_name, encoded_json, prepare_release,
 )
@@ -61,6 +61,31 @@ def test_consumer_language_and_empty_attachment_section():
     assert 'unapproved.example' not in html
 
 
+def test_brand_pages_preview_uses_full_layout_and_visible_values():
+    approved = approved_page()
+    approved["identity"]["brand_name"] = "Renamed brand"
+    approved["draft_preview"] = True
+    document = {"product_content": {"sections": {
+        "basic": {"title": "& New title"},
+        "composition": {"groups": {"components": [
+            {"id": str(uuid4()), "values": {"name": "LFP", "proportion": "< 10%"}},
+        ]}},
+    }}}
+    approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en", draft_preview=True)
+    for host, code in BRAND_HOSTS.items():
+        html = render_page(approved, {}, host=host).decode()
+        assert f'data-brand="{code}"' in html
+        assert html.count('<section class="panel"') == 12
+        assert 'href="#documents"' in html and 'id="documents"' in html
+        assert '&amp; New title' in html and 'LFP' in html and '&lt; 10%' in html
+        assert 'Electrical specifications' in html and '<dl class="metrics">' in html
+        assert '<dt>Country of origin</dt><dd class="field-value">—</dd>' in html
+
+    document["product_content"]["removed_sections"] = ["manufacturer"]
+    approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en", draft_preview=True)
+    assert 'id="manufacturer"' not in render_page(approved, {}).decode()
+
+
 def test_attachment_name_tracks_visible_reference_and_exact_file_version():
     slot, version, grant = [uuid4() for _ in range(3)]
     item = {"slot_key": str(slot), "file_version_id": str(version), "grant_id": str(grant), "media_type": "application/pdf"}
@@ -87,6 +112,21 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
     assert prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None) == (
         release, sha256(version_two).hexdigest(),
     )
+
+    old_layout["layout_version"] = 3
+    previous_html = b"<!doctype html><html lang='zh-CN'>Prepared with previous design</html>"
+    for name in old_layout["pages"]:
+        (release / name).write_bytes(previous_html)
+        old_layout["pages"][name] = sha256(previous_html).hexdigest()
+    version_three = encoded_json(old_layout)
+    (release / "manifest.json").write_bytes(version_three)
+    assert prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None) == (
+        release, sha256(version_three).hexdigest(),
+    )
+    assert (release / "zh-CN.html").read_bytes() == previous_html
+    (release / "zh-CN.html").write_bytes(b"corrupt")
+    with pytest.raises(PublicationError, match="PUBLICATION_RELEASE_MISMATCH"):
+        prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None)
 
     previous_id = uuid4()
     previous_release = route.releases(tmp_path) / previous_id.hex

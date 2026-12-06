@@ -60,6 +60,7 @@ export interface ProductContent {
   basic_hidden: string[];
   custom_sections: CustomSection[];
   order: string[];
+  removed_sections?: string[];
   sections: Record<string, ContentSection>;
 }
 export interface ContentInput {

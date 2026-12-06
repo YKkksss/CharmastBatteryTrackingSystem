@@ -14,7 +14,7 @@ from app.modules.catalog.brand_support import match_version, validate_display_te
 from app.modules.catalog.entry_content import append_entry_revision, entry_draft
 from app.modules.catalog.entry_repository import MODEL, add_search, fetch_entry, lock_actor, page_result, read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
-from app.modules.catalog.product_content import ContentForm, apply_form, form_from_document
+from app.modules.catalog.product_content import ContentForm, apply_form, file_section, form_from_document
 
 
 TEMPLATES = """
@@ -83,7 +83,15 @@ async def append_content(
 ) -> tuple[UUID, bool]:
     old_document = row["source_data"]
     current = await list_revision_refs(connection, brand_id, row["id"]) if row["id"] else []
-    resolved = await resolve_refs(connection, brand_id, body.attachments, current)
+    attachments = body.attachments
+    if removed := set(body.content.removed_sections):
+        roles = {str(item["slot_key"]): item["role"] for item in current}
+        attachments = []
+        for item in body.attachments:
+            role = item.role if "role" in item.model_fields_set else roles.get(str(item.slot_key), item.role)
+            if file_section({"role": role}) not in removed:
+                attachments.append(item)
+    resolved = await resolve_refs(connection, brand_id, attachments, current)
     manifest = jsonable_encoder(resolved)
     document = {**apply_form(old_document, body), "attachments": manifest}
     if not force and document == old_document and body.locale == row["source_locale"]:

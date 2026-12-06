@@ -3,7 +3,14 @@ from dataclasses import replace
 from uuid import uuid4
 
 import psycopg
+import pytest
+from pydantic import ValidationError
 
+from app.modules.catalog.entry_content import BASIC_FIELDS
+from app.modules.catalog.product_content import (
+    LAYOUT, NUMBERED_SECTIONS, ContentForm, PreviewProductContent, ProductContent,
+    apply_form, form_from_document, project_content, visible_files,
+)
 from app.modules.catalog.publication_page import render_page
 from app.modules.catalog.publication_worker import approved_files
 from test_batch_attachments import attachment, upload_file
@@ -37,6 +44,96 @@ def content_form():
             },
         },
     }
+
+
+def test_draft_projection_includes_all_empty_visible_fields_and_preserves_group_columns():
+    document = {"product_content": {}}
+    projection = project_content(document, [], {}, "en", BASIC_FIELDS, draft_preview=True)
+    sections = {item["key"]: item for item in projection["sections"]}
+    assert list(sections) == list(NUMBERED_SECTIONS)
+    assert [item["number"] for item in sections.values()] == [f"{number:02d}" for number in range(1, 13)]
+    assert {row["key"] for row in sections["basic"]["rows"]} >= set(BASIC_FIELDS)
+    assert all(not row["value"] for row in sections["basic"]["rows"])
+    manufacturer_fields = next(item["fields"] for item in LAYOUT if item["key"] == "manufacturer")
+    assert [row["key"] for row in sections["manufacturer"]["rows"]] == [entry["key"] for entry in manufacturer_fields]
+    assert all(not item["rows"] for item in project_content(document, [], {}, "en", BASIC_FIELDS)["sections"])
+
+    product_fields = {
+        "sections": {
+            "composition": {"groups": {"components": [{"id": str(uuid4()), "values": {"proportion": "5%"}}]}},
+            "manufacturer": {"fields": {"name": {"value": "Example factory"}, "website": {"value": "https://"}}},
+            "reports": {"groups": {"links": [{"id": str(uuid4()), "values": {"url": "invalid link"}}]}},
+            "safety": {"custom": [{"id": str(uuid4()), "kind": "https", "value": "also invalid"}]},
+        },
+    }
+    for key in ("manufacturer", "reports", "safety"):
+        with pytest.raises(ValidationError, match="HTTPS"):
+            ProductContent.model_validate({"sections": {key: product_fields["sections"][key]}})
+    preview = PreviewProductContent.model_validate(product_fields)
+    projection = project_content({"product_content": preview.model_dump(mode="json")}, [], {}, "en", BASIC_FIELDS,
+                                 draft_preview=True)
+    sections = {item["key"]: item for item in projection["sections"]}
+    component = sections["composition"]["groups"][0]["rows"][0]
+    assert component["values"] == {"name": "", "proportion": "5%", "note": ""}
+    assert sections["manufacturer"]["rows"][0]["value"] == "Example factory"
+    assert next(row for row in sections["manufacturer"]["rows"] if row["key"] == "website")["href"] is None
+    assert sections["reports"]["groups"][0]["rows"][0]["href"] is None
+    assert sections["safety"]["rows"][0]["href"] is None
+
+
+def test_removed_sections_survive_storage_and_do_not_expose_attachments():
+    assert "removed_sections" not in ProductContent().model_dump()
+    form = ContentForm.model_validate({
+        "locale": "en", "basic_info": {"rated_capacity": "5000 mAh"},
+        "content": {
+            "order": ["basic", "reports", "specifications"],
+            "removed_sections": ["basic", "reports"],
+            "sections": {"reports": {"title": "Deleted reports"}},
+        },
+    })
+    document = apply_form({}, form)
+    stored = form_from_document(document, "en")
+    assert stored["content"]["removed_sections"] == ["basic", "reports"]
+    assert stored["content"]["order"] == ["specifications"]
+    assert "reports" not in stored["content"]["sections"]
+    assert stored["basic_info"]["rated_capacity"] == "5000 mAh"
+    assets = [{"role": "report"}, {"role": "product_image"}]
+    assert visible_files(document, assets) == [{"role": "product_image"}]
+    for draft in (False, True):
+        projection = project_content(document, [{"key": "rated_capacity", "value": "5000 mAh"}], {}, "en", BASIC_FIELDS,
+                                     draft_preview=draft)
+        sections = projection["sections"]
+        assert all(item["key"] not in {"basic", "reports"} for item in sections)
+        assert sections[0]["key"] == "specifications" and sections[0]["number"] == "01"
+        assert any(item["value"] == "5000 mAh" for item in sections[0]["rows"])
+
+
+def test_template_live_preview_keeps_empty_sections_and_persists_removed_presets(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "coowisty")
+            prefix = f"{BRANDS}/{brand['id']}"
+            payload = {"locale": "en", "basic_info": {}, "attachments": [], "content": {}}
+            live = await response_data(await client.post(f"{prefix}/product-template-preview", json=payload))
+            assert all(item["en"] in live["html"] for item in LAYOUT if item["key"] != "summary")
+
+            payload["content"] = {"removed_sections": ["manufacturer", "reports"]}
+            payload["basic_info"]["country_of_origin"] = "Preview origin"
+            live = await response_data(await client.post(f"{prefix}/product-template-preview", json=payload))
+            assert "Preview origin" in live["html"] and 'id="manufacturer"' not in live["html"]
+            payload["attachments"] = [{
+                "slot_key": str(uuid4()), "file_version_id": str(uuid4()), "grant_id": str(uuid4()),
+                "display_name": "Removed report", "role": "report",
+            }]
+            template = await response_data(await client.post(
+                f"{prefix}/product-templates", json={**payload, "name": "Template with removed section"},
+                headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            saved = await response_data(await client.get(f"{prefix}/product-templates/{template['id']}"))
+            assert saved["content"]["removed_sections"] == ["manufacturer", "reports"]
+            assert saved["attachments"] == []
+
+    run(check())
 
 
 def test_product_template_lists_search_and_paginate_across_brands(database_dsn):
@@ -126,7 +223,7 @@ def test_product_template_versions_and_batch_editor_share_the_public_renderer(da
             assert await response_data(await client.get(f"{first_path}/draft/content")) == first
 
             live = await response_data(await client.post(f"{first_path}/draft/content-preview", json=source))
-            assert "Battery handbook" in live["html"] and "Copper" in live["html"] and "class=\"hero\"" in live["html"]
+            assert "<h1>Battery handbook</h1>" in live["html"] and "Copper" in live["html"]
             assert "Hidden report" not in live["html"] and "Hidden material" not in live["html"]
             assert "&lt;script&gt;literal sample" in live["html"] and '<img class="published-image"' in live["html"]
             invalid = deepcopy(source)

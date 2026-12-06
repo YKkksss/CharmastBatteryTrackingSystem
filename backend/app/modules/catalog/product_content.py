@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -93,6 +93,7 @@ LAYOUT = (
     )),
 )
 SECTIONS = {item["key"]: item for item in LAYOUT}
+NUMBERED_SECTIONS = tuple(key for key in SECTIONS if key != "summary")
 ATTACHMENT_SECTIONS = {"product_image": "specifications", "symbol": "waste", "declaration": "declaration"}
 
 
@@ -131,12 +132,6 @@ class CustomValue(ContentValue):
     label: LabelText = ""
     kind: FieldKind = "text"
 
-    @model_validator(mode="after")
-    def valid_link(self):
-        if self.kind == "https" and self.value.strip() and not secure_url(self.value.strip()):
-            raise ValueError("外部链接必须使用有效的 HTTPS 地址。")
-        return self
-
 
 class ContentSection(EntryInput):
     title: LabelText = ""
@@ -153,26 +148,42 @@ class CustomSection(EntryInput):
     fields: Annotated[list[CustomValue], Field(max_length=40)] = Field(default_factory=list)
 
 
-def check_fields(values: dict[str, str], definitions: tuple) -> None:
+def check_link(kind: str, value: str) -> None:
+    if kind == "https" and (text := value.strip()) and not secure_url(text):
+        raise ValueError("外部链接必须使用有效的 HTTPS 地址。")
+
+
+def check_fields(values: dict[str, str], definitions: tuple, require_secure_links: bool) -> None:
     allowed = {item["key"]: item for item in definitions}
     if values.keys() - allowed.keys():
         raise ValueError("栏目包含未知字段。")
-    for key, value in values.items():
-        if allowed[key]["kind"] == "https" and value.strip() and not secure_url(value.strip()):
-            raise ValueError("外部链接必须使用有效的 HTTPS 地址。")
+    if require_secure_links:
+        for key, value in values.items():
+            check_link(allowed[key]["kind"], value)
 
 
 class ProductContent(EntryInput):
+    require_secure_links: ClassVar[bool] = True
+
     sections: Annotated[dict[str, ContentSection], Field(max_length=len(LAYOUT))] = Field(default_factory=dict)
     custom_sections: Annotated[list[CustomSection], Field(max_length=20)] = Field(default_factory=list)
     order: Annotated[list[str], Field(max_length=len(LAYOUT) + 20)] = Field(default_factory=list)
     basic_hidden: Annotated[list[str], Field(max_length=20)] = Field(default_factory=list)
+    removed_sections: Annotated[list[str], Field(max_length=len(NUMBERED_SECTIONS))] = Field(default_factory=list, exclude_if=lambda values: not values)
 
     @field_validator("basic_hidden")
     @classmethod
     def valid_hidden(cls, values):
         if set(values) - (set(BASIC_FIELDS) | {item["key"] for item in IDENTITY}):
             raise ValueError("基本信息包含未知字段。")
+        return values
+
+    @field_validator("removed_sections")
+    @classmethod
+    def valid_removed_sections(cls, values):
+        keys = set(values)
+        if len(keys) != len(values) or keys - set(NUMBERED_SECTIONS):
+            raise ValueError("被删除的栏目必须是不重复的预设正文栏目。")
         return values
 
     @model_validator(mode="after")
@@ -185,21 +196,29 @@ class ProductContent(EntryInput):
         if set(self.order) - (SECTIONS.keys() | custom_keys):
             raise ValueError("栏目排序包含未知项。")
         identifiers = []
+        custom_fields = [field for section in self.custom_sections for field in section.fields]
         for key, section in self.sections.items():
             definition = SECTIONS[key]
-            check_fields({name: item.value for name, item in section.fields.items()}, definition["fields"])
+            check_fields({name: item.value for name, item in section.fields.items()}, definition["fields"], self.require_secure_links)
             groups = {item["key"]: item for item in definition["groups"]}
             if section.groups.keys() - groups.keys():
                 raise ValueError("栏目包含未知的明细组。")
             for name, rows in section.groups.items():
                 for row in rows:
                     identifiers.append(row.id)
-                    check_fields(row.values, groups[name]["fields"])
-            identifiers.extend(item.id for item in section.custom)
-        identifiers.extend(item.id for section in self.custom_sections for item in section.fields)
+                    check_fields(row.values, groups[name]["fields"], self.require_secure_links)
+            custom_fields.extend(section.custom)
+        for item in custom_fields:
+            if self.require_secure_links:
+                check_link(item.kind, item.value)
+            identifiers.append(item.id)
         if len(identifiers) != len(set(identifiers)) or len(self.model_dump_json()) > 250_000:
             raise ValueError("字段标识重复，或草稿超过资料容量上限。")
         return self
+
+
+class PreviewProductContent(ProductContent):
+    require_secure_links: ClassVar[bool] = False
 
 
 class ContentForm(EntryInput):
@@ -214,7 +233,12 @@ def form_from_document(document: dict, locale: str) -> dict:
 
 def apply_form(document: dict, form: ContentForm) -> dict:
     updated = with_basic_info(document, form.basic_info.values_for_draft())
-    updated["product_content"] = form.content.model_dump(mode="json")
+    content = form.content.model_dump(mode="json")
+    removed = set(form.content.removed_sections)
+    if removed:
+        content["sections"] = {key: item for key, item in content["sections"].items() if key not in removed}
+        content["order"] = [key for key in content["order"] if key not in removed]
+    updated["product_content"] = content
     return updated
 
 
@@ -223,38 +247,48 @@ def file_section(item: dict) -> str:
 
 
 def visible_files(document: dict, files: list[dict]) -> list[dict]:
-    sections = document.get("product_content", {}).get("sections", {})
-    return [item for item in files if sections.get(file_section(item), {}).get("visible", True)]
+    content = document.get("product_content", {})
+    sections = content.get("sections", {})
+    removed = set(content.get("removed_sections", []))
+    return [item for item in files if (key := file_section(item)) not in removed and sections.get(key, {}).get("visible", True)]
 
 
 def localised(item: dict, locale: str) -> str:
     return item["zh" if locale == "zh-CN" else "en"]
 
 
-def public_value(label: str, value: str, kind: str = "text", href: str | None = None) -> dict:
-    return {"label": label, "value": value, "href": href or (secure_url(value) if kind == "https" else None)}
+def public_value(key: str, label: str, value: str, kind: str = "text", href: str | None = None) -> dict:
+    return {"key": key, "label": label, "value": value, "href": href or (secure_url(value) if kind == "https" else None)}
 
 
-def group_values(definition: dict, rows: list[dict], locale: str) -> list[dict]:
-    result = []
+def project_group(definition: dict, rows: list[dict], locale: str, draft_preview: bool) -> tuple[dict, list[dict]]:
+    key = definition["key"]
+    title = localised(definition, locale)
+    fields = definition["fields"]
+    projected = []
+    flat = []
     for row in rows:
         if not row.get("visible", True):
             continue
-        values = [(entry, row["values"].get(entry["key"], "").strip()) for entry in definition["fields"]]
-        values = [(entry, value) for entry, value in values if value]
-        if not values:
+        values = {entry["key"]: row["values"].get(entry["key"], "").strip() for entry in fields}
+        if not draft_preview and not any(values.values()):
             continue
-        label = values[0][1] if definition["key"] != "links" else row["values"].get("name") or localised(definition, locale)
-        if len(definition["fields"]) == 1:
-            result.append(public_value(localised(definition, locale), values[0][1]))
+        href = secure_url(values["url"]) if key == "links" else None
+        projected.append({"values": values, "href": href})
+        first = values[fields[0]["key"]]
+        if len(fields) == 1:
+            label, details = title, first
         else:
-            details = [f"{localised(entry, locale)} · {value}" for entry, value in values[1:] if entry["key"] != "url"]
-            href = secure_url(row["values"].get("url", "").strip()) if definition["key"] == "links" else None
-            result.append(public_value(label, "\n".join(details), href=href))
-    return result
+            label = first or title
+            details = "\n".join(f"{localised(entry, locale)} · {values[entry['key']]}"
+                                for entry in fields[1:] if values[entry["key"]] and entry["key"] != "url")
+        flat.append({**public_value(row["id"], label, details, href=href), "group": key})
+    columns = [{"key": entry["key"], "label": localised(entry, locale)} for entry in fields]
+    return {"key": key, "title": title, "columns": columns, "rows": projected}, flat
 
 
-def project_content(document: dict, basic: list[dict], identity: dict, locale: str, names: dict[str, str]) -> dict | None:
+def project_content(document: dict, basic: list[dict], identity: dict, locale: str, names: dict[str, str], *,
+                    draft_preview: bool = False) -> dict | None:
     content = document.get("product_content")
     if content is None:
         return None
@@ -267,44 +301,53 @@ def project_content(document: dict, basic: list[dict], identity: dict, locale: s
         if item.get("visible", True) and item.get("value", "").strip()
     } if summary.get("visible", True) else {}
     basics = {item["key"]: item["value"] for item in basic}
-    all_sections = [key for key in SECTIONS if key != "summary"] + list(custom)
-    order = list(dict.fromkeys([*content.get("order", []), *all_sections]))
+    removed = set(content.get("removed_sections", []))
+    order = [key for key in dict.fromkeys([*content.get("order", []), *NUMBERED_SECTIONS, *custom])
+             if key != "summary" and key not in removed]
     result = []
-    for key in order:
-        if key == "summary":
-            continue
+    for index, key in enumerate(order, start=1):
         item = custom.get(key) or sections.get(key, {})
         if not item.get("visible", True):
             continue
         definition = SECTIONS.get(key)
         rows = []
+        groups = []
         if key in {"basic", "specifications"}:
             keys = BASIC_FIELDS if key == "basic" else CAPACITY
-            rows.extend(public_value(names[name], basics[name]) for name in keys if name in basics and name not in hidden)
+            rows.extend(public_value(name, names[name], basics.get(name, "")) for name in keys
+                        if name not in hidden and (draft_preview or name in basics))
         if key == "basic":
-            rows.extend(public_value(localised(entry, locale), identity[entry["key"]]) for entry in IDENTITY
-                        if entry["key"] not in hidden and identity.get(entry["key"]))
+            rows.extend(public_value(entry["key"], localised(entry, locale), identity.get(entry["key"]) or "")
+                        for entry in IDENTITY if entry["key"] not in hidden and (draft_preview or identity.get(entry["key"])))
         if definition:
             for entry in definition["fields"]:
                 field = item.get("fields", {}).get(entry["key"], {})
                 value = field.get("value", "").strip()
-                if not field.get("visible", True) or not value:
+                if not field.get("visible", True) or (not value and not draft_preview):
                     continue
                 href = None
                 if entry["key"] == "email" and "@" in value and all(c.isalnum() or c in "@._+-" for c in value):
                     href = f"mailto:{value}"
                 if entry["key"] == "phone" and any(c.isdigit() for c in value) and all(c.isdigit() or c in "+ -()" for c in value):
                     href = f"tel:{value.replace(' ', '')}"
-                rows.append(public_value(localised(entry, locale), value, entry["kind"], href))
+                rows.append(public_value(entry["key"], localised(entry, locale), value, entry["kind"], href))
             for group in definition["groups"]:
-                rows.extend(group_values(group, item.get("groups", {}).get(group["key"], []), locale))
+                projected, flat = project_group(group, item.get("groups", {}).get(group["key"], []), locale, draft_preview)
+                if draft_preview or projected["rows"]:
+                    groups.append(projected)
+                    rows.extend(flat)
         for entry in item.get("custom", item.get("fields", []) if not definition else []):
-            if entry.get("visible", True) and entry.get("label", "").strip() and entry.get("value", "").strip():
-                rows.append(public_value(entry["label"], entry["value"], entry["kind"]))
+            label, value = entry.get("label", "").strip(), entry.get("value", "").strip()
+            if entry.get("visible", True) and (draft_preview or (label and value)):
+                label = label or ("自定义字段" if locale == "zh-CN" else "Custom field")
+                rows.append(public_value(entry["id"], label, value, entry["kind"]))
+        default_title = localised(definition, locale) if definition else (
+            ("自定义栏目" if locale == "zh-CN" else "Custom section") if draft_preview else ""
+        )
         result.append({
-            "key": key, "number": definition["number"] if definition else "",
-            "title": item.get("title", "").strip() or (localised(definition, locale) if definition else ""),
-            "rows": rows,
+            "key": key, "number": f"{index:02d}",
+            "title": item.get("title", "").strip() or default_title,
+            "rows": rows, "groups": groups,
         })
     return {"summary": summary_fields, "sections": result, "basic_hidden": sorted(hidden),
             "summary_visible": summary.get("visible", True)}

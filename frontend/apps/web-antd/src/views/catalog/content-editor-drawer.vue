@@ -14,6 +14,7 @@ import {
   computed,
   h,
   nextTick,
+  onScopeDispose,
   ref,
   shallowRef,
   useId,
@@ -32,6 +33,7 @@ import {
   RotateCw,
   Save,
   Smartphone,
+  SquareMinus,
   Trash2,
   X,
 } from '@vben/icons';
@@ -49,6 +51,7 @@ import {
   Skeleton,
   Space,
   Tag,
+  theme,
   Tooltip,
 } from 'ant-design-vue';
 
@@ -60,6 +63,10 @@ import { $t } from '#/locales';
 import { describeDraftSource } from './catalog-choices';
 import { useCatalogEditor } from './catalog-editor-state';
 import { useCatalogLoad } from './catalog-state';
+import {
+  belongsToContentRole,
+  contentAttachmentRole,
+} from './content-attachment-role';
 import { contentLanguageOptions } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
 
@@ -75,6 +82,7 @@ interface Target {
 const emit = defineEmits<{ saved: [] }>();
 const router = useRouter();
 const { locale } = useI18n();
+const { token } = theme.useToken();
 const target = shallowRef<Target>();
 const selectedSection = ref('basic');
 const templateName = ref('');
@@ -95,14 +103,16 @@ const previewRefresh = ref(0);
 const previewContainer = useTemplateRef('previewContainer');
 const frame = useTemplateRef('frame');
 const { width, height } = useElementSize(previewContainer);
-const viewport = computed(() => (mode.value === 'mobile' ? 390 : 1100));
+const viewport = computed(() => (mode.value === 'mobile' ? 390 : 1440));
 const scale = computed(() =>
   Math.min(1, (width.value || viewport.value) / viewport.value),
 );
 let trigger: HTMLElement | undefined;
 let bypassDiscard = false;
 let scrollTop = 0;
+let sectionConfirmation: ReturnType<typeof Modal.confirm> | undefined;
 let launchingPreview = false;
+onScopeDispose(closeSectionConfirmation);
 
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
@@ -145,9 +155,10 @@ const payload = computed<ContentInput | undefined>(() => {
     ),
   };
 });
+const previewSignature = computed(() => JSON.stringify(payload.value));
 const signature = computed(() =>
   JSON.stringify([
-    payload.value,
+    previewSignature.value,
     templateName.value,
     templateDescription.value,
   ]),
@@ -231,6 +242,7 @@ const [Drawer, api] = useVbenDrawer({
   },
   onClickOutside: dismissOutside,
   onClosed() {
+    closeSectionConfirmation();
     target.value = undefined;
     form.value = undefined;
     html.value = '';
@@ -250,7 +262,9 @@ function completeContent(
   loaded?: Partial<ProductContent>,
 ): ProductContent {
   const sections: ProductContent['sections'] = {};
+  const removed = new Set(loaded?.removed_sections);
   for (const descriptor of shape.sections) {
+    if (removed.has(descriptor.key)) continue;
     const section = loaded?.sections?.[descriptor.key];
     sections[descriptor.key] = {
       custom: section?.custom ?? [],
@@ -275,6 +289,7 @@ function completeContent(
     sections,
     custom_sections: custom,
     basic_hidden: loaded?.basic_hidden ?? [],
+    removed_sections: [...removed],
     order: [
       ...new Set([
         ...(loaded?.order ?? []),
@@ -283,7 +298,7 @@ function completeContent(
           .map((item) => item.key),
         ...custom.map((item) => item.id),
       ]),
-    ].filter((key) => key !== 'summary'),
+    ].filter((key) => key !== 'summary' && !removed.has(key)),
   };
 }
 
@@ -301,47 +316,54 @@ watch(resources.data, (value) => {
     content: completeContent(value.layout, loaded?.content),
     locale: loaded?.locale ?? 'en',
   };
+  if (!nav.value.some((item) => item.key === selectedSection.value)) {
+    selectedSection.value = form.value.content.order[0] ?? 'summary';
+  }
   baseline.value = signature.value;
   reset();
 });
 
-watch([target, signature, previewRefresh], ([record], _previous, onCleanup) => {
-  const input = payload.value;
-  if (!record || !input) return;
-  const controller = new AbortController();
-  previewLoading.value = true;
-  previewError.value = '';
-  const timer = setTimeout(async () => {
-    try {
-      const result = await contentApi.preview(
-        record.brandId,
-        record.mode === 'batch' ? record.id : undefined,
-        input,
-        controller.signal,
-      );
-      if (!controller.signal.aborted) {
-        scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
-        html.value = result.html;
-      }
-    } catch (reason) {
-      if (!controller.signal.aborted)
-        previewError.value = getApiMessage(
-          reason,
-          $t('content-editor.previewFailed'),
+watch(
+  [target, previewSignature, previewRefresh],
+  ([record], _previous, onCleanup) => {
+    const input = payload.value;
+    if (!record || !input) return;
+    const controller = new AbortController();
+    previewLoading.value = true;
+    previewError.value = '';
+    const timer = setTimeout(async () => {
+      try {
+        const result = await contentApi.preview(
+          record.brandId,
+          record.mode === 'batch' ? record.id : undefined,
+          input,
+          controller.signal,
         );
-    } finally {
-      if (!controller.signal.aborted) previewLoading.value = false;
-    }
-  }, 500);
-  onCleanup(() => {
-    clearTimeout(timer);
-    controller.abort();
-  });
-});
+        if (!controller.signal.aborted) {
+          scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
+          html.value = result.html;
+        }
+      } catch (reason) {
+        if (!controller.signal.aborted)
+          previewError.value = getApiMessage(
+            reason,
+            $t('content-editor.previewFailed'),
+          );
+      } finally {
+        if (!controller.signal.aborted) previewLoading.value = false;
+      }
+    }, 280);
+    onCleanup(() => {
+      clearTimeout(timer);
+      controller.abort();
+    });
+  },
+);
 
 function confirmDiscard(): Promise<boolean> {
   return new Promise((resolve) =>
     Modal.confirm({
+      centered: true,
       title: $t('content-editor.discardTitle'),
       okText: $t('content-editor.discard'),
       cancelText: $t('catalog.cancel'),
@@ -378,6 +400,7 @@ function open(record: Target, opener?: HTMLElement) {
   launchingPreview = false;
   html.value = '';
   previewError.value = '';
+  previewLoading.value = false;
   scrollTop = 0;
   reset();
   api.open();
@@ -413,14 +436,57 @@ function addSection() {
   selectedSection.value = id;
 }
 
-function removeSection() {
+function closeSectionConfirmation() {
+  sectionConfirmation?.destroy();
+  sectionConfirmation = undefined;
+}
+
+function confirmSectionRemoval(key: string) {
   const content = form.value?.content;
-  if (!content) return;
-  content.custom_sections = content.custom_sections.filter(
-    (item) => item.id !== selectedSection.value,
-  );
-  content.order = content.order.filter((key) => key !== selectedSection.value);
-  selectedSection.value = 'basic';
+  if (
+    !content?.order.includes(key) ||
+    editorDisabled.value ||
+    sectionConfirmation
+  )
+    return;
+  const confirmation = Modal.confirm({
+    centered: true,
+    title: $t('content-editor.removeSectionPrompt'),
+    okText: $t('content-editor.confirmRemoveSection'),
+    cancelText: $t('catalog.cancel'),
+    okButtonProps: { danger: true },
+    maskClosable: true,
+    zIndex: token.value.zIndexPopupBase + 100,
+    afterClose() {
+      if (sectionConfirmation === confirmation) sectionConfirmation = undefined;
+    },
+    onOk() {
+      const current = form.value;
+      if (current?.content !== content || editorDisabled.value) return;
+      const position = content.order.indexOf(key);
+      if (position === -1) return;
+      if (layout.value?.sections.some((item) => item.key === key)) {
+        content.removed_sections = [...(content.removed_sections ?? []), key];
+        delete content.sections[key];
+        const role = contentAttachmentRole[key];
+        if (role) {
+          current.attachments = current.attachments.filter(
+            (item) => !belongsToContentRole(item, role),
+          );
+        }
+      } else {
+        content.custom_sections = content.custom_sections.filter(
+          (item) => item.id !== key,
+        );
+      }
+      content.order.splice(position, 1);
+      if (selectedSection.value === key) {
+        selectedSection.value =
+          content.order[position] ?? content.order[position - 1] ?? 'summary';
+      }
+    },
+  });
+  sectionConfirmation = confirmation;
 }
 
 async function loadLatest() {
@@ -634,9 +700,10 @@ defineExpose({ open });
               class="content-navigation-item relative min-w-0 max-w-full rounded-md"
               :class="{
                 'content-navigation-item-sortable':
-                  item.number && !editorDisabled,
-                'content-navigation-item-active bg-primary/10':
-                  selectedSection === item.key,
+                  item.number &&
+                  selectedSection === item.key &&
+                  !editorDisabled,
+                'bg-primary/10': selectedSection === item.key,
                 'hover:bg-muted': selectedSection !== item.key,
               }"
             >
@@ -694,6 +761,19 @@ defineExpose({ open });
                     />
                   </button>
                 </Tooltip>
+                <Tooltip
+                  :title="$t('content-editor.removeSection')"
+                  :trigger="['hover', 'focus']"
+                >
+                  <button
+                    type="button"
+                    :aria-label="$t('content-editor.removeSection')"
+                    class="inline-flex size-6 items-center justify-center rounded text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive"
+                    @click="confirmSectionRemoval(item.key)"
+                  >
+                    <SquareMinus aria-hidden="true" class="size-4" />
+                  </button>
+                </Tooltip>
               </div>
             </div>
             <Button
@@ -708,20 +788,6 @@ defineExpose({ open });
             >
           </nav>
           <div class="min-w-0 space-y-3">
-            <Button
-              v-if="
-                !editorDisabled &&
-                form.content.custom_sections.some(
-                  (item) => item.id === selectedSection,
-                )
-              "
-              size="small"
-              danger
-              @click="removeSection"
-              ><template #icon
-                ><Trash2 aria-hidden="true" class="size-4" /></template
-              >{{ $t('content-editor.removeSection') }}</Button
-            >
             <ContentSectionForm
               v-model="form.content"
               v-model:attachments="form.attachments"
@@ -840,7 +906,7 @@ defineExpose({ open });
   top: 1rem;
 }
 .content-navigation-item-sortable .content-navigation-label {
-  padding-inline-end: 3.75rem;
+  padding-inline-end: 5.5rem;
 }
 @media (max-width: 1050px) {
   .content-fields-layout {
@@ -850,10 +916,6 @@ defineExpose({ open });
     position: static;
     display: flex;
     flex-wrap: wrap;
-  }
-  .content-navigation-item-sortable:not(.content-navigation-item-active)
-    .content-navigation-label {
-    padding-inline-end: 0.75rem;
   }
   .content-workspace {
     grid-template-columns: minmax(0, 1fr) 320px;

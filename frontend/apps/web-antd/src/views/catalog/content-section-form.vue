@@ -32,6 +32,7 @@ import { $t } from '#/locales';
 import ReadonlyValue from '#/components/readonly-value.vue';
 
 import BasicInfoFields from './basic-info-fields.vue';
+import { contentAttachmentRole } from './content-attachment-role';
 import ContentAttachments from './content-attachments.vue';
 
 const props = defineProps<{
@@ -73,13 +74,7 @@ watch(selected, () => {
 const customFields = computed(
   () => section.value?.custom ?? customSection.value?.fields ?? [],
 );
-const roles = {
-  specifications: 'product_image',
-  waste: 'symbol',
-  declaration: 'declaration',
-  reports: 'report',
-} as const;
-const role = computed(() => roles[props.active as keyof typeof roles]);
+const role = computed(() => contentAttachmentRole[props.active]);
 const fieldKinds = computed(() =>
   ['text', 'textarea', 'https', 'date'].map((value) => ({
     label: $t(`content-editor.${value}`),
@@ -247,20 +242,21 @@ function addField(block: ContentSection | CustomSection) {
           </Button>
         </template>
         <div class="grid gap-3">
-          <template
+          <div
             v-for="(row, index) in section.groups[group.key]"
             :key="row.id"
+            class="content-field-card"
           >
             <Form
               layout="vertical"
               :disabled="disabled"
-              class="dialog-form-fields rounded-lg border border-border p-4 sm:grid-cols-2"
+              class="dialog-form-fields content-field-controls"
             >
               <FormItem
                 v-for="entry in group.fields"
                 :key="entry.key"
                 :label="label(entry)"
-                :class="{ 'sm:col-span-2': entry.kind === 'textarea' }"
+                :class="{ 'content-field-wide': entry.kind === 'textarea' }"
               >
                 <Input.TextArea
                   v-if="entry.kind === 'textarea'"
@@ -278,7 +274,7 @@ function addField(block: ContentSection | CustomSection) {
                 />
               </FormItem>
               <div
-                class="flex flex-wrap items-center justify-between gap-2 sm:col-span-2"
+                class="content-field-wide flex flex-wrap items-center justify-between gap-2"
               >
                 <Checkbox v-model:checked="row.visible">{{
                   $t('content-editor.visible')
@@ -286,20 +282,22 @@ function addField(block: ContentSection | CustomSection) {
                 <Space wrap>
                   <Button
                     size="small"
+                    :aria-label="$t('content-editor.moveUp')"
+                    :title="$t('content-editor.moveUp')"
                     :disabled="index === 0"
                     @click="orderedMove(section.groups[group.key]!, index, -1)"
                     ><template #icon
                       ><ArrowUp aria-hidden="true" class="size-4" /></template
-                    >{{ $t('content-editor.moveUp') }}</Button
-                  >
+                  ></Button>
                   <Button
                     size="small"
+                    :aria-label="$t('content-editor.moveDown')"
+                    :title="$t('content-editor.moveDown')"
                     :disabled="index === section.groups[group.key]!.length - 1"
                     @click="orderedMove(section.groups[group.key]!, index, 1)"
                     ><template #icon
                       ><ArrowDown aria-hidden="true" class="size-4" /></template
-                    >{{ $t('content-editor.moveDown') }}</Button
-                  >
+                  ></Button>
                   <Button
                     size="small"
                     danger
@@ -311,7 +309,7 @@ function addField(block: ContentSection | CustomSection) {
                 </Space>
               </div>
             </Form>
-          </template>
+          </div>
         </div>
       </Card>
     </template>
@@ -329,7 +327,7 @@ function addField(block: ContentSection | CustomSection) {
       size="small"
       class="dialog-form-section"
     >
-      <template #title>{{ $t('content-editor.fieldName') }}</template>
+      <template #title>{{ $t('content-editor.customFields') }}</template>
       <template #extra
         ><Button
           size="small"
@@ -340,66 +338,121 @@ function addField(block: ContentSection | CustomSection) {
         ></template
       >
       <div class="grid gap-3">
-        <Form
+        <div
           v-for="(field, index) in customFields"
           :key="field.id"
-          layout="vertical"
-          :disabled="disabled"
-          class="dialog-form-fields rounded-lg border border-border p-4 sm:grid-cols-2"
+          class="content-field-card"
         >
-          <FormItem :label="$t('content-editor.fieldName')" required
-            ><Input v-model:value="field.label" :maxlength="120"
-          /></FormItem>
-          <FormItem :label="$t('content-editor.fieldType')"
-            ><Select v-model:value="field.kind" :options="fieldKinds"
-          /></FormItem>
-          <FormItem
-            :label="$t('content-editor.fieldValue')"
-            class="sm:col-span-2"
+          <Form
+            layout="vertical"
+            :disabled="disabled"
+            class="dialog-form-fields content-field-controls"
           >
-            <Input.TextArea
-              v-if="field.kind === 'textarea'"
-              v-model:value="field.value"
-              :rows="3"
-              :maxlength="6000"
-            />
-            <Input
-              v-else
-              v-model:value="field.value"
-              :type="field.kind === 'date' ? 'date' : 'text'"
-              :maxlength="6000"
-            />
-          </FormItem>
-          <div class="flex flex-wrap justify-between gap-2 sm:col-span-2">
-            <Checkbox v-model:checked="field.visible">{{
-              $t('content-editor.visible')
-            }}</Checkbox>
-            <Space wrap>
-              <Button
-                size="small"
-                :disabled="index === 0"
-                @click="orderedMove(customFields, index, -1)"
-                ><template #icon
-                  ><ArrowUp aria-hidden="true" class="size-4" /></template
-                >{{ $t('content-editor.moveUp') }}</Button
-              >
-              <Button
-                size="small"
-                :disabled="index === customFields.length - 1"
-                @click="orderedMove(customFields, index, 1)"
-                ><template #icon
-                  ><ArrowDown aria-hidden="true" class="size-4" /></template
-                >{{ $t('content-editor.moveDown') }}</Button
-              >
-              <Button size="small" danger @click="customFields.splice(index, 1)"
-                ><template #icon
-                  ><Trash2 aria-hidden="true" class="size-4" /></template
-                >{{ $t('content-editor.remove') }}</Button
-              >
-            </Space>
-          </div>
-        </Form>
+            <FormItem
+              :label="$t('content-editor.fieldName')"
+              :html-for="`custom-${field.id}-label`"
+              required
+              ><Input
+                :id="`custom-${field.id}-label`"
+                v-model:value="field.label"
+                :maxlength="120"
+            /></FormItem>
+            <FormItem
+              :label="$t('content-editor.fieldType')"
+              :html-for="`custom-${field.id}-kind`"
+              ><Select
+                :id="`custom-${field.id}-kind`"
+                v-model:value="field.kind"
+                :options="fieldKinds"
+                class="w-full"
+            /></FormItem>
+            <FormItem
+              :label="$t('content-editor.fieldValue')"
+              :html-for="`custom-${field.id}-value`"
+              class="content-field-wide"
+            >
+              <Input.TextArea
+                v-if="field.kind === 'textarea'"
+                :id="`custom-${field.id}-value`"
+                v-model:value="field.value"
+                :rows="3"
+                :maxlength="6000"
+              />
+              <Input
+                v-else
+                :id="`custom-${field.id}-value`"
+                v-model:value="field.value"
+                :type="field.kind === 'date' ? 'date' : 'text'"
+                :placeholder="
+                  field.kind === 'https' ? httpsPlaceholder : undefined
+                "
+                :maxlength="6000"
+              />
+            </FormItem>
+            <div
+              class="content-field-wide flex flex-wrap items-center justify-between gap-2"
+            >
+              <Checkbox v-model:checked="field.visible">{{
+                $t('content-editor.visible')
+              }}</Checkbox>
+              <Space wrap>
+                <Button
+                  size="small"
+                  :aria-label="$t('content-editor.moveUp')"
+                  :title="$t('content-editor.moveUp')"
+                  :disabled="index === 0"
+                  @click="orderedMove(customFields, index, -1)"
+                  ><template #icon
+                    ><ArrowUp aria-hidden="true" class="size-4" /></template
+                ></Button>
+                <Button
+                  size="small"
+                  :aria-label="$t('content-editor.moveDown')"
+                  :title="$t('content-editor.moveDown')"
+                  :disabled="index === customFields.length - 1"
+                  @click="orderedMove(customFields, index, 1)"
+                  ><template #icon
+                    ><ArrowDown aria-hidden="true" class="size-4" /></template
+                ></Button>
+                <Button
+                  size="small"
+                  danger
+                  @click="customFields.splice(index, 1)"
+                  ><template #icon
+                    ><Trash2 aria-hidden="true" class="size-4" /></template
+                  >{{ $t('content-editor.remove') }}</Button
+                >
+              </Space>
+            </div>
+          </Form>
+        </div>
       </div>
     </Card>
   </div>
 </template>
+
+<style scoped>
+.content-field-card {
+  container-type: inline-size;
+  min-inline-size: 0;
+  padding: 1rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: var(--radius);
+  background: hsl(var(--muted) / 25%);
+}
+
+.content-field-controls {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 1rem;
+}
+
+.content-field-wide {
+  grid-column: 1 / -1;
+}
+
+@container (min-width: 28rem) {
+  .content-field-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+</style>

@@ -17,7 +17,7 @@ MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
 }
-RELEASE_LAYOUT = 3
+RELEASE_LAYOUT = 4
 
 
 class PublicationError(RuntimeError):
@@ -130,7 +130,7 @@ def release_layout(release: Path) -> int:
         return RELEASE_LAYOUT
     try:
         layout = json.loads((release / "manifest.json").read_bytes()).get("layout_version", 1)
-        if type(layout) is not int or layout not in {1, 2, RELEASE_LAYOUT}:
+        if type(layout) is not int or layout not in range(1, RELEASE_LAYOUT + 1):
             raise ValueError
     except (OSError, ValueError, TypeError, AttributeError) as error:
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH") from error
@@ -140,7 +140,7 @@ def release_layout(release: Path) -> int:
 def attachment_name(item: dict, blob: Path, layout: int) -> str:
     slot = UUID(item["slot_key"])
     reference = slot.hex
-    if layout == RELEASE_LAYOUT:
+    if layout >= 3:
         version = UUID(item["file_version_id"])
         grant = UUID(item["grant_id"])
         reference = sha256(slot.bytes + version.bytes + grant.bytes).hexdigest()[:32]
@@ -151,15 +151,20 @@ def check_manifest(release: Path, manifest: dict, locale: str) -> str:
     stored = (release / "manifest.json").read_bytes()
     expected = encoded_json(manifest)
     if stored != expected:
-        if manifest["layout_version"] != 1:
+        layout = manifest["layout_version"]
+        if layout == RELEASE_LAYOUT:
             raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
         try:
             previous = json.loads(stored)
             pages = previous.pop("pages")
-            old_names = {"index.html"} if locale == "en" else {"index.html", f"{locale}.html"}
-            if previous != {key: value for key, value in manifest.items() if key not in {"pages", "layout_version"}}:
+            old_names = {"index.html"} if layout == 1 and locale == "en" else {"index.html", f"{locale}.html"}
+            stored_layout = previous.pop("layout_version", 1)
+            if stored_layout != layout or previous != {
+                key: value for key, value in manifest.items() if key not in {"pages", "layout_version"}
+            }:
                 raise ValueError
-            if set(pages) != old_names or len(set(pages.values())) != 1:
+            if (set(pages) != old_names or len(set(pages.values())) != 1
+                    or any(not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) for digest in pages.values())):
                 raise ValueError
         except (TypeError, ValueError, KeyError, AttributeError) as error:
             raise PublicationError("PUBLICATION_RELEASE_MISMATCH") from error
@@ -192,7 +197,7 @@ def prepare_release(
     if logo:
         assets["logo"] = f"{route.path}/files/logo-{sha256(logo).hexdigest()}.png"
     locale = approved["locale"]
-    page = render_page(approved, assets)
+    page = render_page(approved, assets, host=route.host)
     page_hash = sha256(page).hexdigest()
     pages = {"index.html": page_hash, f"{locale}.html": page_hash}
     manifest = {

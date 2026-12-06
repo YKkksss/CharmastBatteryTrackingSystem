@@ -1,0 +1,24 @@
+.ant-btn:is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ant-btn > .anticon,
+.ant-btn > svg {
+  flex-shrink: 0;
+}
+
+[role='dialog'] > [data-slot='dialog-header'],
+[role='dialog'] > [data-slot='sheet-header'],
+.ant-modal .ant-modal-content > .ant-modal-header,
+.ant-drawer .ant-drawer-content .ant-drawer-header {
+  border-block-end-width: 0;
+}
+
+[role='dialog'] > [data-slot='dialog-footer'],
+[role='dialog'] > [data-slot='sheet-footer'],
+.ant-modal .ant-modal-content > .ant-modal-footer,
+.ant-drawer .ant-drawer-content .ant-drawer-footer {
+  border-block-start-width: 0;
+}
