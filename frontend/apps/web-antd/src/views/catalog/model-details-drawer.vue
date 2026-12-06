@@ -152,9 +152,9 @@ const {
   ),
 );
 const columns = computed<TableColumnsType<CatalogVariant>>(() => [
-  { title: $t('catalog.colorName'), dataIndex: 'color_name', width: 160 },
-  { title: $t('catalog.colorKey'), dataIndex: 'color_key', width: 165 },
-  { title: $t('catalog.relatedBatches'), dataIndex: 'batch_count', width: 100 },
+  { title: $t('catalog.colorName'), dataIndex: 'color_name', width: 140 },
+  { title: $t('catalog.colorKey'), dataIndex: 'color_key', width: 320 },
+  { title: $t('catalog.relatedBatches'), dataIndex: 'batch_count', width: 84 },
   { title: $t('catalog.status'), key: 'status', width: 90 },
   { title: $t('catalog.operations'), key: 'action', width: 105 },
 ]);
@@ -363,9 +363,10 @@ defineExpose({ open });
               :data-source="variants.items"
               :loading="{ spinning: variantsLoading, delay: 200 }"
               :pagination="false"
-              :scroll="{ x: 620 }"
+              :scroll="{ x: 740 }"
               row-key="id"
               size="middle"
+              table-layout="fixed"
             >
               <template #emptyText>
                 <Empty
