@@ -200,6 +200,7 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | D02 | POST | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | 必填 `brand_model`，可选 `factory_model`、`model_key`、同品牌 `product_template_id` 和 `color_names`，幂等键 | 201 Model。选用模板时复制独立的型号扫码资料草稿，提交颜色时在同一事务中建立型号和颜色。 |
 | D03 | GET | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急 | 路径 ID | 200 Model 及 ETag，附颜色数量和默认资料 ID。 |
 | D04 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急；归档 admin | `factory_model,brand_model,status`，If-Match，归档理由 | 200 Model。保持 `model_key`，展示变更纳入待审资料；归档复核经营及路由保护。 |
+| D04A | DELETE | `/api/v1/brands/{brand_id}/models/{model_id}` | admin | 型号路径 ID，If-Match 使用型号版本。 | 204 软删型号并归档颜色。仍有关联批次时返回 409 `MODEL_DELETE_PROTECTED`，详情包含批次数与保护原因。 |
 | D05 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants` | staff / 紧急 | `q,status`、分页 | 200 Variant 列表。 |
 | D06 | POST | `/api/v1/brands/{brand_id}/models/{model_id}/variants` | staff / 紧急 | `color_name`，可选稳定 `color_key`，幂等键 | 201 Variant；同型号内 color_key 唯一。 |
 | D07 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}` | staff / 紧急 | 核对品牌和型号关系 | 200 Variant 及 ETag。 |

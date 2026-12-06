@@ -268,7 +268,7 @@ async def read_import_catalog(connection, brand_id: UUID | None, items: list[Mod
         return catalog
     requested = {key_text(item.brand_model) for item in items}
     result = await connection.execute("""
-        SELECT id, brand_model, factory_model, status FROM public.product_models WHERE brand_id = %s
+        SELECT id, brand_model, factory_model, status FROM public.product_models WHERE brand_id = %s AND deleted_at IS NULL
     """, (brand_id,))
     model_ids = []
     for model_id, name, factory, status in await result.fetchall():

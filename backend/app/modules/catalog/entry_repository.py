@@ -66,6 +66,10 @@ VARIANT = Entry(
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
     """, ("e.color_name", "e.color_key"), "color_name",
 )
+VISIBLE_VARIANT_PARENT = """
+    EXISTS (SELECT 1 FROM public.product_models m
+            WHERE m.brand_id = e.brand_id AND m.id = e.model_id AND m.deleted_at IS NULL)
+"""
 BATCH_PUBLICATION_JOB_STATE = """
     CASE WHEN latest_job.state IN ('queued', 'running') THEN 'publishing'
          WHEN latest_job.state = 'failed' THEN 'failed'
@@ -145,15 +149,17 @@ def rejected_filter(field: str, message: str) -> ApiError:
     })
 
 
-async def read_brand_status(connection, brand_id: UUID, *, write: bool = False) -> str:
+async def read_brand_status(connection, brand_id: UUID, *, write: bool = False, exclusive: bool = False) -> str:
     lock = "FOR SHARE" if write else ""
+    if exclusive:
+        lock = "FOR NO KEY UPDATE"
     result = await connection.execute(f"""
         SELECT status FROM public.brand_workspaces WHERE id = %s AND deleted_at IS NULL {lock}
     """, (brand_id,))
     row = await result.fetchone()
     if row is None:
         raise brand_not_found()
-    if write and row[0] != "active":
+    if (write or exclusive) and row[0] != "active":
         raise ApiError(409, "STATE_CONFLICT", "已归档的品牌资料只读。")
     return row[0]
 
@@ -176,8 +182,12 @@ async def check_parent(connection, entry: Entry, brand_id: UUID | None, item_id:
     if brand_id is not None:
         conditions.append("brand_id = %s")
         params.append(brand_id)
+    if entry is MODEL:
+        conditions.append("deleted_at IS NULL")
+    if entry is VARIANT:
+        conditions.append(VISIBLE_VARIANT_PARENT)
     result = await connection.execute(
-        f"SELECT {columns} FROM public.{entry.table} WHERE {' AND '.join(conditions)} {lock}",
+        f"SELECT {columns} FROM public.{entry.table} e WHERE {' AND '.join(conditions)} {lock}",
         params,
     )
     row = await result.fetchone()
@@ -199,6 +209,8 @@ async def check_owner(connection, owner_id: UUID | None) -> None:
 
 
 async def read_model_defaults(connection, brand_id: UUID, model_id: UUID) -> dict:
+    await read_brand_status(connection, brand_id)
+    await check_parent(connection, MODEL, brand_id, model_id)
     row = await entry_draft(connection, brand_id, MODEL.subject_kind, model_id)
     if row is None:
         raise resource_not_found()
@@ -244,8 +256,10 @@ def scoped(entry: Entry, brand_id: UUID | None, parent_id: UUID | None = None) -
     if brand_id is not None:
         conditions.append("e.brand_id = %s")
         params.append(brand_id)
+    if entry is MODEL:
+        conditions.append("e.deleted_at IS NULL")
     if entry is VARIANT:
-        conditions.append("e.model_id = %s")
+        conditions.extend(("e.model_id = %s", VISIBLE_VARIANT_PARENT))
         params.append(parent_id)
     if entry is BATCH:
         conditions.append("e.status <> 'deleted_test'")

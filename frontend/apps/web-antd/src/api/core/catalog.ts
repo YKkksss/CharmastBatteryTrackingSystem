@@ -221,6 +221,12 @@ export const catalogApi = {
   copyModel(brand: string, model: string, key: string) {
     return create<CatalogModel>(`${modelPath(brand, model)}/copy`, {}, key);
   },
+  async deleteModel(brand: string, model: string, version: number) {
+    await requestClient.delete(modelPath(brand, model), {
+      headers: { 'If-Match': `"${version}"` },
+      responseReturn: 'raw',
+    });
+  },
   modelDefaults(brand: string, model: string, signal?: AbortSignal) {
     return get<CatalogModelDefaults>(
       `${modelPath(brand, model)}/default-basics`,

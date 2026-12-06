@@ -3,7 +3,7 @@ import type { TableColumnsType } from 'ant-design-vue';
 
 import type { CatalogModel } from '#/api/core/catalog';
 
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, h, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
@@ -15,20 +15,26 @@ import {
   RotateCw,
   Search,
   SquarePen,
+  Trash2,
   Upload,
+  X,
 } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
   Button,
   Empty,
   Input,
+  message,
+  Modal,
   Select,
   Skeleton,
   Table,
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
+import { getApiMessage, getHttpStatus } from '#/api/request';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
@@ -51,6 +57,19 @@ import {
 
 const route = useRoute();
 const router = useRouter();
+const userStore = useUserStore();
+const accountId = computed(() => userStore.userInfo?.userId);
+const canDelete = computed(
+  () =>
+    userStore.userInfo?.roles?.some(
+      (role) => role === 'admin' || role === 'super_admin',
+    ) === true,
+);
+const deleteTarget = shallowRef<CatalogModel>();
+const deleting = ref(false);
+const deleteError = ref('');
+watch(accountId, () => (deleteTarget.value = undefined));
+
 const editor = useTemplateRef('editor');
 const modelDetails = useTemplateRef('modelDetails');
 const modelImport = useTemplateRef('modelImport');
@@ -160,13 +179,13 @@ const { data, error, loading, reload } = useCatalogLoad(
 );
 const { rowSelection } = usePageRowSelection(() => data.value?.items);
 const columns = computed<TableColumnsType<CatalogModel>>(() => [
-  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 140 },
-  { title: $t('catalog.brandModel'), dataIndex: 'brand_model', width: 170 },
-  { title: $t('catalog.factoryModel'), dataIndex: 'factory_model', width: 165 },
-  { title: $t('catalog.color'), key: 'colors', width: 155 },
-  { title: $t('catalog.lastModifiedAt'), key: 'updated_at', width: 155 },
-  { title: $t('catalog.lastModifiedBy'), key: 'updated_by', width: 135 },
-  { title: $t('catalog.operations'), key: 'action', width: 220 },
+  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 100 },
+  { title: $t('catalog.brandModel'), dataIndex: 'brand_model', width: 140 },
+  { title: $t('catalog.factoryModel'), dataIndex: 'factory_model', width: 112 },
+  { title: $t('catalog.color'), key: 'colors', width: 125 },
+  { title: $t('catalog.lastModifiedAt'), key: 'updated_at', width: 143 },
+  { title: $t('catalog.lastModifiedBy'), key: 'updated_by', width: 105 },
+  { title: $t('catalog.operations'), key: 'action', width: 285 },
 ]);
 const states = computed(() => [
   { value: 'active', label: $t('catalog.active') },
@@ -286,6 +305,68 @@ async function confirmCopy() {
     },
   );
 }
+
+function askToDelete(model: CatalogModel) {
+  if (!canDelete.value || deleting.value) return;
+  deleteError.value = '';
+  deleteTarget.value = model;
+}
+
+function refreshDeletedModel(id: string) {
+  const current = data.value;
+  if (current?.items.some((model) => model.id === id)) {
+    const total = Math.max(0, current.total - 1);
+    data.value = {
+      ...current,
+      items: current.items.filter((model) => model.id !== id),
+      total,
+    };
+    const lastPage = Math.max(1, Math.ceil(total / pageSize.value));
+    if (page.value > lastPage) {
+      navigate(appliedSearch.value, status.value, lastPage);
+      return;
+    }
+  }
+  reload();
+}
+
+async function confirmDelete() {
+  const model = deleteTarget.value;
+  const account = accountId.value;
+  if (!model || !account || !canDelete.value || deleting.value) return;
+  deleting.value = true;
+  deleteError.value = '';
+  try {
+    await catalogApi.deleteModel(model.brand_id, model.id, model.version);
+    if (accountId.value !== account) return;
+    deleteTarget.value = undefined;
+    refreshDeletedModel(model.id);
+    message.success($t('catalog.modelDeleted'));
+  } catch (reason) {
+    if (accountId.value !== account) return;
+    switch (getHttpStatus(reason)) {
+      case 404: {
+        deleteTarget.value = undefined;
+        refreshDeletedModel(model.id);
+        break;
+      }
+      case 412: {
+        deleteTarget.value = undefined;
+        message.warning($t('catalog.stale'));
+        reload();
+        break;
+      }
+      default: {
+        deleteError.value = getApiMessage(
+          reason,
+          $t('catalog.deleteModelFailed'),
+        );
+      }
+    }
+  } finally {
+    deleting.value = false;
+  }
+}
 </script>
 
 <template>
@@ -386,7 +467,7 @@ async function confirmCopy() {
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: 1140 }"
+        :scroll="{ x: 1060 }"
         row-key="id"
       >
         <template #emptyText>
@@ -415,8 +496,11 @@ async function confirmCopy() {
             record.updated_by_name ?? '—'
           }}</template>
           <template v-else-if="column.key === 'action'">
-            <div class="flex flex-wrap items-center justify-center">
+            <div
+              class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
+            >
               <Button
+                class="!px-0"
                 type="link"
                 size="small"
                 :href="previewUrl(record.brand_id, record.id)"
@@ -430,6 +514,7 @@ async function confirmCopy() {
               </Button>
               <Button
                 aria-haspopup="dialog"
+                class="!px-0"
                 type="link"
                 size="small"
                 @click="openDetails(record.brand_id, record.id, $event)"
@@ -441,6 +526,7 @@ async function confirmCopy() {
               </Button>
               <Button
                 aria-haspopup="dialog"
+                class="!px-0"
                 type="link"
                 size="small"
                 :disabled="
@@ -453,6 +539,21 @@ async function confirmCopy() {
                   ><Copy aria-hidden="true" class="size-4"
                 /></template>
                 {{ $t('catalog.copyModel') }}
+              </Button>
+              <Button
+                v-if="canDelete"
+                aria-haspopup="dialog"
+                class="!px-0"
+                type="link"
+                size="small"
+                :disabled="loading || deleting"
+                danger
+                @click="askToDelete(record as CatalogModel)"
+              >
+                <template #icon>
+                  <Trash2 aria-hidden="true" class="size-4" />
+                </template>
+                {{ $t('catalog.deleteModel') }}
               </Button>
             </div>
           </template>
@@ -509,5 +610,40 @@ async function confirmCopy() {
         ><Copy aria-hidden="true" class="size-4"
       /></template>
     </CopyModal>
+    <Modal
+      :open="Boolean(deleteTarget && canDelete)"
+      :cancel-button-props="{
+        disabled: deleting,
+        icon: h(X, { class: 'size-4' }),
+      }"
+      :cancel-text="$t('catalog.cancel')"
+      :closable="!deleting"
+      :confirm-loading="deleting"
+      :keyboard="!deleting"
+      :mask-closable="!deleting"
+      :ok-button-props="{ danger: true, icon: h(Trash2, { class: 'size-4' }) }"
+      :ok-text="$t('catalog.deleteModel')"
+      :title="$t('catalog.deleteModelTitle')"
+      width="min(400px, calc(100vw - 2rem))"
+      centered
+      @cancel="!deleting && (deleteTarget = undefined)"
+      @ok="confirmDelete"
+    >
+      <p v-if="deleteTarget" class="m-0 break-words">
+        {{
+          $t('catalog.deleteModelConfirm', { model: deleteTarget.brand_model })
+        }}
+      </p>
+      <p class="mb-0 mt-2 text-sm text-muted-foreground">
+        {{ $t('catalog.deleteModelHelp') }}
+      </p>
+      <Alert
+        v-if="deleteError"
+        class="mt-3"
+        :message="deleteError"
+        show-icon
+        type="error"
+      />
+    </Modal>
   </CatalogPage>
 </template>

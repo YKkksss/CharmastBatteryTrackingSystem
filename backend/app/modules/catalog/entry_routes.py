@@ -19,6 +19,7 @@ from app.modules.catalog.entry_schemas import (
     VariantCreate, VariantPatch,
 )
 from app.modules.catalog.model_copy import duplicate_model
+from app.modules.catalog.model_deletion import delete_model
 from app.responses import success
 
 
@@ -114,6 +115,16 @@ async def get_model(request: Request, brand_id: UUID, model_id: UUID):
 @router.patch(MODEL_DETAIL)
 async def patch_model(request: Request, brand_id: UUID, model_id: UUID, body: ModelPatch, session: Staff):
     return await edit_entry(request, MODEL, brand_id, model_id, body, session)
+
+
+@router.delete(MODEL_DETAIL, status_code=204)
+async def delete_catalog_model(request: Request, brand_id: UUID, model_id: UUID, session: Admin):
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        blocked = await delete_model(connection, brand_id, model_id, expected, session, request.state.request_id)
+    if blocked is not None:
+        raise blocked
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post(f"{MODEL_DETAIL}/copy", status_code=201)
