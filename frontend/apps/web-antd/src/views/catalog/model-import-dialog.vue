@@ -417,9 +417,19 @@ defineExpose({ open });
         show-icon
         type="warning"
       />
-      <p v-if="rows.length" class="m-0 text-sm text-muted-foreground">
-        {{ $t('model-import.reviewHint') }}
-      </p>
+      <div v-if="rows.length" class="grid gap-1">
+        <p class="m-0 text-sm font-medium">
+          {{
+            $t('model-import.previewSummary', {
+              files: files.length,
+              models: rows.length,
+            })
+          }}
+        </p>
+        <p class="m-0 text-sm text-muted-foreground">
+          {{ $t('model-import.reviewHint') }}
+        </p>
+      </div>
       <Alert v-if="error" :message="error" show-icon type="error" />
       <Alert
         v-if="validationError"
@@ -466,18 +476,20 @@ defineExpose({ open });
         :row-selection="rowSelection"
         :scroll="{ x: 980 }"
         :show-expand-column="false"
-        class="overflow-hidden rounded-lg border border-border"
+        class="model-import-table overflow-hidden rounded-lg border border-border"
         size="small"
       >
         <template #bodyCell="{ column, record }">
           <div v-if="column.key === 'source'" class="wrap-anywhere text-start">
-            <div class="font-medium">{{ record.filename }}</div>
-            <span class="text-xs text-muted-foreground">{{
-              $t('model-import.sourceRow', {
-                sheet: record.sheet,
-                row: record.row,
-              })
-            }}</span>
+            <div class="font-medium">{{ record.sheet }}</div>
+            <div class="text-xs text-muted-foreground">
+              {{
+                $t('model-import.sourceFile', {
+                  filename: record.filename,
+                  row: record.row,
+                })
+              }}
+            </div>
             <div v-if="record.brand_hint" class="text-xs text-muted-foreground">
               {{ $t('model-import.brandHint', { name: record.brand_hint }) }}
             </div>
@@ -603,3 +615,19 @@ defineExpose({ open });
     </template>
   </Modal>
 </template>
+
+<style scoped>
+:deep(.model-import-table .ant-table-tbody > .ant-table-row > td) {
+  background: hsl(var(--card));
+}
+
+:deep(.model-import-table .ant-table-tbody > .ant-table-row:hover > td),
+:deep(
+  .model-import-table
+    .ant-table-tbody
+    > .ant-table-row
+    > td.ant-table-cell-row-hover
+) {
+  background: color-mix(in srgb, hsl(var(--primary)) 6%, hsl(var(--card)));
+}
+</style>
