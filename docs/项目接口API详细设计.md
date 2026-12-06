@@ -219,7 +219,7 @@ D13A 的 `batch` 含 `{brand_name,brand_model,color_name,manufacture_month,batch
 
 首次成功追加 `batch_delete_test` 审计。相同操作者在同品牌同批次使用相同幂等键和理由时重放 204。同键更改理由返回 409 `IDEMPOTENCY_CONFLICT`。跨品牌、未知批次和已删批次的新操作返回 404。已分配的未使用路径保留为 `tombstone`，同名重建会获得新批次 ID 和路径。
 
-D14、D15 返回 `subject_id,basic_info,version,adopted_revision_id,adopted_version`。D16 与批次响应的 `source` 为 `{kind,revision_id,version}` 或 `null`，来源顺序为已有采用版本的颜色默认、型号默认、品牌模板。D10 可传预览得到的 `expected_source_revision_id`。显式 `null` 表示预览时无采用来源，省略该字段的既有调用继续采用当前来源。来源已变化时返回 409 `DEFAULT_SOURCE_CHANGED`，重新读取后可再提交。批次保存保留初次采用的版本信息与已有附件版本引用，受控文件选择在 03.01–03.02 接通。当前草稿为 `draft`、公开状态为 `unpublished`；固定地址由 02.06 的 Q02A 登记，线上状态仍由 03.05 及后续发布提供。
+D14、D15 返回 `subject_id,basic_info,version,adopted_revision_id,adopted_version`。D16 与批次响应的 `source` 为 `{kind,revision_id,version}` 或 `null`，按 §4.1 的来源顺序选择。D10 可传预览得到的 `expected_source_revision_id`。显式 `null` 表示预览时无采用来源，省略该字段的既有调用继续采用当前来源。来源已变化时返回 409 `DEFAULT_SOURCE_CHANGED`，重新读取后可再提交。批次保存保留初次采用的版本信息与已有附件版本引用，受控文件选择在 03.01–03.02 接通。当前草稿为 `draft`、公开状态为 `unpublished`；固定地址由 02.06 的 Q02A 登记，线上状态仍由 03.05 及后续发布提供。
 
 ~~~http
 POST /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches
@@ -248,7 +248,9 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | GET | `/catalog/product-templates` | 按模板名称或说明跨品牌搜索及分页。结果包含每项的 `brand_id`。 |
 | GET / POST | `/brands/{brand}/product-templates` | 按品牌分页搜索或创建模板。创建需 `Idempotency-Key`。 |
 | GET / PUT | `/brands/{brand}/product-templates/{template}` | 读取或保存模板版本。保存需 `If-Match`。 |
-| PUT | `/brands/{brand}/models/{model}/product-template` | 设置默认模板，`template_id` 为 `null` 时恢复型号默认资料。仅接受同品牌模板，使用型号版本的 `If-Match`。 |
+| PUT | `/brands/{brand}/models/{model}/product-template` | 设置初始资料模板，`template_id` 为 `null` 时取消绑定。仅接受同品牌模板，使用型号版本的 `If-Match`。 |
+| GET / PUT | `/brands/{brand}/models/{model}/draft/content` | 读取或保存型号扫码资料，返回草稿及 `model`、`source`。首次可从绑定的产品模板带入初值。以型号草稿版本 `If-Match` 保存，并供后续批次采用。 |
+| POST | `/brands/{brand}/models/{model}/draft/content-preview` | 用提交的资料和真实型号身份渲染内部预览，返回 `html`。批号、颜色及制造年月使用空占位。 |
 | GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
 | POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
 | POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |
@@ -257,7 +259,7 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 
 编辑器的预览接口跟随当前品牌的消费者页版式，保留可见栏目的空字段与空栏目占位。输入中的不完整 HTTPS 地址可作为文字预览，保存时仍按完整地址校验。正式发布使用同一渲染器读取已确认的版本，并省略未公开或没有可展示内容的栏目。当前接入中文和英文原文编辑，完整 25 语任务按 §4.2 实施。
 
-批次创建时按颜色已采用版本、型号绑定产品模板、型号默认资料、品牌默认资料顺序选取来源。绑定产品模板时采用其当前修订。修改模板或绑定不会刷新既有批次的资料、附件和二维码。首次复制后持久化来源修订。单条建档和多行录入共用这条继承规则。
+批次创建时依次采用颜色已生效资料、型号已保存的完整扫码资料、绑定产品模板的当前修订、原有型号默认资料、品牌默认资料。首次复制后持久化来源修订。既有批次保留各自的资料、附件和二维码。单条建档和多行录入共用这条继承规则。
 
 品牌建档时初始化品牌模板内容对象，型号或颜色建档时初始化各自默认资料对象，批次建档时从当时生效的默认资料复制出对应批次内容对象。各建档接口返回 `content_subject_id`。每个业务对象只有一个对应的内容对象，客户端不能提交任意归属 ID 创建孤立资料。
 

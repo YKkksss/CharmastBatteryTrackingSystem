@@ -5,6 +5,7 @@ import type {
   ContentInput,
   ContentLayout,
   Labelled,
+  ModelContentDraft,
   ProductContent,
   ProductTemplate,
   TemplateDraft,
@@ -70,15 +71,17 @@ import {
 import { contentLanguageOptions } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
 
-interface Target {
+interface TargetBrand {
   brandCode: string;
   brandId: string;
   brandName: string;
-  id?: string;
-  mode: 'batch' | 'template';
   readonly?: boolean;
 }
 
+type Target = TargetBrand &
+  ({ id: string; mode: 'batch' | 'model' } | { id?: string; mode: 'template' });
+
+const props = defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{ saved: [] }>();
 const router = useRouter();
 const { locale } = useI18n();
@@ -92,6 +95,7 @@ const form = ref<
   Omit<ContentInput, 'attachments'> & { attachments: BatchAttachment[] }
 >();
 const batch = shallowRef<BatchContentDraft['batch']>();
+const model = shallowRef<ModelContentDraft['model']>();
 const template = shallowRef<ProductTemplate>();
 const version = ref(0);
 const baseline = ref('');
@@ -117,18 +121,28 @@ onScopeDispose(closeSectionConfirmation);
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const resources = useCatalogLoad(target, async (record, signal) => {
-  const draft = record.id
-    ? record.mode === 'batch'
-      ? contentApi.batch(record.brandId, record.id, signal)
-      : contentApi.template(record.brandId, record.id, signal)
-    : undefined;
+  const getDraft = {
+    batch: contentApi.batch,
+    model: contentApi.model,
+    template: contentApi.template,
+  }[record.mode];
   const [layout, loaded] = await Promise.all([
     contentApi.layout(signal),
-    draft,
+    record.id ? getDraft(record.brandId, record.id, signal) : undefined,
   ]);
   return { layout, loaded };
 });
 const layout = computed(() => resources.data.value?.layout);
+const fieldLayout = computed(() => {
+  const current = layout.value;
+  if (!current || target.value?.mode !== 'model') return current;
+  return {
+    ...current,
+    identity: current.identity.filter(({ key }) =>
+      ['brand_name', 'factory_model', 'model'].includes(key),
+    ),
+  };
+});
 const payload = computed<ContentInput | undefined>(() => {
   if (!form.value) return undefined;
   const { attachments, ...data } = form.value;
@@ -166,21 +180,31 @@ const signature = computed(() =>
 const changed = computed(() =>
   Boolean(form.value && baseline.value && signature.value !== baseline.value),
 );
+const readOnly = computed(() =>
+  Boolean(target.value?.readonly || model.value?.status === 'archived'),
+);
 const editorDisabled = computed(() =>
-  Boolean(target.value?.readonly || saving.value || stale.value),
+  Boolean(readOnly.value || saving.value || stale.value),
+);
+const modelPreviewSignature = computed(() =>
+  model.value
+    ? JSON.stringify([model.value.brand_model, model.value.factory_model])
+    : '',
 );
 const source = computed(() =>
   batch.value?.source ? describeDraftSource(batch.value.source) : '',
 );
-const batchIdentity = computed(() => {
-  const record = batch.value;
-  if (!record) return;
+const editorIdentity = computed((): Record<string, string> | undefined => {
+  const record = batch.value ?? model.value;
+  if (!record) return undefined;
   return {
-    batch_code: record.batch_code,
+    ...(batch.value && {
+      batch_code: batch.value.batch_code,
+      color: batch.value.color_name,
+      manufacture_month: batch.value.manufacture_month,
+    }),
     brand_name: target.value?.brandName ?? '',
-    color: record.color_name,
     factory_model: record.factory_model,
-    manufacture_month: record.manufacture_month,
     model: record.brand_model,
   };
 });
@@ -241,10 +265,7 @@ const [Drawer, api] = useVbenDrawer({
   },
   onClickOutside: dismissOutside,
   onClosed() {
-    closeSectionConfirmation();
-    target.value = undefined;
-    form.value = undefined;
-    html.value = '';
+    clear();
     if (trigger?.isConnected && trigger.getClientRects().length)
       trigger.focus({ preventScroll: true });
     trigger = undefined;
@@ -306,6 +327,7 @@ watch(resources.data, (value) => {
   const loaded = value.loaded;
   version.value = loaded?.version ?? 0;
   batch.value = loaded && 'batch' in loaded ? loaded.batch : undefined;
+  if (loaded && 'model' in loaded) updateModel(loaded.model);
   template.value = loaded && 'name' in loaded ? loaded : undefined;
   templateName.value = template.value?.name ?? '';
   templateDescription.value = template.value?.description ?? '';
@@ -323,7 +345,7 @@ watch(resources.data, (value) => {
 });
 
 watch(
-  [target, previewSignature, previewRefresh],
+  [target, previewSignature, previewRefresh, modelPreviewSignature],
   ([record], _previous, onCleanup) => {
     const input = payload.value;
     if (!record || !input) return;
@@ -332,12 +354,19 @@ watch(
     previewError.value = '';
     const timer = setTimeout(async () => {
       try {
-        const result = await contentApi.preview(
-          record.brandId,
-          record.mode === 'batch' ? record.id : undefined,
-          input,
-          controller.signal,
-        );
+        const result = await (record.mode === 'model'
+          ? contentApi.previewModel(
+              record.brandId,
+              record.id,
+              input,
+              controller.signal,
+            )
+          : contentApi.preview(
+              record.brandId,
+              record.mode === 'batch' ? record.id : undefined,
+              input,
+              controller.signal,
+            ));
         if (!controller.signal.aborted) {
           scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
           html.value = result.html;
@@ -381,23 +410,45 @@ async function closeWithoutDiscard() {
   await api.close();
 }
 
-function open(record: Target, opener?: HTMLElement) {
-  trigger =
-    opener ??
-    (document.activeElement instanceof HTMLElement
-      ? document.activeElement
-      : undefined);
-  target.value = record;
+function clear() {
+  closeSectionConfirmation();
+  target.value = undefined;
+  batch.value = undefined;
+  model.value = undefined;
+  template.value = undefined;
   form.value = undefined;
-  selectedSection.value = 'basic';
-  bypassDiscard = false;
-  launchingPreview = false;
+  version.value = 0;
+  baseline.value = '';
   html.value = '';
   previewError.value = '';
   previewLoading.value = false;
   scrollTop = 0;
   reset();
-  api.open();
+}
+
+function open(record: Target, opener?: HTMLElement) {
+  clear();
+  trigger = props.embedded
+    ? undefined
+    : (opener ??
+      (document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : undefined));
+  target.value = { ...record };
+  selectedSection.value = 'basic';
+  bypassDiscard = false;
+  launchingPreview = false;
+  if (!props.embedded) api.open();
+}
+
+function updateModel(current: ModelContentDraft['model']) {
+  if (
+    target.value?.mode === 'model' &&
+    target.value.id === current.id &&
+    current.version >= (model.value?.version ?? 0)
+  ) {
+    model.value = current;
+  }
 }
 
 function moveSection(offset: number, event: MouseEvent) {
@@ -483,8 +534,12 @@ function confirmSectionRemoval(key: string) {
   sectionConfirmation = confirmation;
 }
 
-async function loadLatest() {
-  if (!changed.value || (await confirmDiscard())) resources.reload();
+async function loadLatest(force = false) {
+  if (force) {
+    form.value = undefined;
+    html.value = '';
+  }
+  if (force || !changed.value || (await confirmDiscard())) resources.reload();
 }
 
 async function save() {
@@ -505,14 +560,9 @@ async function save() {
     error.value = $t('content-editor.requiredSection');
     return;
   }
-  const templateInput = {
-    ...input,
-    name: templateName.value.trim(),
-    description: templateDescription.value.trim(),
-  };
   await persist(
     async () => {
-      if (record.mode === 'batch' && record.id) {
+      if (record.mode === 'batch') {
         const result = await contentApi.saveBatch(
           record.brandId,
           record.id,
@@ -521,7 +571,21 @@ async function save() {
         );
         version.value = result.version;
         batch.value = result.batch;
+      } else if (record.mode === 'model') {
+        const result = await contentApi.saveModel(
+          record.brandId,
+          record.id,
+          version.value,
+          input,
+        );
+        version.value = result.version;
+        updateModel(result.model);
       } else {
+        const templateInput = {
+          ...input,
+          name: templateName.value.trim(),
+          description: templateDescription.value.trim(),
+        };
         const result: TemplateDraft = await contentApi.saveTemplate(
           record.brandId,
           templateInput,
@@ -557,27 +621,42 @@ async function goToPublication() {
   });
 }
 
-defineExpose({ open });
+defineExpose({
+  busy: saving,
+  changed,
+  clear,
+  confirmDiscard,
+  open,
+  reload: loadLatest,
+  updateModel,
+});
 </script>
 
 <template>
-  <Drawer
-    class="w-[min(1570px,100vw)] max-w-full"
-    placement="right"
-    close-icon-placement="right"
-    content-class="!overflow-hidden !p-0"
-    :z-index="1000"
-    :confirm-text="$t('catalog.saveDraft')"
-    :show-confirm-button="!editorDisabled && !!form"
-    :submitting="saving"
-    :title="
-      $t(
-        target?.mode === 'batch'
-          ? 'content-editor.batchEdit'
-          : template
-            ? 'content-editor.editTemplate'
-            : 'content-editor.newTemplate',
-      )
+  <component
+    :is="embedded ? 'section' : Drawer"
+    :class="
+      embedded ? 'content-editor-embedded' : 'w-[min(1570px,100vw)] max-w-full'
+    "
+    v-bind="
+      embedded
+        ? {}
+        : {
+            placement: 'right',
+            closeIconPlacement: 'right',
+            contentClass: '!overflow-hidden !p-0',
+            zIndex: 1000,
+            confirmText: $t('catalog.saveDraft'),
+            showConfirmButton: !editorDisabled && !!form,
+            submitting: saving,
+            title: $t(
+              target?.mode === 'batch'
+                ? 'content-editor.batchEdit'
+                : template
+                  ? 'content-editor.editTemplate'
+                  : 'content-editor.newTemplate',
+            ),
+          }
     "
   >
     <div v-if="resources.error.value && !form" class="p-5">
@@ -592,7 +671,11 @@ defineExpose({ open });
       >
     </div>
     <Skeleton v-else-if="!form || !layout || !target" class="p-6" active />
-    <div v-else class="content-workspace h-full min-h-0">
+    <div
+      v-else
+      class="content-workspace h-full min-h-0"
+      :class="{ 'rounded-lg border border-border': embedded }"
+    >
       <div class="content-edit-area min-w-0 overflow-auto">
         <div
           class="content-edit-header grid gap-3 border-b border-border px-5 py-4"
@@ -605,6 +688,7 @@ defineExpose({ open });
                 >{{ batch.batch_code }} · {{ batch.manufacture_month }}</Tag
               ></template
             >
+            <span v-else-if="model">{{ model.brand_model }}</span>
             <Tag v-if="version">{{
               $t('content-editor.sourceVersion', { version })
             }}</Tag>
@@ -665,7 +749,7 @@ defineExpose({ open });
           </div>
         </div>
         <Alert
-          v-if="error || stale || target.readonly"
+          v-if="error || stale || readOnly"
           class="mx-5 mt-4"
           show-icon
           :type="error || stale ? 'warning' : 'info'"
@@ -676,7 +760,7 @@ defineExpose({ open });
           "
         >
           <template v-if="stale" #action
-            ><Button size="small" @click="loadLatest"
+            ><Button size="small" @click="loadLatest()"
               ><template #icon
                 ><RotateCw aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.reloadDraft') }}</Button
@@ -790,8 +874,9 @@ defineExpose({ open });
               :brand-id="target.brandId"
               :brand-name="target.brandName"
               :disabled="editorDisabled"
-              :identity="batchIdentity"
-              :layout="layout"
+              :identity="editorIdentity"
+              :identity-title="model ? $t('catalog.modelIdentity') : undefined"
+              :layout="fieldLayout ?? layout"
             />
           </div>
         </div>
@@ -874,6 +959,17 @@ defineExpose({ open });
         </div>
       </aside>
     </div>
+    <div v-if="embedded && form && !readOnly" class="flex justify-end pt-3">
+      <Button
+        :disabled="editorDisabled || !changed"
+        :loading="saving"
+        type="primary"
+        @click="save"
+      >
+        <template #icon><Save aria-hidden="true" class="size-4" /></template>
+        {{ $t('catalog.saveDraft') }}
+      </Button>
+    </div>
     <template #prepend-footer>
       <Button
         v-if="batch"
@@ -884,10 +980,17 @@ defineExpose({ open });
       >
     </template>
     <template #confirmIcon><Save aria-hidden="true" class="size-4" /></template>
-  </Drawer>
+  </component>
 </template>
 
 <style scoped>
+.content-editor-embedded {
+  container-type: inline-size;
+}
+.content-editor-embedded .content-workspace {
+  height: max(32rem, 100dvh - 20rem);
+  overflow: hidden;
+}
 .content-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(355px, 35%);
@@ -901,6 +1004,31 @@ defineExpose({ open });
 }
 .content-navigation-item-sortable .content-navigation-label {
   padding-inline-end: 5.5rem;
+}
+@container (max-width: 1050px) {
+  .content-editor-embedded .content-fields-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .content-editor-embedded .content-navigation {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .content-editor-embedded .content-workspace {
+    grid-template-columns: minmax(0, 1fr) minmax(265px, 38%);
+  }
+}
+@container (max-width: 720px) {
+  .content-editor-embedded .content-workspace {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .content-editor-embedded .content-edit-area {
+    overflow: visible;
+  }
+  .content-editor-embedded .content-preview {
+    min-height: 580px;
+  }
 }
 @media (max-width: 1050px) {
   .content-fields-layout {

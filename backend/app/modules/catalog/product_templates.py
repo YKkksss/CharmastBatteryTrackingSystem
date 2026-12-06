@@ -11,7 +11,7 @@ from pydantic import StringConstraints, field_validator
 from app.errors import ApiError
 from app.modules.catalog.batch_attachments import BatchAttachmentsWrite, insert_revision_refs, list_revision_refs, resolve_refs
 from app.modules.catalog.brand_support import match_version, validate_display_text, write_brand_audit
-from app.modules.catalog.entry_content import append_entry_revision, entry_draft
+from app.modules.catalog.entry_content import adopted_source, append_entry_revision, entry_draft
 from app.modules.catalog.entry_repository import MODEL, add_search, fetch_entry, lock_actor, page_result, read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.product_content import ContentForm, apply_form, file_section, form_from_document
@@ -76,6 +76,27 @@ async def product_template_view(connection, brand_id: UUID, template_id: UUID) -
     record = await template_record(connection, brand_id, template_id)
     row = await entry_draft(connection, brand_id, "product_template", template_id)
     return {**record, **await draft_content(connection, brand_id, row)}
+
+
+async def model_content_row(connection, brand_id: UUID, model_id: UUID, *, locked: bool = False) -> dict:
+    row = await entry_draft(connection, brand_id, MODEL.subject_kind, model_id, locked=locked)
+    if row is None:
+        raise resource_not_found()
+    return row
+
+
+async def model_content_view(connection, brand_id: UUID, model: dict, row: dict) -> dict:
+    values = row
+    source = "model"
+    if model["product_template_id"] and "product_content" not in row["source_data"]:
+        inherited = await adopted_source(connection, brand_id, model["id"], None)
+        if inherited and inherited["subject_kind"] == "product_template":
+            values = {**inherited, "draft_version": row["draft_version"]}
+            source = "product_template"
+    return {
+        **await draft_content(connection, brand_id, values),
+        "model": model, "revision_id": row["id"], "source": source,
+    }
 
 
 async def append_content(

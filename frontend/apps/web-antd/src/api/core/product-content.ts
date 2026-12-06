@@ -77,6 +77,11 @@ export interface ContentDraft extends ContentInput {
 export interface BatchContentDraft extends ContentDraft {
   batch: CatalogBatch;
 }
+
+export interface ModelContentDraft extends ContentDraft {
+  model: CatalogModel;
+  source: 'model' | 'product_template';
+}
 export interface ProductTemplate {
   brand_id: string;
   description: string;
@@ -94,6 +99,8 @@ const templatesPath = (brand: string) =>
   `${brandPath(brand)}/product-templates`;
 const batchPath = (brand: string, batch: string) =>
   `${brandPath(brand)}/batches/${encodeURIComponent(batch)}/draft/content`;
+const modelPath = (brand: string, model: string) =>
+  `${brandPath(brand)}/models/${encodeURIComponent(model)}/draft/content`;
 const versionHeader = (version: number) => ({ 'If-Match': `"${version}"` });
 
 export const contentApi = {
@@ -146,6 +153,28 @@ export const contentApi = {
       `${brandPath(brand)}/models/${encodeURIComponent(model.id)}/product-template`,
       { template_id: templateId },
       { headers: versionHeader(model.version) },
+    );
+  },
+  model(brand: string, id: string, signal: AbortSignal) {
+    return requestClient.get<ModelContentDraft>(modelPath(brand, id), {
+      signal,
+    });
+  },
+  saveModel(brand: string, id: string, version: number, input: ContentInput) {
+    return requestClient.put<ModelContentDraft>(modelPath(brand, id), input, {
+      headers: versionHeader(version),
+    });
+  },
+  previewModel(
+    brand: string,
+    id: string,
+    input: ContentInput,
+    signal: AbortSignal,
+  ) {
+    return requestClient.post<{ html: string }>(
+      `${modelPath(brand, id)}-preview`,
+      input,
+      { signal },
     );
   },
   batch(brand: string, id: string, signal: AbortSignal) {

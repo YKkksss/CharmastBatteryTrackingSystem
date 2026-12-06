@@ -91,8 +91,12 @@ async def adopted_source(
             WHERE s.brand_id = %s
               AND (s.subject_kind = 'brand_template' OR s.model_id = m.id OR s.variant_id = %s
                    OR s.product_template_id = m.product_template_id)
-            ORDER BY CASE s.subject_kind
-                WHEN 'variant_default' THEN 1 WHEN 'product_template' THEN 2 WHEN 'model_default' THEN 3 ELSE 4 END
+            ORDER BY CASE
+                WHEN s.subject_kind = 'variant_default' THEN 1
+                WHEN s.subject_kind = 'model_default' AND r.source_data ? 'product_content' THEN 2
+                WHEN s.subject_kind = 'product_template' THEN 3
+                WHEN s.subject_kind = 'model_default' THEN 4
+                ELSE 5 END
             LIMIT 1
         """, (model_id, brand_id, variant_id))
         return await cursor.fetchone()

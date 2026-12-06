@@ -174,6 +174,66 @@ def test_product_template_lists_search_and_paginate_across_brands(database_dsn):
     run(check())
 
 
+def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_dsn, tmp_path):
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+            brand = await brand_row(client, "charmast")
+            other = await brand_row(client, "veger")
+            prefix = f"{BRANDS}/{brand['id']}"
+            model_path, model, variant = await sample(client, prefix)
+            path = f"{model_path}/draft/content"
+            legacy = await response_data(await client.patch(f"{model_path}/default-basics", json={
+                "basic_info": {"rated_capacity": "3000 mAh"},
+            }, headers={"If-Match": '"1"'}))
+            initial = await response_data(await client.get(path))
+            assert initial["basic_info"]["rated_capacity"] == "3000 mAh"
+            assert initial["version"] == legacy["version"]
+            assert initial["source"] == "model"
+            assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/draft/content")).status_code == 404
+
+            photo = await upload_file(client, database_dsn, tmp_path, brand["id"], "battery.png", "image/png", png_bytes("navy"))
+            source = content_form()
+            source["attachments"] = [{**attachment(photo, "Product photo"), "role": "product_image"}]
+            template = await response_data(await client.post(f"{prefix}/product-templates", json={
+                **source, "name": "Shared model template",
+            }, headers={"Idempotency-Key": uuid4().hex}), 201)
+            template_path = f"{prefix}/product-templates/{template['id']}"
+            linked = await response_data(await client.put(f"{model_path}/product-template", json={
+                "template_id": template["id"],
+            }, headers={"If-Match": '"1"'}))
+            seeded = await response_data(await client.get(path))
+            assert seeded["source"] == "product_template"
+            assert seeded["version"] == initial["version"] and seeded["revision_id"] == initial["revision_id"]
+            assert seeded["basic_info"] == template["basic_info"] and seeded["attachments"] == template["attachments"]
+            _, old_path = await publication_batch(client, brand, variant, "BEFORE-MODEL-EDIT")
+            old_batch = await response_data(await client.get(f"{old_path}/draft/content"))
+            assert old_batch["batch"]["source"]["kind"] == "product_template"
+
+            source["basic_info"]["rated_capacity"] = "7500 mAh"
+            source["content"]["sections"]["manufacturer"] = {"fields": {"name": {"value": "Model supplier"}}}
+            live = await response_data(await client.post(f"{path}-preview", json=source))
+            assert all(value in live["html"] for value in (
+                model["brand_model"], model["factory_model"], "7500 mAh", "Model supplier",
+            ))
+            headers = {"If-Match": f'"{seeded["version"]}"'}
+            saved = await response_data(await client.put(path, json=source, headers=headers))
+            assert saved["version"] == seeded["version"] + 1 and saved["source"] == "model"
+            assert saved["model"]["version"] == linked["version"] + 1
+            assert (await client.put(path, json=source, headers=headers)).status_code == 412
+
+            _, new_path = await publication_batch(client, brand, variant, "AFTER-MODEL-EDIT")
+            new_batch = await response_data(await client.get(f"{new_path}/draft/content"))
+            assert new_batch["batch"]["source"]["kind"] == "model_default"
+            assert new_batch["batch"]["source"]["revision_id"] == saved["revision_id"]
+            assert new_batch["basic_info"]["rated_capacity"] == "7500 mAh"
+            assert new_batch["content"]["sections"]["manufacturer"]["fields"]["name"]["value"] == "Model supplier"
+            assert new_batch["attachments"] == saved["attachments"] == template["attachments"]
+            assert await response_data(await client.get(f"{old_path}/draft/content")) == old_batch
+            assert await response_data(await client.get(template_path)) == template
+
+    run(check())
+
+
 def test_product_template_versions_and_batch_editor_share_the_public_renderer(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)})

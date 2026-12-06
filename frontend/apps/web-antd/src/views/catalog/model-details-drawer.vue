@@ -34,20 +34,15 @@ import { $t } from '#/locales';
 import CatalogPagination from './catalog-pagination.vue';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
+import ContentEditorDrawer from './content-editor-drawer.vue';
 import IdentityEditor from './identity-editor.vue';
-import ModelDefaultEditor from './model-default-editor.vue';
-import {
-  basicFields,
-  displayTime,
-  useCatalogLoad,
-  useTableSearch,
-} from './catalog-state';
+import { displayTime, useCatalogLoad, useTableSearch } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
 const modelEditor = useTemplateRef('modelEditor');
 const variantEditor = useTemplateRef('variantEditor');
-const defaultsEditor = useTemplateRef('defaultsEditor');
+const scanEditor = useTemplateRef('scanEditor');
 const selection = shallowRef<readonly [brandId: string, modelId: string]>();
 const activeTab = ref('colors');
 const page = ref(1);
@@ -57,16 +52,23 @@ const search = ref('');
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(filter);
 let trigger: HTMLElement | undefined;
 
-const dismissOutside = useDialogDismiss({
-  isDirty: () => bindingChanged.value,
-  isBusy: () => binding.saving.value,
-  close: closeDetails,
+const closeGuard = {
+  isDirty: () => bindingChanged.value || scanEditor.value?.changed === true,
+  isBusy: () => binding.saving.value || scanEditor.value?.busy === true,
+};
+const dismiss = useDialogDismiss({ ...closeGuard, close: closeDetails });
+const showRelatedBatches = useDialogDismiss({
+  ...closeGuard,
+  close: openBatches,
 });
 
 const [Drawer, drawerApi] = useVbenDrawer({
-  onClickOutside: dismissOutside,
+  onBeforeClose: () => !closeGuard.isBusy(),
+  onCancel: dismiss,
+  onClickOutside: dismiss,
   onClosed() {
     scheduleSearch.cancel();
+    scanEditor.value?.clear();
     selection.value = undefined;
     if (trigger?.isConnected && trigger.getClientRects().length) {
       trigger.focus({ preventScroll: true });
@@ -87,14 +89,6 @@ const {
   ]);
   return { brand, model };
 });
-const {
-  data: defaults,
-  error: defaultsError,
-  loading: defaultsLoading,
-  reload: reloadDefaults,
-} = useCatalogLoad(selection, ([brandId, modelId], signal) =>
-  catalogApi.modelDefaults(brandId, modelId, signal),
-);
 const brand = computed(() => details.value?.brand);
 const model = computed(() => details.value?.model);
 const selectedTemplate = ref<string>();
@@ -108,9 +102,16 @@ const existingTemplate = computed(() => {
       }
     : undefined;
 });
-watch(model, (current) => {
-  selectedTemplate.value = current?.product_template_id ?? undefined;
-  binding.reset();
+watch(model, (current, previous) => {
+  if (current) scanEditor.value?.updateModel(current);
+  if (
+    current?.id !== previous?.id ||
+    current?.product_template_id !== previous?.product_template_id
+  ) {
+    selectedTemplate.value = current?.product_template_id ?? undefined;
+  }
+  if (current?.version !== previous?.version || current?.id !== previous?.id)
+    binding.reset();
 });
 const canEdit = computed(
   () => brand.value?.status === 'active' && model.value?.status === 'active',
@@ -120,12 +121,18 @@ const bindingChanged = computed(
     (selectedTemplate.value ?? null) !==
     (model.value?.product_template_id ?? null),
 );
-const defaultRows = computed(() =>
-  basicFields.flatMap((field) => {
-    const value = defaults.value?.basic_info[field];
-    return value ? [{ field, value }] : [];
-  }),
-);
+watch(scanEditor, (editor) => {
+  const current = details.value;
+  if (!editor || !current) return;
+  editor.open({
+    mode: 'model',
+    id: current.model.id,
+    brandCode: current.brand.code,
+    brandId: current.brand.id,
+    brandName: current.brand.internal_name,
+    readonly: !canEdit.value,
+  });
+});
 const tableKey = computed(() =>
   selection.value
     ? ([selection.value, term.value, page.value, pageSize.value] as const)
@@ -208,7 +215,9 @@ async function templateOptions(
 
 async function saveTemplateBinding() {
   const current = details.value;
-  if (!current || !canEdit.value) return;
+  const editor = scanEditor.value;
+  if (!current || !canEdit.value || closeGuard.isBusy()) return;
+  if (editor?.changed && !(await editor.confirmDiscard())) return;
   await binding.persist(
     () =>
       contentApi.bind(
@@ -218,6 +227,7 @@ async function saveTemplateBinding() {
       ),
     (saved) => {
       details.value = { ...current, model: saved };
+      void editor?.reload(true);
       emit('change');
     },
   );
@@ -238,7 +248,8 @@ defineExpose({ open });
 
 <template>
   <Drawer
-    class="w-[960px] max-w-full"
+    class="max-w-full"
+    :class="activeTab === 'scan' ? 'w-[1570px]' : 'w-[960px]'"
     placement="right"
     close-icon-placement="right"
     open-auto-focus
@@ -279,7 +290,11 @@ defineExpose({ open });
           </Tag>
         </div>
       </section>
-      <Tabs v-model:active-key="activeTab" class="mt-3">
+      <Tabs
+        v-model:active-key="activeTab"
+        :destroy-inactive-tab-pane="false"
+        class="mt-3"
+      >
         <TabPane key="colors" :tab="$t('catalog.colorList')">
           <section
             class="overflow-hidden rounded-lg border border-border bg-card"
@@ -434,15 +449,13 @@ defineExpose({ open });
               </DescriptionsItem>
             </Descriptions>
           </Card>
-        </TabPane>
-        <TabPane key="defaults" :tab="$t('catalog.modelDefaults')">
           <Card
             size="small"
             :title="$t('content-editor.defaultTemplate')"
-            class="dialog-form-section mb-4"
+            class="dialog-form-section mt-4"
           >
             <p class="mb-3 text-sm text-muted-foreground">
-              {{ $t('content-editor.defaultHelp') }}
+              {{ $t('content-editor.modelTemplateHelp') }}
             </p>
             <Alert
               v-if="binding.error.value"
@@ -465,7 +478,7 @@ defineExpose({ open });
                 class="min-w-60"
                 :initial="existingTemplate"
                 :disabled="
-                  !canEdit || binding.saving.value || binding.stale.value
+                  !canEdit || closeGuard.isBusy() || binding.stale.value
                 "
                 :label="$t('content-editor.chooseTemplate')"
                 :load="(q, signal) => templateOptions(brand!.id, q, signal)"
@@ -475,7 +488,9 @@ defineExpose({ open });
                 v-if="canEdit"
                 type="primary"
                 :loading="binding.saving.value"
-                :disabled="binding.stale.value || !bindingChanged"
+                :disabled="
+                  scanEditor?.busy || binding.stale.value || !bindingChanged
+                "
                 @click="saveTemplateBinding"
                 ><template #icon
                   ><Save aria-hidden="true" class="size-4"
@@ -484,86 +499,16 @@ defineExpose({ open });
               </Button>
             </div>
           </Card>
-          <Card
-            size="small"
-            :title="$t('catalog.defaultVersions')"
-            class="dialog-form-section"
-          >
-            <template v-if="canEdit" #extra>
-              <Button @click="defaultsEditor?.open()"
-                ><template #icon
-                  ><SquarePen aria-hidden="true" class="size-4" /></template
-                >{{ $t('catalog.editModelDefaults') }}</Button
-              >
-            </template>
-            <Alert
-              v-if="defaultsError"
-              :message="defaultsError"
-              show-icon
-              type="error"
-            >
-              <template #action>
-                <Button size="small" @click="reloadDefaults"
-                  ><template #icon
-                    ><RotateCw aria-hidden="true" class="size-4" /></template
-                  >{{ $t('catalog.reload') }}</Button
-                >
-              </template>
-            </Alert>
-            <Skeleton
-              v-else-if="defaultsLoading && !defaults"
-              :paragraph="false"
-              active
+        </TabPane>
+        <TabPane key="scan" :tab="$t('content-editor.scanPage')">
+          <div :inert="binding.saving.value">
+            <ContentEditorDrawer
+              :key="model.id"
+              ref="scanEditor"
+              embedded
+              @saved="onModelSaved"
             />
-            <Descriptions
-              v-else-if="defaults"
-              :column="{ xs: 1, sm: 3 }"
-              class="readonly-descriptions"
-              layout="vertical"
-              size="small"
-            >
-              <DescriptionsItem
-                v-for="{ key, value } in [
-                  { key: 'modelDefaultVersion', value: defaults.version },
-                  {
-                    key: 'adoptedVersion',
-                    value:
-                      defaults.adopted_version ??
-                      $t('catalog.noAdoptedVersion'),
-                  },
-                  {
-                    key: 'inherit',
-                    value: `${$t('catalog.brandTemplate')} · ${brand.internal_name}`,
-                  },
-                ]"
-                :key="key"
-                :label="$t(`catalog.${key}`)"
-              >
-                <ReadonlyValue :label="$t(`catalog.${key}`)" :value="value" />
-              </DescriptionsItem>
-            </Descriptions>
-          </Card>
-          <Card
-            v-if="defaultRows.length"
-            size="small"
-            :title="$t('catalog.modelDefaults')"
-            class="dialog-form-section mt-4"
-          >
-            <Descriptions
-              :column="{ xs: 1, sm: 2 }"
-              class="readonly-descriptions"
-              layout="vertical"
-              size="small"
-            >
-              <DescriptionsItem
-                v-for="{ field, value } in defaultRows"
-                :key="field"
-                :label="$t(`catalog.${field}`)"
-              >
-                <ReadonlyValue :label="$t(`catalog.${field}`)" :value="value" />
-              </DescriptionsItem>
-            </Descriptions>
-          </Card>
+          </div>
         </TabPane>
       </Tabs>
       <IdentityEditor
@@ -579,17 +524,12 @@ defineExpose({ open });
         :model="model"
         @saved="onVariantSaved"
       />
-      <ModelDefaultEditor
-        v-if="canEdit"
-        :key="model.id"
-        ref="defaultsEditor"
-        :brand-id="brand.id"
-        :model="model"
-        @saved="reloadDefaults"
-      />
     </template>
     <template #prepend-footer>
-      <Button v-if="model" @click="openBatches"
+      <Button
+        v-if="model"
+        :disabled="closeGuard.isBusy()"
+        @click="showRelatedBatches"
         ><template #icon><List aria-hidden="true" class="size-4" /></template
         >{{ $t('catalog.relatedBatches') }}</Button
       >
