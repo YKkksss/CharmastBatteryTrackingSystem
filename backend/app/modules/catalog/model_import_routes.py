@@ -1,0 +1,235 @@
+from collections import Counter
+from collections.abc import AsyncGenerator
+from hashlib import sha256
+from pathlib import PureWindowsPath
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import Field, StringConstraints, ValidationError
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from starlette.formparsers import MultiPartException, MultiPartParser
+
+from app.errors import ApiError
+from app.modules.auth.repository import StaffSession
+from app.modules.auth.routes import require_staff
+from app.modules.catalog.brand_support import (
+    brand_connection, brand_not_found, require_idempotency_key, validate_display_text, write_brand_audit,
+)
+from app.modules.catalog.entry_repository import (
+    MODEL, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, store_catalog_create_request,
+)
+from app.modules.catalog.entry_schemas import EntryInput, ModelCreate
+from app.modules.catalog.model_import_parser import parse_model_workbook
+from app.modules.catalog.product_templates import ContentEdit, append_content, model_content_row
+from app.responses import success
+
+
+router = APIRouter(prefix="/api/v1", tags=["型号资料导入"])
+Staff = Annotated[StaffSession, Depends(require_staff)]
+PATH = "/brands/{brand_id}/models/import"
+MAX_FILES = 20
+MAX_ITEMS = 200
+MAX_FILE_BYTES = 10 * 1024 * 1024
+MAX_UPLOAD_BYTES = 40 * 1024 * 1024
+MAX_SELECTION_BYTES = 12 * 1024 * 1024
+
+
+class ModelImportItem(EntryInput):
+    filename: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    sheet: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    row: Annotated[int, Field(ge=1, le=1_048_576)]
+    factory_model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
+    brand_model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
+    locale: Literal["en", "zh-CN"] = "en"
+    basic_info: dict = Field(default_factory=dict)
+    content: dict = Field(default_factory=dict)
+
+    def source(self) -> dict:
+        return {"filename": self.filename, "sheet": self.sheet, "row": self.row}
+
+
+class ModelImportSelection(EntryInput):
+    items: Annotated[list[ModelImportItem], Field(min_length=1, max_length=MAX_ITEMS)]
+
+
+async def bounded_body(request: Request, limit: int, message: str) -> AsyncGenerator[bytes, None]:
+    length = 0
+    async for chunk in request.stream():
+        length += len(chunk)
+        if length > limit:
+            raise ApiError(413, "FILE_TOO_LARGE", message)
+        yield chunk
+
+
+async def read_selection(request: Request) -> ModelImportSelection:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "型号导入确认需要 JSON 格式。")
+    data = bytearray()
+    async for chunk in bounded_body(request, MAX_SELECTION_BYTES, "型号资料超过 12 MiB，请分批导入。"):
+        data.extend(chunk)
+    try:
+        return ModelImportSelection.model_validate_json(data)
+    except ValidationError:
+        raise ApiError(422, "VALIDATION_FAILED", "请核对预检后的型号资料并重新选择要导入的行。") from None
+
+
+def parsed_item(row: dict) -> ModelImportItem:
+    return ModelImportItem.model_validate({key: value for key, value in row.items() if key in ModelImportItem.model_fields})
+
+
+async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImportItem], list[dict]]:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "multipart/form-data":
+        raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "请上传 .xlsx 文件。")
+    parser = MultiPartParser(
+        request.headers, bounded_body(request, MAX_UPLOAD_BYTES + 64 * 1024, "上传总量超过 40 MiB，请分批导入。"),
+        max_files=MAX_FILES, max_fields=0,
+    )
+    try:
+        form = await parser.parse()
+    except MultiPartException:
+        raise ApiError(422, "INVALID_MODEL_IMPORT_FILES", f"请一次上传 1 至 {MAX_FILES} 份 Excel 文件。") from None
+    rows: list[dict] = []
+    items: list[ModelImportItem] = []
+    errors: list[dict] = []
+    seen: set[str] = set()
+    try:
+        files = form.multi_items()
+        if not files or any(name != "files" or not isinstance(file, UploadFile) for name, file in files):
+            raise ApiError(422, "INVALID_MODEL_IMPORT_FILES", "请在 files 字段上传 Excel 文件。")
+        if sum(file.size or 0 for _, file in files) > MAX_UPLOAD_BYTES:
+            raise ApiError(413, "FILE_TOO_LARGE", "上传总量超过 40 MiB，请分批导入。")
+        async with request.app.state.model_import_workers:
+            for _, file in files:
+                filename = PureWindowsPath(file.filename or "").name or "未命名文件"
+                if filename.casefold() in seen:
+                    errors.append({"filename": filename, "error": "本次已选择同名文件，请修改文件名后重试。"})
+                    continue
+                seen.add(filename.casefold())
+                try:
+                    if len(filename) > 255 or not validate_display_text(filename).lower().endswith(".xlsx"):
+                        raise ValueError("请选择有效的 .xlsx 文件。")
+                    if file.size is not None and file.size > MAX_FILE_BYTES:
+                        raise ValueError("单份文件超过 10 MiB，请分批导入。")
+                    data = await file.read(MAX_FILE_BYTES + 1)
+                    if len(data) > MAX_FILE_BYTES:
+                        raise ValueError("单份文件超过 10 MiB，请分批导入。")
+                    parsed = await run_in_threadpool(parse_model_workbook, data, filename)
+                    if len(rows) + len(parsed) > MAX_ITEMS:
+                        raise ApiError(413, "MODEL_IMPORT_LIMIT_EXCEEDED", f"本次最多预检 {MAX_ITEMS} 个型号，请分批导入。")
+                    file_items = [parsed_item(row) for row in parsed]
+                    rows.extend(parsed)
+                    items.extend(file_items)
+                except ValidationError:
+                    errors.append({"filename": filename, "error": "表内资料或来源信息超出可解析范围。"})
+                except ValueError as exc:
+                    errors.append({"filename": filename, "error": str(exc)})
+        return rows, items, errors
+    finally:
+        await form.close()
+
+
+async def validate_items(
+    connection, brand_id: UUID, items: list[ModelImportItem],
+) -> tuple[list[dict], list[tuple[ModelCreate, ContentEdit]]]:
+    counts = Counter(item.brand_model.casefold() for item in items if item.brand_model)
+    sources = Counter((item.filename, item.sheet, item.row) for item in items)
+    existing = set()
+    if counts:
+        result = await connection.execute("SELECT brand_model FROM public.product_models WHERE brand_id = %s", (brand_id,))
+        existing = {row[0].casefold() for row in await result.fetchall()}
+    findings: list[dict] = []
+    valid: list[tuple[ModelCreate, ContentEdit]] = []
+    for item in items:
+        errors: list[str] = []
+        model = draft = None
+        try:
+            model = ModelCreate(factory_model=item.factory_model, brand_model=item.brand_model)
+        except ValidationError as exc:
+            labels = {"factory_model": "工厂型号", "brand_model": "品牌型号"}
+            for failure in exc.errors(include_input=False, include_context=False, include_url=False):
+                key = failure["loc"][0]
+                label = labels[key]
+                errors.append(f"请填写{label}。" if not getattr(item, key) else f"{label}须为 1 至 120 位有效文字。")
+        if item.brand_model:
+            name = item.brand_model.casefold()
+            if name in existing:
+                errors.append("此品牌已存在相同的品牌型号。")
+            if counts[name] > 1:
+                errors.append("本次选择中有重复的品牌型号。")
+        if sources[(item.filename, item.sheet, item.row)] > 1:
+            errors.append("本次选择中重复包含了同一来源行。")
+        try:
+            draft = ContentEdit(locale=item.locale, basic_info=item.basic_info, content=item.content, attachments=[])
+        except ValidationError as exc:
+            fields = {failure["loc"][0] for failure in exc.errors(include_input=False, include_context=False, include_url=False)}
+            if "basic_info" in fields:
+                errors.append("基本信息含有超长或无效的字段，请核对源表。")
+            if "content" in fields or not fields:
+                errors.append("扫码页资料含有超长或无效的字段，请核对源表。")
+        findings.append({**item.source(), "errors": errors})
+        if not errors and model is not None and draft is not None:
+            valid.append((model, draft))
+    return findings, valid
+
+
+@router.post(f"{PATH}-preview")
+async def post_model_import_preview(request: Request, brand_id: UUID, _session: Staff):
+    async with brand_connection(request) as connection:
+        await read_brand_status(connection, brand_id, write=True)
+    rows, items, files = await read_workbooks(request)
+    async with brand_connection(request) as connection:
+        findings, _ = await validate_items(connection, brand_id, items)
+    return success(request, {"items": [{**row, "errors": issue["errors"]} for row, issue in zip(rows, findings, strict=True)], "files": files})
+
+
+@router.post(f"{PATH}-validate")
+async def post_model_import_validate(request: Request, brand_id: UUID, _session: Staff):
+    body = await read_selection(request)
+    async with brand_connection(request) as connection:
+        await read_brand_status(connection, brand_id, write=True)
+        findings, _ = await validate_items(connection, brand_id, body.items)
+    return success(request, {"items": findings})
+
+
+@router.post(PATH, status_code=201)
+async def post_model_import(request: Request, brand_id: UUID, session: Staff):
+    key = require_idempotency_key(request, "型号 Excel 导入")
+    body = await read_selection(request)
+    digest = sha256(b"model-import\0" + body.model_dump_json().encode()).digest()
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_actor(connection, session)
+        existing = await lock_catalog_create_request(connection, session.user_id, brand_id, key)
+        if existing is not None:
+            stored_digest, stored_response = existing
+            if stored_digest != digest:
+                raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此请求标识已用于另一笔操作。")
+            return success(request, stored_response, status_code=201)
+
+        locked = await connection.execute("SELECT status FROM public.brand_workspaces WHERE id = %s FOR UPDATE", (brand_id,))
+        brand = await locked.fetchone()
+        if brand is None:
+            raise brand_not_found()
+        if brand[0] != "active":
+            raise ApiError(409, "STATE_CONFLICT", "已归档的品牌资料只读。")
+        findings, valid = await validate_items(connection, brand_id, body.items)
+        if blocked := [item for item in findings if item["errors"]]:
+            raise ApiError(409, "MODEL_IMPORT_INVALID", "所选型号有待修正的资料，请修正后重新导入。", details={"items": blocked})
+
+        created = []
+        for item, (model, draft) in zip(body.items, valid, strict=True):
+            model_id = await insert_entry(connection, MODEL, brand_id, None, model, session.user_id)
+            row = await model_content_row(connection, brand_id, model_id, locked=True)
+            revision_id, _ = await append_content(connection, brand_id, row, draft, session.user_id, adopted=True)
+            await write_brand_audit(
+                connection, request.state.request_id, session, brand_id, action="model_create",
+                object_kind=MODEL.table, object_id=model_id,
+                changes={"after": model.model_dump(), "import_source": item.source(), "draft_revision_id": revision_id},
+            )
+            created.append({**item.source(), "model_id": model_id, "factory_model": model.factory_model, "brand_model": model.brand_model})
+        response = {"items": created, "total": len(created)}
+        await store_catalog_create_request(connection, session.user_id, brand_id, key, digest, response)
+    return success(request, response, status_code=201)

@@ -3,10 +3,13 @@ name = "pbdmps-backend"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "defusedxml>=0.7,<1",
     "fastapi>=0.115,<1",
+    "openpyxl>=3.1,<4",
     "pillow>=13,<14",
     "psycopg[binary,pool]>=3.2,<4",
     "python-dotenv>=1,<2",
+    "python-multipart>=0.0.34,<1",
     "resvg-py>=0.5,<0.6",
     "segno>=1.6,<2",
     "uvicorn>=0.34,<1",

@@ -256,6 +256,9 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | POST | `/brands/{brand}/models/{model}/draft/content-preview` | 用提交的资料渲染内部预览，返回 `html`。优先采用 `model_identity` 里的拟改品牌型号和工厂型号，省略时读取已保存的型号。批号、颜色及制造年月使用空占位。 |
 | GET | `/brands/{brand}/models/{model}/scan-page-preview` | 读取已保存的型号资料并按消费者页面版式返回完整 `html`。预览保留可见栏目，用字段名与占位符展示空字段，遵循保存的显隐及移除配置。型号级预览省略具体批次身份。 |
 | POST | `/brands/{brand}/models/{model}/copy` | 复制型号、颜色和资料至同品牌的新可编辑型号。需要 `Idempotency-Key`，成功返回 201 及新型号资料。独立生成型号与颜色标识，引用原资料的文件版本。批次、链接与发布历史归属原型号。 |
+| POST | `/brands/{brand}/models/import-preview` | 以 multipart 的 `files` 字段提交 `.xlsx`。按甲方样表读取 A 至 C 列的分组、字段和填写值。返回型号资料、来源 `filename,sheet,row`、提示及错误，供员工核对。 |
+| POST | `/brands/{brand}/models/import-validate` | 接收待确认的 `items`，核对补录后的型号和资料，并按来源返回问题。 |
+| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。全部有效时同事务创建型号及对应扫码资料草稿，返回所创建型号及其来源。 |
 | GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
 | POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
 | POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |

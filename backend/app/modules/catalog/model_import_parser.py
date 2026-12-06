@@ -1,0 +1,362 @@
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
+from io import BytesIO
+from pathlib import PurePosixPath
+from unicodedata import category, normalize
+from uuid import uuid4
+from xml.etree.ElementTree import ParseError
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
+
+from defusedxml.ElementTree import fromstring
+from defusedxml.common import DefusedXmlException
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+from pydantic import ValidationError
+
+from app.modules.catalog.product_content import ContentForm, secure_url
+
+
+MAX_WORKBOOK_BYTES = 10 * 1024 * 1024
+MAX_EXPANDED_BYTES = 50 * 1024 * 1024
+MAX_ENTRIES = 1000
+MAX_SHEETS = 200
+MAX_SHEET_ROWS = 2_000
+WORKSHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+IMPORT_CELL = re.compile(r"[ABC]([1-9][0-9]*)")
+CJK = re.compile(r"[\u3400-\u9fff]")
+NUMERIC = re.compile(r"[+-]?\d+(?:\.\d+)?")
+EMAIL = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
+HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}", re.I)
+EXAMPLE_ID = re.compile(r"(?:DOC|UN38\.3)-20\d{2}-001", re.I)
+HARMFUL = re.compile(r"(?:\bHg\b|\bCd\b|\bPb\b|汞|镉|铅)", re.I)
+MATERIALS = re.compile(r"钴酸锂|石墨|六氟磷酸锂|lithium cobalt|graphite", re.I)
+EXTINGUISHING = re.compile(r"water spray|dry powder|carbon dioxide|灭火|消防", re.I)
+
+BASIC_FIELDS = {
+    "product_name": ("商品名称", "产品名称", "电池名称", "product name", "battery name"),
+    "battery_category": ("电池类别", "battery category"),
+    "chemistry": ("电化学体系", "化学体系", "electrochemical composition", "chemistry"),
+    "manufacture_location": ("产地", "制造地点", "place of manufacture", "manufacturing location"),
+    "country_of_origin": ("原产国", "country of origin"),
+    "rated_voltage": ("标称电压", "额定电压", "nominal voltage", "rated voltage"),
+    "rated_capacity": ("额定容量", "标称容量", "nominal capacity", "rated capacity"),
+    "nominal_energy": ("额定能量", "标称能量", "rated energy", "nominal energy"),
+    "approximate_weight": ("电池质量", "近似重量", "mass", "approximate weight"),
+}
+CONTACT_FIELDS = {
+    "name": ("制造商名称", "进口商名称", "名称", "名称 name)", "manufacturer name", "importer name", "name"),
+    "address": ("制造商注册地址", "进口商注册地址", "注册地址", "邮政地址", "地址", "postal address",
+                "manufacturer address", "importer address", "address"),
+    "email": ("联系邮箱", "电子邮件", "邮箱", "email"),
+    "website": ("官网网址", "网址", "网站", "website"),
+    "phone": ("联系电话", "电话", "phone", "telephone"),
+    "postal_code": ("邮政编码", "邮编", "postal code"),
+    "contact": ("联系方式", "进口商联系方式", "contact", "importer contact"),
+}
+BRAND_MODEL = ("品牌型号", "品牌产品型号", "产品型号", "零售型号", "brand model", "product model", "retail model")
+FACTORY_MODEL = ("工厂型号", "工厂产品型号", "制造商型号", "factory model", "manufacturer model")
+AMBIGUOUS_MODEL = ("内部型号", "电池型号", "型号", "internal model", "battery model", "model")
+OUTSIDE_SCOPE = (
+    "批次/序列号", "批次号", "生产批次", "序列号", "颜色", "生产日期", "制造日期", "制造年月", "qr 码数据载体链接", "二维码链接",
+    "batch/serial no", "batch number", "serial no", "serial number", "date of manufacture", "colour", "color", "qr url",
+)
+PLACEHOLDERS = ("空着", "先空置", "待定", "网站展示", "按再生含量报告填写", "示例行", "qr 指向链接")
+
+
+class WorkbookImportError(ValueError):
+    pass
+
+
+def key_text(value: str) -> str:
+    return " ".join(normalize("NFKC", value).casefold().split())
+
+
+def field_key(label: str) -> str:
+    key = key_text(label).partition("(")[0].strip().rstrip(".:")
+    return re.split(r"\s*/\s*(?=[a-z])", key, maxsplit=1)[0] if CJK.search(key) else key
+
+
+def match_field(key: str, aliases: dict[str, tuple[str, ...]]) -> str | None:
+    return next((field for field, options in aliases.items() if key in options), None)
+
+
+def cell_text(cell) -> str:
+    value = cell.value
+    if value is None or cell.data_type in {"e", "f"}:
+        return ""
+    if isinstance(value, datetime):
+        value = value.date() if value.time() == time.min else value
+    if isinstance(value, (date, time)):
+        value = value.isoformat()
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        fmt = cell.number_format or ""
+        if isinstance(value, int) and value >= 0 and re.fullmatch(r"0{2,64}", fmt):
+            value = str(value).zfill(len(fmt))
+    return "".join(ch for ch in str(value) if ch in "\n\t\r" or category(ch) not in {"Cc", "Cf", "Cs"}).strip()
+
+
+def validate_archive(data: bytes) -> None:
+    if not data or len(data) > MAX_WORKBOOK_BYTES:
+        raise WorkbookImportError("Excel 文件为空或超过 10 MB。")
+    with ZipFile(BytesIO(data)) as archive:
+        entries = archive.infolist()
+        if len(entries) > MAX_ENTRIES or sum(entry.file_size for entry in entries) > MAX_EXPANDED_BYTES:
+            raise WorkbookImportError("Excel 文件展开后过大。")
+        names = set()
+        for entry in entries:
+            name = entry.filename.casefold()
+            path = PurePosixPath(name)
+            if (name in names or path.is_absolute() or ".." in path.parts or "\\" in name
+                    or entry.flag_bits & 1 or name.endswith(".bin") or entry.compress_type not in {ZIP_DEFLATED, ZIP_STORED}
+                    or name.startswith(("xl/externallinks/", "xl/embeddings/", "xl/activex/", "xl/querytables/"))):
+                raise WorkbookImportError("Excel 文件包含加密内容、外部数据连接或其他不支持的部件。")
+            names.add(name)
+            if name.endswith((".xml", ".rels")):
+                root = fromstring(archive.read(entry), forbid_dtd=True)
+                if root.tag == WORKSHEET + "worksheet":
+                    for cell in root.iter(WORKSHEET + "c"):
+                        coordinate = IMPORT_CELL.fullmatch(cell.get("r", ""))
+                        if coordinate and int(coordinate[1]) > MAX_SHEET_ROWS and len(cell):
+                            raise WorkbookImportError(f"Excel 前三列的资料行数不能超过 {MAX_SHEET_ROWS} 行。")
+        if "xl/workbook.xml" not in names or "[content_types].xml" not in names:
+            raise WorkbookImportError("此文件不是有效的 Excel 工作簿。")
+
+
+@dataclass
+class ModelDraft:
+    sheet: str
+    row: int
+    brand_hint: str = ""
+    names: dict[str, str] = field(default_factory=dict)
+    name_conflicts: set[str] = field(default_factory=set)
+    basic_info: dict[str, str] = field(default_factory=dict)
+    sections: dict[str, dict] = field(default_factory=dict)
+    pending: list[dict] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+    def add_name(self, key: str, label: str, value: str, coordinate: str) -> None:
+        self.row = min(self.row, int(coordinate.lstrip("C"))) if self.names else int(coordinate.lstrip("C"))
+        if len(value) > 120 or len(value.splitlines()) != 1 or "\t" in value or key in self.name_conflicts:
+            self.warnings.append(f"{coordinate}「{label}」为「{value[:120]}」，请核对并补录型号。")
+        elif key in self.names and self.names[key] != value:
+            previous = self.names.pop(key)
+            self.name_conflicts.add(key)
+            self.warnings.append(f"{coordinate}「{label}」出现两个不同的值「{previous}」和「{value}」，请核对并补录型号。")
+        else:
+            self.names[key] = value
+
+    def preserve(self, label: str, value: str, coordinate: str, reason: str) -> None:
+        self.pending.append(custom_value(f"{coordinate} {label}", value, visible=False))
+        self.warnings.append(f"{coordinate}「{label}」{reason}，原值已保留在待核对资料。")
+
+    def set_basic(self, key: str, label: str, value: str, coordinate: str) -> None:
+        value = " / ".join(part.strip() for part in value.replace("\t", " ").splitlines() if part.strip())
+        unit = {"rated_voltage": "V", "nominal_energy": "Wh", "approximate_weight": "g"}.get(key)
+        if unit and NUMERIC.fullmatch(value) and re.search(rf"[,，/]\s*{unit}\s*[)）]$", label, re.I):
+            value = f"{value} {unit}"
+        if key == "rated_capacity" and NUMERIC.fullmatch(value):
+            self.warnings.append(f"{coordinate}「{label}」未标容量单位，已保留原值，请核对。")
+        if len(value) > 300:
+            self.preserve(label, value, coordinate, "超过基本信息字段的长度上限")
+        elif key in self.basic_info and self.basic_info[key] != value:
+            self.preserve(label, value, coordinate, "与同一工作表中的另一处填写值不同")
+        else:
+            self.basic_info[key] = value
+
+    def set_field(self, section: str, key: str, label: str, value: str, coordinate: str) -> None:
+        fields = self.sections.setdefault(section, {}).setdefault("fields", {})
+        if key in fields and fields[key]["value"] != value:
+            self.preserve(label, value, coordinate, "与同一工作表中的另一处填写值不同")
+        else:
+            fields[key] = {"value": value, "visible": True}
+
+    def set_custom(self, section: str, label: str, value: str) -> None:
+        self.sections.setdefault(section, {}).setdefault("custom", []).append(custom_value(label, value))
+
+    def export(self, filename: str) -> dict:
+        if len(self.pending) > 40:
+            raise WorkbookImportError(f"工作表「{self.sheet}」的待核对字段过多，请分开整理。")
+        content = {"sections": self.sections}
+        if self.pending:
+            content["custom_sections"] = [{
+                "id": str(uuid4()), "title": "Excel 待核对资料", "visible": False, "fields": self.pending,
+            }]
+        locale = "zh-CN" if CJK.search(" ".join(self.basic_info.values()) + str(self.sections)) else "en"
+        try:
+            ContentForm.model_validate({"locale": locale, "basic_info": self.basic_info, "content": content})
+        except ValidationError as exc:
+            raise WorkbookImportError(f"工作表「{self.sheet}」的资料格式或容量超出系统支持范围。") from exc
+        return {
+            "filename": filename,
+            "sheet": self.sheet,
+            "row": self.row,
+            "factory_model": self.names.get("factory_model", ""),
+            "brand_model": self.names.get("brand_model", ""),
+            "locale": locale,
+            "basic_info": self.basic_info,
+            "content": content,
+            "warnings": self.warnings,
+            **({"brand_hint": self.brand_hint} if self.brand_hint else {}),
+        }
+
+
+def custom_value(label: str, value: str, *, visible: bool = True) -> dict:
+    return {"id": str(uuid4()), "label": label[:120], "kind": "textarea" if "\n" in value else "text",
+            "value": value, "visible": visible}
+
+
+def contact_section(group: str) -> str | None:
+    if "制造商" in group or "manufacturer" in group:
+        return "manufacturer"
+    if "欧代" in group or "欧盟授权代表" in group or "eu authori" in group:
+        return "representative"
+    return None
+
+
+def add_contact(draft: ModelDraft, section: str, key: str, label: str, value: str, coordinate: str) -> None:
+    if key == "contact":
+        if EMAIL.fullmatch(value):
+            key = "email"
+        elif secure_url(value) or HOST.fullmatch(value):
+            key = "website"
+        elif re.fullmatch(r"\+[\d\s().-]{6,}", value):
+            key = "phone"
+        else:
+            draft.preserve(label, value, coordinate, "无法确认是邮箱、网址还是电话")
+            return
+    if key == "website":
+        if HOST.fullmatch(value):
+            value = f"https://{value}"
+            draft.warnings.append(f"{coordinate}「{label}」已补 HTTPS 前缀，请核对网址。")
+        if not secure_url(value):
+            draft.preserve(label, value, coordinate, "不是可用的 HTTPS 网址")
+            return
+    draft.set_field(section, key, label, value, coordinate)
+
+
+def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coordinate: str) -> bool:
+    if key.startswith(("外形尺寸", "dimensions", "可充电类型", "rechargeable")):
+        draft.set_custom("specifications", label, value)
+    elif key in ("电芯型号及供应商", "cell model & supplier", "cell model and supplier"):
+        if len(HARMFUL.findall(value)) >= 2 or EXTINGUISHING.search(value):
+            draft.preserve(label, value, coordinate, "疑似填入其他字段的内容")
+        else:
+            draft.set_custom("composition", label, value)
+    elif key in ("受限/有害物质名称及浓度", "有害物质声明", "hazardous substances"):
+        if not HARMFUL.search(value) and len(MATERIALS.findall(value)) >= 2:
+            draft.preserve(label, value, coordinate, "疑似填入材料清单，请核对字段是否错位")
+        else:
+            draft.set_field("substances", "statement", label, value, coordinate)
+    elif key in ("临界原材料", "关键原材料", "critical raw materials"):
+        if EXTINGUISHING.search(value):
+            draft.preserve(label, value, coordinate, "疑似填入灭火说明，请核对字段是否错位")
+        else:
+            draft.set_field("composition", "description", label, value, coordinate)
+    elif key in ("灭火介质/火灾类别", "可用灭火剂", "extinguishing agent"):
+        draft.set_field("extinguishing", "instructions", label, value, coordinate)
+    elif key in ("回收料含量", "recycled content", "recycled content, %"):
+        if "%" in value or "％" in value or NUMERIC.fullmatch(value):
+            draft.set_custom("composition", label, value)
+        else:
+            draft.preserve(label, value, coordinate, "未填写可识别的比例")
+    elif key in ("un38.3 报告编号", "un38.3 report no"):
+        if "无编号" in value or EXAMPLE_ID.fullmatch(value):
+            draft.preserve(label, value, coordinate, "可能是示例或未提供有效编号")
+        else:
+            draft.set_custom("reports", label, value)
+    elif key in ("符合性声明编号", "eu doc no"):
+        if "无编号" in value or EXAMPLE_ID.fullmatch(value):
+            draft.preserve(label, value, coordinate, "可能是示例或未提供有效编号")
+        else:
+            draft.set_field("declaration", "reference", label, value, coordinate)
+    elif key in ("分类回收标识", "separate collection", "ce 标志", "ce marking"):
+        if key_text(value) in {"是", "否", "yes", "no", "yes/是", "no/否", "yes / 是", "no / 否"}:
+            section = "category" if key.startswith("ce") else "waste"
+            draft.set_custom(section, label, value)
+        else:
+            draft.preserve(label, value, coordinate, "无法确认标志状态")
+    else:
+        return False
+    return True
+
+
+def import_value(draft: ModelDraft, group: str, label: str, value: str, coordinate: str) -> None:
+    key = field_key(label)
+    if key in OUTSIDE_SCOPE:
+        draft.warnings.append(f"{coordinate}「{label}」与颜色、批次或二维码有关，留到对应页面维护。")
+    elif key in AMBIGUOUS_MODEL:
+        draft.row = int(coordinate.lstrip("C"))
+        draft.warnings.append(f"{coordinate}「{label}」原值为「{value[:120]}」，请根据原资料确认品牌型号和工厂型号。")
+    elif key in BRAND_MODEL + FACTORY_MODEL:
+        draft.add_name("factory_model" if key in FACTORY_MODEL else "brand_model", label, value, coordinate)
+    elif key in ("品牌", "内部名称", "brand", "internal name") and ("品牌" in group or "brand" in group):
+        draft.brand_hint = value[:120]
+    elif any(prompt in key_text(value) for prompt in PLACEHOLDERS):
+        draft.warnings.append(f"{coordinate}「{label}」含待填说明，请确认后在扫码页补录。")
+    elif len(value) > 6000:
+        raise WorkbookImportError(f"工作表「{draft.sheet}」的 {coordinate}「{label[:120]}」超过 6000 字符。")
+    elif basic := match_field(key, BASIC_FIELDS):
+        draft.set_basic(basic, label, value, coordinate)
+    elif (section := contact_section(group)) and (contact := match_field(key, CONTACT_FIELDS)):
+        add_contact(draft, section, contact, label, value, coordinate)
+    elif not add_product_details(draft, key, label, value, coordinate):
+        draft.preserve(label, value, coordinate, "暂无确定的系统字段")
+
+
+def parse_sheet(sheet, filename: str) -> dict | None:
+    if sheet.sheet_state != "visible":
+        return None
+    rows = sheet.iter_rows(min_col=1, max_col=3, max_row=MAX_SHEET_ROWS)
+    hint = ""
+    for number, columns in enumerate(rows, start=1):
+        group, label, value = map(cell_text, columns)
+        if match := re.fullmatch(r"(?:品牌|Brand)\s*[:：]\s*(.+)", group, re.I):
+            hint = match.group(1).strip()[:120]
+        if key_text(group) == "分组" and field_key(label) in {"字段", "字段名", "字段名称"} and key_text(value) == "填写值":
+            break
+        if number >= 30:
+            return None
+    else:
+        return None
+
+    draft = ModelDraft(sheet.title, number + 1, hint)
+    section_group = ""
+    used = False
+    for number, columns in enumerate(rows, start=number + 1):
+        group, label, value = map(cell_text, columns)
+        if group:
+            section_group = key_text(group)
+        if not label:
+            continue
+        coordinate = f"C{number}"
+        if columns[2].data_type in {"e", "f"}:
+            draft.warnings.append(f"{coordinate}「{label}」含公式或错误值，请用实际值补录。")
+        elif value:
+            used = True
+            import_value(draft, section_group, label, value, coordinate)
+    return draft.export(filename) if used else None
+
+
+def parse_model_workbook(data: bytes, filename: str) -> list[dict]:
+    if not filename.casefold().endswith(".xlsx"):
+        raise WorkbookImportError("请选择 .xlsx 格式的 Excel 文件。")
+    try:
+        validate_archive(data)
+        workbook = load_workbook(BytesIO(data), read_only=True, data_only=False, keep_links=False)
+        try:
+            if len(workbook.worksheets) > MAX_SHEETS:
+                raise WorkbookImportError("Excel 工作表数量超过限制。")
+            candidates = [candidate for sheet in workbook.worksheets if (candidate := parse_sheet(sheet, filename))]
+        finally:
+            workbook.close()
+    except WorkbookImportError:
+        raise
+    except (BadZipFile, DefusedXmlException, InvalidFileException, LookupError, OSError, OverflowError,
+            ParseError, TypeError, ValueError) as exc:
+        raise WorkbookImportError("Excel 文件无法读取，请使用正常的 .xlsx 工作簿。") from exc
+    if not candidates:
+        raise WorkbookImportError("没有找到填写了资料的产品工作表。前三列应为「分组」「字段」「填写值」。")
+    return candidates

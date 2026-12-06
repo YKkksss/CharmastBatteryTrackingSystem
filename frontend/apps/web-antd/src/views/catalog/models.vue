@@ -16,6 +16,7 @@ import {
   RotateCw,
   Search,
   SquarePen,
+  Upload,
 } from '@vben/icons';
 
 import {
@@ -36,6 +37,7 @@ import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import IdentityEditor from './identity-editor.vue';
 import ModelDetailsDrawer from './model-details-drawer.vue';
+import ModelImportDialog from './model-import-dialog.vue';
 import {
   displayTime,
   pageIn,
@@ -51,6 +53,7 @@ const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
 const modelDetails = useTemplateRef('modelDetails');
+const modelImport = useTemplateRef('modelImport');
 const workspace = useCatalogBrand('CatalogModels', { allowAllBrands: true });
 const { brand, brandError, brandLoading, brands, modelCreationBrandOptions } =
   workspace;
@@ -282,6 +285,10 @@ async function confirmCopy() {
         ><template #icon><List aria-hidden="true" class="size-4" /></template
         >{{ $t('catalog.openBatches') }}</Button
       >
+      <Button v-if="canCreate" @click="modelImport?.open(brand?.id)">
+        <template #icon><Upload aria-hidden="true" class="size-4" /></template>
+        {{ $t('model-import.title') }}
+      </Button>
       <Button v-if="canCreate" type="primary" @click="editor?.open()">
         <template #icon><Plus class="size-4" /></template>
         {{ $t('catalog.addModel') }}
@@ -449,6 +456,12 @@ async function confirmCopy() {
       :brand="brand"
       :model-creation-brand-options="modelCreationBrandOptions"
       @saved="onModelSaved"
+    />
+    <ModelImportDialog
+      v-if="canCreate"
+      ref="modelImport"
+      :brands="modelCreationBrandOptions"
+      @imported="onModelSaved"
     />
     <ModelDetailsDrawer ref="modelDetails" @change="reload" />
     <CopyModal
