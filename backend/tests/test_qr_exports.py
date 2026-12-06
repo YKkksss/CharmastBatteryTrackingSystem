@@ -1,4 +1,5 @@
 import csv
+import json
 from dataclasses import replace
 from functools import partial
 from hashlib import sha256
@@ -11,6 +12,7 @@ import pytest
 import resvg_py
 import segno
 import zxingcpp
+from openpyxl import load_workbook
 from PIL import Image, ImageChops
 
 from app.modules.catalog import qr_tasks
@@ -44,6 +46,37 @@ def assert_qr_artwork(images, url, version):
             assert decoded is not None
             assert decoded.bytes == url.encode("utf-8")
             assert decoded.ec_level == "H" and int(decoded.extra["Version"]) == version
+
+
+def assert_qr_workbook(archive, items):
+    with BytesIO(archive.read("manifest.xlsx")) as source:
+        workbook = load_workbook(source)
+        assert workbook.sheetnames == ["二维码清单"]
+        sheet = workbook.active
+        assert sheet.max_row == len(items) + 1
+        assert [cell.value for cell in sheet[1]] == [
+            "品牌", "品牌型号", "颜色", "实际批号", "制造年月", "二维码",
+            "完整 URL", "核验结果", "PNG 文件", "SVG 文件",
+        ]
+        images = {(img.anchor._from.row, img.anchor._from.col): img for img in sheet._images}
+        assert len(images) == len(sheet._images) == len(items)
+        assert set(images) == {(row_no - 1, 5) for row_no in range(2, len(items) + 2)}
+        for row_no, item in enumerate(items, start=2):
+            cells = sheet[row_no]
+            assert [cell.value for cell in cells[:5]] == [
+                item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
+            ]
+            assert cells[2].data_type == "s"
+            assert cells[3].data_type == "s" and cells[3].number_format == "@"
+            assert cells[6].value == item["url"] and cells[6].hyperlink.target == item["url"]
+            assert cells[7].value == ("测试包\n码图通过" if item["test_only"] else "码图通过")
+            assert [cell.value for cell in cells[8:10]] == [item["png_file"], item["svg_file"]]
+            image = images[row_no - 1, 5]
+            assert image.anchor.editAs == "twoCell"
+            assert (image.anchor.to.row, image.anchor.to.col) == (row_no - 1, 5)
+            assert image.anchor.to.rowOff - image.anchor._from.rowOff == image.anchor.to.colOff - image.anchor._from.colOff
+            assert image._data() == archive.read(item["png_file"])
+        workbook.close()
 
 
 @pytest.mark.parametrize("domain", [
@@ -105,7 +138,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             brand = await brand_row(client, "charmast")
             prefix = f"{BRANDS}/{brand['id']}"
             _, model, color = await sample(client, prefix)
-            other_color = await create(client, f"{prefix}/models/{model['id']}/variants", color_name="黑色")
+            other_color = await create(client, f"{prefix}/models/{model['id']}/variants", color_name="=1+2")
             verify_existing_domain(database_dsn, brand["id"])
             targets = []
             for variant in (color, other_color):
@@ -156,9 +189,18 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert export.status_code == 200 and export.headers["cache-control"] == "private, no-store"
             assert ("TEST-" in export.headers["content-disposition"]) is test_only
             with ZipFile(BytesIO(export.content)) as archive:
-                manifest = list(csv.DictReader(StringIO(archive.read("manifest.csv").decode("utf-8-sig"))))
-                assert len(manifest) == 2 and len(archive.namelist()) == 6
-                for item in manifest:
+                csv_bytes = archive.read("manifest.csv")
+                assert csv_bytes.startswith(b"\xef\xbb\xbf")
+                manifest = list(csv.DictReader(StringIO(csv_bytes.decode("utf-8-sig"))))
+                exact_items = json.loads(archive.read("verification.json"))
+                assert len(manifest) == 2
+                assert {item["color"] for item in exact_items} == {"深灰", "=1+2"}
+                files = {item[field] for item in manifest for field in ("png_file", "svg_file")}
+                assert len(files) == 4 and all("/" not in file for file in files)
+                assert sorted(archive.namelist()) == sorted(files | {"manifest.csv", "verification.json", "manifest.xlsx"})
+                for item, exact in zip(manifest, exact_items, strict=True):
+                    assert item["batch_id"] == exact["batch_id"] and item["url"] == exact["url"]
+                    assert item["color"] == ("'=1+2" if exact["color"] == "=1+2" else exact["color"])
                     assert item["batch_code"] == "0001" and item["sample_status"] == "passed"
                     assert item["qr_error_level"] == "H" and item["qr_quiet_zone"] == "4"
                     assert int(item["qr_modules"]) == int(item["qr_version"]) * 4 + 17
@@ -167,6 +209,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                         assert sha256(data).hexdigest() == item[f"{kind}_sha256"]
                         assert verify_qr(kind, data, item["url"]) == int(item["qr_version"])
                 assert len({item["url"] for item in manifest}) == 2
+                assert_qr_workbook(archive, exact_items)
             anonymous = await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip", headers={"Cookie": ""})
             assert anonymous.status_code == 401
             for _, path, fixed in targets:
@@ -192,6 +235,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert (await client.get(row_link_url)).json()["data"]["single_run_id"] == single
             single_status = (await client.get(f"{EXPORTS}/{single}")).json()["data"]
             assert single_status["image_standard"] == QR_IMAGE_STANDARD and not single_status["requires_regeneration"]
+            assert {artifact["id"] for artifact in single_status["artifacts"]} == {"batch.png", "batch.svg"}
             preview_url = f"{RUNS}/{single}/qr-artifacts/batch.png?preview=true"
             preview = await client.get(preview_url)
             assert preview.status_code == 200 and preview.headers["content-disposition"].startswith("inline")

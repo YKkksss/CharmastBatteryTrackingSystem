@@ -19,6 +19,7 @@ from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_
 from app.modules.catalog.publication_worker import read_receipt
 from app.modules.catalog.qr_images import QR_ERROR_LEVEL, QR_IMAGE_STANDARD, QR_QUIET_ZONE, QrDecodeError, encode_qr, verify_qr
 from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, safety_block, selection_pin, worker_links
+from app.modules.catalog.qr_workbook import write_qr_workbook
 
 
 ARTIFACT_TYPES = {
@@ -244,6 +245,10 @@ def build_files(
         write_manifests(directory, items)
         archive.write(directory / "manifest.csv", "manifest.csv")
         archive.write(directory / "verification.json", "verification.json")
+        if package:
+            workbook_path = directory / "manifest.xlsx"
+            write_qr_workbook(workbook_path, items, archive)
+            archive.write(workbook_path, workbook_path.name)
     return items, ["qr-export.zip", "manifest.csv"] if package else ["batch.png", "batch.svg"]
 
 

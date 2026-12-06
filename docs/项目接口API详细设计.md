@@ -544,7 +544,9 @@ ETag: "1"
 
 `BatchLink` 含 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status}`，用于 Q01 的链接管理。Q02/Q02A 的 `BatchRouteView` 使用同一组身份和地址字段并增加 `version`。路由按品牌正式绑定的域名、路径和内部关联定位。Q02/Q02A 按 02.06 阶段返回 `reserved` 状态和由 `issued_query` 决定的固定二维码候选地址。`legacy_urls` 同样是逐字符保留的原始旧 URL 数组；Q01 只展示登记归属，不应把仅有旧码登记的批次显示为已上线。Q04 的逐张独立解码与导出清单以实际签发后的登记地址为准。首次分配后型号、颜色或标题改名均沿用旧地址，同一个物理批次再次申请仍使用同一固定链接。测试同名重建的记录须拥有不同内部 ID 和分配路径。已分发旧地址在 02.07 只可保留或映射回原批次。公开版本和路由均不存在时，返回可解释的状态；仅有 `reserved` 路由而尚无生效快照时，公开端仍按未上线处理。
 
-04.02–04.04 使用 `background_jobs` 保存选择集和核验结果。Q01 另返回 `brand_name,manufacture_month,usage_class,blocked_reason`，历史地址仍由 Q02/Q03A 查询。Q06 查询队列和产物，Q05 分页读取结果，Q07 下载私有产物。单批提供 PNG、SVG，批量提供 ZIP、CSV；ZIP 同时包含精确原值的 JSON 核验记录。任务结果和资料签发在同一数据库事务中提交；文件按 7 天清理。非默认回读端口或测试 CA 环境生成 `TEST-` 产物并标记 `test_only`，签发状态仅由正式作业写入。
+04.02–04.04 使用 `background_jobs` 保存选择集和核验结果。Q01 另返回 `brand_name,manufacture_month,usage_class,blocked_reason`，历史地址仍由 Q02/Q03A 查询。Q06 查询队列和产物，Q05 分页读取结果，Q07 下载私有产物。单批提供 PNG、SVG，批量提供 ZIP、CSV。任务结果和资料签发在同一数据库事务中提交，文件按 7 天清理。非默认回读端口或测试 CA 环境生成 `TEST-` 产物并标记 `test_only`，签发状态仅由正式作业写入。
+
+`delivery=package` 时，`qr-export.zip` 根目录保留原文件名的 PNG、SVG、`manifest.csv` 和 `verification.json`，另附 `manifest.xlsx`。该工作簿每批一行，「二维码」列嵌入对应批次已核验的 PNG，实际批号按文本写入并保留前导零。Excel 仅随 ZIP 下载，Q06 和 Q07 的独立产物 ID 保持不变。
 
 02.06 只完成占位。02.07 的 Q03/Q03A 只登记旧码和兼容路径，不解析公开旧码、不切换真实域名、不做回扫；03.05 才让公开页按当前激活快照提供内容并在 Q02 中返回 `publication_id`；04.01 完成首批真实域名、DNS 和 HTTPS 发布；04.02 实际签发二维码并写 `issued_at`；04.03 生成批量码包；04.04 完成独立解码与线上身份核验，更新链接响应和核验记录中的 `verified_at`、`verification_status`。后续段落保留这些完整设计，不在 02.06 提前执行。
 
@@ -600,7 +602,7 @@ Location: /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches/614a89c9-d
 
 `selection` 二选一。显式选择使用 `{batch_ids:[...]}`；筛选快照使用 `{brand_ids:[...],model_ids:[...],from_month,to_month,states:[...]}`，跨品牌导出显示各自域名。筛选至少有一个明确限制。创建作业时去重并固化选择及当期发布版本，执行前和签发前复核域名、路由、发布版本和公开状态，版本变化时重新核验或返回 `409 QR_PUBLICATION_CHANGED`。编码地址由服务端从固定路由读取，包括已保留的规范参数；请求模型拒绝客户端传入任意 URL。准备产物但确认失败时，结果保留在私有诊断区。签发/下载时登记谁在何时获取了哪批实际生产二维码及作业清单，持久标记受保护地址并写入审计。
 
-`QrItem` 至少包含 `{brand_id,batch_id,route_id,publication_id,expected_url,expected_identity,png_name,svg_name,png_sha256,svg_sha256,png_decoded_url,svg_decoded_url,decode_status,verified_at,sample_status,sample_evidence}`。独立解码全部 PNG 与按交付设置栅格化后的 SVG，再逐字符比对实际 URL；线上抽核对照品牌、型号、颜色、实际批号及有效发布状态。`sample_status` 为 `not_selected`、`selected`、`pass`、`fail`。工厂材料和设备的实物打样由双方另行记录。ZIP 内含逐条 CSV，并下载可核验的记录，请求输入及文件完整性随哈希保留。验收基线为 1,000 个不同批次，至少保留全部 2,000 份格式核验结果和约定的实际页面抽核证据。
+`QrItem` 至少包含 `{brand_id,batch_id,route_id,publication_id,expected_url,expected_identity,png_name,svg_name,png_sha256,svg_sha256,png_decoded_url,svg_decoded_url,decode_status,verified_at,sample_status,sample_evidence}`。独立解码全部 PNG 与按交付设置栅格化后的 SVG，再逐字符比对实际 URL。线上抽核对照品牌、型号、颜色、实际批号及有效发布状态。`sample_status` 为 `not_selected`、`selected`、`pass`、`fail`。工厂材料和设备的实物打样由双方另行记录。ZIP 内的 CSV、Excel 和 JSON 按批次核对，请求输入及文件完整性随哈希保留。验收基线为 1,000 个不同批次，至少保留全部 2,000 份格式核验结果和约定的实际页面抽核证据。
 
 ### 6.3 导入、导出与任务中心
 

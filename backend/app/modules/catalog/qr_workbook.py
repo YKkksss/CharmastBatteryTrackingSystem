@@ -1,0 +1,75 @@
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+from openpyxl import Workbook
+from openpyxl.drawing.image import Image
+from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, TwoCellAnchor
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+from openpyxl.utils.units import pixels_to_EMU
+
+
+COLUMNS = (
+    ("品牌", 18), ("品牌型号", 22), ("颜色", 16), ("实际批号", 24), ("制造年月", 14),
+    ("二维码", 22), ("完整 URL", 57), ("核验结果", 16), ("PNG 文件", 42), ("SVG 文件", 42),
+)
+
+
+def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile) -> None:
+    book = Workbook()
+    sheet = book.active
+    sheet.title = "二维码清单"
+    sheet.sheet_view.showGridLines = False
+    sheet.freeze_panes = "A2"
+    sheet.print_title_rows = "1:1"
+    sheet.row_dimensions[1].height = 24
+
+    font_name = "微软雅黑"
+    header_fill = PatternFill("solid", fgColor="244360")
+    header_font = Font(name=font_name, size=10, bold=True, color="FFFFFF")
+    text_font = Font(name=font_name, size=10, color="24354B")
+    link_font = Font(name=font_name, size=10, color="185797", underline="single")
+    alternate_fill = PatternFill("solid", fgColor="F3F7FB")
+    row_border = Border(bottom=Side(style="thin", color="DFE8F1"))
+    aligned = Alignment(vertical="center", wrap_text=True, indent=1)
+    centered = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    for column, (label, width) in enumerate(COLUMNS, 1):
+        sheet.column_dimensions[get_column_letter(column)].width = width
+        cell = sheet.cell(1, column, label)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = centered
+
+    for row_number, item in enumerate(items, 2):
+        sheet.row_dimensions[row_number].height = 111
+        status = "测试包\n码图通过" if item["test_only"] else "码图通过"
+        values = (
+            item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
+            None, item["url"], status, item["png_file"], item["svg_file"],
+        )
+        for column, value in enumerate(values, 1):
+            cell = sheet.cell(row_number, column, value)
+            if isinstance(value, str):
+                cell.data_type = "s"
+            cell.font = text_font
+            cell.alignment = centered if column in (5, 6, 8) else aligned
+            cell.border = row_border
+            if row_number % 2 == 0:
+                cell.fill = alternate_fill
+        sheet.cell(row_number, 4).number_format = "@"
+        url_cell = sheet.cell(row_number, 7)
+        url_cell.hyperlink = item["url"]
+        url_cell.font = link_font
+
+        image = Image(BytesIO(archive.read(item["png_file"])))
+        image.anchor = TwoCellAnchor(
+            editAs="twoCell",
+            _from=AnchorMarker(col=5, row=row_number - 1, colOff=pixels_to_EMU(12), rowOff=pixels_to_EMU(8)),
+            to=AnchorMarker(col=5, row=row_number - 1, colOff=pixels_to_EMU(144), rowOff=pixels_to_EMU(140)),
+        )
+        sheet.add_image(image)
+
+    sheet.auto_filter.ref = sheet.dimensions
+    book.save(path)
