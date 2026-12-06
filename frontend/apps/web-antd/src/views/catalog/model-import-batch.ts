@@ -41,12 +41,9 @@ export function collectProblems(
   return problems;
 }
 
-export function prepareImport(
-  preview: ModelImportPreview,
-  selectedBrand?: string,
-) {
+export function prepareImport(preview: ModelImportPreview) {
   const problems = collectProblems(preview.files, preview.items);
-  const brand = selectedBrand || preview.brand_id;
+  const brand = preview.brand_id;
   if (!brand || problems.length || !preview.items.length) return { problems };
   const items: ModelImportInput[] = preview.items.map((row) => ({
     filename: row.filename,

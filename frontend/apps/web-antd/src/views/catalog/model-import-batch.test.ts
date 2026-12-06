@@ -124,11 +124,11 @@ describe('型号 Excel 整批导入', () => {
       'review_fields',
     );
   });
-  it('手动选品牌不能跳过表内必填项错误', () => {
+  it('预检发现工作表缺少品牌时不能提交', () => {
     const input = preview();
     delete input.items[0]!.brand_hint;
     input.items[0]!.errors = ['C4 品牌必填'];
-    const result = prepareImport(input, 'veger');
+    const result = prepareImport(input);
     expect(result.batch).toBeUndefined();
     expect(result.problems).toMatchObject([{ reason: 'C4 品牌必填' }]);
   });
@@ -136,9 +136,9 @@ describe('型号 Excel 整批导入', () => {
     const input = preview();
     input.brand_id = null;
     expect(prepareImport(input).batch).toBeUndefined();
-    expect(prepareImport(input, 'chosen').batch?.brand).toBe('chosen');
+    input.brand_id = 'veger';
     input.items = [];
-    expect(prepareImport(input, 'chosen').batch).toBeUndefined();
+    expect(prepareImport(input).batch).toBeUndefined();
   });
   it('同批中出现坏文件或错误工作表时拦截所有型号并保留定位信息', () => {
     const input = preview();

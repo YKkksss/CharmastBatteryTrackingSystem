@@ -69,17 +69,11 @@ const importPath = (brandId: string) =>
   `/brands/${encodeURIComponent(brandId)}/models/import`;
 
 export const modelImportApi = {
-  preview(
-    brandId: string | undefined,
-    files: File[],
-    signal: AbortSignal,
-    templateId?: string,
-  ) {
+  preview(files: File[], signal: AbortSignal) {
     const form = new FormData();
     for (const file of files) form.append('files', file);
-    if (templateId) form.append('template_id', templateId);
     return requestClient.post<ModelImportPreview>(
-      brandId ? `${importPath(brandId)}-preview` : '/models/import-preview',
+      '/models/import-preview',
       form,
       {
         headers: { 'Content-Type': 'multipart/form-data' },

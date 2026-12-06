@@ -201,7 +201,7 @@ def resolve_import_brand(rows: list[dict], names: dict[str, set[UUID]]) -> UUID 
         if not ids:
             errors.append(f"{key}「{hint}」未匹配到启用的品牌，请核对品牌名称或代码。")
         else:
-            errors.append(f"{key}「{hint}」匹配多个品牌，请在导入窗口指定品牌。")
+            errors.append(f"{key}「{hint}」匹配多个品牌，请在表格中填写准确的品牌代码后重新上传。")
     if len(matches) > 1:
         for row in rows:
             row["errors"].append("同次导入包含多个品牌，请按品牌分开导入。")

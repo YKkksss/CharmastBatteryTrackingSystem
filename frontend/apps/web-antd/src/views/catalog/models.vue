@@ -298,7 +298,7 @@ async function confirmCopy() {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button v-if="canCreate" @click="modelImport?.open(brand?.id)">
+      <Button v-if="canCreate" @click="modelImport?.open()">
         <template #icon><Upload aria-hidden="true" class="size-4" /></template>
         {{ $t('model-import.title') }}
       </Button>
@@ -477,7 +477,6 @@ async function confirmCopy() {
     <ModelImportDialog
       v-if="canCreate"
       ref="modelImport"
-      :brands="modelCreationBrandOptions"
       @imported="onImported"
     />
     <ModelDetailsDrawer ref="modelDetails" @change="reload" />

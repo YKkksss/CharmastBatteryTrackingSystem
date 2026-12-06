@@ -23,7 +23,6 @@ import {
   Button,
   message,
   Modal,
-  Select,
   Spin,
   Tag,
   UploadDragger,
@@ -40,7 +39,6 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
-import CatalogPicker from './catalog-picker.vue';
 import { useCatalogLoad } from './catalog-state';
 import {
   collectProblems,
@@ -50,15 +48,10 @@ import {
 import ModelImportDetails from './model-import-details.vue';
 import ModelImportReview from './model-import-review.vue';
 
-defineProps<{
-  brands: { disabled: boolean; label: string; value: string }[];
-}>();
 const emit = defineEmits<{ imported: [brandId: string] }>();
 const templateName = '欧盟电池法信息导入模板-空白版.xlsx';
 const templateUrl = `${import.meta.env.BASE_URL}templates/${templateName}`;
 const opened = ref(false);
-const brandId = ref<string>();
-const templateId = ref<string>();
 const files = shallowRef<File[]>([]);
 const preview = shallowRef<ModelImportPreview>();
 const reviewPanel = ref<HTMLElement>();
@@ -70,11 +63,8 @@ const saving = ref(false);
 const failure = ref('');
 const retry = ref(0);
 const { idempotencyKey, reset } = useCatalogEditor();
-const targetBrand = computed(
-  () => brandId.value || preview.value?.brand_id || undefined,
-);
 const prepared = computed(
-  () => preview.value && prepareImport(preview.value, brandId.value),
+  () => preview.value && prepareImport(preview.value),
 );
 const localProblems = computed(() => {
   const problems: ImportProblem[] = [];
@@ -103,29 +93,18 @@ const { data: layout } = useCatalogLoad(
 function close() {
   opened.value = false;
   files.value = [];
-  templateId.value = undefined;
-  brandId.value = undefined;
   showProblems.value = false;
   reset();
 }
 const dismiss = useDialogDismiss({
   close,
   isBusy: () => saving.value,
-  isDirty: () => files.value.length > 0 || Boolean(templateId.value),
+  isDirty: () => files.value.length > 0,
 });
 
-function open(initialBrand?: string) {
+function open() {
   close();
-  brandId.value = initialBrand;
   opened.value = true;
-}
-function changeBrand(value: unknown) {
-  brandId.value = typeof value === 'string' ? value : undefined;
-  templateId.value = undefined;
-}
-function changeTemplate(value?: string) {
-  if (value && !brandId.value) brandId.value = targetBrand.value;
-  templateId.value = value;
 }
 
 const selectFile: UploadProps['beforeUpload'] = (file) => {
@@ -138,8 +117,8 @@ function removeFile(index: number) {
 }
 
 watch(
-  [files, brandId, templateId, retry],
-  ([current, brand, template], _, onCleanup) => {
+  [files, retry],
+  ([current], _, onCleanup) => {
     preview.value = undefined;
     conflicts.value = [];
     failure.value = '';
@@ -157,19 +136,14 @@ watch(
     checking.value = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await modelImportApi.preview(
-          brand,
-          current,
-          request.signal,
-          template,
-        );
+        const result = await modelImportApi.preview(current, request.signal);
         if (request.signal.aborted) return;
         preview.value = result;
         if (problems.value.length) showProblems.value = true;
         else if (!result.items.length)
           failure.value = $t('model-import.noModels');
-        else if (!targetBrand.value)
-          failure.value = $t('model-import.chooseBrand');
+        else if (!result.brand_id)
+          failure.value = $t('model-import.unresolvedBrand');
         else {
           await nextTick();
           if (!request.signal.aborted)
@@ -275,40 +249,6 @@ defineExpose({ open });
             {{ $t('model-import.intro') }}
           </p>
         </div>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <div class="grid min-w-0 gap-2">
-            <label for="excel-import-brand">{{
-              $t('model-import.targetBrand')
-            }}</label>
-            <Select
-              id="excel-import-brand"
-              :aria-label="$t('model-import.targetBrand')"
-              :disabled="saving"
-              :options="brands"
-              :placeholder="$t('model-import.autoBrand')"
-              :value="targetBrand"
-              allow-clear
-              @change="changeBrand"
-            />
-          </div>
-          <div class="grid min-w-0 gap-2">
-            <span>{{ $t('catalog.optionalProductTemplate') }}</span>
-            <CatalogPicker
-              :value="templateId"
-              :disabled="!opened || !targetBrand || saving"
-              :label="$t('content-editor.chooseTemplate')"
-              :load="
-                (query, signal) =>
-                  contentApi.templateOptions(targetBrand!, query, signal)
-              "
-              :scope="targetBrand ?? ''"
-              @update:value="changeTemplate"
-            />
-          </div>
-        </div>
-        <p v-if="templateId" class="m-0 text-sm text-muted-foreground">
-          {{ $t('model-import.templateMergeHelp') }}
-        </p>
         <UploadDragger
           :before-upload="selectFile"
           :disabled="saving"
