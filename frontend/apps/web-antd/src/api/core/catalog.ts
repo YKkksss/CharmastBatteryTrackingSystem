@@ -216,6 +216,9 @@ export const catalogApi = {
   model(brand: string, model: string, signal?: AbortSignal) {
     return get<CatalogModel>(modelPath(brand, model), signal);
   },
+  copyModel(brand: string, model: string, key: string) {
+    return create<CatalogModel>(`${modelPath(brand, model)}/copy`, {}, key);
+  },
   modelDefaults(brand: string, model: string, signal?: AbortSignal) {
     return get<CatalogModelDefaults>(
       `${modelPath(brand, model)}/default-basics`,

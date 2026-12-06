@@ -144,6 +144,7 @@ const actions = computed(() =>
     'brand_profile_update',
     'model_create',
     'model_update',
+    'model_copy',
     'model_default_basics_update',
     'model_template_bind',
     'product_template_create',

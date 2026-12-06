@@ -18,6 +18,7 @@ from app.modules.catalog.entry_schemas import (
     BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelDefaultsPatch, ModelPatch, NamedQuery, PageQuery,
     VariantCreate, VariantPatch,
 )
+from app.modules.catalog.model_copy import duplicate_model
 from app.responses import success
 
 
@@ -113,6 +114,16 @@ async def get_model(request: Request, brand_id: UUID, model_id: UUID):
 @router.patch(MODEL_DETAIL)
 async def patch_model(request: Request, brand_id: UUID, model_id: UUID, body: ModelPatch, session: Staff):
     return await edit_entry(request, MODEL, brand_id, model_id, body, session)
+
+
+@router.post(f"{MODEL_DETAIL}/copy", status_code=201)
+async def post_model_copy(request: Request, brand_id: UUID, model_id: UUID, session: Staff):
+    key = require_idempotency_key(request, "复制型号")
+    async with brand_connection(request) as connection, connection.transaction():
+        data = await duplicate_model(connection, brand_id, model_id, session, request.state.request_id, key)
+    response = version_response(request, data, status_code=201)
+    response.headers["Location"] = request.url_for("get_model", brand_id=brand_id, model_id=data["id"]).path
+    return response
 
 
 @router.get(f"{MODEL_DETAIL}/default-basics")

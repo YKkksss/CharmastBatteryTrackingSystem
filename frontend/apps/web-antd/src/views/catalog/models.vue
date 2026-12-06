@@ -3,10 +3,20 @@ import type { TableColumnsType } from 'ant-design-vue';
 
 import type { CatalogModel } from '#/api/core/catalog';
 
-import { computed, ref, useTemplateRef, watch } from 'vue';
+import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { Eraser, Eye, List, Plus, RotateCw, Search } from '@vben/icons';
+import { useVbenModal } from '@vben/common-ui';
+import {
+  Copy,
+  Eraser,
+  Eye,
+  List,
+  Plus,
+  RotateCw,
+  Search,
+  SquarePen,
+} from '@vben/icons';
 
 import {
   Alert,
@@ -21,6 +31,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { $t } from '#/locales';
 
+import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import IdentityEditor from './identity-editor.vue';
@@ -67,6 +78,31 @@ const canCreate = computed(
       ? modelCreationBrandOptions.value.some((option) => !option.disabled)
       : brand.value?.status === 'active'),
 );
+const writableBrands = computed(
+  () =>
+    new Set(
+      brands.value
+        ?.filter((item) => item.status === 'active')
+        .map((item) => item.id),
+    ),
+);
+const copySource = shallowRef<{ model: CatalogModel; opener?: HTMLElement }>();
+const copyEditor = useCatalogEditor();
+let copiedModel: CatalogModel | undefined;
+const [CopyModal, copyModalApi] = useVbenModal({
+  onBeforeClose: () => !copyEditor.saving.value,
+  onConfirm: confirmCopy,
+  onClosed() {
+    const opener = copySource.value?.opener;
+    const copied = copiedModel;
+    copySource.value = undefined;
+    copiedModel = undefined;
+    copyEditor.reset();
+    if (copied && route.name === 'CatalogModelsHome') {
+      modelDetails.value?.open(copied.brand_id, copied.id, opener);
+    }
+  },
+});
 const status = computed(() => paramText(route.query.status));
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
@@ -126,7 +162,7 @@ const columns = computed<TableColumnsType<CatalogModel>>(() => [
   { title: $t('catalog.color'), key: 'colors', width: 155 },
   { title: $t('catalog.recentChange'), key: 'updated_at', width: 155 },
   { title: $t('catalog.updatedBy'), key: 'updated_by', width: 135 },
-  { title: $t('catalog.operations'), key: 'action', width: 82 },
+  { title: $t('catalog.operations'), key: 'action', width: 220 },
 ]);
 const states = computed(() => [
   { value: 'active', label: $t('catalog.active') },
@@ -191,6 +227,44 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
       ? event.currentTarget
       : undefined;
   modelDetails.value?.open(brandId, modelId, opener);
+}
+
+function previewUrl(brandId: string, modelId: string) {
+  return router.resolve({
+    name: 'CatalogModelScanPreview',
+    params: { brandId, modelId },
+  }).href;
+}
+
+function askToCopy(model: CatalogModel, event: MouseEvent) {
+  if (!writableBrands.value.has(model.brand_id) || copySource.value) return;
+  copySource.value = {
+    model,
+    opener:
+      event.currentTarget instanceof HTMLElement
+        ? event.currentTarget
+        : undefined,
+  };
+  copyModalApi.open();
+}
+
+async function confirmCopy() {
+  const source = copySource.value?.model;
+  if (!source) return;
+  const { brand_id: brandId, id } = source;
+  await copyEditor.persist(
+    () =>
+      catalogApi.copyModel(
+        brandId,
+        id,
+        copyEditor.idempotencyKey({ brandId, id }),
+      ),
+    (saved) => {
+      copiedModel = saved;
+      reload();
+      void copyModalApi.close();
+    },
+  );
 }
 </script>
 
@@ -291,7 +365,7 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: 1000 }"
+        :scroll="{ x: 1140 }"
         row-key="id"
       >
         <template #emptyText>
@@ -317,16 +391,46 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
             record.updated_by_name ?? '—'
           }}</template>
           <template v-else-if="column.key === 'action'">
-            <Button
-              aria-haspopup="dialog"
-              type="link"
-              size="small"
-              @click="openDetails(record.brand_id, record.id, $event)"
-              ><template #icon
-                ><Eye aria-hidden="true" class="size-4"
-              /></template>
-              {{ $t('catalog.details') }}
-            </Button>
+            <div class="flex flex-wrap items-center justify-center">
+              <Button
+                type="link"
+                size="small"
+                :href="previewUrl(record.brand_id, record.id)"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <template #icon
+                  ><Eye aria-hidden="true" class="size-4"
+                /></template>
+                {{ $t('catalog.previewModel') }}
+              </Button>
+              <Button
+                aria-haspopup="dialog"
+                type="link"
+                size="small"
+                @click="openDetails(record.brand_id, record.id, $event)"
+              >
+                <template #icon
+                  ><SquarePen aria-hidden="true" class="size-4"
+                /></template>
+                {{ $t('catalog.editModelAction') }}
+              </Button>
+              <Button
+                aria-haspopup="dialog"
+                type="link"
+                size="small"
+                :disabled="
+                  !writableBrands.has(record.brand_id) ||
+                  copyEditor.saving.value
+                "
+                @click="askToCopy(record as CatalogModel, $event)"
+              >
+                <template #icon
+                  ><Copy aria-hidden="true" class="size-4"
+                /></template>
+                {{ $t('catalog.copyModel') }}
+              </Button>
+            </div>
           </template>
         </template>
       </Table>
@@ -347,5 +451,28 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
       @saved="onModelSaved"
     />
     <ModelDetailsDrawer ref="modelDetails" @change="reload" />
+    <CopyModal
+      class="w-[500px]"
+      centered
+      :fullscreen-button="false"
+      :submitting="copyEditor.saving.value"
+      :confirm-disabled="copyEditor.stale.value"
+      :confirm-text="$t('catalog.copyModelConfirm')"
+      :title="$t('catalog.copyModelPrompt')"
+    >
+      <p v-if="copySource" class="break-words text-sm text-muted-foreground">
+        {{ copySource.model.brand_name }} · {{ copySource.model.brand_model }}
+      </p>
+      <Alert
+        v-if="copyEditor.error.value"
+        class="mt-3"
+        :message="copyEditor.error.value"
+        show-icon
+        type="error"
+      />
+      <template #confirmIcon
+        ><Copy aria-hidden="true" class="size-4"
+      /></template>
+    </CopyModal>
   </CatalogPage>
 </template>

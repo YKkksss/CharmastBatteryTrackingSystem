@@ -105,7 +105,7 @@ class PublishedFile:
 
     @property
     def download_name(self) -> str:
-        suffix = self.url.rsplit(".", 1)[-1]
+        suffix = self.kind.lower() if self.url.endswith("/content") else self.url.rsplit(".", 1)[-1]
         basename = self.name.translate(str.maketrans({"/": "_", "\\": "_"})).strip(" .") or "document"
         return basename if basename.lower().endswith(f".{suffix}") else f"{basename}.{suffix}"
 
@@ -316,15 +316,15 @@ def language_control(locale: str, labels: PageLabels, draft: bool) -> str:
 <ul>{"".join(options)}</ul><p id="language-empty" hidden>{labels.language_empty}</p></aside>"""
 
 
-def toc_links(sections: tuple[Section, ...]) -> str:
+def toc_links(sections: tuple[Section, ...], fragment_base: str = "") -> str:
     links = []
     for section in sections:
         number = f'<span class="toc-number" aria-hidden="true">{escape(section.number)}</span>' if section.number else ""
-        links.append(f'<li>{number}<a href="#{escape(section.anchor)}">{escape(section.title)}</a></li>')
+        links.append(f'<li>{number}<a href="{fragment_base}#{escape(section.anchor)}">{escape(section.title)}</a></li>')
     return "".join(links)
 
 
-def render_page(approved: dict, assets: dict[str, str], *, host: str | None = None) -> bytes:
+def render_page(approved: dict, assets: dict[str, str], *, host: str | None = None, model_preview: bool = False) -> bytes:
     identity = approved["identity"]
     theme = approved["brand_theme"]
     locale = approved["locale"]
@@ -346,18 +346,21 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     website_link = ""
     if website:
         destination = escape(website)
-        mark = f'<a href="{destination}">{mark}</a>'
-        website_link = f'<a class="website" href="{destination}">{labels.brand_website} <span aria-hidden="true">↗</span></a>'
+        link_target = ' target="_blank" rel="noopener"' if model_preview else ""
+        mark = f'<a href="{destination}"{link_target}>{mark}</a>'
+        website_link = f'<a class="website" href="{destination}"{link_target}>{labels.brand_website} <span aria-hidden="true">↗</span></a>'
     summary_values = {**identity, "manufacture_month": display_month(identity.get("manufacture_month") or "", locale)}
     summary = "".join(
         f'<div><dt>{label}</dt><dd>{escape(summary_values.get(key) or "—")}</dd></div>'
         for label, key in zip(labels.identity, IDENTITY_KEYS, strict=True)
+        if not model_preview or summary_values.get(key)
     )
+    fragment_base = "about:srcdoc" if model_preview else ""
     documents = (
-        f'<a class="document-jump" href="#documents">{labels.view_documents}<span aria-hidden="true">↓</span></a>'
+        f'<a class="document-jump" href="{fragment_base}#documents">{labels.view_documents}<span aria-hidden="true">↓</span></a>'
         if any(section.anchor == "documents" for section in sections) else ""
     )
-    nav = toc_links(sections)
+    nav = toc_links(sections, fragment_base)
     contents = ""
     if nav:
         contents = f"""<nav class="contents" aria-label="{labels.contents}"><p>{labels.contents}</p><ul>{nav}</ul></nav>
@@ -384,9 +387,10 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     accent_style = ""
     if accent and len(accent) == 7 and accent.startswith("#") and all(ch in "0123456789abcdefABCDEF" for ch in accent[1:]):
         accent_style = f'.brand-page{{--brand-accent:{accent}}}'
-    control_policy = "" if draft else f'<meta http-equiv="Content-Security-Policy" content="script-src \'sha256-{LANGUAGE_CSP}\'; object-src \'none\'">'
-    language_script = "" if draft else f"<script>{LANGUAGE_SCRIPT}</script>"
-    language_notice = "" if draft else (
+    static_language = draft or model_preview
+    control_policy = "" if static_language else f'<meta http-equiv="Content-Security-Policy" content="script-src \'sha256-{LANGUAGE_CSP}\'; object-src \'none\'">'
+    language_script = "" if static_language else f"<script>{LANGUAGE_SCRIPT}</script>"
+    language_notice = "" if static_language else (
         f'<p class="wrap language-fallback" id="language-fallback" role="status" hidden>'
         f'<strong></strong> {labels.language_fallback} {escape(LANGUAGE_NAMES.get(locale, locale))}.</p>'
     )
@@ -401,9 +405,9 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <style>{PAGE_CSS}{accent_style}</style>
 </head>
 <body id="top" class="brand-page" data-brand="{brand_code}">
-<a class="skip" href="#content">{labels.skip}</a>
+<a class="skip" href="{fragment_base}#content">{labels.skip}</a>
 <header class="page-header"><div class="wrap header-content"><div class="brand">{mark}</div>
-<div class="header-tools">{website_link}{language_control(locale, labels, draft)}</div>
+<div class="header-tools">{website_link}{language_control(locale, labels, static_language)}</div>
 </div></header>
 {language_notice}
 <main id="content">
@@ -413,7 +417,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 {contents}
 <div class="sections">{content}</div>
 </div></main>
-<footer class="wrap page-footer"><span>{brand}</span><div>{website_link}<a href="#top">{labels.top} <span aria-hidden="true">↑</span></a></div></footer>
+<footer class="wrap page-footer"><span>{brand}</span><div>{website_link}<a href="{fragment_base}#top">{labels.top} <span aria-hidden="true">↑</span></a></div></footer>
 {language_script}
 </body></html>
 """.encode()

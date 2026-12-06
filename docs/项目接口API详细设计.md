@@ -251,6 +251,8 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | PUT | `/brands/{brand}/models/{model}/product-template` | 设置初始资料模板，`template_id` 为 `null` 时取消绑定。仅接受同品牌模板，使用型号版本的 `If-Match`。 |
 | GET / PUT | `/brands/{brand}/models/{model}/draft/content` | 读取或保存型号扫码资料，返回草稿及 `model`、`source`。首次可从绑定的产品模板带入初值。以型号草稿版本 `If-Match` 保存，并供后续批次采用。 |
 | POST | `/brands/{brand}/models/{model}/draft/content-preview` | 用提交的资料和真实型号身份渲染内部预览，返回 `html`。批号、颜色及制造年月使用空占位。 |
+| GET | `/brands/{brand}/models/{model}/scan-page-preview` | 读取已保存的型号资料并按消费者页面版式返回完整 `html`。显隐与空值处理按消费者页规则，型号级预览省略具体批次身份。 |
+| POST | `/brands/{brand}/models/{model}/copy` | 复制型号、颜色和资料至同品牌的新可编辑型号。需要 `Idempotency-Key`，成功返回 201 及新型号资料。独立生成型号与颜色标识，引用原资料的文件版本。批次、链接与发布历史归属原型号。 |
 | GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
 | POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
 | POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |

@@ -7,7 +7,7 @@ from pydantic import Field, StringConstraints
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
-from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_attachments, resolve_refs
+from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_attachments, list_revision_refs, resolve_refs
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
@@ -16,10 +16,10 @@ from app.modules.catalog.entry_schemas import PageQuery
 from app.modules.catalog.product_content import IDENTITY, LAYOUT, PreviewProductContent, apply_form, visible_files
 from app.modules.catalog.product_templates import (
     ContentEdit, ProductTemplateWrite, TemplateBinding, append_content, bind_product_template,
-    create_product_template, draft_content, list_product_templates, model_content_row, model_content_view,
+    create_product_template, draft_content, list_product_templates, model_content_row, model_content_source, model_content_view,
     product_template_view, update_product_template,
 )
-from app.modules.catalog.publication_page import project_for_page, render_page
+from app.modules.catalog.publication_page import IDENTITY_KEYS, project_for_page, render_page
 from app.responses import success
 
 
@@ -166,26 +166,53 @@ async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, bo
     return version_response(request, data)
 
 
-async def preview_page(connection, brand_id: UUID, body: ContentPreview, overrides: dict | None = None) -> str:
+async def render_scan_preview(
+    connection, brand_id: UUID, document: dict, locale: str, attachments: list[dict],
+    overrides: dict | None = None, *, model_preview: bool = False,
+) -> str:
     profile_row = await load_profile(connection, brand_id)
     profile = profile_view(profile_row)
-    brand_name = profile["public_name"] or profile_row["code"]
-    identity = {"brand_name": brand_name, "model": "—", "color": "—", "batch_code": "—", "manufacture_month": "—"}
+    identity = {"brand_name": profile["public_name"] or profile_row["code"]}
+    if not model_preview:
+        identity.update(dict.fromkeys(IDENTITY_KEYS, "—"))
     if overrides:
         identity.update(overrides)
-    document = apply_form({}, body)
     basics = visible_basic_info(document)
-    files = visible_files(document, await resolve_refs(connection, brand_id, body.attachments, [], preview=True))
-    default_file_name = "附件" if body.locale == "zh-CN" else "Attachment"
-    files = [{**item, "display_name": item["display_name"] or default_file_name} for item in files if item["visible"]]
+    default_file_name = "附件" if locale == "zh-CN" else "Attachment"
+    files = [{**item, "slot_key": str(item["slot_key"]), "display_name": item["display_name"] or default_file_name}
+             for item in visible_files(document, attachments) if item["visible"]]
     assets = {item["slot_key"]: f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content' for item in files}
     if profile["logo_file_id"]:
         assets["logo"] = f'/api/v1/brands/{brand_id}/profile-draft/logo-files/{profile["logo_file_id"]}'
-    approved = {"identity": identity, "brand_code": profile_row["code"], "brand_theme": profile, "locale": body.locale,
-                "draft_preview": True,
+    draft_preview = not model_preview
+    approved = {"identity": identity, "brand_code": profile_row["code"], "brand_theme": profile, "locale": locale,
+                "draft_preview": draft_preview,
                 "basic_info": basics, "attachments": files,
-                "page_content": project_for_page(document, basics, identity, body.locale, draft_preview=True)}
-    return render_page(approved, assets).decode()
+                "page_content": project_for_page(document, basics, identity, locale, draft_preview=draft_preview)}
+    return render_page(approved, assets, model_preview=model_preview).decode()
+
+
+async def preview_page(connection, brand_id: UUID, body: ContentPreview, overrides: dict | None = None) -> str:
+    files = await resolve_refs(connection, brand_id, body.attachments, [], preview=True)
+    return await render_scan_preview(connection, brand_id, apply_form({}, body), body.locale, files, overrides)
+
+
+@router.get(f"{MODEL_PATH}/scan-page-preview")
+async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id: UUID):
+    async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        model = await fetch_entry(connection, MODEL, brand_id, model_id)
+        row = await model_content_row(connection, brand_id, model_id)
+        source, _ = await model_content_source(connection, brand_id, model, row)
+        document = {**source["source_data"]}
+        document.setdefault("product_content", {})
+        files = await list_revision_refs(connection, brand_id, source["id"])
+        html = await render_scan_preview(
+            connection, brand_id, document, source["source_locale"],
+            [item for item in files if item["available"]],
+            {"model": model["brand_model"], "factory_model": model["factory_model"]}, model_preview=True,
+        )
+    return success(request, {"html": html})
 
 
 @router.post(f"{BATCH_PATH}/draft/content-preview")

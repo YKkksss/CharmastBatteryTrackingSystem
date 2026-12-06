@@ -46,6 +46,7 @@
     "brand_profile_update": "更新品牌资料",
     "model_create": "新增型号",
     "model_update": "更新型号",
+    "model_copy": "复制型号",
     "model_default_basics_update": "更新型号默认资料",
     "model_template_bind": "更新型号默认模板",
     "product_template_create": "新建产品资料模板",

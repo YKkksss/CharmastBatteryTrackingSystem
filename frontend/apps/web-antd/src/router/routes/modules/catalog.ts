@@ -115,6 +115,17 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'CatalogModelScanPreview',
+    path: '/manage/models/:brandId/:modelId/scan-preview',
+    component: () => import('#/views/catalog/model-scan-preview.vue'),
+    meta: {
+      hideInMenu: true,
+      hideInTab: true,
+      noBasicLayout: true,
+      title: $t('content-editor.preview'),
+    },
+  },
+  {
     name: 'CatalogBatches',
     path: `${brandPath}/batches`,
     redirect: (to) => ({

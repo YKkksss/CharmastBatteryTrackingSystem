@@ -85,14 +85,16 @@ async def model_content_row(connection, brand_id: UUID, model_id: UUID, *, locke
     return row
 
 
-async def model_content_view(connection, brand_id: UUID, model: dict, row: dict) -> dict:
-    values = row
-    source = "model"
+async def model_content_source(connection, brand_id: UUID, model: dict, row: dict) -> tuple[dict, str]:
     if model["product_template_id"] and "product_content" not in row["source_data"]:
         inherited = await adopted_source(connection, brand_id, model["id"], None)
         if inherited and inherited["subject_kind"] == "product_template":
-            values = {**inherited, "draft_version": row["draft_version"]}
-            source = "product_template"
+            return {**inherited, "draft_version": row["draft_version"]}, "product_template"
+    return row, "model"
+
+
+async def model_content_view(connection, brand_id: UUID, model: dict, row: dict) -> dict:
+    values, source = await model_content_source(connection, brand_id, model, row)
     return {
         **await draft_content(connection, brand_id, values),
         "model": model, "revision_id": row["id"], "source": source,

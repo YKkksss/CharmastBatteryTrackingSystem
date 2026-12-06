@@ -413,6 +413,18 @@ def creation_conflict(entry: Entry) -> ApiError:
     return ApiError(409, "COLOR_KEY_CONFLICT", "这个型号已使用该颜色标识。")
 
 
+async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
+    statement = sql.SQL("INSERT INTO public.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING id").format(
+        sql.Identifier(entry.table), sql.SQL(", ").join(map(sql.Identifier, values)),
+        sql.SQL(", ").join(sql.Placeholder() for _ in values),
+    )
+    result = await connection.execute(statement, list(values.values()))
+    row = await result.fetchone()
+    if row is None:
+        raise creation_conflict(entry)
+    return row[0]
+
+
 async def insert_entry(
     connection, entry: Entry, brand_id: UUID, parent_id: UUID | None,
     body: ModelCreate | VariantCreate | BatchCreate, actor: UUID,
@@ -447,15 +459,7 @@ async def insert_entry(
             raise ApiError(409, "DEFAULT_SOURCE_CHANGED", "默认资料已更新，请重新读取后再建档。", details={
                 "source": source_view(source),
             })
-    statement = sql.SQL("INSERT INTO public.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING id").format(
-        sql.Identifier(entry.table), sql.SQL(", ").join(map(sql.Identifier, values)),
-        sql.SQL(", ").join(sql.Placeholder() for _ in values),
-    )
-    result = await connection.execute(statement, list(values.values()))
-    row = await result.fetchone()
-    if row is None:
-        raise creation_conflict(entry)
-    entry_id = row[0]
+    entry_id = await insert_catalog_row(connection, entry, values)
     await create_entry_subject(
         connection, brand_id, entry.subject_kind, entry_id, actor, source, basic_info,
     )
@@ -464,6 +468,26 @@ async def insert_entry(
 
 def catalog_request_hash(entry: Entry, parent_id: UUID | None, body_json: str) -> bytes:
     return sha256(f"{entry.name}:{parent_id}:{body_json}".encode("utf-8")).digest()
+
+
+async def lock_catalog_create_request(connection, actor_id: UUID, brand_id: UUID, request_key: str) -> tuple | None:
+    await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
+        f"catalog-create:{actor_id}:{brand_id}:{request_key}",
+    ))
+    result = await connection.execute("""
+        SELECT request_hash, response_data FROM public.catalog_create_requests
+        WHERE actor_id = %s AND brand_id = %s AND request_key = %s
+    """, (actor_id, brand_id, request_key))
+    return await result.fetchone()
+
+
+async def store_catalog_create_request(
+    connection, actor_id: UUID, brand_id: UUID, request_key: str, request_hash: bytes, response_data: dict,
+) -> None:
+    await connection.execute("""
+        INSERT INTO public.catalog_create_requests (actor_id, brand_id, request_key, request_hash, response_data)
+        VALUES (%s, %s, %s, %s, %s)
+    """, (actor_id, brand_id, request_key, request_hash, Jsonb(jsonable_encoder(response_data))))
 
 
 async def create_catalog_entry(
@@ -479,14 +503,7 @@ async def create_catalog_entry(
     if isinstance(body, BatchCreate) and body.basic_info is not None:
         excluded["basic_info"] = set(type(body.basic_info).model_fields) - body.basic_info.model_fields_set
     request_hash = catalog_request_hash(entry, parent_id, body.model_dump_json(exclude=excluded))
-    await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
-        f"catalog-create:{session.user_id}:{brand_id}:{request_key}",
-    ))
-    result = await connection.execute("""
-        SELECT request_hash, response_data FROM public.catalog_create_requests
-        WHERE actor_id = %s AND brand_id = %s AND request_key = %s
-    """, (session.user_id, brand_id, request_key))
-    existing = await result.fetchone()
+    existing = await lock_catalog_create_request(connection, session.user_id, brand_id, request_key)
     if existing is not None:
         stored_hash, stored_response = existing
         if stored_hash == request_hash:
@@ -500,10 +517,7 @@ async def create_catalog_entry(
     await read_brand_status(connection, brand_id, write=True)
     entry_id = await insert_entry(connection, entry, brand_id, parent_id, body, session.user_id)
     created = await fetch_entry(connection, entry, brand_id, entry_id, parent_id)
-    await connection.execute("""
-        INSERT INTO public.catalog_create_requests (actor_id, brand_id, request_key, request_hash, response_data)
-        VALUES (%s, %s, %s, %s, %s)
-    """, (session.user_id, brand_id, request_key, request_hash, Jsonb(jsonable_encoder(created))))
+    await store_catalog_create_request(connection, session.user_id, brand_id, request_key, request_hash, created)
     await write_brand_audit(
         connection, request_id, session, brand_id, action=f"{entry.name}_create",
         object_kind=entry.table, object_id=entry_id, changes={"after": body.model_dump()},

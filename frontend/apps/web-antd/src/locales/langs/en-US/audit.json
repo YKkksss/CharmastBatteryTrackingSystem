@@ -46,6 +46,7 @@
     "brand_profile_update": "Update brand profile",
     "model_create": "Create model",
     "model_update": "Update model",
+    "model_copy": "Copy model",
     "model_default_basics_update": "Update model defaults",
     "model_template_bind": "Update model default template",
     "product_template_create": "Create product data template",

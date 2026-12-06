@@ -108,17 +108,21 @@ def source_view(source: dict | None) -> dict | None:
     return {"kind": source["subject_kind"], "revision_id": source["id"], "version": source["revision_no"]}
 
 
-async def create_entry_subject(
-    connection, brand_id: UUID, kind: str, owner_id: UUID, actor_id: UUID,
-    source: dict | None, basic_info: dict[str, str | None] | None = None,
-) -> None:
+async def insert_entry_subject(connection, brand_id: UUID, kind: str, owner_id: UUID) -> UUID:
     column = SUBJECT_OWNERS[kind]
     insert = await connection.execute(f"""
         INSERT INTO public.content_subjects (brand_id, subject_kind, {column})
         VALUES (%s, %s, %s)
         RETURNING id
     """, (brand_id, kind, owner_id))
-    subject = (await insert.fetchone())[0]
+    return (await insert.fetchone())[0]
+
+
+async def create_entry_subject(
+    connection, brand_id: UUID, kind: str, owner_id: UUID, actor_id: UUID,
+    source: dict | None, basic_info: dict[str, str | None] | None = None,
+) -> None:
+    subject = await insert_entry_subject(connection, brand_id, kind, owner_id)
     empty = {"summary": {}, "theme": {}, "blocks": [], "fields": [], "attachments": []}
     snapshot = source or {}
     source_kind = snapshot.get("subject_kind")
@@ -175,7 +179,7 @@ async def append_entry_revision(
         version, adopt, brand_id, subject_id,
     ))
     revision_id = (await result.fetchone())[0]
-    source_revision_id = previous_id or inherited_refs_from
+    source_revision_id = inherited_refs_from or previous_id
     if copy_refs and source_revision_id:
         await connection.execute("""
             INSERT INTO public.revision_file_refs (

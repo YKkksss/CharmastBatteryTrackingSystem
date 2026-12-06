@@ -182,6 +182,7 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             prefix = f"{BRANDS}/{brand['id']}"
             model_path, model, variant = await sample(client, prefix)
             path = f"{model_path}/draft/content"
+            scan_preview_path = f"{model_path}/scan-page-preview"
             legacy = await response_data(await client.patch(f"{model_path}/default-basics", json={
                 "basic_info": {"rated_capacity": "3000 mAh"},
             }, headers={"If-Match": '"1"'}))
@@ -205,6 +206,17 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert seeded["source"] == "product_template"
             assert seeded["version"] == initial["version"] and seeded["revision_id"] == initial["revision_id"]
             assert seeded["basic_info"] == template["basic_info"] and seeded["attachments"] == template["attachments"]
+            preview = (await response_data(await client.get(scan_preview_path)))["html"]
+            file_link = f'/api/v1/files/{photo["file"]["id"]}/versions/{photo["version"]["id"]}/content'
+            assert all(value in preview for value in (
+                "Battery handbook", "5000 mAh", model["brand_model"], 'href="about:srcdoc#basic"',
+                f'src="{file_link}"', 'download="Product photo.png"',
+            ))
+            assert all(value not in preview for value in (
+                'id="manufacturer"', 'id="documents"', "Hidden material", "Batch number", "Manufactured", "<dt>Colour</dt>",
+            ))
+            assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/scan-page-preview")).status_code == 404
+            assert await response_data(await client.get(path)) == seeded
             _, old_path = await publication_batch(client, brand, variant, "BEFORE-MODEL-EDIT")
             old_batch = await response_data(await client.get(f"{old_path}/draft/content"))
             assert old_batch["batch"]["source"]["kind"] == "product_template"
@@ -220,6 +232,9 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert saved["version"] == seeded["version"] + 1 and saved["source"] == "model"
             assert saved["model"]["version"] == linked["version"] + 1
             assert (await client.put(path, json=source, headers=headers)).status_code == 412
+            preview = (await response_data(await client.get(scan_preview_path)))["html"]
+            assert all(value in preview for value in ("7500 mAh", "Model supplier"))
+            assert "5000 mAh" not in preview
 
             _, new_path = await publication_batch(client, brand, variant, "AFTER-MODEL-EDIT")
             new_batch = await response_data(await client.get(f"{new_path}/draft/content"))

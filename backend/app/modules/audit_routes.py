@@ -18,7 +18,7 @@ router = APIRouter(prefix="/api/v1/audit-events", tags=["业务操作日志"], d
 
 BUSINESS_ACTIONS = [
     "brand_create", "brand_update", "brand_profile_update",
-    "model_create", "model_update", "model_default_basics_update",
+    "model_create", "model_update", "model_copy", "model_default_basics_update",
     "variant_create", "variant_update", "batch_create", "batch_update", "batch_delete_test", "batch_attachment_update",
     "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register", "file_create", "file_reuse",
     "batch_publication_confirm", "batch_publication_activate", "batch_publication_retry", "batch_publication_verify",
