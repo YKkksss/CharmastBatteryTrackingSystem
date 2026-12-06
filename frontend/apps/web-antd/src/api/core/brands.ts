@@ -7,6 +7,7 @@ interface BrandWorkspace {
   status: 'active' | 'archived';
   description: null | string;
   public_name: null | string;
+  draft_logo_file_id: null | string;
   primary_domain: null | string;
   planned_domain: null | string;
   domain_state: null | 'failed' | 'pending' | 'retired' | 'verified';

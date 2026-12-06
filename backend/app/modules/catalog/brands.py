@@ -17,6 +17,7 @@ from app.modules.catalog.logos import store_brand_logo
 BRAND_COLUMNS = """
     b.id, b.code, b.internal_name, b.description, b.status, b.lock_version AS version,
     b.updated_at, r.source_data #>> '{theme,public_brand_name}' AS public_name,
+    draft.logo_file_id AS draft_logo_file_id,
     CASE WHEN d.state = 'verified' AND d.active_for_new_routes AND d.tls_expires_at > CURRENT_TIMESTAMP
          THEN d.host END AS primary_domain,
     d.host AS planned_domain, d.state AS domain_state, s.id AS default_template_subject_id
@@ -27,6 +28,8 @@ BRAND_RELATIONS = """
     LEFT JOIN public.content_subjects AS s ON s.brand_id = b.id AND s.subject_kind = 'brand_template'
     LEFT JOIN public.content_revisions AS r
       ON r.brand_id = b.id AND r.subject_id = s.id AND r.id = s.effective_revision_id
+    LEFT JOIN public.content_revisions AS draft
+      ON draft.brand_id = b.id AND draft.subject_id = s.id AND draft.id = s.draft_revision_id
     LEFT JOIN LATERAL (
         SELECT host, state, active_for_new_routes, tls_expires_at
         FROM public.brand_domains WHERE brand_id = b.id AND state <> 'retired'
@@ -115,7 +118,11 @@ async def create_brand(
             raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔品牌新增请求。")
         if existing[2] is not None:
             raise ApiError(409, "STATE_CONFLICT", "此请求创建的品牌已删除。")
-        return existing[1]
+        response = existing[1]
+        if "draft_logo_file_id" not in response:
+            brand = await find_brand(connection, UUID(response["id"]))
+            response["draft_logo_file_id"] = brand["draft_logo_file_id"]
+        return response
 
     result = await connection.execute("""
         INSERT INTO public.brand_workspaces (code, internal_name, description, updated_by)

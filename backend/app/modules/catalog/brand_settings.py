@@ -124,5 +124,5 @@ async def update_settings(request: Request, brand_id: UUID, session: BrandAdmin)
         profile = await lock_profile(connection, brand_id, body.profile_version)
         if logo_data is not None:
             updates["logo_file_id"] = await store_brand_logo(connection, brand_id, logo_data, session.user_id)
-        await save_profile_revision(connection, profile, updates, session, request.state.request_id)
-    return version_response(request, brand)
+        saved_profile = await save_profile_revision(connection, profile, updates, session, request.state.request_id)
+    return version_response(request, {**brand, "draft_logo_file_id": saved_profile["logo_file_id"]})

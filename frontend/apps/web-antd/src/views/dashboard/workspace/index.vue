@@ -38,7 +38,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { deleteBrandApi, getBrandsApi } from '#/api/core/brands';
+import { brandLogoUrl, deleteBrandApi, getBrandsApi } from '#/api/core/brands';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -319,9 +319,14 @@ watch(
         <div class="flex items-start justify-between gap-2">
           <Avatar
             aria-hidden="true"
-            class="!shrink-0 !bg-primary/10 !font-semibold !text-primary"
+            class="brand-avatar !shrink-0 !font-semibold !text-primary [&:not(.ant-avatar-image)]:!bg-primary/10"
             shape="square"
             :size="44"
+            :src="
+              brand.draft_logo_file_id
+                ? brandLogoUrl(brand.id, brand.draft_logo_file_id)
+                : undefined
+            "
             >{{ brand.code.slice(0, 2).toUpperCase() }}</Avatar
           >
           <div class="flex flex-wrap justify-end gap-1.5">
@@ -534,6 +539,10 @@ watch(
   flex: 1;
   flex-direction: column;
   padding: 22px;
+}
+
+.brand-avatar.ant-avatar-image :deep(img) {
+  object-fit: contain;
 }
 
 .brand-facts {

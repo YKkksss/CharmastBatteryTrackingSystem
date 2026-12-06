@@ -108,6 +108,7 @@ def test_initial_brand_data_and_independent_draft_edits(database_dsn):
                 assert brand["planned_domain"] == f"service.{domain}"
                 assert brand["primary_domain"] is None and brand["domain_state"] == "pending"
                 assert brand["public_name"] is None and brand["default_template_subject_id"]
+                assert brand["draft_logo_file_id"] is None
                 draft = await client.get(f"{BRANDS}/{brand_id}/profile-draft")
                 assert draft.headers["etag"] == '"1"'
                 assert draft.json()["data"] == {
@@ -232,8 +233,18 @@ def test_brand_settings_save_rolls_back_on_conflict_and_keeps_names_independent(
             settings_path = f"{brand_path}/settings"
             draft = (await client.get(draft_path)).json()["data"]
             assert draft["logo_file_id"] and draft["version"] == 2
+            assert brand["draft_logo_file_id"] == draft["logo_file_id"]
+            listing = (await client.get(BRANDS, params={"q": payload["code"]})).json()["data"]["items"]
+            assert len(listing) == 1 and listing[0]["draft_logo_file_id"] == draft["logo_file_id"]
             replay = await client.post(f"{BRANDS}/settings", json=payload, headers=headers)
             assert replay.status_code == 201 and replay.json()["data"] == brand
+            with psycopg.connect(database_dsn) as connection:
+                connection.execute("""
+                    UPDATE public.brand_create_requests SET response_data = response_data - 'draft_logo_file_id'
+                    WHERE actor_id = %s AND request_key = %s
+                """, (user_id, headers["Idempotency-Key"]))
+            legacy_replay = await client.post(f"{BRANDS}/settings", json=payload, headers=headers)
+            assert legacy_replay.status_code == 201 and legacy_replay.json()["data"] == brand
             assert (await client.get(draft_path)).json()["data"] == draft
             mismatch = await client.post(
                 f"{BRANDS}/settings", headers=headers,
@@ -264,6 +275,7 @@ def test_brand_settings_save_rolls_back_on_conflict_and_keeps_names_independent(
 
             saved = await client.put(settings_path, json=changes)
             assert saved.status_code == 200 and saved.json()["data"]["internal_name"] == "内部项目名"
+            assert saved.json()["data"]["draft_logo_file_id"] is None
             after = (await client.get(draft_path)).json()["data"]
             assert after["logo_file_id"] is None and after["public_name"] == "更新后的公开名"
             changed_public = await client.put(settings_path, json={
@@ -271,8 +283,22 @@ def test_brand_settings_save_rolls_back_on_conflict_and_keeps_names_independent(
                 "description": "仅员工可见", "profile": {"public_name": "再次更新公开名"},
             })
             assert changed_public.status_code == 200 and changed_public.json()["data"]["internal_name"] == "内部项目名"
-            assert (await client.get(draft_path)).json()["data"]["public_name"] == "再次更新公开名"
+            current = (await client.get(draft_path)).json()["data"]
+            assert current["public_name"] == "再次更新公开名"
+            with Image.new("RGB", (20, 20), "#e78a42") as image:
+                replacement = BytesIO()
+                image.save(replacement, format="PNG")
+            replaced = await client.put(settings_path, json={
+                "workspace_version": saved.json()["data"]["version"], "profile_version": current["version"],
+                "description": "仅员工可见", "profile": {"public_name": current["public_name"]},
+                "logo": {"content_type": "image/png", "data": b64encode(replacement.getvalue()).decode("ascii")},
+            })
+            assert replaced.status_code == 200
+            new_logo = replaced.json()["data"]["draft_logo_file_id"]
+            assert new_logo and new_logo != brand["draft_logo_file_id"]
+            listing = (await client.get(BRANDS, params={"q": payload["code"]})).json()["data"]["items"]
+            assert len(listing) == 1 and listing[0]["draft_logo_file_id"] == new_logo
             with psycopg.connect(database_dsn) as connection:
-                assert connection.execute("SELECT count(*) FROM public.brand_logo_files").fetchone() == (1,)
+                assert connection.execute("SELECT count(*) FROM public.brand_logo_files").fetchone() == (2,)
 
     run(check())

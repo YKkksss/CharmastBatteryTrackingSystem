@@ -146,7 +146,7 @@ A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维
 
 ### 3.2 品牌和网站绑定
 
-`Brand` 返回 `id,code,internal_name,description,status,public_name,primary_domain,default_template_subject_id,version,updated_at`。G01 与 G03 同时返回 `planned_domain,domain_state`，分别表示候选域名和验证状态，无候选时均为空。`primary_domain` 仅在域名完成验证并启用新路由后返回。`public_name` 是已生效的消费者展示名称，首发前为空。品牌资料草稿使用独立版本。G14–G17 维护品牌模板中的公开名称、官网跳转、主色和 Logo。favicon、H1/title、Home 和其余样式随第 4 节完整模板交付。工作区未绑定域名也可以维护草稿。
+`Brand` 返回 `id,code,internal_name,description,status,public_name,draft_logo_file_id,primary_domain,default_template_subject_id,version,updated_at`。G01 与 G03 同时返回 `planned_domain,domain_state`，分别表示候选域名和验证状态，无候选时均为空。`primary_domain` 仅在域名完成验证并启用新路由后返回。`public_name` 是已生效的消费者展示名称，首发前为空。品牌卡片通过 `draft_logo_file_id` 和 G17 预览当前草稿的 Logo，无图时显示品牌缩写。品牌资料草稿使用独立版本。G14–G17 维护品牌模板中的公开名称、官网跳转、主色和 Logo。favicon、H1/title、Home 和其余样式随第 4 节完整模板交付。工作区未绑定域名也可以维护草稿。
 
 `Domain` 返回 `id,brand_id,host,platform,official_site_url,state,active_for_new_routes,dns_verified_at,tls_verified_at,tls_expires_at,last_checked_at,last_error,version`。版本可由持久版本或原子比较的并发字段提供。展示和错误信息不含验证凭据。平台请求值为 `shopify,wordpress,custom`，界面分别显示 Shopify、WordPress、自建站。六品牌初始化登记甲方给出的候选主机名和官网，平台待甲方确认时为空，状态为 `pending`。
 
