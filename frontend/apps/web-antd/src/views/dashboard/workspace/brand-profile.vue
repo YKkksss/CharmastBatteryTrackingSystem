@@ -418,6 +418,19 @@ defineExpose({
               </div>
             </FormItem>
             <FormItem
+              v-if="!isNew"
+              :extra="$t('page.brand.subdomainHelp')"
+              :html-for="fieldId + '-subdomain'"
+              :label="$t('page.brand.subdomain')"
+            >
+              <Input
+                :id="fieldId + '-subdomain'"
+                :placeholder="$t('page.brand.notConfigured')"
+                :value="workspace?.planned_domain ?? ''"
+                readonly
+              />
+            </FormItem>
+            <FormItem
               :html-for="fieldId + '-color'"
               :label="$t('page.brand.color')"
             >

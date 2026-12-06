@@ -48,6 +48,8 @@
     "notConfigured": "未配置",
     "notPublished": "尚未公开",
     "officialWebsite": "品牌官网",
+    "subdomain": "品牌子域名",
+    "subdomainHelp": "域名验证通过并启用后，用于生成扫码链接。",
     "overview": "概览",
     "plannedDomain": "拟发布域名",
     "primaryDomain": "当前主域名",
