@@ -82,20 +82,6 @@ const dismiss = useDialogDismiss({
   close: () => {
     opened.value = false;
   },
-  save: async () => {
-    if (requests.value.length !== pending.value.length) {
-      message.warning(
-        $t(
-          missingMetadata.value
-            ? 'files.missingMetadata'
-            : 'catalog.saveFailed',
-        ),
-      );
-      return;
-    }
-    await submit(requests.value);
-    if (!pending.value.length) opened.value = false;
-  },
 });
 const stages: Record<UploadItem['stage'], string> = {
   ready: 'files.verified',

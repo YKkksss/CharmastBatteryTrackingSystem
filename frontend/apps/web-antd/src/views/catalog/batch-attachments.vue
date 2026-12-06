@@ -81,7 +81,6 @@ const dismiss = useDialogDismiss({
     items.value = [];
     baseline.value = '';
   },
-  save,
 });
 let controller: AbortController | undefined;
 

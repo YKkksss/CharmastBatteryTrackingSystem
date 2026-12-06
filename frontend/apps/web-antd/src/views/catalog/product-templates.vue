@@ -73,8 +73,6 @@ const [BrandModal, brandModal] = useVbenModal({
 const dismissBrandPicker = useDialogDismiss({
   close: () => brandModal.close(),
   isDirty: () => Boolean(creationBrandId.value),
-  save: confirmTemplateBrand,
-  saveText: () => $t('content-editor.newTemplate'),
 });
 const search = ref('');
 const term = ref('');

@@ -1,4 +1,6 @@
-import { h, onDeactivated, onScopeDispose, ref } from 'vue';
+import { h, onDeactivated, onScopeDispose } from 'vue';
+
+import { SquarePen, Trash2 } from '@vben/icons';
 
 import { Button, Modal, theme } from 'ant-design-vue';
 
@@ -8,13 +10,10 @@ interface DialogDismissOptions {
   close: () => void | Promise<unknown>;
   isBusy?: () => boolean;
   isDirty: () => boolean;
-  save?: () => void | Promise<unknown>;
-  saveText?: () => string;
 }
 
 export function useDialogDismiss(options: DialogDismissOptions) {
   const { token } = theme.useToken();
-  const saving = ref(false);
   let prompt: ReturnType<typeof Modal.confirm> | undefined;
 
   function destroyPrompt() {
@@ -27,41 +26,21 @@ export function useDialogDismiss(options: DialogDismissOptions) {
   onScopeDispose(destroyPrompt);
 
   function discard() {
-    if (saving.value || options.isBusy?.()) return;
+    if (options.isBusy?.()) return;
     destroyPrompt();
     return options.close();
   }
 
-  async function saveAndExit() {
-    if (!prompt || saving.value || options.isBusy?.()) return;
-    const current = prompt;
-    saving.value = true;
-    current.update({ keyboard: false, maskClosable: false });
-    try {
-      await options.save?.();
-    } finally {
-      if (prompt === current) destroyPrompt();
-      saving.value = false;
-    }
-  }
-
   return function dismiss() {
-    if (prompt || saving.value || options.isBusy?.()) return;
+    if (prompt || options.isBusy?.()) return;
     if (!options.isDirty()) {
       void options.close();
       return;
     }
 
-    const saveText = options.saveText?.();
     const current = Modal.confirm({
       centered: true,
-      content: saveText
-        ? $t('dialog-dismiss.actionHint', { action: saveText })
-        : $t(
-            options.save
-              ? 'dialog-dismiss.saveHint'
-              : 'dialog-dismiss.discardHint',
-          ),
+      content: $t('dialog-dismiss.discardHint'),
       maskClosable: true,
       onCancel: () => {
         if (prompt === current) prompt = undefined;
@@ -71,25 +50,23 @@ export function useDialogDismiss(options: DialogDismissOptions) {
       zIndex: token.value.zIndexPopupBase + 100,
       footer: () =>
         h('div', { class: 'mt-4 flex flex-wrap justify-end gap-2' }, [
-          h(Button, { disabled: saving.value, onClick: destroyPrompt }, () =>
-            $t('dialog-dismiss.keepEditing'),
+          h(
+            Button,
+            {
+              icon: h(SquarePen, { 'aria-hidden': 'true', class: 'size-4' }),
+              onClick: destroyPrompt,
+            },
+            () => $t('dialog-dismiss.keepEditing'),
           ),
           h(
             Button,
-            { danger: true, disabled: saving.value, onClick: discard },
+            {
+              danger: true,
+              icon: h(Trash2, { 'aria-hidden': 'true', class: 'size-4' }),
+              onClick: discard,
+            },
             () => $t('dialog-dismiss.discard'),
           ),
-          options.save
-            ? h(
-                Button,
-                {
-                  type: 'primary',
-                  loading: saving.value,
-                  onClick: saveAndExit,
-                },
-                () => saveText ?? $t('dialog-dismiss.save'),
-              )
-            : null,
         ]),
     });
     prompt = current;

@@ -93,8 +93,6 @@ const dismissPaste = useDialogDismiss({
     pasteText.value = '';
     pasteError.value = '';
   },
-  save: pasteRows,
-  saveText: () => $t('batch-intake.pasteAdd'),
 });
 const page = ref(1);
 const size = ref(20);

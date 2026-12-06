@@ -64,7 +64,6 @@
   "desktop": "Desktop",
   "unsaved": "Unsaved",
   "discardTitle": "Discard unsaved changes?",
-  "discard": "Discard changes",
   "readOnly": "This draft is read-only.",
   "keepEdits": "Keep my changes",
   "reloadDraft": "Load latest draft",

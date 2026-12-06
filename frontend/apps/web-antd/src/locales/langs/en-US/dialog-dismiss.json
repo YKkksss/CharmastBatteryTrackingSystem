@@ -1,9 +1,6 @@
 {
-  "actionHint": "You can choose “{action}”, discard your changes, or keep editing.",
   "discard": "Discard changes",
-  "discardHint": "Closing this dialog will discard what you entered.",
+  "discardHint": "Your unsaved changes will be lost if you discard them.",
   "keepEditing": "Keep editing",
-  "save": "Save and close",
-  "saveHint": "You have unsaved changes. You can save and close, discard your changes, or keep editing.",
   "title": "Unsaved changes"
 }

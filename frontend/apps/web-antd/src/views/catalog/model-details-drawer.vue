@@ -61,7 +61,6 @@ const dismissOutside = useDialogDismiss({
   isDirty: () => bindingChanged.value,
   isBusy: () => binding.saving.value,
   close: closeDetails,
-  save: saveBindingAndClose,
 });
 
 const [Drawer, drawerApi] = useVbenDrawer({
@@ -191,11 +190,6 @@ async function openBatches() {
 
 async function closeDetails() {
   await drawerApi.close();
-}
-
-async function saveBindingAndClose() {
-  await saveTemplateBinding();
-  if (!bindingChanged.value) await closeDetails();
 }
 
 function onModelSaved() {

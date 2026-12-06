@@ -66,7 +66,6 @@ const dismissOutside = useDialogDismiss({
         (fields.value[field] ?? '') !==
         (snapshot.value?.basic_info[field] ?? ''),
     ),
-  save,
 });
 
 onScopeDispose(() => controller?.abort());

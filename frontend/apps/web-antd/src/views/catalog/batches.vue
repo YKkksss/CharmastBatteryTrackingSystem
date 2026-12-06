@@ -111,8 +111,6 @@ const [IntakeBrandModal, intakeBrandModal] = useVbenModal({
 const dismissIntakeBrandPicker = useDialogDismiss({
   close: () => intakeBrandModal.close(),
   isDirty: () => Boolean(intakeBrandId.value),
-  save: confirmIntakeBrand,
-  saveText: () => $t('batch-intake.entry'),
 });
 const listQuery = computed(() => ({ ...route.query, brand: brandKey.value }));
 const more = ref(false);

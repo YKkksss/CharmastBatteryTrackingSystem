@@ -34,8 +34,8 @@ import {
   Save,
   Smartphone,
   SquareMinus,
+  SquarePen,
   Trash2,
-  X,
 } from '@vben/icons';
 import { useI18n } from '@vben/locales';
 
@@ -231,7 +231,6 @@ const dismissOutside = useDialogDismiss({
   isDirty: () => changed.value,
   isBusy: () => saving.value,
   close: closeWithoutDiscard,
-  save: saveAndClose,
 });
 
 const [Drawer, api] = useVbenDrawer({
@@ -365,10 +364,10 @@ function confirmDiscard(): Promise<boolean> {
     Modal.confirm({
       centered: true,
       title: $t('content-editor.discardTitle'),
-      okText: $t('content-editor.discard'),
-      cancelText: $t('catalog.cancel'),
+      okText: $t('dialog-dismiss.discard'),
+      cancelText: $t('dialog-dismiss.keepEditing'),
       okButtonProps: { danger: true, icon: h(Trash2, { class: 'size-4' }) },
-      cancelButtonProps: { icon: h(X, { class: 'size-4' }) },
+      cancelButtonProps: { icon: h(SquarePen, { class: 'size-4' }) },
       maskClosable: true,
       zIndex: 1200,
       onOk: () => resolve(true),
@@ -380,11 +379,6 @@ function confirmDiscard(): Promise<boolean> {
 async function closeWithoutDiscard() {
   bypassDiscard = true;
   await api.close();
-}
-
-async function saveAndClose() {
-  await save();
-  if (!changed.value) await closeWithoutDiscard();
 }
 
 function open(record: Target, opener?: HTMLElement) {

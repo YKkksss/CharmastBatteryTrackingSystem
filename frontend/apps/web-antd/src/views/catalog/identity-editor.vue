@@ -97,7 +97,6 @@ const dismissOutside = useDialogDismiss({
   close: () => modalApi.close(),
   isBusy: () => saving.value,
   isDirty: () => JSON.stringify(fields) !== initialFields,
-  save,
 });
 
 onScopeDispose(() => controller?.abort());

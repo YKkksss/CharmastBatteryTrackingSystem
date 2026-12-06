@@ -76,7 +76,6 @@ const dismissProfile = useDialogDismiss({
   isDirty: () => profile.value?.isDirty === true,
   isBusy: () => profile.value?.isBusy === true,
   close: () => profileModalApi.close(),
-  save: () => profile.value?.save(),
 });
 
 const orderedBrands = computed(() =>
