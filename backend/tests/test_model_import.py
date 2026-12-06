@@ -1,14 +1,22 @@
 import asyncio
+from copy import deepcopy
 from tempfile import SpooledTemporaryFile
 from uuid import uuid4
 
 import psycopg
+from openpyxl import Workbook
 from starlette import formparsers
 
 from app.errors import ApiError
 from app.modules.catalog import model_import_routes
+from test_batch_attachments import attachment, upload_file
 from test_batch_links import brand_row
+from test_batch_publication import publication_batch
 from test_brand_configuration import BRANDS, brand_client
+from test_catalog_entries import create
+from test_file_library import config, png_bytes
+from test_model_import_parser import workbook_bytes
+from test_product_content import content_form, response_data
 from test_staff_authentication import database_dsn, run
 
 
@@ -22,7 +30,117 @@ def item(filename, row, factory_model, brand_model):
 
 
 def confirmed(row):
-    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "brand_hint"}}
+    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "brand_hint", "attachments"}}
+
+
+def test_create_and_import_pin_template_content_and_attachments(database_dsn, tmp_path):
+    custom = {"id": str(uuid4()), "label": "电芯型号及供应商", "value": "Template note", "kind": "text", "visible": False}
+    misplaced = "Use water spray or dry powder"
+    workbook = Workbook()
+    sheet = workbook.active
+    for cells in (
+        ("分组", "字段", "填写值"), ("产品信息", "工厂型号", "XLSX-F"), (None, "品牌型号", "XLSX-M"),
+        (None, "商品名称", "导入电池"), (None, "额定容量", ""), ("制造商", "制造商名称", "Excel factory"),
+        (None, "制造商注册地址", " "), ("欧盟授权代表", "名称", "Excel representative"),
+        ("化学成分", "电芯型号及供应商 (Cell Model & Supplier)", "Excel note"),
+        (None, "临界原材料", misplaced),
+    ):
+        sheet.append(cells)
+    book = workbook_bytes(workbook)
+
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+            brand = await brand_row(client, "charmast")
+            other = await brand_row(client, "veger")
+            prefix = f"{BRANDS}/{brand['id']}"
+            models = f"{prefix}/models"
+            other_models = f"{BRANDS}/{other['id']}/models"
+            photo = await upload_file(client, database_dsn, tmp_path, brand["id"], "battery.png", "image/png", png_bytes("navy"))
+            source = {**content_form(), "name": "Shared battery"}
+            source["attachments"] = [{**attachment(photo, "Product photo"), "role": "product_image"}]
+            source["content"]["basic_hidden"] = ["product_name"]
+            source["content"]["removed_sections"] = ["basic", "representative", "substances"]
+            source["content"]["sections"]["manufacturer"] = {
+                "fields": {"name": {"value": "Template factory", "visible": False}, "address": {"value": "模板地址"}},
+            }
+            composition = source["content"]["sections"]["composition"]
+            composition["custom"] = [custom]
+            composition["fields"] = {"description": {"value": "Template materials"}}
+            template = await response_data(await client.post(
+                f"{prefix}/product-templates", json=source, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            create_input = {"factory_model": "F-100", "brand_model": "M-100", "product_template_id": template["id"]}
+            assert (await client.post(other_models, json=create_input, headers={"Idempotency-Key": uuid4().hex})).status_code == 404
+            manual = await create(client, models, **create_input)
+            assert manual["product_template_id"] == template["id"]
+            manual_draft = f"{models}/{manual['id']}/draft/content"
+            manual_content = await response_data(await client.get(manual_draft))
+            assert manual_content["has_saved_content"] is True and manual_content["revision_id"] != template["revision_id"]
+            assert manual_content["attachments"] == template["attachments"]
+            variant = await create(client, f"{models}/{manual['id']}/variants", color_name="蓝色")
+            _, old_path = await publication_batch(client, brand, variant, "BEFORE-TEMPLATE-EDIT")
+            old_batch = await response_data(await client.get(f"{old_path}/draft/content"))
+            assert old_batch["batch"]["source"]["kind"] == "model_default"
+            assert old_batch["batch"]["source"]["revision_id"] == manual_content["revision_id"]
+            manual_content = await response_data(await client.get(manual_draft))
+
+            preview_input = {"data": {"template_id": template["id"]}, "files": {"files": ("data.xlsx", book)}}
+            assert (await client.post(f"{other_models}/import-preview", **preview_input)).status_code == 404
+            preview = await response_data(await client.post(f"{models}/import-preview", **preview_input))
+            assert preview["template"] == {"id": template["id"], "name": source["name"], "version": 1}
+            row = preview["items"][0]
+            assert row["errors"] == []
+            assert row["locale"] == "zh-CN"
+            assert row["basic_info"] == {"rated_capacity": "5000 mAh", "product_name": "导入电池"}
+            assert row["content"]["basic_hidden"] == ["product_name"]
+            assert row["content"]["order"] == template["content"]["order"]
+            assert row["attachments"] == template["attachments"]
+            manufacturer = row["content"]["sections"]["manufacturer"]
+            assert manufacturer["fields"]["name"] == {"value": "Excel factory", "visible": False}
+            assert manufacturer["fields"]["address"]["value"] == "模板地址"
+            composition = row["content"]["sections"]["composition"]
+            assert composition["custom"] == [{**custom, "value": "Excel note"}]
+            assert composition["fields"]["description"]["value"] == "Template materials"
+            assert row["content"]["removed_sections"] == ["substances"]
+            assert row["content"]["sections"]["basic"]["visible"] is False
+            assert row["content"]["sections"]["representative"]["visible"] is False
+            pending, = row["content"]["custom_sections"]
+            assert pending["visible"] is False and pending["fields"][0]["value"] == misplaced
+            assert row["warnings"] and row["template_revision_id"] == template["revision_id"]
+
+            edited = deepcopy(source)
+            edited["basic_info"]["rated_capacity"] = "9500 mAh"
+            edited["attachments"] = []
+            template_path = f"{prefix}/product-templates/{template['id']}"
+            await response_data(await client.put(template_path, json=edited, headers={"If-Match": '"1"'}))
+            assert await response_data(await client.get(manual_draft)) == manual_content
+            assert await response_data(await client.get(f"{old_path}/draft/content")) == old_batch
+
+            selection = {"items": [confirmed(row)]}
+            validation = await response_data(await client.post(f"{models}/import-validate", json=selection))
+            assert validation["items"][0]["errors"] == []
+            assert (await client.post(f"{other_models}/import-validate", json=selection)).status_code == 404
+            imported = await response_data(await client.post(
+                f"{models}/import", json=selection, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            imported_path = f"{models}/{imported['items'][0]['model_id']}"
+            saved = await response_data(await client.get(f"{imported_path}/draft/content"))
+            assert saved["model"]["product_template_id"] == template["id"]
+            assert saved["basic_info"] == row["basic_info"] and saved["attachments"] == row["attachments"]
+            assert saved["content"]["sections"]["manufacturer"] == manufacturer
+            assert saved["content"]["sections"]["representative"]["fields"]["name"]["value"] == "Excel representative"
+            assert saved["content"]["custom_sections"] == [pending]
+            html = (await response_data(await client.get(f"{imported_path}/scan-page-preview")))["html"]
+            assert "Template materials" in html
+            assert all(value not in html for value in ("Excel factory", "Excel note", "Excel representative", misplaced))
+            with psycopg.connect(database_dsn) as connection:
+                reference = connection.execute(
+                    "SELECT product_template_source_revision_id::text FROM public.content_revisions WHERE id = %s",
+                    (saved["revision_id"],),
+                ).fetchone()
+                assert reference == (template["revision_id"],)
+
+    run(check())
 
 
 def test_import_preview_is_read_only_and_confirm_saves_models_with_scan_drafts(database_dsn, monkeypatch):

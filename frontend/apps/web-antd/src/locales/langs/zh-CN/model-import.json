@@ -2,6 +2,8 @@
   "title": "导入 Excel",
   "intro": "从样表的前三列读取资料（A 列分组、B 列字段、C 列填写值）。导入后会创建型号及扫码页资料，颜色和批次可稍后维护。",
   "chooseBrand": "选择目标品牌",
+  "templateMergeHelp": "Excel 已填写的资料优先，留空的资料由模板补齐。",
+  "appliedTemplate": "已套用「{name}」第 {version} 版",
   "chooseFiles": "点击或拖入 Excel 文件",
   "limits": "支持 .xlsx，一次最多 20 个文件，每个最多 10 MiB，合计最多 40 MiB。",
   "removeFile": "移除文件 {filename}",

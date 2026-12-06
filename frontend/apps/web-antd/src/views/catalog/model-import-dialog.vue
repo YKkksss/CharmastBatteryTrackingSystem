@@ -5,6 +5,7 @@ import type {
   ModelImportInput,
   ModelImportIssue,
   ModelImportPreviewRow,
+  ModelImportTemplate,
 } from '#/api/core/model-import';
 
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
@@ -33,6 +34,7 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
+import CatalogPicker from './catalog-picker.vue';
 import { useCatalogLoad } from './catalog-state';
 import ModelImportDetails from './model-import-details.vue';
 
@@ -43,6 +45,8 @@ const emit = defineEmits<{ imported: [brandId: string] }>();
 
 const opened = ref(false);
 const brandId = ref<string>();
+const templateId = ref<string>();
+const appliedTemplate = shallowRef<ModelImportTemplate>();
 const files = shallowRef<File[]>([]);
 const rejected = ref<string[]>([]);
 const fileErrors = ref<{ error?: null | string; filename: string }[]>([]);
@@ -104,12 +108,16 @@ function requestItems(): ModelImportInput[] {
     locale: row.locale,
     basic_info: row.basic_info,
     content: row.content,
+    ...(row.template_revision_id
+      ? { template_revision_id: row.template_revision_id }
+      : {}),
   }));
 }
 
 const signature = computed(() =>
   JSON.stringify([
     brandId.value,
+    templateId.value,
     selectedRows.value.map((row) => [
       modelImportRowKey(row),
       row.factory_model.trim(),
@@ -205,6 +213,7 @@ function clearPreview() {
   previewRequest.value?.abort();
   previewRequest.value = undefined;
   rows.value = [];
+  appliedTemplate.value = undefined;
   selectedKeys.value = [];
   expandedKeys.value = [];
   fileErrors.value = [];
@@ -218,19 +227,34 @@ function close() {
   opened.value = false;
   files.value = [];
   rejected.value = [];
+  templateId.value = undefined;
   clearPreview();
 }
 
 const dismiss = useDialogDismiss({
   close,
   isBusy: () => saving.value,
-  isDirty: () => files.value.length > 0,
+  isDirty: () => files.value.length > 0 || Boolean(templateId.value),
 });
 
 function open(initialBrand?: string) {
   close();
   brandId.value = initialBrand;
   opened.value = true;
+}
+
+function changeBrand(value: unknown) {
+  const brand = typeof value === 'string' ? value : undefined;
+  if (brandId.value === brand) return;
+  brandId.value = brand;
+  templateId.value = undefined;
+  clearPreview();
+}
+
+function changeTemplate(value: string | undefined) {
+  if (templateId.value === value) return;
+  templateId.value = value;
+  clearPreview();
 }
 
 const selectFile: UploadProps['beforeUpload'] = (file) => {
@@ -282,8 +306,10 @@ async function preview() {
       brand,
       files.value,
       controller.signal,
+      templateId.value,
     );
     if (controller.signal.aborted) return;
+    appliedTemplate.value = result.template;
     fileErrors.value = result.files.filter((file) => file.error);
     rows.value = result.items.map((row) => ({
       ...row,
@@ -359,13 +385,34 @@ defineExpose({ open });
         }}</label>
         <Select
           id="excel-import-brand"
-          v-model:value="brandId"
           :aria-label="$t('catalog.brand')"
           :disabled="saving || Boolean(previewRequest)"
           :options="brands"
           :placeholder="$t('model-import.chooseBrand')"
+          :value="brandId"
           class="w-48 max-w-full"
+          @change="changeBrand"
         />
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="font-medium">{{
+          $t('catalog.optionalProductTemplate')
+        }}</span>
+        <CatalogPicker
+          :disabled="!opened || !brandId || saving || Boolean(previewRequest)"
+          :label="$t('content-editor.chooseTemplate')"
+          :load="
+            (query, signal) =>
+              contentApi.templateOptions(brandId!, query, signal)
+          "
+          :scope="brandId ?? ''"
+          :value="templateId"
+          class="w-60 max-w-full"
+          @update:value="changeTemplate"
+        />
+        <span v-if="templateId" class="text-sm text-muted-foreground">
+          {{ $t('model-import.templateMergeHelp') }}
+        </span>
       </div>
       <UploadDragger
         accept=".xlsx"
@@ -423,6 +470,14 @@ defineExpose({ open });
             $t('model-import.previewSummary', {
               files: files.length,
               models: rows.length,
+            })
+          }}
+        </p>
+        <p v-if="appliedTemplate" class="m-0 text-sm text-muted-foreground">
+          {{
+            $t('model-import.appliedTemplate', {
+              name: appliedTemplate.name,
+              version: appliedTemplate.version,
             })
           }}
         </p>

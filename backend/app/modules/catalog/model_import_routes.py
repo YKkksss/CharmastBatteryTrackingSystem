@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import Field, StringConstraints, ValidationError
+from pydantic import Field, StringConstraints, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
@@ -14,14 +14,19 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
+from app.modules.catalog.batch_attachments import list_revision_refs
 from app.modules.catalog.brand_support import (
     brand_connection, brand_not_found, require_idempotency_key, validate_display_text, write_brand_audit,
 )
+from app.modules.catalog.entry_content import read_product_template_source
 from app.modules.catalog.entry_repository import (
-    MODEL, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, store_catalog_create_request,
+    MODEL, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, resource_not_found,
+    store_catalog_create_request,
 )
 from app.modules.catalog.entry_schemas import EntryInput, ModelCreate
 from app.modules.catalog.model_import_parser import parse_model_workbook
+from app.modules.catalog.model_import_template import apply_import_template
+from app.modules.catalog.product_content import apply_form
 from app.modules.catalog.product_templates import ContentEdit, append_content, model_content_row
 from app.responses import success
 
@@ -45,6 +50,7 @@ class ModelImportItem(EntryInput):
     locale: Literal["en", "zh-CN"] = "en"
     basic_info: dict = Field(default_factory=dict)
     content: dict = Field(default_factory=dict)
+    template_revision_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     def source(self) -> dict:
         return {"filename": self.filename, "sheet": self.sheet, "row": self.row}
@@ -52,6 +58,12 @@ class ModelImportItem(EntryInput):
 
 class ModelImportSelection(EntryInput):
     items: Annotated[list[ModelImportItem], Field(min_length=1, max_length=MAX_ITEMS)]
+
+    @model_validator(mode="after")
+    def same_template_revision(self):
+        if len({item.template_revision_id for item in self.items}) > 1:
+            raise ValueError("同次导入须使用同一份资料模板版本。")
+        return self
 
 
 async def bounded_body(request: Request, limit: int, message: str) -> AsyncGenerator[bytes, None]:
@@ -80,13 +92,13 @@ def parsed_item(row: dict) -> ModelImportItem:
     return ModelImportItem.model_validate({key: value for key, value in row.items() if key in ModelImportItem.model_fields})
 
 
-async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImportItem], list[dict]]:
+async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImportItem], list[dict], UUID | None]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "multipart/form-data":
         raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "请上传 .xlsx 文件。")
     parser = MultiPartParser(
         request.headers, bounded_body(request, MAX_UPLOAD_BYTES + 64 * 1024, "上传总量超过 40 MiB，请分批导入。"),
-        max_files=MAX_FILES, max_fields=0,
+        max_files=MAX_FILES, max_fields=1,
     )
     try:
         form = await parser.parse()
@@ -97,7 +109,16 @@ async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImport
     errors: list[dict] = []
     seen: set[str] = set()
     try:
-        files = form.multi_items()
+        template_fields = form.getlist("template_id")
+        template_id = None
+        if template_fields:
+            try:
+                if len(template_fields) != 1 or not isinstance(template_fields[0], str):
+                    raise ValueError
+                template_id = UUID(template_fields[0])
+            except ValueError:
+                raise ApiError(422, "VALIDATION_FAILED", "所选产品资料模板标识无效。") from None
+        files = [(name, file) for name, file in form.multi_items() if name != "template_id"]
         if not files or any(name != "files" or not isinstance(file, UploadFile) for name, file in files):
             raise ApiError(422, "INVALID_MODEL_IMPORT_FILES", "请在 files 字段上传 Excel 文件。")
         if sum(file.size or 0 for _, file in files) > MAX_UPLOAD_BYTES:
@@ -127,13 +148,13 @@ async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImport
                     errors.append({"filename": filename, "error": "表内资料或来源信息超出可解析范围。"})
                 except ValueError as exc:
                     errors.append({"filename": filename, "error": str(exc)})
-        return rows, items, errors
+        return rows, items, errors, template_id
     finally:
         await form.close()
 
 
 async def validate_items(
-    connection, brand_id: UUID, items: list[ModelImportItem],
+    connection, brand_id: UUID, items: list[ModelImportItem], template_id: UUID | None = None,
 ) -> tuple[list[dict], list[tuple[ModelCreate, ContentEdit]]]:
     counts = Counter(item.brand_model.casefold() for item in items if item.brand_model)
     sources = Counter((item.filename, item.sheet, item.row) for item in items)
@@ -147,7 +168,9 @@ async def validate_items(
         errors: list[str] = []
         model = draft = None
         try:
-            model = ModelCreate(factory_model=item.factory_model, brand_model=item.brand_model)
+            model = ModelCreate(
+                factory_model=item.factory_model, brand_model=item.brand_model, product_template_id=template_id,
+            )
         except ValidationError as exc:
             labels = {"factory_model": "工厂型号", "brand_model": "品牌型号"}
             for failure in exc.errors(include_input=False, include_context=False, include_url=False):
@@ -176,14 +199,34 @@ async def validate_items(
     return findings, valid
 
 
+async def selected_import_template(connection, brand_id: UUID, body: ModelImportSelection) -> dict | None:
+    revision_id = body.items[0].template_revision_id
+    if revision_id is None:
+        return None
+    template = await read_product_template_source(connection, brand_id, revision_id=revision_id)
+    if template is None:
+        raise resource_not_found()
+    return template
+
+
 @router.post(f"{PATH}-preview")
 async def post_model_import_preview(request: Request, brand_id: UUID, _session: Staff):
     async with brand_connection(request) as connection:
         await read_brand_status(connection, brand_id, write=True)
-    rows, items, files = await read_workbooks(request)
+    rows, items, files, template_id = await read_workbooks(request)
     async with brand_connection(request) as connection:
-        findings, _ = await validate_items(connection, brand_id, items)
-    return success(request, {"items": [{**row, "errors": issue["errors"]} for row, issue in zip(rows, findings, strict=True)], "files": files})
+        data = {"files": files}
+        if template_id is not None:
+            template = await read_product_template_source(connection, brand_id, template_id=template_id)
+            if template is None:
+                raise resource_not_found()
+            attachments = await list_revision_refs(connection, brand_id, template["id"])
+            rows = [{**apply_import_template(row, template), "attachments": attachments} for row in rows]
+            items = [parsed_item(row) for row in rows]
+            data["template"] = {"id": template_id, "name": template["template_name"], "version": template["revision_no"]}
+        findings, _ = await validate_items(connection, brand_id, items, template_id)
+    data["items"] = [{**row, "errors": issue["errors"]} for row, issue in zip(rows, findings, strict=True)]
+    return success(request, data)
 
 
 @router.post(f"{PATH}-validate")
@@ -191,7 +234,8 @@ async def post_model_import_validate(request: Request, brand_id: UUID, _session:
     body = await read_selection(request)
     async with brand_connection(request) as connection:
         await read_brand_status(connection, brand_id, write=True)
-        findings, _ = await validate_items(connection, brand_id, body.items)
+        template = await selected_import_template(connection, brand_id, body)
+        findings, _ = await validate_items(connection, brand_id, body.items, template["product_template_id"] if template else None)
     return success(request, {"items": findings})
 
 
@@ -217,19 +261,26 @@ async def post_model_import(request: Request, brand_id: UUID, session: Staff):
             raise brand_not_found()
         if brand[0] != "active":
             raise ApiError(409, "STATE_CONFLICT", "已归档的品牌资料只读。")
-        findings, valid = await validate_items(connection, brand_id, body.items)
+        template = await selected_import_template(connection, brand_id, body)
+        findings, valid = await validate_items(connection, brand_id, body.items, template["product_template_id"] if template else None)
         if blocked := [item for item in findings if item["errors"]]:
             raise ApiError(409, "MODEL_IMPORT_INVALID", "所选型号有待修正的资料，请修正后重新导入。", details={"items": blocked})
 
         created = []
         for item, (model, draft) in zip(body.items, valid, strict=True):
-            model_id = await insert_entry(connection, MODEL, brand_id, None, model, session.user_id)
+            snapshot = None
+            if template is not None:
+                snapshot = {**template, "source_data": apply_form(template["source_data"], draft), "source_locale": draft.locale}
+            model_id = await insert_entry(connection, MODEL, brand_id, None, model, session.user_id, template_snapshot=snapshot)
             row = await model_content_row(connection, brand_id, model_id, locked=True)
-            revision_id, _ = await append_content(connection, brand_id, row, draft, session.user_id, adopted=True)
+            revision_id = row["id"]
+            if snapshot is None:
+                revision_id, _ = await append_content(connection, brand_id, row, draft, session.user_id, adopted=True)
             await write_brand_audit(
                 connection, request.state.request_id, session, brand_id, action="model_create",
                 object_kind=MODEL.table, object_id=model_id,
-                changes={"after": model.model_dump(), "import_source": item.source(), "draft_revision_id": revision_id},
+                changes={"after": model.model_dump(), "import_source": item.source(), "draft_revision_id": revision_id,
+                         **({"template_revision_id": template["id"]} if template else {})},
             )
             created.append({**item.source(), "model_id": model_id, "factory_model": model.factory_model, "brand_model": model.brand_model})
         response = {"items": created, "total": len(created)}

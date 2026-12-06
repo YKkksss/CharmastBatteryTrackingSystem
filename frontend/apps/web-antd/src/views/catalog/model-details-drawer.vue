@@ -206,15 +206,6 @@ function onScanPageSaved() {
   onModelSaved();
 }
 
-async function templateOptions(
-  brandId: string,
-  q: string,
-  signal: AbortSignal,
-) {
-  const result = await contentApi.templates(brandId, q, 1, 50, signal);
-  return result.items.map((item) => ({ label: item.name, value: item.id }));
-}
-
 async function saveTemplateBinding() {
   const current = details.value;
   const editor = scanEditor.value;
@@ -458,7 +449,8 @@ defineExpose({ open });
                       "
                       :label="$t('content-editor.chooseTemplate')"
                       :load="
-                        (q, signal) => templateOptions(brand!.id, q, signal)
+                        (q, signal) =>
+                          contentApi.templateOptions(brand!.id, q, signal)
                       "
                       :scope="brand.id"
                     />

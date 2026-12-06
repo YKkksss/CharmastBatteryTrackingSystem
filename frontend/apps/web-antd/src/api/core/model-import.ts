@@ -1,5 +1,10 @@
 import type { BatchBasicInfo } from './catalog';
-import type { ContentSection, ProductContent } from './product-content';
+import type { BatchAttachment } from './files';
+import type {
+  ContentSection,
+  ProductContent,
+  ProductTemplate,
+} from './product-content';
 
 import { requestClient } from '#/api/request';
 
@@ -17,6 +22,7 @@ export interface ModelImportInput extends ModelImportSource {
   };
   factory_model: string;
   locale: 'en' | 'zh-CN';
+  template_revision_id?: string;
 }
 
 export interface ModelImportIssue extends ModelImportSource {
@@ -24,14 +30,21 @@ export interface ModelImportIssue extends ModelImportSource {
 }
 
 export interface ModelImportPreviewRow extends ModelImportInput {
+  attachments?: BatchAttachment[];
   brand_hint?: string;
   errors: string[];
   warnings: string[];
 }
 
+export type ModelImportTemplate = Pick<
+  ProductTemplate,
+  'id' | 'name' | 'version'
+>;
+
 interface ModelImportPreview {
   files: { error?: null | string; filename: string }[];
   items: ModelImportPreviewRow[];
+  template?: ModelImportTemplate;
 }
 
 interface ModelImportResult {
@@ -47,9 +60,15 @@ const importPath = (brandId: string) =>
   `/brands/${encodeURIComponent(brandId)}/models/import`;
 
 export const modelImportApi = {
-  preview(brandId: string, files: File[], signal: AbortSignal) {
+  preview(
+    brandId: string,
+    files: File[],
+    signal: AbortSignal,
+    templateId?: string,
+  ) {
     const form = new FormData();
     for (const file of files) form.append('files', file);
+    if (templateId) form.append('template_id', templateId);
     return requestClient.post<ModelImportPreview>(
       `${importPath(brandId)}-preview`,
       form,

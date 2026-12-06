@@ -71,6 +71,7 @@ class ModelCreate(EntryInput):
     factory_model: EntryText
     brand_model: EntryText
     model_key: EntryKey | None = None
+    product_template_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ModelPatch(EntryPatch):

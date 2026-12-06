@@ -53,6 +53,8 @@ import {
   Select,
   Skeleton,
   Space,
+  TabPane,
+  Tabs,
   Tag,
   theme,
   Tooltip,
@@ -87,10 +89,40 @@ type Target = TargetBrand &
 
 const props = defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{ saved: [] }>();
+const templateTabs = [
+  {
+    key: 'identification',
+    label: 'content-editor.identificationManufacturing',
+    sections: ['summary', 'basic', 'manufacturer', 'representative'],
+  },
+  {
+    key: 'specifications',
+    label: 'content-editor.specificationsOperation',
+    sections: ['specifications'],
+  },
+  {
+    key: 'materials',
+    label: 'content-editor.materialsEnvironment',
+    sections: ['composition', 'substances', 'waste'],
+  },
+  {
+    key: 'safety',
+    label: 'content-editor.safetyCompliance',
+    sections: ['extinguishing', 'safety', 'category', 'declaration', 'reports'],
+  },
+];
+const sectionTab = new Map(
+  templateTabs.flatMap(({ key, sections }) =>
+    sections.map((section) => [section, key] as const),
+  ),
+);
+const ungroupedTabs = [{ key: 'ungrouped', label: '', sections: [] }];
 const router = useRouter();
 const { locale } = useI18n();
 const { token } = theme.useToken();
 const target = shallowRef<Target>();
+const templateMode = computed(() => target.value?.mode === 'template');
+const activeTemplateTab = ref('identification');
 const selectedSection = ref('basic');
 const templateName = ref('');
 const templateDescription = ref('');
@@ -272,6 +304,14 @@ const nav = computed(() => {
   }
   return entries;
 });
+const visibleNav = computed(() =>
+  templateMode.value
+    ? nav.value.filter((item) => {
+        const tab = sectionTab.get(item.key);
+        return !tab || tab === activeTemplateTab.value;
+      })
+    : nav.value,
+);
 const sectionMoveActions = computed(() => {
   const order = form.value?.content.order ?? [];
   const index = order.indexOf(selectedSection.value);
@@ -379,8 +419,10 @@ watch(resources.data, (value) => {
     content: completeContent(value.layout, loaded?.content),
     locale: loaded?.locale ?? 'en',
   };
-  if (!nav.value.some((item) => item.key === selectedSection.value)) {
-    selectedSection.value = form.value.content.order[0] ?? 'summary';
+  if (!visibleNav.value.some((item) => item.key === selectedSection.value)) {
+    selectedSection.value = templateMode.value
+      ? preferredTemplateSection()
+      : (form.value.content.order[0] ?? 'summary');
   }
   baseline.value = signature.value;
   reset();
@@ -485,6 +527,7 @@ function open(record: Target, opener?: HTMLElement) {
         ? document.activeElement
         : undefined));
   target.value = { ...record };
+  activeTemplateTab.value = 'identification';
   selectedSection.value = 'basic';
   bypassDiscard = false;
   launchingPreview = false;
@@ -507,6 +550,22 @@ function loadModelContent(draft: ModelContentDraft) {
   modelNames.value = { brand_model, factory_model };
   initialModelIdentity.value = { brand_model, factory_model, version };
   hasSavedModelContent.value = draft.has_saved_content;
+}
+
+function preferredTemplateSection() {
+  return (
+    visibleNav.value.find(({ key, number }) => number && sectionTab.has(key))
+      ?.key ??
+    visibleNav.value[0]?.key ??
+    ''
+  );
+}
+
+function selectTemplateTab(key: string | number) {
+  const tab = templateTabs.find((item) => item.key === key);
+  if (!tab || tab.key === activeTemplateTab.value) return;
+  activeTemplateTab.value = tab.key;
+  selectedSection.value = preferredTemplateSection();
 }
 
 function moveSection(offset: number, event: MouseEvent) {
@@ -568,6 +627,9 @@ function confirmSectionRemoval(key: string) {
       if (current?.content !== content || editorDisabled.value) return;
       const position = content.order.indexOf(key);
       if (position === -1) return;
+      const navPosition = visibleNav.value.findIndex(
+        (item) => item.key === key,
+      );
       if (layout.value?.sections.some((item) => item.key === key)) {
         content.removed_sections = [...(content.removed_sections ?? []), key];
         delete content.sections[key];
@@ -587,8 +649,13 @@ function confirmSectionRemoval(key: string) {
         selectedSection.value === key &&
         !(target.value?.mode === 'model' && key === 'basic')
       ) {
-        selectedSection.value =
-          content.order[position] ?? content.order[position - 1] ?? 'summary';
+        selectedSection.value = templateMode.value
+          ? (visibleNav.value[navPosition]?.key ??
+            visibleNav.value[navPosition - 1]?.key ??
+            '')
+          : (content.order[position] ??
+            content.order[position - 1] ??
+            'summary');
       }
     },
   });
@@ -848,128 +915,164 @@ defineExpose({
             ></template
           >
         </Alert>
-        <div class="content-fields-layout grid items-start gap-4 p-5">
-          <nav
-            class="content-navigation grid gap-1"
-            :aria-label="$t('content-editor.sectionNavigation')"
+        <component
+          :is="templateMode ? Tabs : 'div'"
+          v-bind="
+            templateMode
+              ? {
+                  activeKey: activeTemplateTab,
+                  destroyInactiveTabPane: true,
+                  onChange: selectTemplateTab,
+                  class: 'content-template-tabs',
+                }
+              : {}
+          "
+        >
+          <component
+            v-for="tab in templateMode ? templateTabs : ungroupedTabs"
+            :is="templateMode ? TabPane : 'div'"
+            :key="tab.key"
+            :tab="templateMode ? $t(tab.label) : undefined"
           >
-            <div
-              v-for="item in nav"
-              :key="item.key"
-              class="content-navigation-item relative min-w-0 max-w-full rounded-md"
-              :class="{
-                'content-navigation-item-sortable':
-                  item.number &&
-                  selectedSection === item.key &&
-                  !editorDisabled,
-                'bg-primary/10': selectedSection === item.key,
-                'hover:bg-muted': selectedSection !== item.key,
-              }"
+            <p
+              v-if="templateMode"
+              class="mb-0 px-5 pt-3 text-xs text-muted-foreground"
             >
-              <button
-                type="button"
-                :aria-current="
-                  selectedSection === item.key ? 'true' : undefined
-                "
-                class="content-navigation-label flex w-full items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
-                :class="{
-                  'font-semibold text-primary': selectedSection === item.key,
-                }"
-                @click="selectedSection = item.key"
+              {{ $t('content-editor.templateTabOrder') }}
+            </p>
+            <div class="content-fields-layout grid items-start gap-4 p-5">
+              <nav
+                class="content-navigation grid gap-1"
+                :aria-label="$t('content-editor.sectionNavigation')"
               >
-                <span v-if="item.number" class="w-5 shrink-0 tabular-nums">{{
-                  item.number
-                }}</span>
-                <span class="min-w-0 break-words">
-                  {{ item.label }}
-                  <span
-                    v-if="item.visible === false"
-                    class="ml-1 text-xs text-muted-foreground"
-                    >{{ $t('content-editor.hidden') }}</span
-                  >
-                </span>
-              </button>
-              <div
-                v-if="
-                  selectedSection === item.key && item.number && !editorDisabled
-                "
-                class="absolute end-1.5 top-1/2 flex -translate-y-1/2 gap-0.5"
-              >
-                <Tooltip
-                  v-for="action in sectionMoveActions"
-                  :key="action.offset"
-                  :title="action.label"
-                  :trigger="['hover', 'focus']"
+                <div
+                  v-for="item in visibleNav"
+                  :key="item.key"
+                  class="content-navigation-item relative min-w-0 max-w-full rounded-md"
+                  :class="{
+                    'content-navigation-item-sortable':
+                      item.number &&
+                      selectedSection === item.key &&
+                      !editorDisabled,
+                    'bg-primary/10': selectedSection === item.key,
+                    'hover:bg-muted': selectedSection !== item.key,
+                  }"
                 >
                   <button
                     type="button"
-                    :aria-label="action.label"
-                    :aria-disabled="action.disabled || undefined"
-                    class="inline-flex size-6 items-center justify-center rounded text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                    :class="
-                      action.disabled
-                        ? 'cursor-not-allowed opacity-45'
-                        : 'hover:bg-primary/15'
+                    :aria-current="
+                      selectedSection === item.key ? 'true' : undefined
                     "
-                    @click="moveSection(action.offset, $event)"
+                    class="content-navigation-label flex w-full items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
+                    :class="{
+                      'font-semibold text-primary':
+                        selectedSection === item.key,
+                    }"
+                    @click="selectedSection = item.key"
                   >
-                    <component
-                      :is="action.icon"
-                      aria-hidden="true"
-                      class="size-4"
-                    />
+                    <span
+                      v-if="item.number"
+                      class="w-5 shrink-0 tabular-nums"
+                      >{{ item.number }}</span
+                    >
+                    <span class="min-w-0 break-words">
+                      {{ item.label }}
+                      <span
+                        v-if="item.visible === false"
+                        class="ml-1 text-xs text-muted-foreground"
+                        >{{ $t('content-editor.hidden') }}</span
+                      >
+                    </span>
                   </button>
-                </Tooltip>
-                <Tooltip
-                  :title="$t('content-editor.removeSection')"
-                  :trigger="['hover', 'focus']"
+                  <div
+                    v-if="
+                      selectedSection === item.key &&
+                      item.number &&
+                      !editorDisabled
+                    "
+                    class="absolute end-1.5 top-1/2 flex -translate-y-1/2 gap-0.5"
+                  >
+                    <Tooltip
+                      v-for="action in sectionMoveActions"
+                      :key="action.offset"
+                      :title="action.label"
+                      :trigger="['hover', 'focus']"
+                    >
+                      <button
+                        type="button"
+                        :aria-label="action.label"
+                        :aria-disabled="action.disabled || undefined"
+                        class="inline-flex size-6 items-center justify-center rounded text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                        :class="
+                          action.disabled
+                            ? 'cursor-not-allowed opacity-45'
+                            : 'hover:bg-primary/15'
+                        "
+                        @click="moveSection(action.offset, $event)"
+                      >
+                        <component
+                          :is="action.icon"
+                          aria-hidden="true"
+                          class="size-4"
+                        />
+                      </button>
+                    </Tooltip>
+                    <Tooltip
+                      :title="$t('content-editor.removeSection')"
+                      :trigger="['hover', 'focus']"
+                    >
+                      <button
+                        type="button"
+                        :aria-label="$t('content-editor.removeSection')"
+                        class="inline-flex size-6 items-center justify-center rounded text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive"
+                        @click="confirmSectionRemoval(item.key)"
+                      >
+                        <SquareMinus aria-hidden="true" class="size-4" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+                <Button
+                  v-if="!editorDisabled"
+                  size="small"
+                  class="mt-2"
+                  :disabled="form.content.custom_sections.length >= 20"
+                  @click="addSection"
+                  ><template #icon
+                    ><Plus aria-hidden="true" class="size-4" /></template
+                  >{{ $t('content-editor.addSection') }}</Button
                 >
-                  <button
-                    type="button"
-                    :aria-label="$t('content-editor.removeSection')"
-                    class="inline-flex size-6 items-center justify-center rounded text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive"
-                    @click="confirmSectionRemoval(item.key)"
-                  >
-                    <SquareMinus aria-hidden="true" class="size-4" />
-                  </button>
-                </Tooltip>
+              </nav>
+              <div v-if="selectedSection" class="min-w-0 space-y-3">
+                <ModelIdentificationFields
+                  v-if="model && modelNames && selectedSection === 'basic'"
+                  v-model:names="modelNames"
+                  v-model:hidden="form.content.basic_hidden"
+                  :brand-name="
+                    resources.data.value?.publicBrandName ?? target.brandCode
+                  "
+                  :disabled="editorDisabled"
+                  :model="model"
+                />
+                <ContentSectionForm
+                  v-model="form.content"
+                  v-model:attachments="form.attachments"
+                  :active="selectedSection"
+                  :basic="form.basic_info"
+                  :brand-id="target.brandId"
+                  :brand-name="target.brandName"
+                  :disabled="editorDisabled"
+                  :grouped="templateMode"
+                  :identity="editorIdentity"
+                  :layout="layout"
+                />
               </div>
+              <p v-else class="m-0 text-sm text-muted-foreground">
+                {{ $t('content-editor.emptyTemplateTab') }}
+              </p>
             </div>
-            <Button
-              v-if="!editorDisabled"
-              size="small"
-              class="mt-2"
-              :disabled="form.content.custom_sections.length >= 20"
-              @click="addSection"
-              ><template #icon
-                ><Plus aria-hidden="true" class="size-4" /></template
-              >{{ $t('content-editor.addSection') }}</Button
-            >
-          </nav>
-          <div class="min-w-0 space-y-3">
-            <ModelIdentificationFields
-              v-if="model && modelNames && selectedSection === 'basic'"
-              v-model:names="modelNames"
-              v-model:hidden="form.content.basic_hidden"
-              :brand-name="
-                resources.data.value?.publicBrandName ?? target.brandCode
-              "
-              :disabled="editorDisabled"
-              :model="model"
-            />
-            <ContentSectionForm
-              v-model="form.content"
-              v-model:attachments="form.attachments"
-              :active="selectedSection"
-              :basic="form.basic_info"
-              :brand-id="target.brandId"
-              :brand-name="target.brandName"
-              :disabled="editorDisabled"
-              :identity="editorIdentity"
-              :layout="layout"
-            />
-          </div>
-        </div>
+          </component>
+        </component>
       </div>
       <aside
         class="content-preview flex min-h-0 min-w-0 flex-col border-l border-border bg-muted/45"
@@ -1084,6 +1187,10 @@ defineExpose({
 .content-workspace {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(355px, 35%);
+}
+.content-template-tabs :deep(.ant-tabs-nav) {
+  margin-bottom: 0;
+  padding-inline: 1.25rem;
 }
 .content-fields-layout {
   grid-template-columns: minmax(178px, 213px) minmax(0, 1fr);

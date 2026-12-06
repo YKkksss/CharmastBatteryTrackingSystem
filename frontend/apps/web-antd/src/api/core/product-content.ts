@@ -130,6 +130,14 @@ export const contentApi = {
       },
     );
   },
+  async templateOptions(
+    brand: string,
+    q: string,
+    signal: AbortSignal,
+  ): Promise<{ label: string; value: string }[]> {
+    const { items } = await contentApi.templates(brand, q, 1, 50, signal);
+    return items.map(({ id, name }) => ({ label: name, value: id }));
+  },
   template(brand: string, id: string, signal: AbortSignal) {
     return requestClient.get<TemplateDraft>(
       `${templatesPath(brand)}/${encodeURIComponent(id)}`,

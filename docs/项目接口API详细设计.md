@@ -197,7 +197,7 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | --- | --- | --- | --- | --- | --- |
 | D01 | GET | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `q,status,sort,page,page_size` | 200 Model 列表，可按工厂或品牌型号搜索。 |
 | D01A | GET | `/api/v1/catalog/models` | staff / 紧急 | `q,status,sort,page,page_size` | 200 全部品牌的 Model 列表，统一排序和分页。与 D01 都返回 `brand_id,brand_code,brand_name`，支持按工厂型号、品牌型号、颜色搜索。 |
-| D02 | POST | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `factory_model,brand_model`，可选稳定 `model_key`，幂等键 | 201 Model，初始化型号默认资料，取本品牌有效模板。 |
+| D02 | POST | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `factory_model,brand_model`，可选 `model_key` 和同品牌 `product_template_id`，幂等键 | 201 Model。选用产品资料模板时，复制当前修订为独立的型号扫码资料草稿。 |
 | D03 | GET | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急 | 路径 ID | 200 Model 及 ETag，附颜色数量和默认资料 ID。 |
 | D04 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急；归档 admin | `factory_model,brand_model,status`，If-Match，归档理由 | 200 Model。保持 `model_key`，展示变更纳入待审资料；归档复核经营及路由保护。 |
 | D05 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants` | staff / 紧急 | `q,status`、分页 | 200 Variant 列表。 |
@@ -259,14 +259,16 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | POST | `/brands/{brand}/models/{model}/draft/content-preview` | 用提交的资料渲染内部预览，返回 `html`。优先采用 `model_identity` 里的拟改品牌型号和工厂型号，省略时读取已保存的型号。批号、颜色及制造年月使用空占位。 |
 | GET | `/brands/{brand}/models/{model}/scan-page-preview` | 读取已保存的型号资料并按消费者页面版式返回完整 `html`。预览保留可见栏目，用字段名与占位符展示空字段，遵循保存的显隐及移除配置。型号级预览省略具体批次身份。 |
 | POST | `/brands/{brand}/models/{model}/copy` | 复制型号、颜色和资料至同品牌的新可编辑型号。需要 `Idempotency-Key`，成功返回 201 及新型号资料。独立生成型号与颜色标识，引用原资料的文件版本。批次、链接与发布历史归属原型号。 |
-| POST | `/brands/{brand}/models/import-preview` | 以 multipart 的 `files` 字段提交 `.xlsx`。按甲方样表读取 A 至 C 列的分组、字段和填写值。返回型号资料、来源 `filename,sheet,row`、提示及错误，供员工核对。 |
-| POST | `/brands/{brand}/models/import-validate` | 接收待确认的 `items`，核对补录后的型号和资料，并按来源返回问题。 |
-| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。全部有效时同事务创建型号及对应扫码资料草稿，返回所创建型号及其来源。 |
+| POST | `/brands/{brand}/models/import-preview` | 以 multipart 的 `files` 字段提交 `.xlsx`，可附同品牌 `template_id`。按甲方样表读取 A 至 C 列。返回各条 `items` 的来源 `filename,sheet,row`、合并后的资料与附件、提示及错误。选用模板时另返回 `template` 的 `id,name,version` 和各条的 `template_revision_id`。 |
+| POST | `/brands/{brand}/models/import-validate` | 接收待确认的 `items`，核对补录后的型号、资料和所用的 `template_revision_id`，按来源返回问题。 |
+| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。沿用预检查中的 `template_revision_id`，同事务创建型号及独立的扫码资料草稿，返回所创建型号及其来源。 |
 | GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
 | POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
 | POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |
 
 编辑记录包含 `locale`、`basic_info`、`content` 和 `attachments`。`content` 存储各栏显隐、字段、稳定明细标识、排序、自定义栏目及可选的 `removed_sections`。后者记录已删除的预设栏目，旧草稿省略该字段时仍保留完整预设。附件引用同品牌授权的文件版本，产品图和符号图需为图片，符合性声明文件需为 PDF。隐藏栏目保留草稿资料。删除栏目会同步移出排序及当前草稿的栏目字段，通过编辑器删除时也会移除该栏的草稿附件引用。
+
+Excel 导入以表中有效的非空值为准，空项沿用模板资料，型号字段仍需通过导入校验。新建或导入的型号保留模板修订来源和该版本的附件引用。后续编辑模板时，已经复制的型号资料与已经建档的批次继续使用各自独立保存的版本。
 
 编辑器的预览接口跟随当前品牌的消费者页版式，保留可见栏目的空字段与空栏目占位。输入中的不完整 HTTPS 地址可作为文字预览，保存时仍按完整地址校验。正式发布使用同一渲染器读取已确认的版本，并省略未公开或没有可展示内容的栏目。当前接入中文和英文原文编辑，完整 25 语任务按 §4.2 实施。
 

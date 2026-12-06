@@ -13,7 +13,7 @@ from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_not_found, match_version, write_brand_audit
 from app.modules.catalog.entry_content import (
     BASIC_FIELDS, adopted_source, basic_info_view, create_entry_subject, entry_draft,
-    model_defaults_view, save_basic_info, save_entry_basics, source_view,
+    model_defaults_view, read_product_template_source, save_basic_info, save_entry_basics, source_view,
 )
 from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelPatch, NamedQuery, PageQuery, VariantCreate, VariantPatch
 from app.modules.catalog.identity import candidate_duplicate_key, parse_manufacture_month
@@ -95,8 +95,8 @@ BATCH = Entry(
     ) END AS route, {BATCH_PUBLICATION_STATE} AS published_state, 'draft'::text AS draft_state,
     CASE WHEN inherited.id IS NOT NULL THEN jsonb_build_object(
         'kind', CASE WHEN revision.variant_source_revision_id IS NOT NULL THEN 'variant_default'
-                     WHEN revision.product_template_source_revision_id IS NOT NULL THEN 'product_template'
                      WHEN revision.model_source_revision_id IS NOT NULL THEN 'model_default'
+                     WHEN revision.product_template_source_revision_id IS NOT NULL THEN 'product_template'
                      ELSE 'brand_template' END,
         'revision_id', inherited.id, 'version', inherited.revision_no
     ) END AS source,
@@ -124,8 +124,8 @@ BATCH = Entry(
       ON revision.brand_id = s.brand_id AND revision.subject_id = s.id AND revision.id = s.draft_revision_id
     LEFT JOIN public.content_revisions inherited
       ON inherited.brand_id = s.brand_id
-      AND inherited.id = COALESCE(revision.variant_source_revision_id, revision.product_template_source_revision_id,
-                                  revision.model_source_revision_id,
+      AND inherited.id = COALESCE(revision.variant_source_revision_id, revision.model_source_revision_id,
+                                  revision.product_template_source_revision_id,
                                   revision.template_revision_id)
     LEFT JOIN public.app_users owner ON owner.id = e.owner_id
     LEFT JOIN public.batch_routes link ON link.brand_id = e.brand_id AND link.batch_id = e.id AND link.kind = 'primary'
@@ -433,15 +433,23 @@ async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
 
 async def insert_entry(
     connection, entry: Entry, brand_id: UUID, parent_id: UUID | None,
-    body: ModelCreate | VariantCreate | BatchCreate, actor: UUID,
+    body: ModelCreate | VariantCreate | BatchCreate, actor: UUID, *, template_snapshot: dict | None = None,
 ) -> UUID:
     values = {"brand_id": brand_id, "updated_by": actor}
     model_id = None
     variant_id = None
     basic_info = None
+    source = None
     if entry is MODEL:
         values.update(factory_model=body.factory_model, brand_model=body.brand_model,
                       model_key=body.model_key or f"m-{uuid4().hex}")
+        if body.product_template_id is not None:
+            source = template_snapshot or await read_product_template_source(
+                connection, brand_id, template_id=body.product_template_id,
+            )
+            if source is None:
+                raise resource_not_found()
+            values["product_template_id"] = body.product_template_id
     elif entry is VARIANT:
         model_id = parent_id
         await check_parent(connection, MODEL, brand_id, parent_id, write=True)
@@ -458,7 +466,8 @@ async def insert_entry(
         )
         if body.basic_info is not None:
             basic_info = body.basic_info.overrides_for_draft()
-    source = await adopted_source(connection, brand_id, model_id, variant_id)
+    if source is None:
+        source = await adopted_source(connection, brand_id, model_id, variant_id)
     if isinstance(body, BatchCreate) and "expected_source_revision_id" in body.model_fields_set:
         actual = source["id"] if source else None
         if body.expected_source_revision_id != actual:

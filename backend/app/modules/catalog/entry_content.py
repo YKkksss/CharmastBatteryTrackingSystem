@@ -102,6 +102,28 @@ async def adopted_source(
         return await cursor.fetchone()
 
 
+async def read_product_template_source(
+    connection, brand_id: UUID, *, template_id: UUID | None = None, revision_id: UUID | None = None,
+) -> dict | None:
+    if revision_id is None:
+        match = "t.id = %s AND r.id = s.effective_revision_id"
+        identifier = template_id
+    else:
+        match = "r.id = %s"
+        identifier = revision_id
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(f"""
+            SELECT s.subject_kind, r.id, r.revision_no, r.schema_version, r.source_locale,
+                   r.source_data, r.logo_file_id, r.template_revision_id, r.model_source_revision_id,
+                   t.id AS product_template_id, t.name AS template_name
+            FROM public.product_content_templates t
+            JOIN public.content_subjects s ON s.brand_id = t.brand_id AND s.product_template_id = t.id
+            JOIN public.content_revisions r ON r.brand_id = s.brand_id AND r.subject_id = s.id
+            WHERE t.brand_id = %s AND s.subject_kind = 'product_template' AND {match}
+        """, (brand_id, identifier))
+        return await cursor.fetchone()
+
+
 def source_view(source: dict | None) -> dict | None:
     if source is None:
         return None
@@ -137,7 +159,7 @@ async def create_entry_subject(
         model_source_id=snapshot.get("id" if source_kind == "model_default" else "model_source_revision_id"),
         variant_source_id=snapshot.get("id") if source_kind == "variant_default" else None,
         product_source_id=snapshot.get("id" if source_kind == "product_template" else "product_template_source_revision_id"),
-        inherited_refs_from=snapshot.get("id"),
+        inherited_refs_from=snapshot.get("id"), adopt=kind == "model_default" and source_kind == "product_template",
     )
 
 
