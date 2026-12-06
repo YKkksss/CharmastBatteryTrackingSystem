@@ -25,7 +25,9 @@ def item(filename, row, factory_model, brand_model):
     return {
         "filename": filename, "sheet": "识别与制造", "row": row,
         "factory_model": factory_model, "brand_model": brand_model, "locale": "en",
-        "basic_info": {"rated_capacity": "5000 mAh", "product_name": "Reference battery"},
+        "brand_hint": "charmast", "batch_number": "00AbC-7", "manufacture_month": "2026-12", "color_names": [],
+        "basic_info": {"rated_capacity": "5000 mAh", "product_name": "Reference battery",
+                       "battery_category": "Portable", "manufacture_location": "Dongguan"},
         "content": {"sections": {"manufacturer": {"fields": {"name": {"value": "Example factory"}}}}},
     }
 
@@ -34,22 +36,59 @@ def confirmed(row):
     return {key: value for key, value in row.items() if key not in {"warnings", "errors", "attachments"}}
 
 
+def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            path = f"{BRANDS}/{brand['id']}/models"
+            minimal = item("battery.xlsx", 5, "", "M1")
+            minimal.pop("factory_model")
+            minimal.pop("color_names")
+            minimal["basic_info"].pop("rated_capacity")
+            minimal["content"] = {}
+            invalid = []
+            for index, (field, value) in enumerate([
+                ("brand_hint", ""), ("brand_model", ""), ("battery_category", ""), ("product_name", ""),
+                ("manufacture_location", ""), ("batch_number", ""), ("manufacture_month", ""),
+                ("manufacture_month", "2026-13"), ("batch_number", "A\nB"), ("color_names", ["红", "红"]),
+                ("color_names", ["黑/白"]), ("color_names", ["白", ""]), ("color_names", ["黑、白"]),
+            ], start=1):
+                record = deepcopy(minimal)
+                record.update(sheet=f"产品{index}", brand_model=f"M-{index}")
+                target = record["basic_info"] if field in record["basic_info"] else record
+                target[field] = value
+                invalid.append(record)
+            selection = {"items": [minimal, *invalid]}
+            validation = await response_data(await client.post(f"{path}/import-validate", json=selection))
+            first, *failed = validation["items"]
+            assert not first["errors"] and all(row["errors"] for row in failed)
+            blocked = await client.post(f"{path}/import", json=selection, headers={"Idempotency-Key": uuid4().hex})
+            assert blocked.status_code == 409 and blocked.json()["details"]["items"] == failed
+            assert (await response_data(await client.get(path)))["total"] == 0
+            result = await response_data(await client.post(
+                f"{path}/import", json={"items": [minimal]}, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            assert result["items"][0]["batch_ids"] == []
+
+    run(check())
+
+
 def test_import_downloadable_template_matches_brand_and_saves_representatives(database_dsn):
     templates = Path(__file__).resolve().parents[2] / "frontend/apps/web-antd/public/templates"
     workbook = load_workbook(templates / "欧盟电池法信息导入模板-空白版.xlsx")
     sheet = workbook.active
     assert len(workbook.worksheets) == 1 and all(cell.value is None for cell in sheet["C"][3:])
     for row, value in {
-        4: "VEGER", 5: "V100", 7: "Portable", 8: "Power bank", 9: "B001", 11: "2026-12",
-        12: "Manufacturer", 14: "contact@example.org", 15: "https://example.org",
-        16: "EU business", 17: "Paris", 18: "eu@example.org",
-        19: "UK business", 20: "London", 21: "uk@example.org", 22: "3.7V",
-        23: "5000 mAh", 24: "18.5 Wh", 30: "Hg 0%", 36: "https://example.org", 39: "内部备注",
+        4: "VEGER", 5: "V100", 7: "Portable", 8: "Power bank", 9: "001aB", 10: "Dongguan", 11: "2026-12",
+        12: "黑/白/蓝", 13: "Manufacturer", 15: "contact@example.org", 16: "https://example.org",
+        17: "EU business", 18: "Paris", 19: "eu@example.org",
+        20: "UK business", 21: "London", 22: "uk@example.org", 23: "3.7V",
+        24: "5000 mAh", 25: "18.5 Wh", 31: "Hg 0%", 37: "https://example.org", 40: "内部备注",
     }.items():
         sheet[f"C{row}"] = value
 
     async def check():
-        async with brand_client(database_dsn) as (client, _):
+        async with brand_client(database_dsn) as (client, user_id):
             brand = await brand_row(client, "veger")
             other = await brand_row(client, "charmast")
             models = f"{BRANDS}/{brand['id']}/models"
@@ -62,7 +101,9 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             data = await preview()
             assert data["brand_id"] == brand["id"] and not data["files"]
             row, = data["items"]
-            assert not row["errors"] and len(row["warnings"]) == 3
+            assert not row["errors"] and len(row["warnings"]) == 1
+            assert row["color_names"] == ["黑", "白", "蓝"]
+            assert row["batch_number"] == "001aB" and row["manufacture_month"] == "2026-12"
             assert row["factory_model"] == "" and row["brand_model"] == "V100"
             mismatch = await preview(f"{other_models}/import-preview")
             assert "C4" in mismatch["items"][0]["errors"][0]
@@ -72,7 +113,7 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             sheet["C4"] = None
             missing = await preview()
             assert not missing.get("brand_id") and "C4" in missing["items"][0]["errors"][0]
-            assert not (await preview(f"{models}/import-preview"))["items"][0]["errors"]
+            assert "C4" in (await preview(f"{models}/import-preview"))["items"][0]["errors"][0]
             sheet["C4"] = "unknown-brand"
             unknown = await preview()
             assert not unknown.get("brand_id") and "未匹配" in unknown["items"][0]["errors"][0]
@@ -85,24 +126,48 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             second["C4"] = "veger"
             second["C5"] = None
             second["C6"] = "0077"
-            second["C15"] = "not a website"
+            second["C16"] = "not a website"
             invalid = await preview()
             assert not invalid["items"][0]["errors"]
             problems = " ".join(invalid["items"][1]["errors"])
-            assert "C5" in problems and "C15" in problems
+            assert "C5" in problems and "C16" in problems
             assert (await client.get(models)).json()["data"]["total"] == 0
 
             second["C5"] = "V101"
-            second["C15"] = None
+            second["C16"] = None
+            second["C12"] = None
             valid = await preview()
             assert all(not entry["errors"] for entry in valid["items"])
             items = [confirmed(entry) for entry in valid["items"]]
-            imported = await response_data(await client.post(
-                f"{models}/import", json={"items": items}, headers={"Idempotency-Key": uuid4().hex},
-            ), 201)
+            key = {"Idempotency-Key": uuid4().hex}
+            imported = await response_data(await client.post(f"{models}/import", json={"items": items}, headers=key), 201)
+            replay = await response_data(await client.post(f"{models}/import", json={"items": items}, headers=key), 201)
+            assert replay == imported
             assert imported["total"] == 2 and imported["items"][1]["factory_model"] == "0077"
             model_id = imported["items"][0]["model_id"]
             saved = await response_data(await client.get(f"{models}/{model_id}/draft/content"))
+            imported_batches = imported["items"][0]["batch_ids"]
+            assert len(set(imported_batches)) == 3
+            assert not imported["items"][1]["batch_ids"]
+            pending_id = imported["items"][1]["model_id"]
+            pending = await response_data(await client.get(f"{models}/{pending_id}"))
+            assert pending["import_batch_code"] == "001aB" and pending["import_manufacture_month"] == "2026-12"
+            assert not pending["color_names"]
+            variants = await response_data(await client.get(f"{models}/{model_id}/variants"))
+            assert variants["total"] == 3 and all(v["batch_count"] == 1 for v in variants["items"])
+            by_color = {variant["color_name"]: variant["id"] for variant in variants["items"]}
+            assert set(by_color) == {"黑", "白", "蓝"}
+            batches = f"{BRANDS}/{brand['id']}/batches"
+            assert (await response_data(await client.get(batches)))["total"] == 3
+            for color, batch_id in zip(row["color_names"], imported_batches, strict=True):
+                content = await response_data(await client.get(f"{batches}/{batch_id}/draft/content"))
+                batch = content["batch"]
+                assert batch["model_id"] == model_id and batch["variant_id"] == by_color[color]
+                assert batch["batch_code"] == "001aB" and batch["manufacture_month"] == "2026-12"
+                assert batch["usage_class"] == "production" and batch["owner_id"] == str(user_id)
+                assert batch["published_state"] == "unpublished"
+                assert batch["source"]["revision_id"] == saved["revision_id"]
+                assert content["basic_info"] == saved["basic_info"] and content["content"] == saved["content"]
             assert saved["basic_info"]["rated_voltage"] == "3.7V"
             sections = saved["content"]["sections"]
             assert sections["representative"]["fields"]["email"]["value"] == "eu@example.org"
@@ -125,6 +190,8 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
         (None, "制造商注册地址", " "), ("欧盟授权代表", "名称", "Excel representative"),
         ("化学成分", "电芯型号及供应商 (Cell Model & Supplier)", "Excel note"),
         (None, "临界原材料", None),
+        ("品牌", "内部名称", "charmast"), ("基本标识", "电池类别", "Portable"), (None, "产地", "Dongguan"),
+        (None, "批次/序列号", "001-B"), (None, "生产日期", "2026-12"), (None, "本批次生产颜色", "银"),
     ):
         sheet.append(cells)
     book = workbook_bytes(workbook)
@@ -172,7 +239,8 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             row = preview["items"][0]
             assert row["errors"] == []
             assert row["locale"] == "zh-CN"
-            assert row["basic_info"] == {"rated_capacity": "5000 mAh", "product_name": "导入电池"}
+            assert row["basic_info"] == {"rated_capacity": "5000 mAh", "product_name": "导入电池",
+                                         "battery_category": "Portable", "manufacture_location": "Dongguan"}
             assert row["content"]["basic_hidden"] == ["product_name"]
             assert row["content"]["order"] == template["content"]["order"]
             assert row["attachments"] == template["attachments"]
@@ -187,6 +255,12 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             assert row["content"]["sections"]["representative"]["visible"] is False
             assert not row["content"]["custom_sections"]
             assert row["warnings"] and row["template_revision_id"] == template["revision_id"]
+            sheet["C4"] = None
+            missing = await response_data(await client.post(
+                f"{models}/import-preview", data=preview_input["data"], files={"files": ("missing.xlsx", workbook_bytes(workbook))},
+            ))
+            missing_row, = missing["items"]
+            assert "C4" in " ".join(missing_row["errors"]) and not missing_row["basic_info"].get("product_name")
 
             edited = deepcopy(source)
             edited["basic_info"]["rated_capacity"] = "9500 mAh"
@@ -205,6 +279,10 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             ), 201)
             imported_path = f"{models}/{imported['items'][0]['model_id']}"
             saved = await response_data(await client.get(f"{imported_path}/draft/content"))
+            batch_id, = imported["items"][0]["batch_ids"]
+            batch = await response_data(await client.get(f"{prefix}/batches/{batch_id}/draft/content"))
+            assert batch["attachments"] == saved["attachments"] and batch["basic_info"] == saved["basic_info"]
+            assert batch["batch"]["source"]["revision_id"] == saved["revision_id"]
             assert saved["model"]["product_template_id"] == template["id"]
             assert saved["basic_info"] == row["basic_info"] and saved["attachments"] == row["attachments"]
             assert saved["content"]["sections"]["manufacturer"] == manufacturer
@@ -252,9 +330,9 @@ def test_import_preview_is_read_only_and_confirm_saves_models_with_scan_drafts(d
             rows[0]["brand_model"] = ""
             missing = await client.post(f"{models}/import", json={"items": rows}, headers={"Idempotency-Key": uuid4().hex})
             assert missing.status_code == 409
-            assert missing.json()["details"]["items"] == [{
-                "filename": "first.xlsx", "sheet": "识别与制造", "row": 10, "errors": ["请填写品牌型号。"],
-            }]
+            issue, = missing.json()["details"]["items"]
+            assert (issue["filename"], issue["sheet"], issue["row"]) == ("first.xlsx", "识别与制造", 10)
+            assert "品牌型号" in issue["errors"][0]
             assert (await client.get(models)).json()["data"]["total"] == 0
 
             rows[0]["brand_model"] = "PB-100"
@@ -338,6 +416,7 @@ def test_import_rolls_back_after_partial_write_and_allows_retry(database_dsn, mo
             brand = await brand_row(client, "charmast")
             models = f"{BRANDS}/{brand['id']}/models"
             rows = [item("products.xlsx", 4, "A", "PB-100"), item("products.xlsx", 22, "B", "PB-200")]
+            rows[0]["color_names"] = ["蓝", "白"]
             key = {"Idempotency-Key": uuid4().hex}
             failed = await client.post(f"{models}/import", json={"items": rows}, headers=key)
             assert failed.status_code == 409
@@ -345,9 +424,12 @@ def test_import_rolls_back_after_partial_write_and_allows_retry(database_dsn, mo
             assert (await client.get(models)).json()["data"]["total"] == 0
             with psycopg.connect(database_dsn) as connection:
                 assert connection.execute("SELECT count(*) FROM public.audit_events WHERE action = 'model_create'").fetchone() == (0,)
+                assert connection.execute("SELECT count(*) FROM public.production_batches").fetchone() == (0,)
+                assert connection.execute("SELECT count(*) FROM public.model_variants").fetchone() == (0,)
 
             retry = await client.post(f"{models}/import", json={"items": rows}, headers=key)
             assert retry.status_code == 201, retry.text
             assert retry.json()["data"]["total"] == 2
+            assert len(retry.json()["data"]["items"][0]["batch_ids"]) == 2
 
     run(check())

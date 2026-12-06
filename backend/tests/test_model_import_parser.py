@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from io import BytesIO
 
 import pytest
@@ -23,7 +24,7 @@ def test_excel_model_import_maps_only_the_first_three_columns():
     main.append(["产品信息", "内部型号 (Model)", "A101/销售称呼", None, None, "禁止读取", "禁止读取"])
     main.append([None, "商品名称 (Product Name)", "便携电池\nPortable battery"])
     main.append([None, "额定能量 (Rated Energy, Wh)", 38.5])
-    main.append([None, "批次/序列号 (Batch/Serial No.)", "不导入的批号"])
+    main.append([None, "批次/序列号 (Batch/Serial No.)", "0007-Ab"])
     main.append(["制造商", "制造商名称 (Manufacturer Name)", "便携电池厂"])
     main.append(["欧盟授权代表", "名称  Name)", "服务公司"])
     main.append([None, "自定义字段 (Custom field)", "保留的原值"])
@@ -56,7 +57,9 @@ def test_excel_model_import_maps_only_the_first_three_columns():
     assert pending["fields"][0]["value"] == "保留的原值"
     assert pending["fields"][0]["visible"] is False
     encoded = json.dumps(first, ensure_ascii=False)
-    assert "不导入的批号" not in encoded
+    assert first["batch_number"] == "0007-Ab"
+    assert first["color_names"] == []
+    assert "0007-Ab" not in json.dumps(first["content"])
     assert "不创建的颜色" not in encoded
     assert "https://example.com/do-not-import" not in encoded
     assert "禁止读取" not in encoded
@@ -88,11 +91,10 @@ def test_mismatched_fields_are_kept_out_of_public_sections():
     pending, = result["content"]["custom_sections"]
     assert pending["visible"] is False
     assert len(pending["fields"]) == 3
-    assert len(result["errors"]) == 3
-    assert all("疑似填入" in error for error in result["errors"])
+    assert sum("疑似填入" in error for error in result["errors"]) == 3
 
 
-def test_import_reports_location_for_each_bad_cell_and_ignores_batch_data():
+def test_import_reports_location_for_each_bad_cell_and_reads_batch_data():
     workbook = Workbook()
     sheet = workbook.active
     sheet.append(["分组", "字段", "填写值"])
@@ -104,9 +106,93 @@ def test_import_reports_location_for_each_bad_cell_and_ignores_batch_data():
     sheet.append(["基本标识", "生产日期", "2026-12"])
     sheet.append([None, "批次/序列号", "A001"])
     sheet.append([None, "QR 码数据载体链接", "https://example.org"])
+    sheet.append(["品牌", "内部名称", "veger"])
+    sheet.append(["基本标识", "产地", "深圳"])
+    sheet.append([None, "商品名称", "电池"])
+    sheet.append([None, "电池类别", "Portable"])
     row, = parse_model_workbook(workbook_bytes(workbook), "示例.xlsx")
     assert [message.split("「")[0].split()[0] for message in row["errors"]] == ["C3", "C4", "C5", "B6"]
-    assert len(row["warnings"]) == 3
+    assert len(row["warnings"]) == 1
+    assert row["batch_number"] == "A001"
+    assert row["manufacture_month"] == "2026-12"
+
+
+def product_sheet():
+    workbook = Workbook()
+    sheet = workbook.active
+    for row in (
+        ["分组", "字段", "填写值"],
+        ["品牌 (Brand)", "内部名称(Name)", "VEGER"],
+        ["基本标识", "内部型号 (Model)", "PB123"],
+        [None, "工厂型号（工厂标识 / Factory Model）", None],
+        [None, "电池类别 (Battery Category)", "Portable"],
+        [None, "商品名称 (Product Name)", "便携电池"],
+        [None, "批次/序列号 (Batch/Serial No.)", 17],
+        [None, "产地 (Place of Manufacture)", "深圳"],
+        [None, "生产日期 (Date of Manufacture)", "2026-12"],
+        [None, "本批次生产颜色 (Production Colors)", None],
+        ["制造商", "制造商名称", None],
+    ):
+        sheet.append(row)
+    sheet["C7"].number_format = "00000"
+    return workbook
+
+
+def test_optional_colors_are_split_in_sheet_order_without_affecting_batch_number():
+    workbook = product_sheet()
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert not row["errors"] and not row["warnings"]
+    assert row["factory_model"] == "" and row["color_names"] == []
+    assert row["batch_number"] == "00017"
+    workbook.active["C10"] = " 黑 / 白/蓝 "
+    workbook.active["C7"] = "00Ab/03"
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert not row["errors"] and not row["warnings"]
+    assert row["color_names"] == ["黑", "白", "蓝"]
+    assert row["batch_number"] == "00Ab/03"
+    assert row["content"] == {"sections": {}}
+
+
+def test_required_excel_values_follow_field_names_and_cells():
+    workbook = product_sheet()
+    sheet = workbook.active
+    for number in [2, 3, 5, 6, 7, 8, 9]:
+        sheet[f"C{number}"] = None
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert len(row["errors"]) == 7
+    assert {message.split()[0] for message in row["errors"]} == {"C2", "C3", "C5", "C6", "C7", "C8", "C9"}
+    sheet.delete_rows(9)
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert "请填写生产日期。" in row["errors"]
+
+
+@pytest.mark.parametrize("value", ["2026/2", "2026.02.28", "2026年2月", "2026年2月5日", 202602, datetime(2026, 2, 28, 10, 15)])
+def test_manufacture_month_handles_common_excel_dates(value):
+    workbook = product_sheet()
+    workbook.active["C9"] = value
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    assert row["manufacture_month"] == "2026-02"
+    assert row["errors"] == []
+
+
+@pytest.mark.parametrize(("cell", "value", "reason"), [
+    ("C9", "2026-02-29", "有效的生产日期"),
+    ("C9", "2026-13", "有效的生产日期"),
+    ("C9", "批号内已包含", "有效的生产日期"),
+    ("C7", "X" * 121, "单行批号"),
+    ("C10", "黑/白/ 黑", "重复"),
+    ("C10", "黑//白", "分隔"),
+    ("C10", "黑、白", "分隔"),
+    ("C10", "黑/白/", "分隔"),
+    ("C10", "红" * 121, "单行文字"),
+    ("C10", "/".join(map(str, range(101))), "最多填写"),
+])
+def test_invalid_batch_fields_block_import_at_the_offending_cell(cell, value, reason):
+    workbook = product_sheet()
+    workbook.active[cell] = value
+    row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
+    error, = row["errors"]
+    assert error.startswith(cell) and reason in error
 
 
 def test_model_parser_rejects_an_invalid_or_empty_workbook():

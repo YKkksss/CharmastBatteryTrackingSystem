@@ -180,10 +180,15 @@ function fieldsSnapshot() {
 
 function fill(batch?: CatalogBatch) {
   editing.value = batch;
-  fields.batchCode = batch?.batch_code ?? '';
+  const imported =
+    !batch && sourceVariant.value?.variant.batch_count === 0
+      ? sourceVariant.value.model
+      : undefined;
+  fields.batchCode = batch?.batch_code ?? imported?.import_batch_code ?? '';
   fields.brandId =
     batch?.brand_id ?? sourceVariant.value?.brand.id ?? props.brand?.id ?? '';
-  fields.manufactureMonth = batch?.manufacture_month;
+  fields.manufactureMonth =
+    batch?.manufacture_month ?? imported?.import_manufacture_month ?? undefined;
   fields.modelId = batch?.model_id ?? sourceVariant.value?.model.id;
   fields.ownerId = batch
     ? (batch.owner_id ?? undefined)

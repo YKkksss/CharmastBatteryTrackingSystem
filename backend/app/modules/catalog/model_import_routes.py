@@ -21,11 +21,14 @@ from app.modules.catalog.brand_support import (
 from app.modules.catalog.brands import BRAND_RELATIONS
 from app.modules.catalog.entry_content import read_product_template_source
 from app.modules.catalog.entry_repository import (
-    MODEL, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, resource_not_found,
+    BATCH, MODEL, VARIANT, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, resource_not_found,
     store_catalog_create_request,
 )
-from app.modules.catalog.entry_schemas import EntryInput, ModelCreate
-from app.modules.catalog.model_import_parser import key_text, parse_model_workbook
+from app.modules.catalog.entry_schemas import BatchCreate, EntryInput, ModelCreate, VariantCreate
+from app.modules.catalog.identity import parse_manufacture_month
+from app.modules.catalog.model_import_parser import (
+    COLOR_DELIMITERS, IDENTITY_TEXT, key_text, parse_model_workbook, required_import_errors,
+)
 from app.modules.catalog.model_import_template import apply_import_template
 from app.modules.catalog.product_content import apply_form
 from app.modules.catalog.product_templates import ContentEdit, append_content, model_content_row
@@ -49,6 +52,9 @@ class ModelImportItem(EntryInput):
     factory_model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
     brand_model: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1024)] = ""
     brand_hint: str | None = Field(default=None, max_length=120, exclude_if=lambda value: value is None)
+    batch_number: str = Field(default="", exclude_if=lambda value: not value)
+    manufacture_month: str = Field(default="", exclude_if=lambda value: not value)
+    color_names: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     locale: Literal["en", "zh-CN"] = "en"
     basic_info: dict = Field(default_factory=dict)
     content: dict = Field(default_factory=dict)
@@ -183,8 +189,8 @@ def resolve_import_brand(rows: list[dict], names: dict[str, set[UUID]]) -> UUID 
             continue
         unresolved = True
         if not hint:
-            errors.append(f"{key} 未填写品牌，请在表中填写或在导入窗口选择品牌。")
-        elif not ids:
+            continue
+        if not ids:
             errors.append(f"{key}「{hint}」未匹配到启用的品牌，请核对品牌名称或代码。")
         else:
             errors.append(f"{key}「{hint}」匹配多个品牌，请在导入窗口指定品牌。")
@@ -192,6 +198,23 @@ def resolve_import_brand(rows: list[dict], names: dict[str, set[UUID]]) -> UUID 
         for row in rows:
             row["errors"].append("同次导入包含多个品牌，请按品牌分开导入。")
     return next(iter(matches)) if len(matches) == 1 and not unresolved else None
+
+
+def import_identity_errors(item: ModelImportItem) -> list[str]:
+    errors = required_import_errors(item.model_dump())
+    if item.batch_number:
+        try:
+            IDENTITY_TEXT.validate_python(item.batch_number)
+        except ValidationError:
+            errors.append("批次/序列号须为 1 至 120 位有效文字，不能包含换行或首尾空格。")
+    if item.manufacture_month:
+        try:
+            parse_manufacture_month(item.manufacture_month)
+        except ValueError:
+            errors.append("生产日期须为有效的 YYYY-MM 格式。")
+    if any("/" in color or COLOR_DELIMITERS.search(color) for color in item.color_names):
+        errors.append("本批次生产颜色须按 / 分隔为独立颜色。")
+    return errors
 
 
 async def validate_items(
@@ -210,7 +233,7 @@ async def validate_items(
     valid: list[tuple[ModelCreate, ContentEdit]] = []
     for index, item in enumerate(items):
         source = preview[index] if preview is not None else {}
-        errors = list(source.get("errors", []))
+        errors = list(source.get("errors", [])) if preview is not None else import_identity_errors(item)
         model_cell = source.get("model_cell") or f"C{item.row}"
         if brand_id and item.brand_hint and brand_id not in (names or {}).get(key_text(item.brand_hint), set()):
             errors.append(f"{source.get('brand_cell') or '品牌'}「{item.brand_hint}」与所选品牌不一致，请核对表内品牌或重新选择。")
@@ -218,16 +241,18 @@ async def validate_items(
         try:
             model = ModelCreate(
                 factory_model=item.factory_model, brand_model=item.brand_model, product_template_id=template_id,
+                color_names=item.color_names,
             )
         except ValidationError as exc:
             labels = {"factory_model": "工厂型号", "brand_model": "品牌型号"}
             for failure in exc.errors(include_input=False, include_context=False, include_url=False):
                 key = failure["loc"][0]
-                label = labels[key]
-                if not getattr(item, key):
-                    errors.append(f"{model_cell} 请填写{label}（内部型号）。" if source.get("model_cell") else f"请填写{label}。")
-                else:
-                    errors.append(f"{label}须为 1 至 120 位有效文字。")
+                if source.get("errors"):
+                    continue
+                if key == "color_names":
+                    errors.append("本批次生产颜色最多 100 种，名称须为 1 至 120 位有效文字且不能重复。")
+                elif getattr(item, key):
+                    errors.append(f"{labels[key]}须为 1 至 120 位有效文字。")
         if item.brand_model:
             name = item.brand_model.casefold()
             if name in existing:
@@ -244,7 +269,7 @@ async def validate_items(
                 errors.append("基本信息含有超长或无效的字段，请核对源表。")
             if "content" in fields or not fields:
                 errors.append("扫码页资料含有超长或无效的字段，请核对源表。")
-        findings.append({**item.source(), "errors": errors})
+        findings.append({**item.source(), "errors": list(dict.fromkeys(errors))})
         if not errors and model is not None and draft is not None:
             valid.append((model, draft))
     return findings, valid
@@ -287,7 +312,10 @@ async def preview_workbooks(request: Request, brand_id: UUID | None):
             if template is None:
                 raise resource_not_found()
             attachments = await list_revision_refs(connection, brand_id, template["id"])
-            rows = [{**apply_import_template(row, template), "attachments": attachments} for row in rows]
+            rows = [
+                row if row.get("errors") else {**apply_import_template(row, template), "attachments": attachments}
+                for row in rows
+            ]
             items = [parsed_item(row) for row in rows]
             data["template"] = {"id": template_id, "name": template["template_name"], "version": template["revision_no"]}
         findings, _ = await validate_items(connection, brand_id, items, template_id, preview=rows, names=names)
@@ -307,6 +335,30 @@ async def post_model_import_validate(request: Request, brand_id: UUID, _session:
         template = await selected_import_template(connection, brand_id, body)
         findings, _ = await validate_items(connection, brand_id, body.items, template["product_template_id"] if template else None)
     return success(request, {"items": findings})
+
+
+async def create_import_batches(
+    connection, brand_id: UUID, model_id: UUID, item: ModelImportItem, session: StaffSession, request_id: str,
+) -> list[UUID]:
+    batch_ids = []
+    for name in item.color_names:
+        color = VariantCreate(color_name=name)
+        variant_id = await insert_entry(connection, VARIANT, brand_id, model_id, color, session.user_id)
+        await write_brand_audit(
+            connection, request_id, session, brand_id, action="variant_create", object_kind=VARIANT.table,
+            object_id=variant_id, changes={"after": color.model_dump(), "import_source": item.source()},
+        )
+        batch = BatchCreate(
+            variant_id=variant_id, batch_code=item.batch_number, manufacture_month=item.manufacture_month,
+            owner_id=session.user_id, usage_class="production",
+        )
+        batch_id = await insert_entry(connection, BATCH, brand_id, None, batch, session.user_id)
+        await write_brand_audit(
+            connection, request_id, session, brand_id, action="batch_create", object_kind=BATCH.table,
+            object_id=batch_id, changes={"after": batch.model_dump(), "import_source": item.source()},
+        )
+        batch_ids.append(batch_id)
+    return batch_ids
 
 
 @router.post(PATH, status_code=201)
@@ -341,18 +393,24 @@ async def post_model_import(request: Request, brand_id: UUID, session: Staff):
             snapshot = None
             if template is not None:
                 snapshot = {**template, "source_data": apply_form(template["source_data"], draft), "source_locale": draft.locale}
-            model_id = await insert_entry(connection, MODEL, brand_id, None, model, session.user_id, template_snapshot=snapshot)
+            model_id = await insert_entry(
+                connection, MODEL, brand_id, None, model, session.user_id, template_snapshot=snapshot,
+                import_batch=(item.batch_number, item.manufacture_month) if not item.color_names else None,
+            )
             row = await model_content_row(connection, brand_id, model_id, locked=True)
             revision_id = row["id"]
             if snapshot is None:
                 revision_id, _ = await append_content(connection, brand_id, row, draft, session.user_id, adopted=True)
+            provenance = {**item.source(), "batch_number": item.batch_number, "manufacture_month": item.manufacture_month}
             await write_brand_audit(
                 connection, request.state.request_id, session, brand_id, action="model_create",
                 object_kind=MODEL.table, object_id=model_id,
-                changes={"after": model.model_dump(), "import_source": item.source(), "draft_revision_id": revision_id,
+                changes={"after": model.model_dump(), "import_source": provenance, "draft_revision_id": revision_id,
                          **({"template_revision_id": template["id"]} if template else {})},
             )
-            created.append({**item.source(), "model_id": model_id, "factory_model": model.factory_model, "brand_model": model.brand_model})
+            batch_ids = await create_import_batches(connection, brand_id, model_id, item, session, request.state.request_id)
+            created.append({**provenance, "model_id": model_id, "factory_model": model.factory_model,
+                            "brand_model": model.brand_model, "batch_ids": batch_ids})
         response = {"items": created, "total": len(created)}
         await store_catalog_create_request(connection, session.user_id, brand_id, key, digest, response)
     return success(request, response, status_code=201)

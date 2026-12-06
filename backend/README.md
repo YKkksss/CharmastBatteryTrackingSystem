@@ -63,7 +63,7 @@ $env:PBDMPS_ALLOW_INSECURE_LOCAL_AUTH = '1'
 
 ### 型号、颜色与批次建档
 
-升级型号 Excel 导入前应用[工厂型号选填迁移](./migrations/0021_optional_factory_model.sql)。品牌型号仍必填，工厂型号可留空，已有值保持不变。工作台从前端静态目录提供[空白示例模板](../frontend/apps/web-antd/public/templates/欧盟电池法信息导入模板-空白版.xlsx)。导入只创建型号和扫码资料草稿，任一文件或工作表有误时整批停止。回归测试使用该下载模板的内存副本，见[导入测试](./tests/test_model_import.py)。
+升级型号 Excel 导入前应用[工厂型号选填迁移](./migrations/0021_optional_factory_model.sql)和[待建档批号迁移](./migrations/0022_model_import_batch.sql)。工作台从前端静态目录提供[空白示例模板](../frontend/apps/web-antd/public/templates/欧盟电池法信息导入模板-空白版.xlsx)。填写「本批次生产颜色」后，每种颜色分别建立一条同批号的量产批次，初始草稿复制本次导入的型号资料。未填颜色时只创建型号及其资料，保留批号和制造年月供手动建档。任一文件或工作表有误时整批停止，任一写入失败时整体回滚。见[导入测试](./tests/test_model_import.py)。
 
 2026-12-03 在隔离 PostgreSQL 17 上应用 `0001`–`0008` 并运行全部 69 项后端测试。覆盖同品牌同型号的异色同批号、同色同月多批、跨品牌引用限制、源批号保真、创建幂等、并发版本冲突和操作审计。实际浏览器使用隔离数据建一个型号、两种颜色和三个批次，核对批号搜索、负责人、批次独立编辑和品牌切换。已在本机开发库应用 `0008`。
 

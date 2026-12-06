@@ -13,8 +13,9 @@ from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
+from app.modules.catalog.entry_schemas import EntryText, ModelCreate
 from app.modules.catalog.product_content import ContentForm, secure_url
 
 
@@ -59,10 +60,21 @@ BRAND_MODEL = ("品牌型号", "品牌产品型号", "产品型号", "零售型�
                "brand model", "product model", "retail model", "internal model")
 FACTORY_MODEL = ("工厂型号", "工厂标识", "工厂产品型号", "制造商型号", "factory model", "manufacturer model")
 AMBIGUOUS_MODEL = ("电池型号", "型号", "battery model", "model")
-OUTSIDE_SCOPE = (
-    "批次/序列号", "批次号", "生产批次", "序列号", "颜色", "生产日期", "制造日期", "制造年月", "qr 码数据载体链接", "二维码链接",
-    "batch/serial no", "batch number", "serial no", "serial number", "date of manufacture", "colour", "color", "qr url",
-)
+BRAND = ("品牌", "内部名称", "brand", "internal name")
+BATCH_FIELDS = {
+    "batch_number": ("批次/序列号", "批次号", "生产批次", "实际批号", "批号", "序列号", "batch/serial no",
+                     "batch number", "serial no", "serial number"),
+    "manufacture_month": ("生产日期", "制造日期", "制造年月", "生产年月", "date of manufacture", "manufacture month"),
+    "color_names": ("本批次生产颜色", "production colors", "production colours"),
+}
+REQUIRED_BASIC_FIELDS = {"battery_category": "电池类别", "product_name": "商品名称", "manufacture_location": "产地"}
+REQUIRED_FIELDS = {
+    "brand_hint": "品牌", "brand_model": "品牌型号（内部型号）", **REQUIRED_BASIC_FIELDS,
+    "batch_number": "批次/序列号", "manufacture_month": "生产日期",
+}
+OUTSIDE_SCOPE = ("颜色", "qr 码数据载体链接", "二维码链接", "colour", "color", "qr url")
+IDENTITY_TEXT = TypeAdapter(EntryText)
+COLOR_DELIMITERS = re.compile(r"[，,、;；／\r\n]")
 PLACEHOLDERS = ("空着", "先空置", "待定", "网站展示", "按再生含量报告填写", "示例行", "qr 指向链接")
 
 
@@ -81,6 +93,36 @@ def field_key(label: str) -> str:
 
 def match_field(key: str, aliases: dict[str, tuple[str, ...]]) -> str | None:
     return next((field for field, options in aliases.items() if key in options), None)
+
+
+def required_import_errors(item: dict, cells: dict[str, str] | None = None) -> list[str]:
+    errors = []
+    for key in dict.fromkeys([*(cells or {}), *REQUIRED_FIELDS]):
+        if key not in REQUIRED_FIELDS:
+            continue
+        label = REQUIRED_FIELDS[key]
+        value = item.get("basic_info", {}).get(key) if key in REQUIRED_BASIC_FIELDS else item.get(key)
+        if isinstance(value, str) and value.strip():
+            continue
+        coordinate = (cells or {}).get(key)
+        if coordinate and any(re.match(rf"{coordinate}(?!\d)", error) for error in item.get("errors", [])):
+            continue
+        errors.append(f"{coordinate} 请填写{label}。" if coordinate else f"请填写{label}。")
+    return errors
+
+
+def production_month(value: str) -> str:
+    text = normalize("NFKC", value).strip()
+    if re.fullmatch(r"[0-9]{6}(?:[0-9]{2})?", text):
+        parts = [text[:4], text[4:6], text[6:] or "1"]
+    else:
+        match = re.fullmatch(r"([0-9]{4})[-/.]([0-9]{1,2})(?:[-/.]([0-9]{1,2}))?", text)
+        if not match:
+            match = re.fullmatch(r"([0-9]{4})年([0-9]{1,2})月(?:([0-9]{1,2})日)?", text)
+        if not match:
+            raise ValueError
+        parts = match.groups(default="1")
+    return date(*map(int, parts)).isoformat()[:7]
 
 
 def cell_text(cell) -> str:
@@ -134,6 +176,10 @@ class ModelDraft:
     brand_hint: str = ""
     brand_cell: str = ""
     model_cell: str = ""
+    cells: dict[str, str] = field(default_factory=dict)
+    batch_number: str = ""
+    manufacture_month: str = ""
+    color_names: list[str] = field(default_factory=list)
     names: dict[str, str] = field(default_factory=dict)
     name_conflicts: set[str] = field(default_factory=set)
     basic_info: dict[str, str] = field(default_factory=dict)
@@ -162,6 +208,40 @@ class ModelDraft:
             self.errors.append(f"{coordinate}「{label}」出现两个不同的值「{previous}」和「{value}」，请统一型号。")
         else:
             self.names[key] = value
+
+    def set_batch(self, key: str, label: str, value: str, coordinate: str) -> None:
+        if key == "manufacture_month":
+            try:
+                result = production_month(value)
+            except ValueError:
+                self.errors.append(f"{coordinate}「{label}」请填写有效的生产日期，例如 2026-12 或 2026-12-01。")
+                return
+        elif key == "batch_number":
+            try:
+                result = IDENTITY_TEXT.validate_python(value)
+            except ValidationError:
+                self.errors.append(f"{coordinate}「{label}」请填写不超过 120 个字符的单行批号。")
+                return
+        else:
+            colors = [part.strip() for part in value.split("/")]
+            if not all(colors) or COLOR_DELIMITERS.search(value):
+                self.errors.append(f"{coordinate}「{label}」请用 / 分隔多个颜色，不能有空项，例如 黑/白/蓝。")
+                return
+            if len(colors) > 100:
+                self.errors.append(f"{coordinate}「{label}」一次最多填写 100 个颜色。")
+                return
+            try:
+                result = ModelCreate.validate_colors([IDENTITY_TEXT.validate_python(color) for color in colors])
+            except ValidationError:
+                self.errors.append(f"{coordinate}「{label}」每个颜色须为不超过 120 个字符的单行文字。")
+                return
+            except ValueError:
+                self.errors.append(f"{coordinate}「{label}」颜色名称不能重复。")
+                return
+        if getattr(self, key) and getattr(self, key) != result:
+            self.errors.append(f"{coordinate}「{label}」与同一工作表中的另一处填写值不同，请核对。")
+        else:
+            setattr(self, key, result)
 
     def preserve(self, label: str, value: str, coordinate: str, reason: str) -> None:
         self.pending.append(custom_value(f"{coordinate} {label}", value, visible=False))
@@ -210,12 +290,15 @@ class ModelDraft:
             ContentForm.model_validate({"locale": locale, "basic_info": self.basic_info, "content": content})
         except ValidationError as exc:
             raise WorkbookImportError(f"工作表「{self.sheet}」的资料格式或容量超出系统支持范围。") from exc
-        return {
+        item = {
             "filename": filename,
             "sheet": self.sheet,
             "row": self.row,
             "factory_model": self.names.get("factory_model", ""),
             "brand_model": self.names.get("brand_model", ""),
+            "batch_number": self.batch_number,
+            "manufacture_month": self.manufacture_month,
+            "color_names": self.color_names,
             "locale": locale,
             "basic_info": self.basic_info,
             "content": content,
@@ -225,6 +308,8 @@ class ModelDraft:
             "model_cell": self.model_cell,
             **({"brand_hint": self.brand_hint} if self.brand_hint else {}),
         }
+        self.errors.extend(required_import_errors(item, self.cells))
+        return item
 
 
 def custom_value(label: str, value: str, *, visible: bool = True) -> dict:
@@ -331,7 +416,7 @@ def add_product_details(draft: ModelDraft, key: str, label: str, value: str, coo
 def import_value(draft: ModelDraft, group: str, label: str, value: str, coordinate: str) -> None:
     key = field_key(label)
     if key in OUTSIDE_SCOPE:
-        draft.warnings.append(f"{coordinate}「{label}」与颜色、批次或二维码有关，留到对应页面维护。")
+        draft.warnings.append(f"{coordinate}「{label}」不参与导入，请在对应页面维护。")
     elif key in AMBIGUOUS_MODEL:
         draft.row = int(coordinate.lstrip("C"))
         draft.errors.append(f"{coordinate}「{label}」请将字段名改为品牌型号或工厂型号，并分开填写。")
@@ -339,8 +424,10 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
         draft.errors.append(f"{coordinate}「{label}」含待填说明，请改成实际值或留空。")
     elif key in BRAND_MODEL + FACTORY_MODEL:
         draft.add_name("factory_model" if key in FACTORY_MODEL else "brand_model", label, value, coordinate)
-    elif key in ("品牌", "内部名称", "brand", "internal name") and ("品牌" in group or "brand" in group):
+    elif key in BRAND and ("品牌" in group or "brand" in group or key in {"品牌", "brand"}):
         draft.set_brand(value, coordinate)
+    elif batch_field := match_field(key, BATCH_FIELDS):
+        draft.set_batch(batch_field, label, value, coordinate)
     elif len(value) > 6000:
         raise WorkbookImportError(f"工作表「{draft.sheet}」的 {coordinate}「{label[:120]}」超过 6000 字符。")
     elif basic := match_field(key, BASIC_FIELDS):
@@ -386,8 +473,14 @@ def parse_sheet(sheet, filename: str) -> dict | None:
         key = field_key(label)
         if key in BRAND_MODEL:
             draft.model_cell = coordinate
-        if key in ("品牌", "内部名称", "brand", "internal name") and not draft.brand_hint:
+            draft.cells["brand_model"] = coordinate
+        elif key in BRAND and not draft.brand_hint:
             draft.brand_cell = coordinate
+            draft.cells["brand_hint"] = coordinate
+        elif field_name := match_field(key, BATCH_FIELDS) or match_field(key, BASIC_FIELDS):
+            draft.cells[field_name] = coordinate
+            if field_name == "manufacture_month" and isinstance(columns[2].value, datetime):
+                value = columns[2].value.date().isoformat()
         invalid = [cell.coordinate for cell in columns if cell.data_type in {"e", "f"}]
         if invalid:
             draft.errors.append(f"{'、'.join(invalid)}「{label}」含公式或错误值，请用实际值补录。")
@@ -398,7 +491,7 @@ def parse_sheet(sheet, filename: str) -> dict | None:
         elif value:
             used = True
             import_value(draft, section_group, label, value, coordinate)
-    return draft.export(filename) if used else None
+    return draft.export(filename) if used or draft.model_cell else None
 
 
 def parse_model_workbook(data: bytes, filename: str) -> list[dict]:

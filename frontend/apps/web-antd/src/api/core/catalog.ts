@@ -32,6 +32,8 @@ export interface CatalogModel extends CatalogRecord {
   color_names?: string[];
   default_subject_id: string;
   factory_model: string;
+  import_batch_code?: null | string;
+  import_manufacture_month?: null | string;
   model_key: string;
   product_template_id?: null | string;
   product_template_name?: null | string;

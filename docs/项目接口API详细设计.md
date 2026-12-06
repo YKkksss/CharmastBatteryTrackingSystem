@@ -262,14 +262,18 @@ Idempotency-Key: 09a93ce7-3f3b-4f05-9b6d-f4e487953501
 | POST | `/models/import-preview` | 以 multipart 的 `files` 提交工作簿，按表内品牌匹配启用的品牌代码、内部名称或公开名称（含草稿）。全部匹配到同一品牌时返回 `brand_id`。缺失、歧义或多品牌时返回逐表问题。 |
 | POST | `/brands/{brand}/models/import-preview` | 以 multipart 的 `files` 字段提交 `.xlsx`，可附同品牌 `template_id`。按甲方样表读取 A 至 C 列，核对表内品牌。返回各条 `items` 的来源 `filename,sheet,row`、合并后的资料与附件、提示及错误。选用模板时另返回 `template` 的 `id,name,version` 和各条的 `template_revision_id`。 |
 | POST | `/brands/{brand}/models/import-validate` | 接收待确认的 `items`，核对型号、资料和所用的 `template_revision_id`，按来源返回问题。 |
-| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。沿用预检查中的 `template_revision_id`，同事务创建型号及独立的扫码资料草稿，返回所创建型号及其来源。 |
+| POST | `/brands/{brand}/models/import` | 接收确认后的 `items` 和 `Idempotency-Key`。沿用预检查中的 `template_revision_id`，同事务创建型号、扫码资料和按颜色拆分的量产批次。逐项返回来源、`model_id`、`batch_number`、`manufacture_month` 以及按颜色顺序排列的 `batch_ids`。 |
 | GET / PUT | `/brands/{brand}/batches/{batch}/draft/content` | 读取或保存整份批次草稿。以草稿版本 `If-Match` 同事务保存字段和引用。 |
 | POST | `/brands/{brand}/batches/{batch}/draft/content-preview` | 用提交的未保存资料渲染本项目消费者页面，返回 `html`。 |
 | POST | `/brands/{brand}/product-template-preview` | 用模板资料和样例身份渲染内部预览。 |
 
 编辑记录包含 `locale`、`basic_info`、`content` 和 `attachments`。`content` 存储各栏显隐、字段、稳定明细标识、排序、自定义栏目及可选的 `removed_sections`。后者记录已删除的预设栏目，旧草稿省略该字段时仍保留完整预设。附件引用同品牌授权的文件版本，产品图和符号图需为图片，符合性声明文件需为 PDF。隐藏栏目保留草稿资料。删除栏目会同步移出排序及当前草稿的栏目字段，通过编辑器删除时也会移除该栏的草稿附件引用。
 
-Excel 导入以表中有效的非空值为准，空项沿用模板资料。内部型号作为品牌型号，工厂型号选填。预检只读，工作台遇到任一 `files[].error` 或非空 `items[].errors` 时阻止整批提交。确认时发送全部型号及表内提供的 `brand_hint`，服务端复核品牌、重复型号及资料，任一写入失败整批回滚。颜色、批次和二维码字段仅提示另行维护。新建或导入的型号保留模板修订来源和该版本的附件引用。后续编辑模板时，已经复制的型号资料与已经建档的批次继续使用各自独立保存的版本。
+Excel 导入要求源表填写品牌 `brand_hint`、内部型号 `brand_model`、批次/序列号 `batch_number`、生产日期 `manufacture_month` 以及 `basic_info` 中的 `battery_category`、`product_name` 和 `manufacture_location`。批号保留前导零和大小写，日期统一为 `YYYY-MM`。手选品牌和产品资料模板均不能替代源表必填值。工厂型号及其他选填项可空，资料模板补齐留空的扫码资料。
+
+可选的「本批次生产颜色」由半角斜杠分隔，预检返回 `color_names` 数组，上限 100 项，拒绝空段和重复值。每个颜色对应独立批次，沿用同一原始批号和制造年月。无颜色时不建批次，型号保留 `import_batch_code` 和 `import_manufacture_month` 供手动建档预填。导入不触发发布或签发二维码。
+
+预检只读，工作台遇到任一 `files[].error` 或非空 `items[].errors` 时阻止整批提交。服务端复核品牌、必填值、重复型号及资料，任一写入失败整批回滚。新建或导入的型号保留模板修订来源和该版本的附件引用。后续编辑模板时，已经复制的型号资料与已经建档的批次继续使用各自独立保存的版本。
 
 编辑器的预览接口跟随当前品牌的消费者页版式，保留可见栏目的空字段与空栏目占位。输入中的不完整 HTTPS 地址可作为文字预览，保存时仍按完整地址校验。正式发布使用同一渲染器读取已确认的版本，并省略未公开或没有可展示内容的栏目。当前接入中文和英文原文编辑，完整 25 语任务按 §4.2 实施。
 

@@ -15,29 +15,59 @@ function preview(): ModelImportPreview {
         row: 5,
         brand_model: ' V009 ',
         brand_hint: 'VEGER',
+        batch_number: '00067-A',
+        manufacture_month: '2026-12',
+        color_names: ['黑', '白', '蓝'],
         factory_model: '',
         locale: 'en',
-        basic_info: { rated_voltage: '3.7V' },
+        basic_info: {
+          battery_category: 'Portable',
+          product_name: 'Power bank',
+          manufacture_location: 'Dongguan',
+          rated_voltage: '3.7V',
+        },
         content: {},
         errors: [],
-        warnings: ['批号留待建档时维护'],
+        warnings: [],
       },
     ],
   };
 }
 
 describe('型号 Excel 整批导入', () => {
-  it('保留识别的品牌、选填工厂型号和扫码页资料', () => {
+  it('保留品牌、原始批号、制造年月和同一型号的全部颜色', () => {
     const result = prepareImport(preview());
     expect(result.batch?.brand).toBe('veger');
     expect(result.batch?.items).toMatchObject([
       {
         brand_model: 'V009',
         brand_hint: 'VEGER',
+        batch_number: '00067-A',
+        manufacture_month: '2026-12',
+        color_names: ['黑', '白', '蓝'],
         factory_model: '',
         basic_info: { rated_voltage: '3.7V' },
       },
     ]);
+  });
+  it('颜色留空时不补默认色，原表批号及年月仍提交给服务端', () => {
+    const input = preview();
+    input.items[0]!.color_names = [];
+    expect(prepareImport(input).batch?.items).toMatchObject([
+      {
+        color_names: [],
+        batch_number: '00067-A',
+        manufacture_month: '2026-12',
+      },
+    ]);
+  });
+  it('手动选品牌不能跳过表内必填项错误', () => {
+    const input = preview();
+    delete input.items[0]!.brand_hint;
+    input.items[0]!.errors = ['C4 品牌必填'];
+    const result = prepareImport(input, 'veger');
+    expect(result.batch).toBeUndefined();
+    expect(result.problems).toMatchObject([{ reason: 'C4 品牌必填' }]);
   });
   it('没有品牌或产品工作表时不能提交', () => {
     const input = preview();

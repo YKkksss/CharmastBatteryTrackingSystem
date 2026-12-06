@@ -16,13 +16,16 @@ interface ModelImportSource {
 
 export interface ModelImportInput extends ModelImportSource {
   basic_info: BatchBasicInfo;
+  batch_number: string;
   brand_hint?: string;
   brand_model: string;
+  color_names: string[];
   content: Omit<Partial<ProductContent>, 'sections'> & {
     sections?: Record<string, Partial<ContentSection>>;
   };
   factory_model: string;
   locale: 'en' | 'zh-CN';
+  manufacture_month: string;
   template_revision_id?: string;
 }
 
@@ -50,6 +53,7 @@ export interface ModelImportPreview {
 
 interface ModelImportResult {
   items: (ModelImportSource & {
+    batch_ids: string[];
     brand_model: string;
     factory_model: string;
     model_id: string;

@@ -37,6 +37,7 @@ COMMON_COLUMNS = """
 MODEL = Entry(
     "model", "product_models", "model_default", f"""
     {COMMON_COLUMNS}, e.model_key, e.factory_model, e.brand_model,
+    e.import_batch_code, to_char(e.import_manufacture_month, 'YYYY-MM') AS import_manufacture_month,
     brand.code AS brand_code, brand.internal_name AS brand_name,
     e.product_template_id, p.name AS product_template_name,
     s.id AS default_subject_id,
@@ -434,6 +435,7 @@ async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
 async def insert_entry(
     connection, entry: Entry, brand_id: UUID, parent_id: UUID | None,
     body: ModelCreate | VariantCreate | BatchCreate, actor: UUID, *, template_snapshot: dict | None = None,
+    import_batch: tuple[str, str] | None = None,
 ) -> UUID:
     values = {"brand_id": brand_id, "updated_by": actor}
     model_id = None
@@ -443,6 +445,8 @@ async def insert_entry(
     if entry is MODEL:
         values.update(factory_model=body.factory_model, brand_model=body.brand_model,
                       model_key=body.model_key or f"m-{uuid4().hex}")
+        if import_batch is not None:
+            values.update(import_batch_code=import_batch[0], import_manufacture_month=parse_manufacture_month(import_batch[1]))
         if body.product_template_id is not None:
             source = template_snapshot or await read_product_template_source(
                 connection, brand_id, template_id=body.product_template_id,

@@ -196,7 +196,13 @@ async function submit() {
       batch.items,
       idempotencyKey(batch),
     );
-    message.success($t('model-import.success', { count: result.total }));
+    const batches = result.items.reduce(
+      (sum, item) => sum + item.batch_ids.length,
+      0,
+    );
+    message.success(
+      $t('model-import.success', { count: result.total, batches }),
+    );
     close();
     emit('imported', batch.brand);
   } catch (reason) {
@@ -257,10 +263,12 @@ defineExpose({ open });
         </div>
         <div class="grid gap-4 sm:grid-cols-2">
           <div class="grid min-w-0 gap-2">
-            <label for="excel-import-brand">{{ $t('catalog.brand') }}</label>
+            <label for="excel-import-brand">{{
+              $t('model-import.targetBrand')
+            }}</label>
             <Select
               id="excel-import-brand"
-              :aria-label="$t('catalog.brand')"
+              :aria-label="$t('model-import.targetBrand')"
               :disabled="saving"
               :options="brands"
               :placeholder="$t('model-import.autoBrand')"
@@ -377,9 +385,9 @@ defineExpose({ open });
               class="border-b border-border last:border-b-0"
             >
               <div
-                class="flex items-center justify-between gap-3 px-3 py-2 hover:bg-primary/5"
+                class="flex items-start justify-between gap-3 px-4 py-3 hover:bg-primary/5"
               >
-                <div class="min-w-0">
+                <div class="grid min-w-0 gap-1.5">
                   <div class="break-all font-medium">
                     {{ row.brand_model || '—'
                     }}<span
@@ -392,8 +400,50 @@ defineExpose({ open });
                   <div class="break-all text-xs text-muted-foreground">
                     {{ row.filename }} / {{ row.sheet }}
                   </div>
+                  <div class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                    <span class="wrap-anywhere">
+                      <span class="me-1 text-muted-foreground">{{
+                        $t('catalog.batchCode')
+                      }}</span>
+                      {{ row.batch_number || '—' }}
+                    </span>
+                    <span>
+                      <span class="me-1 text-muted-foreground">{{
+                        $t('catalog.batchMonth')
+                      }}</span>
+                      {{ row.manufacture_month || '—' }}
+                    </span>
+                  </div>
+                  <div
+                    v-if="row.color_names.length"
+                    class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+                  >
+                    <span class="wrap-anywhere">
+                      <span class="me-1 text-muted-foreground">{{
+                        $t('catalog.color')
+                      }}</span>
+                      {{ row.color_names.join(' / ') }}
+                    </span>
+                    <span
+                      v-if="prepared?.batch && !problems.length"
+                      class="text-primary"
+                    >
+                      {{
+                        $t('model-import.plannedBatches', {
+                          count: row.color_names.length,
+                        })
+                      }}
+                    </span>
+                  </div>
+                  <div
+                    v-else-if="!row.errors.length"
+                    class="text-sm text-muted-foreground"
+                  >
+                    {{ $t('model-import.noColors') }}
+                  </div>
                 </div>
                 <Button
+                  class="shrink-0"
                   type="link"
                   size="small"
                   :aria-expanded="expanded === modelImportRowKey(row)"
