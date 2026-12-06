@@ -12,7 +12,7 @@ from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.publication_page import render_page
 
 
-ROUTE_PATTERN = re.compile(r"/battery-info/(m-[a-f0-9]{32})/(b-[a-f0-9]{32})")
+ROUTE_PATTERN = re.compile(r"/battery-info/(?:[a-z0-9]{12}/[a-z0-9]{12}|m-[a-f0-9]{32}/b-[a-f0-9]{32})")
 MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
@@ -32,10 +32,10 @@ class ReleaseRoute:
     path: str
 
     def parts(self) -> tuple[str, str]:
-        matched = ROUTE_PATTERN.fullmatch(self.path)
-        if matched is None or canonical_public_host(self.host) != self.host:
+        if ROUTE_PATTERN.fullmatch(self.path) is None or canonical_public_host(self.host) != self.host:
             raise PublicationError("PUBLICATION_ROUTE_INVALID")
-        return matched[1], matched[2]
+        _, color_segment, batch_segment = self.path.rsplit("/", 2)
+        return color_segment, batch_segment
 
     def active(self, root: Path) -> Path:
         return root.joinpath("hosts", self.host, "battery-info", *self.parts())

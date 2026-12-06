@@ -12,6 +12,7 @@ from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, write_brand_audit
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
+from app.modules.catalog.qr_images import QR_IMAGE_STANDARD
 from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, list_links, public_link, safety_block, selected_links, selection_pin
 from app.modules.catalog.qr_tasks import ARTIFACT_TYPES, artifact_sha256, export_folder
 from app.responses import success
@@ -60,6 +61,12 @@ def test_environment(request: Request) -> bool:
     return settings.publication_verify_port != 443 or settings.publication_verify_ca_file is not None
 
 
+def obsolete_qr_artifact(job: dict, payload: dict) -> bool:
+    if payload.get("image_standard") == QR_IMAGE_STANDARD:
+        return job["state"] == "succeeded" and job["image_standard"] != QR_IMAGE_STANDARD
+    return payload["test_only"] or payload["delivery"] == "single"
+
+
 @router.get("/batch-links")
 async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]):
     async with brand_connection(request) as connection:
@@ -81,14 +88,16 @@ async def get_batch_qr_link(request: Request, batch_id: UUID, session: Admin):
             identity = {
                 "actor_id": str(session.user_id), "batch_ids": [str(batch_id)],
                 "delivery": "single", "pins": [selection_pin(row)], "test_only": test_only,
+                "image_standard": QR_IMAGE_STANDARD,
             }
             result = await connection.execute("""
                 SELECT id FROM public.background_jobs
                 WHERE kind = %s AND payload @> %s
                   AND (state IN ('queued', 'running')
-                       OR (state = 'succeeded' AND finished_at + %s * interval '1 day' > CURRENT_TIMESTAMP))
+                       OR (state = 'succeeded' AND result->>'image_standard' = %s
+                           AND finished_at + %s * interval '1 day' > CURRENT_TIMESTAMP))
                 ORDER BY created_at DESC, id DESC LIMIT 1
-            """, (QR_JOB, Jsonb(identity), RETENTION_DAYS))
+            """, (QR_JOB, Jsonb(identity), QR_IMAGE_STANDARD, RETENTION_DAYS))
             previous = await result.fetchone()
             if previous:
                 run_id = previous[0]
@@ -127,6 +136,7 @@ async def create_qr_export(request: Request, body: QrExportInput, session: Admin
                 "actor_id": str(session.user_id), "actor_name": session.display_name, "auth_version": session.auth_version,
                 "request_id": request.state.request_id, "batch_ids": selection,
                 "pins": [selection_pin(row) for row in rows], "delivery": body.delivery, "test_only": test_only,
+                "image_standard": QR_IMAGE_STANDARD,
             }
             created = await connection.execute("""
                 INSERT INTO public.background_jobs (kind, payload, idempotency_key)
@@ -143,6 +153,7 @@ async def owned_run(connection, run_id: UUID, session: StaffSession) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT id, state, attempts, last_error, payload, created_at, finished_at, result->'artifacts' AS artifacts,
+                   result->>'image_standard' AS image_standard,
                    COALESCE(jsonb_array_length(result->'items'), 0) AS processed,
                    finished_at + %s * interval '1 day' AS expires_at,
                    COALESCE(finished_at + %s * interval '1 day' <= CURRENT_TIMESTAMP, false) AS expired
@@ -160,11 +171,13 @@ async def get_qr_export(request: Request, run_id: UUID, session: Admin):
     async with brand_connection(request) as connection:
         job = await owned_run(connection, run_id, session)
     payload = job.pop("payload")
-    if job["expired"] or job["state"] != "succeeded":
+    outdated = obsolete_qr_artifact(job, payload)
+    if job["expired"] or job["state"] != "succeeded" or outdated:
         job["artifacts"] = []
     return success(request, {
         **job, "batch_ids": payload["batch_ids"], "total": len(payload["batch_ids"]),
         "delivery": payload["delivery"], "test_only": payload["test_only"],
+        "requires_regeneration": outdated,
     })
 
 
@@ -207,10 +220,12 @@ async def download_qr_artifact(
         job = await owned_run(connection, run_id, session)
         if job["expired"]:
             raise ApiError(410, "ARTIFACT_EXPIRED", "二维码下载已过期，请重新导出。")
+        payload = job["payload"]
+        if obsolete_qr_artifact(job, payload):
+            raise ApiError(409, "QR_IMAGE_STANDARD_CHANGED", "二维码生成标准已更新，请重新导出。")
         artifact = next((item for item in job["artifacts"] or [] if item["id"] == artifact_id), None)
         if job["state"] != "succeeded" or artifact is None:
             raise ApiError(404, "RESOURCE_NOT_FOUND", "二维码文件当前不可下载。")
-        payload = job["payload"]
         if payload["test_only"] != test_environment(request):
             raise ApiError(409, "QR_ENVIRONMENT_MISMATCH", "二维码文件来自另一种核验环境。")
         rows = await selected_links(connection, [UUID(batch_id) for batch_id in payload["batch_ids"]])

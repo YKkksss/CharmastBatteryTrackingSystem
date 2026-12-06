@@ -18,6 +18,7 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
             SELECT e.brand_id, e.id AS batch_id, v.model_id, v.id AS variant_id,
+                   v.route_slug AS color_slug, e.route_slug AS batch_slug,
                    m.brand_model AS product_label, v.color_name AS color_label, e.batch_code,
                    e.lock_version + v.lock_version + m.lock_version AS identity_version,
                    e.status AS batch_status, v.status AS variant_status,
@@ -102,7 +103,9 @@ async def reserve_batch_link(
 
     identity = BatchIdentity(brand_id, target["model_id"], target["variant_id"], batch_id)
     try:
-        address = propose_batch_route(identity, BrandDomainBinding(domain[1], domain[2], True))
+        address = propose_batch_route(
+            identity, BrandDomainBinding(domain[1], domain[2], True), target["color_slug"], target["batch_slug"],
+        )
     except IdentityInputError as exc:
         raise ApiError(409, exc.code, "该品牌的正式域名暂时不能用于分配固定链接。") from exc
 

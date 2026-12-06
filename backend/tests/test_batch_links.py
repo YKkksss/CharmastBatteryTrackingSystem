@@ -1,6 +1,7 @@
 import asyncio
+import re
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -34,8 +35,15 @@ def route_path(brand_id, batch_id):
     return f"{BRANDS}/{brand_id}/batches/{batch_id}/route"
 
 
-def canonical_url(host, model_id, batch_id):
-    return f"https://{host}/battery-info/m-{UUID(model_id).hex}/b-{UUID(batch_id).hex}"
+def canonical_url(database_dsn, host, batch_id):
+    with psycopg.connect(database_dsn) as connection:
+        color_slug, batch_slug = connection.execute("""
+            SELECT v.route_slug, b.route_slug FROM public.production_batches b
+            JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
+            WHERE b.id = %s
+        """, (batch_id,)).fetchone()
+    assert all(re.fullmatch(r"[a-z0-9]{12}", value) for value in (color_slug, batch_slug))
+    return f"https://{host}/battery-info/{color_slug}/{batch_slug}"
 
 
 def verify_existing_domain(database_dsn, brand_id):
@@ -164,7 +172,7 @@ def test_concurrent_reserve_returns_one_route_and_single_audit(database_dsn):
             first, second = created.json()["data"], replay.json()["data"]
             assert first["route_id"] == second["route_id"]
             assert first["canonical_url"] == second["canonical_url"]
-            url = canonical_url(host, model["id"], batch["id"])
+            url = canonical_url(database_dsn, host, batch["id"])
             for data in (first, second):
                 assert set(data) == ROUTE_FIELDS
                 assert data["canonical_url"] == url
@@ -249,17 +257,17 @@ def test_color_and_brand_routes_stay_separated(database_dsn):
             )
             assert dark_route["color_label"] == "深灰" and light_route["color_label"] == "银灰"
             assert dark_route["canonical_url"] == canonical_url(
-                first_domain_host, first_model["id"], dark_batch["id"],
+                database_dsn, first_domain_host, dark_batch["id"],
             )
             assert light_route["canonical_url"] == canonical_url(
-                first_domain_host, first_model["id"], light_batch["id"],
+                database_dsn, first_domain_host, light_batch["id"],
             )
             assert dark_route["canonical_url"] != light_route["canonical_url"]
             assert dark_route["route_id"] != light_route["route_id"]
             assert first_model["model_key"] == second_model["model_key"] == "X-series"
             assert first_model["factory_model"] == second_model["factory_model"] == "000X-A"
             assert second_route["canonical_url"] == canonical_url(
-                second_domain_host, second_model["id"], second_batch["id"],
+                database_dsn, second_domain_host, second_batch["id"],
             )
             assert not second_route["canonical_url"].startswith(f"https://{first_domain_host}/")
             assert second_domain_host != first_domain_host
@@ -303,7 +311,7 @@ def test_rename_and_new_domain_preserve_reserved_address(database_dsn):
             reserved = await client.put(path, json={})
             assert reserved.status_code == 201
             original = reserved.json()["data"]
-            original_url = canonical_url(host, model["id"], batch["id"])
+            original_url = canonical_url(database_dsn, host, batch["id"])
             assert original["canonical_url"] == original_url
 
             _, etag = await batch_detail(client, brand["id"], batch["id"])
@@ -340,8 +348,10 @@ def test_rename_and_new_domain_preserve_reserved_address(database_dsn):
             new_reserved = await client.put(new_path, json={})
             assert new_reserved.status_code == 201
             new_route = new_reserved.json()["data"]
-            expected_new_url = canonical_url(new_host, model["id"], new_batch["id"])
+            expected_new_url = canonical_url(database_dsn, new_host, new_batch["id"])
             assert new_route["canonical_url"] == expected_new_url
+            assert new_route["canonical_url"].split("/")[-2] == original_url.split("/")[-2] == variant["route_slug"]
+            assert new_route["canonical_url"].split("/")[-1] != original_url.split("/")[-1]
             assert new_route["canonical_url"] != original_url
             new_detail, _ = await batch_detail(client, brand["id"], new_batch["id"])
             assert new_detail["route"] == {

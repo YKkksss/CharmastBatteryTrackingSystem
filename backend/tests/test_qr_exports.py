@@ -8,9 +8,13 @@ from zipfile import ZipFile
 
 import psycopg
 import pytest
+import resvg_py
+import segno
+import zxingcpp
+from PIL import Image, ImageChops
 
 from app.modules.catalog import qr_tasks
-from app.modules.catalog.qr_images import QrDecodeError, encode_qr, verify_qr
+from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, verify_qr
 from app.modules.catalog.qr_links import QR_JOB
 from app.worker import run_one
 from test_batch_delete_and_audit import reserve_address
@@ -26,6 +30,41 @@ EXPORTS = "/api/v1/bulk-runs/qr-exports"
 RUNS = "/api/v1/bulk-runs"
 
 
+def assert_qr_artwork(images, url, version):
+    rendered = resvg_py.svg_to_bytes(images["svg"].decode("utf-8"), skip_system_fonts=True)
+    with Image.open(BytesIO(images["png"])) as png, Image.open(BytesIO(rendered)) as svg:
+        pixels = png.convert("RGBA")
+        assert pixels.tobytes() == svg.convert("RGBA").tobytes()
+        size = (version * 4 + 17 + 8) * 10
+        assert pixels.size == svg.size == (size, size)
+        assert {color for _, color in pixels.getcolors()} == {(0, 0, 0, 255), (255, 255, 255, 255)}
+        assert ImageChops.invert(pixels.convert("L")).getbbox() == (40, 40, size - 40, size - 40)
+        for image in (png, svg):
+            decoded = zxingcpp.read_barcode(image.convert("L"), formats=zxingcpp.BarcodeFormat.QRCode)
+            assert decoded is not None
+            assert decoded.bytes == url.encode("utf-8")
+            assert decoded.ec_level == "H" and int(decoded.extra["Version"]) == version
+
+
+@pytest.mark.parametrize("domain", [
+    "service.charmast.com", "service.vrurcpower.com", "service.vegerpower.com",
+    "service.orfeika.com", "service.coowisty.com", "service.viyisilife.com",
+])
+def test_qr_image_standard_for_short_addresses(domain):
+    url = f"https://{domain}/battery-info/k9x2m4q7d5tw/a8c3f6h2w9kp?source=qr"
+    assert_qr_artwork(encode_qr(url), url, version=8)
+
+
+def test_long_address_keeps_original_parameters_and_minimum_fitting_version():
+    url = (
+        "https://service.vegerpower.com/battery-info/m-" + "a" * 32
+        + "/b-" + "b" * 32 + "?batch=0001&source=qr"
+    )
+    assert_qr_artwork(encode_qr(url), url, version=11)
+    with pytest.raises(segno.DataOverflowError):
+        segno.make_qr(url, version=10, error="H")
+
+
 def test_qr_image_validation_reads_both_formats():
     url = "https://service.example.test/battery-info/m-" + "a" * 32 + "/b-" + "b" * 32 + "?source=qr"
     images = encode_qr(url)
@@ -35,6 +74,10 @@ def test_qr_image_validation_reads_both_formats():
             verify_qr(kind, image, url + "x")
     with pytest.raises(QrDecodeError):
         verify_qr("svg", b"<svg", url)
+    wrong_level = BytesIO()
+    segno.make_qr(url, error="M", boost_error=False).save(wrong_level, kind="png", scale=10)
+    with pytest.raises(QrDecodeError):
+        verify_qr("png", wrong_level.getvalue(), url)
 
 
 @pytest.mark.parametrize("test_only", [False, True])
@@ -117,10 +160,12 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                 assert len(manifest) == 2 and len(archive.namelist()) == 6
                 for item in manifest:
                     assert item["batch_code"] == "0001" and item["sample_status"] == "passed"
+                    assert item["qr_error_level"] == "H" and item["qr_quiet_zone"] == "4"
+                    assert int(item["qr_modules"]) == int(item["qr_version"]) * 4 + 17
                     for kind in ("png", "svg"):
                         data = archive.read(item[f"{kind}_file"])
                         assert sha256(data).hexdigest() == item[f"{kind}_sha256"]
-                        verify_qr(kind, data, item["url"])
+                        assert verify_qr(kind, data, item["url"]) == int(item["qr_version"])
                 assert len({item["url"] for item in manifest}) == 2
             anonymous = await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip", headers={"Cookie": ""})
             assert anonymous.status_code == 401
@@ -145,6 +190,8 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert sibling_link["single_run_id"] is None
             yield_worker()
             assert (await client.get(row_link_url)).json()["data"]["single_run_id"] == single
+            single_status = (await client.get(f"{EXPORTS}/{single}")).json()["data"]
+            assert single_status["image_standard"] == QR_IMAGE_STANDARD and not single_status["requires_regeneration"]
             preview_url = f"{RUNS}/{single}/qr-artifacts/batch.png?preview=true"
             preview = await client.get(preview_url)
             assert preview.status_code == 200 and preview.headers["content-disposition"].startswith("inline")
@@ -163,6 +210,23 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert (await client.get(preview_url)).status_code == 409
             with psycopg.connect(database_dsn) as connection:
                 connection.execute("UPDATE public.batch_publication_heads SET generation = 1 WHERE batch_id = %s", (ids[0],))
+                connection.execute("UPDATE public.background_jobs SET result = result - 'image_standard' WHERE id = %s", (single,))
+            assert (await client.get(row_link_url)).json()["data"]["single_run_id"] is None
+            with psycopg.connect(database_dsn) as connection:
+                connection.execute("""
+                    UPDATE public.background_jobs
+                    SET payload = payload - 'image_standard', result = result - 'image_standard'
+                    WHERE id = ANY(%s::uuid[])
+                """, ([single, job],))
+            old_run = (await client.get(f"{EXPORTS}/{single}")).json()["data"]
+            assert old_run["requires_regeneration"] and old_run["image_standard"] is None
+            assert old_run["artifacts"] == []
+            assert (await client.get(preview_url)).json()["code"] == "QR_IMAGE_STANDARD_CHANGED"
+            old_package = await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip")
+            assert old_package.status_code == (409 if test_only else 200)
+            if not test_only:
+                assert old_package.content == export.content
+            with psycopg.connect(database_dsn) as connection:
                 connection.execute("UPDATE public.background_jobs SET finished_at = now() - interval '8 days' WHERE id = %s", (single,))
             expired = await client.get(f"{RUNS}/{single}/qr-artifacts/batch.png")
             assert expired.status_code == 410
@@ -180,7 +244,25 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert failed["state"] == "failed" and failed["last_error"] == "QR_DECODE_FAILED" and failed["artifacts"] == []
             assert (await client.get(f"{RUNS}/{failed_job}/qr-artifacts/qr-export.zip")).status_code == 404
             assert (await client.get(f"{RUNS}/{failed_job}/qr-items", params={"decode_status": "failed"})).json()["data"]["total"] == 2
+
+            monkeypatch.setattr(qr_tasks, "encode_qr", lambda url: encode_qr(url + "&legacy=" + "a" * 4096))
+            oversized_response = await client.post(EXPORTS, headers={"Idempotency-Key": uuid4().hex}, json=body)
+            oversized_job = oversized_response.json()["data"]["resource_id"]
+            yield_worker()
+            oversized = (await client.get(f"{EXPORTS}/{oversized_job}")).json()["data"]
+            assert (oversized["state"], oversized["last_error"], oversized["attempts"], oversized["artifacts"]) == (
+                "failed", "QR_CAPACITY_EXCEEDED", 1, [],
+            )
+            oversized_items = (await client.get(
+                f"{RUNS}/{oversized_job}/qr-items", params={"decode_status": "failed"},
+            )).json()["data"]["items"]
+            assert sorted(item["batch_id"] for item in oversized_items) == sorted(ids)
+            assert all(item["error"] == "QR_CAPACITY_EXCEEDED" for item in oversized_items)
             with psycopg.connect(database_dsn) as connection:
+                assert connection.execute("""
+                    SELECT outcome, changes->>'error' FROM public.audit_events
+                    WHERE action = 'batch_qr_export' AND object_id = %s
+                """, (oversized_job,)).fetchall() == [("failure", "QR_CAPACITY_EXCEEDED")]
                 connection.execute("UPDATE public.app_users SET auth_version = auth_version + 1 WHERE id = %s", (user_id,))
             assert (await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip")).status_code == 401
 

@@ -116,10 +116,17 @@ def test_attachment_name_tracks_visible_reference_and_exact_file_version():
     assert attachment_name(item, content, 2) == f"{slot.hex}-{content.name}.pdf"
 
 
-def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_release(tmp_path):
-    route = ReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}")
+@pytest.mark.parametrize("segments", [
+    ("k9x2m4q7d5tw", "a8c3f6h2w9kp"),
+    ("m-" + "a" * 32, "b-" + "b" * 32),
+])
+def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_release(tmp_path, segments):
+    route = ReleaseRoute("service.charmast.com", "/battery-info/" + "/".join(segments))
+    assert route.parts() == segments
+    assert route.active(tmp_path) == tmp_path.joinpath("hosts", route.host, "battery-info", *segments)
     confirmation = uuid4()
     release, digest = prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None)
+    assert release.parent == tmp_path.joinpath("releases", route.host, *segments)
     assert (release / "index.html").read_bytes() == (release / "zh-CN.html").read_bytes()
     assert not (release / "en.html").exists()
     assert sha256((release / "manifest.json").read_bytes()).hexdigest() == digest

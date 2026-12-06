@@ -153,6 +153,8 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             shared_fixed, _ = await reserve_address(client, brand, shared_batch)
             shared_url = urlsplit(shared_fixed["canonical_url"])
             shared_route = ReleaseRoute(shared_url.netloc, shared_url.path)
+            assert shared_route.parts()[0] == route.parts()[0]
+            assert shared_route.parts()[1] != route.parts()[1]
             first_pdf = pdf_bytes()
             next_pdf = first_pdf.replace(b"0 0 200 200", b"0 0 201 201")
             uploaded = await upload_file(client, database_dsn, source, brand["id"], "first.pdf", "application/pdf", first_pdf)
@@ -197,7 +199,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                     wrong = public.get(route.path + "?brand=charmast", headers={"Host": other_route.host})
                     assert wrong.status_code == 404 and wrong.headers["cache-control"] == "no-store"
                     assert public.get("/objects/" + sha256(first_pdf).hexdigest(), headers={"Host": route.host}).status_code == 404
-                    reserved = f"/battery-info/{route.parts()[0]}/b-{uuid4().hex}"
+                    reserved = f"/battery-info/{route.parts()[0]}/{uuid4().hex[:12]}"
                     reserved_static = root / "charmast" / reserved.lstrip("/")
                     reserved_static.mkdir(parents=True)
                     (reserved_static / "index.html").write_text("Inactive managed batch", encoding="utf-8")
@@ -208,6 +210,13 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                     assert public.get(reserved, headers={"Host": route.host}).status_code == 404
                     previous = public.get(legacy, headers={"Host": route.host})
                     assert (previous.status_code, previous.text) == (200, "Legacy batch")
+                    former_path = f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}"
+                    former = ReleaseRoute(route.host, former_path).active(root)
+                    former.mkdir(parents=True)
+                    (former / "index.html").write_text("Previously published UUID batch", encoding="utf-8")
+                    old_link = public.get(former_path + "?source=qr", headers={"Host": route.host})
+                    assert (old_link.status_code, old_link.text) == (200, "Previously published UUID batch")
+                    assert public.get(former_path, headers={"Host": other_route.host}).status_code == 404
 
             uploaded = await upload_file(client, database_dsn, source, brand["id"], "second.pdf", "application/pdf", next_pdf)
             replacement = {**attachment(uploaded, "Approved second report"), "slot_key": first_ref["slot_key"]}
@@ -325,7 +334,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                 work()
                 image_path = read_page(colour_route, f"<dt>Colour</dt><dd>{label}</dd>")
                 html = (current_release(root, colour_route) / "index.html").read_text(encoding="utf-8")
-                assert "<dt>Model</dt><dd>PB100</dd>" in html
+                assert "<dt>Brand model</dt><dd>PB100</dd>" in html
                 assert "<dt>Batch number</dt><dd>0001</dd>" in html
                 assert f'download="{label} product photo.png"' in html
                 if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
@@ -336,7 +345,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                         changed_host = public.get(image_path, headers={"Host": route.host})
                         assert changed_host.status_code == 404
             yellow, black = colour_routes
-            assert yellow.parts()[0] == black.parts()[0]
+            assert yellow.parts()[0] != black.parts()[0]
             assert yellow.parts()[1] != black.parts()[1]
 
     run(check())

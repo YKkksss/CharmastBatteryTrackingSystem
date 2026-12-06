@@ -12,11 +12,12 @@ from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from psycopg.types.json import Jsonb
+from segno import DataOverflowError
 
 from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, current_release
 from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
-from app.modules.catalog.qr_images import QrDecodeError, encode_qr, verify_qr
+from app.modules.catalog.qr_images import QR_ERROR_LEVEL, QR_IMAGE_STANDARD, QR_QUIET_ZONE, QrDecodeError, encode_qr, verify_qr
 from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, safety_block, selection_pin, worker_links
 
 
@@ -30,6 +31,7 @@ CSV_COLUMNS = (
     "brand", "model", "color", "manufacture_month", "batch_code", "batch_id", "url",
     "publication_id", "exported_at", "test_only", "png_file", "png_sha256", "png_status",
     "svg_file", "svg_sha256", "svg_status", "sample_status",
+    "qr_version", "qr_error_level", "qr_modules", "qr_quiet_zone",
 )
 
 
@@ -195,11 +197,25 @@ def build_files(
                 "batch_id": pin["batch_id"], "url": pin["url"], "publication_id": pin["publication_id"],
                 "exported_at": exported_at, "test_only": test_only, "sample_status": "not_sampled",
             }
-            images = encode_qr(pin["url"])
+            try:
+                images = encode_qr(pin["url"])
+            except DataOverflowError:
+                failure_code = failure_code or "QR_CAPACITY_EXCEEDED"
+                item.update({
+                    "error": "QR_CAPACITY_EXCEEDED", "png_status": "failed", "svg_status": "failed",
+                })
+                items.append(item)
+                continue
             for file_format, image in images.items():
                 name = f"{stem}.{file_format}"
                 try:
-                    verify_qr(file_format, image, pin["url"])
+                    version = verify_qr(file_format, image, pin["url"])
+                    if item.get("qr_version", version) != version:
+                        raise QrDecodeError(file_format)
+                    item.update({
+                        "qr_version": version, "qr_error_level": QR_ERROR_LEVEL,
+                        "qr_modules": version * 4 + 17, "qr_quiet_zone": QR_QUIET_ZONE,
+                    })
                     result = "passed"
                 except QrDecodeError:
                     result = "failed"
@@ -269,7 +285,7 @@ def build_qr_export(
             shutil.rmtree(final)
         directory.rename(final)
         audit_export(connection, job_id, payload, "success")
-    return {"items": items, "artifacts": artifacts}
+    return {"items": items, "artifacts": artifacts, "image_standard": QR_IMAGE_STANDARD}
 
 
 def expire_qr_exports(connection, root: Path) -> None:

@@ -1,12 +1,16 @@
 import re
 from dataclasses import dataclass
 from datetime import date
+from secrets import choice
+from string import ascii_lowercase, digits
 from unicodedata import category
 from uuid import UUID
 
 
 BRAND_CODE_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 MONTH_PATTERN = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
+ROUTE_SLUG_LENGTH = 12
+ROUTE_SLUG_PATTERN = re.compile(r"[a-z0-9]{12}")
 HOST_LABEL_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -98,11 +102,19 @@ def canonical_public_host(host: str) -> str:
     return canonical
 
 
-def propose_batch_route(identity: BatchIdentity, domain: BrandDomainBinding) -> BatchRouteAddress:
+def new_route_slug() -> str:
+    return "".join(choice(ascii_lowercase + digits) for _ in range(ROUTE_SLUG_LENGTH))
+
+
+def propose_batch_route(
+    identity: BatchIdentity, domain: BrandDomainBinding, color_slug: str, batch_slug: str,
+) -> BatchRouteAddress:
     if domain.brand_id != identity.brand_id:
         raise IdentityInputError("domain", "BRAND_DOMAIN_MISMATCH")
     if not domain.verified:
         raise IdentityInputError("domain", "PUBLIC_DOMAIN_NOT_VERIFIED")
     host = canonical_public_host(domain.host)
-    path = f"/battery-info/m-{identity.model_id.hex}/b-{identity.batch_id.hex}"
+    if not ROUTE_SLUG_PATTERN.fullmatch(color_slug) or not ROUTE_SLUG_PATTERN.fullmatch(batch_slug):
+        raise IdentityInputError("route_slug", "INVALID_BATCH_ROUTE_SLUG")
+    path = f"/battery-info/{color_slug}/{batch_slug}"
     return BatchRouteAddress(host, path)

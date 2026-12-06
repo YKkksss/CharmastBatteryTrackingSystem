@@ -1,12 +1,13 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import psycopg
 import pytest
 
 from app.modules.catalog.legacy_links import resolve_batch_address
-from test_batch_links import batch_detail, brand_row, route_path, verify_existing_domain
+from test_batch_links import batch_detail, brand_row, canonical_url, route_path, verify_existing_domain
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create, sample
 from test_staff_authentication import database_dsn, run
@@ -577,7 +578,7 @@ def test_canonical_and_legacy_writers_share_guard(database_dsn):
             first = await add_batch(client, brand_path, variant["id"], "LEG-RACE-A")
             second = await add_batch(client, brand_path, variant["id"], "LEG-RACE-B")
             _, etag = await reserve_primary(client, brand_id, first["id"])
-            target = f"/battery-info/m-{UUID(model['id']).hex}/b-{UUID(second['id']).hex}"
+            target = urlsplit(canonical_url(database_dsn, host, second["id"])).path
             registration, primary = await asyncio.gather(
                 post_alias(client, brand_id, first["id"], etag, alias_body(f"https://{host}{target}/")),
                 client.put(route_path(brand_id, second["id"]), json={}),

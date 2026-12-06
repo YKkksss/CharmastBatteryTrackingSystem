@@ -27,6 +27,9 @@ BATCH_A = UUID("3d8b51a0-2ea4-4ef9-b504-fa4a9732a862")
 BATCH_B = UUID("c6c311e8-5bfb-4805-b30c-49352a214ed3")
 BATCH_C = UUID("01b3905b-263b-4419-aac6-de00c528ae84")
 BATCH_RECREATED = UUID("dcdec50a-e76c-4989-a24a-ae77d6100a75")
+BLACK_SLUG = "k9x2m4q7d5tw"
+WHITE_SLUG = "p3t8n5w2r7xm"
+BATCH_SLUG = "a8c3f6h2w9kp"
 IDENTITY_A = BatchIdentity(BRAND_A, MODEL_A, BLACK_A, BATCH_A)
 DOMAIN_A = BrandDomainBinding(BRAND_A, "service.alpha.example", True)
 DOMAIN_B = BrandDomainBinding(BRAND_B, "service.beta.example", True)
@@ -71,20 +74,26 @@ def test_invalid_batch_code_is_rejected_without_rewriting_it(value):
 
 
 def test_address_for_same_persisted_identity_is_stable():
-    route = propose_batch_route(IDENTITY_A, DOMAIN_A)
+    route = propose_batch_route(IDENTITY_A, DOMAIN_A, BLACK_SLUG, BATCH_SLUG)
     assert route.url == (
         "https://service.alpha.example/battery-info/"
-        "m-2be5d8c79abc42d0a2e7da77d459dfa2/b-3d8b51a02ea44ef9b504fa4a9732a862"
+        "k9x2m4q7d5tw/a8c3f6h2w9kp"
     )
     assert route.qr_url == route.url + "?source=qr"
-    assert propose_batch_route(IDENTITY_A, replace(DOMAIN_A, host="Service.Alpha.Example.")) == route
+    assert propose_batch_route(IDENTITY_A, replace(DOMAIN_A, host="Service.Alpha.Example."), BLACK_SLUG, BATCH_SLUG) == route
 
 
 def test_color_batches_cross_brand_batches_and_recreated_batches_have_separate_addresses():
-    original = propose_batch_route(IDENTITY_A, DOMAIN_A)
-    other_color = propose_batch_route(replace(IDENTITY_A, variant_id=WHITE_A, batch_id=BATCH_B), DOMAIN_A)
-    other_brand = propose_batch_route(BatchIdentity(BRAND_B, MODEL_B, BLACK_B, BATCH_C), DOMAIN_B)
-    recreated = propose_batch_route(replace(IDENTITY_A, batch_id=BATCH_RECREATED), DOMAIN_A)
+    original = propose_batch_route(IDENTITY_A, DOMAIN_A, BLACK_SLUG, BATCH_SLUG)
+    other_color = propose_batch_route(
+        replace(IDENTITY_A, variant_id=WHITE_A, batch_id=BATCH_B), DOMAIN_A, WHITE_SLUG, "b7d4g9k3m6xr",
+    )
+    other_brand = propose_batch_route(
+        BatchIdentity(BRAND_B, MODEL_B, BLACK_B, BATCH_C), DOMAIN_B, "u3nw9mpq8rs4", "h5r1w9v2k4m7",
+    )
+    recreated = propose_batch_route(
+        replace(IDENTITY_A, batch_id=BATCH_RECREATED), DOMAIN_A, BLACK_SLUG, "y6r7d2nmw5f0",
+    )
     assert original.host == other_color.host == recreated.host
     assert other_brand.host == DOMAIN_B.host
     assert len({route.url for route in [original, other_color, other_brand, recreated]}) == 4
@@ -92,9 +101,9 @@ def test_color_batches_cross_brand_batches_and_recreated_batches_have_separate_a
 
 def test_route_rejects_unverified_or_foreign_domain():
     with pytest.raises(IdentityInputError, match="PUBLIC_DOMAIN_NOT_VERIFIED"):
-        propose_batch_route(IDENTITY_A, replace(DOMAIN_A, verified=False))
+        propose_batch_route(IDENTITY_A, replace(DOMAIN_A, verified=False), BLACK_SLUG, BATCH_SLUG)
     with pytest.raises(IdentityInputError, match="BRAND_DOMAIN_MISMATCH"):
-        propose_batch_route(IDENTITY_A, DOMAIN_B)
+        propose_batch_route(IDENTITY_A, DOMAIN_B, BLACK_SLUG, BATCH_SLUG)
 
 
 @pytest.mark.parametrize(
@@ -114,4 +123,12 @@ def test_route_rejects_unverified_or_foreign_domain():
 )
 def test_route_rejects_hosts_that_are_not_canonical_public_dns_names(host):
     with pytest.raises(IdentityInputError, match="INVALID_PUBLIC_HOST"):
-        propose_batch_route(IDENTITY_A, replace(DOMAIN_A, host=host))
+        propose_batch_route(IDENTITY_A, replace(DOMAIN_A, host=host), BLACK_SLUG, BATCH_SLUG)
+
+
+@pytest.mark.parametrize("slug", ["a" * 11, "a" * 13, "A" * 12, "a" * 11 + "/"])
+def test_route_rejects_invalid_short_codes(slug):
+    with pytest.raises(IdentityInputError, match="INVALID_BATCH_ROUTE_SLUG"):
+        propose_batch_route(IDENTITY_A, DOMAIN_A, BLACK_SLUG, slug)
+    with pytest.raises(IdentityInputError, match="INVALID_BATCH_ROUTE_SLUG"):
+        propose_batch_route(IDENTITY_A, DOMAIN_A, slug, BATCH_SLUG)

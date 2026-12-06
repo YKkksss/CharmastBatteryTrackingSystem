@@ -1,7 +1,5 @@
 from dataclasses import dataclass
 from hashlib import sha256
-from secrets import choice
-from string import ascii_lowercase, digits
 from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
@@ -18,7 +16,7 @@ from app.modules.catalog.entry_content import (
     model_defaults_view, read_product_template_source, save_basic_info, save_entry_basics, source_view,
 )
 from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelPatch, NamedQuery, PageQuery, VariantCreate, VariantPatch
-from app.modules.catalog.identity import candidate_duplicate_key, parse_manufacture_month
+from app.modules.catalog.identity import candidate_duplicate_key, new_route_slug, parse_manufacture_month
 
 
 @dataclass(frozen=True)
@@ -423,17 +421,20 @@ def creation_conflict(entry: Entry) -> ApiError:
 
 
 async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
-    if entry is VARIANT:
-        color_key = values.get("color_key")
+    has_slug = entry is VARIANT or entry is BATCH
+    color_key = values.get("color_key")
+    if has_slug:
         values = {**values, "route_slug": None}
     statement = sql.SQL("INSERT INTO public.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING id").format(
         sql.Identifier(entry.table), sql.SQL(", ").join(map(sql.Identifier, values)),
         sql.SQL(", ").join(sql.Placeholder() for _ in values),
     )
-    for _ in range(5 if entry is VARIANT else 1):
-        if entry is VARIANT:
-            slug = "".join(choice(ascii_lowercase + digits) for _ in range(12))
-            values.update(route_slug=slug, color_key=color_key or slug)
+    for _ in range(5 if has_slug else 1):
+        if has_slug:
+            slug = new_route_slug()
+            values["route_slug"] = slug
+            if entry is VARIANT:
+                values["color_key"] = color_key or slug
         result = await connection.execute(statement, list(values.values()))
         if row := await result.fetchone():
             return row[0]
