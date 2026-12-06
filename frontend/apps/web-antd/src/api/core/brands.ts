@@ -24,7 +24,16 @@ interface BrandProfileDraft {
 }
 
 interface BrandLogoInput {
-  content_type: 'image/jpeg' | 'image/png' | 'image/webp';
+  content_type:
+    | 'image/avif'
+    | 'image/bmp'
+    | 'image/gif'
+    | 'image/jpeg'
+    | 'image/png'
+    | 'image/svg+xml'
+    | 'image/tiff'
+    | 'image/webp'
+    | 'image/x-icon';
   data: string;
 }
 

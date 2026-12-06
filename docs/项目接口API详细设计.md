@@ -167,7 +167,7 @@ A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维
 | G13 | POST | `/api/v1/admin-change-requests/{request_id}/decision` | admin / 一期 | `decision,reason`，If-Match、幂等键 | 200，决定为 approve 或 reject。批准执行对应受控变更并复核权限、目标、版本和保护条件；拒绝理由必填。 |
 | G14 | GET | `/api/v1/brands/{brand_id}/profile-draft` | staff / 紧急 | 路径品牌 UUID | 200 `BrandProfileDraft` 及强 `ETag`。 |
 | G15 | PATCH | `/api/v1/brands/{brand_id}/profile-draft` | admin / 紧急 | `If-Match`，传入 `public_name,official_website_url,primary_color,logo_file_id` 中拟修改的字段 | 200 `BrandProfileDraft` 及当前强 `ETag`。保存到品牌模板草稿。使用已有 Logo 时校验文件属于当前品牌。 |
-| G16 | PUT | `/api/v1/brands/{brand_id}/profile-draft/logo` | admin / 紧急 | `If-Match`。请求正文为原始图片字节，`Content-Type` 为 `image/png`、`image/jpeg` 或 `image/webp` | 200 `BrandProfileDraft` 及当前强 `ETag`。校验、转换图片并将 Logo 关联写到品牌模板草稿。 |
+| G16 | PUT | `/api/v1/brands/{brand_id}/profile-draft/logo` | admin / 紧急 | `If-Match`。请求正文为原始图片字节，`Content-Type` 使用下列任一支持类型 | 200 `BrandProfileDraft` 及当前强 `ETag`。校验、转换图片并将 Logo 关联写到品牌模板草稿。 |
 | G17 | GET | `/api/v1/brands/{brand_id}/profile-draft/logo-files/{file_id}` | staff / 紧急 | 路径品牌和文件 UUID | 200 `image/png`，`Cache-Control: private, no-store`。无该品牌对应文件返回 404。 |
 | G18 | POST | `/api/v1/brands/settings` | admin / 紧急 | `code,description,profile`，可选 `internal_name,logo`，`Idempotency-Key` | 201 Brand。原子新建工作区及首版资料草稿。省略 `internal_name` 时取本次 `profile.public_name` 作为独立初始值。 |
 | G19 | PUT | `/api/v1/brands/{brand_id}/settings` | admin / 紧急 | `workspace_version,profile_version,description,profile`，可选 `internal_name,logo` | 200 Brand。任一版本冲突返回 412 且整次修改回滚。省略 `internal_name` 时保留既有后台名称。 |
@@ -177,7 +177,7 @@ A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维
 
 G20 以甲方 §5.1、§5.4、§5.6 的删除保护与审计要求为依据。普通品牌删除需管理员确认，服务端在事务中重新核对当前状态与受保护的域名、发布和扫码地址记录。删除后保留品牌标识、工作区资料与历史引用，对象仍可关联到业务日志中的 `brand_delete` 事件。
 
-G16 接受至多 2 MiB、最长边至多 2048 像素的静态图片。服务端按内容解析并转为去除元数据、支持透明通道的 PNG，等比例缩放至最长边不超过 512 像素。同一品牌相同规范化图片复用文件 ID。无权限、超大、类型不支持和尺寸超限分别按 403、413、415 和 422 返回。图片由后台内部入口预览。
+G16 接受 `image/jpeg`（JPG、JPEG）、`image/png`、`image/webp`、`image/gif`、`image/bmp`、`image/tiff`、`image/avif`、`image/x-icon` 和 `image/svg+xml`。兼容 `image/jpg`、`image/pjpeg`、`image/x-ms-bmp` 和 `image/vnd.microsoft.icon`。单张至多 2 MiB，最长边至多 2048 像素。服务端识别真实图片格式，GIF、TIFF 和 AVIF 取首帧或第一页，PNG 和 WebP 保持静态要求。SVG 使用自包含矢量图，校验后栅格化。所有格式统一转换为去除元数据、支持透明通道、最长边不超过 512 像素的 PNG。同一品牌相同规范化图片复用文件 ID。无权限、超大、类型不支持和尺寸超限分别按 403、413、415 和 422 返回。图片由后台内部入口预览。
 
 「品牌资料」表单从 G03、G14 读取两组版本，保存使用 G18 或 G19。`profile.public_name` 必填，官网和主色可先留空。新 Logo 通过 `logo` 的 `content_type` 与 `data` 提交，`data` 为不带 URL 前缀的 Base64 图片，解码后最多 2 MiB，沿用 G16 的格式、尺寸、规范化和去重规则。移除 Logo 时提交 `profile.logo_file_id: null`。工作区、草稿、素材引用及审计在同一事务内提交。公开生效版本由发布流程更新。
 

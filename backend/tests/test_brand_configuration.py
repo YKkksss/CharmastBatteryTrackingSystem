@@ -6,12 +6,15 @@ from uuid import uuid4
 
 import httpx
 import psycopg
+import pytest
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 from app.config import read_settings
+from app.errors import ApiError
 from app.main import create_app
 from app.modules.auth.bootstrap import bootstrap_administrator
+from app.modules.catalog.logos import normalized_logo
 from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
 
 
@@ -24,6 +27,52 @@ INITIAL = {
     "coowisty": ("coowisty.com", "#df581e"),
     "viyisi": ("viyisilife.com", "#000000"),
 }
+
+
+@pytest.mark.parametrize("source_format", ("JPEG", "PNG", "WEBP", "BMP", "GIF", "TIFF", "AVIF", "ICO"))
+def test_logo_raster_formats_normalize_to_png(source_format):
+    source = BytesIO()
+    with Image.new("RGB", (64, 48), (20, 150, 15)) as logo:
+        settings = {"sizes": [(64, 48)]} if source_format == "ICO" else {}
+        logo.save(source, format=source_format, **settings)
+    with Image.open(BytesIO(normalized_logo(source.getvalue()))) as saved:
+        assert saved.format == "PNG" and saved.size == (64, 48)
+        assert saved.mode == "RGBA" and saved.getpixel((24, 20))[1] > 100
+
+
+def test_logo_gif_keeps_first_frame():
+    animated = BytesIO()
+    with Image.new("RGB", (16, 16), "red") as first, Image.new("RGB", (16, 16), "blue") as second:
+        first.save(animated, format="GIF", save_all=True, append_images=[second], duration=50)
+    with Image.open(BytesIO(normalized_logo(animated.getvalue()))) as saved:
+        assert saved.getpixel((0, 0)) == (255, 0, 0, 255)
+        assert not saved.is_animated
+
+
+def test_svg_logo_rasterizes_internal_vector_references():
+    source = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">
+        <defs><rect id="logo" width="50" height="50"/><linearGradient id="brand">
+        <stop offset="0" stop-color="green"/><stop offset="1" stop-color="green"/>
+        </linearGradient></defs><style>.brand { fill: url(#brand); }</style><use class="brand" href="#logo"/>
+    </svg>'''
+    with Image.open(BytesIO(normalized_logo(source))) as saved:
+        assert saved.format == "PNG" and saved.size == (512, 256)
+        assert saved.getpixel((90, 90)) == (0, 128, 0, 255)
+        assert saved.getpixel((480, 90))[3] == 0
+
+
+@pytest.mark.parametrize("source", (
+    b'<svg xmlns="http://www.w3.org/2000/svg" width="2049" height="10"/>',
+    b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+    b'<svg xmlns="http://www.w3.org/2000/svg"><use href="https://example.test/logo.svg"/></svg>',
+    b'<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///logo.png"/></svg>',
+    b'<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://example.test/style.css";</style></svg>',
+    b'<!DOCTYPE svg [<!ENTITY name "sample">]><svg xmlns="http://www.w3.org/2000/svg">&name;</svg>',
+))
+def test_svg_logo_rejects_unsafe_or_oversized_input(source):
+    with pytest.raises(ApiError) as failure:
+        normalized_logo(source)
+    assert failure.value.status_code == 422
 
 
 @asynccontextmanager
@@ -127,7 +176,7 @@ def test_expand_workspaces_and_keep_logo_private_and_versioned(database_dsn):
             metadata.add_text("staff-note", "only for test")
             with Image.new("RGBA", (600, 300), "#46bdcb") as image:
                 image.save(content, format="PNG", pnginfo=metadata)
-            valid_headers = {"If-Match": '"1"', "Content-Type": "image/png"}
+            valid_headers = {"If-Match": '"1"', "Content-Type": "image/jpg"}
             assert (await client.put(f"{draft_path}/logo", headers=valid_headers, content=b"not an image")).status_code == 422
             assert (await client.put(f"{draft_path}/logo", headers=valid_headers, content=b"x" * (2 * 1024 * 1024 + 1))).status_code == 413
             uploaded = await client.put(f"{draft_path}/logo", headers=valid_headers, content=content.getvalue())
@@ -171,7 +220,7 @@ def test_brand_settings_save_rolls_back_on_conflict_and_keeps_names_independent(
             payload = {
                 "code": "bundle-test", "description": None,
                 "profile": {"public_name": "初始公开名称"},
-                "logo": {"content_type": "image/png", "data": b64encode(content.getvalue()).decode("ascii")},
+                "logo": {"content_type": "image/jpeg", "data": b64encode(content.getvalue()).decode("ascii")},
             }
             headers = {"Idempotency-Key": uuid4().hex}
             created = await client.post(f"{BRANDS}/settings", json=payload, headers=headers)

@@ -74,8 +74,41 @@ const error = ref('');
 const needsReload = ref(false);
 const imageFailed = ref(false);
 const readingLogo = ref(false);
-const logoChange = shallowRef<null | { input: BrandLogoInput; url: string }>();
-const logoTypes = ['image/png', 'image/jpeg', 'image/webp'] as const;
+const logoChange = shallowRef<null | {
+  input: BrandLogoInput;
+  name: string;
+  url: string;
+}>();
+const logoFormats = [
+  { extensions: ['.png'], type: 'image/png' },
+  {
+    aliases: ['image/jpg', 'image/pjpeg'],
+    extensions: ['.jpg', '.jpeg', '.jfif'],
+    type: 'image/jpeg',
+  },
+  { extensions: ['.webp'], type: 'image/webp' },
+  { extensions: ['.gif'], type: 'image/gif' },
+  { aliases: ['image/x-ms-bmp'], extensions: ['.bmp'], type: 'image/bmp' },
+  { extensions: ['.tif', '.tiff'], type: 'image/tiff' },
+  { extensions: ['.avif'], type: 'image/avif' },
+  {
+    aliases: ['image/vnd.microsoft.icon'],
+    extensions: ['.ico'],
+    type: 'image/x-icon',
+  },
+  { extensions: ['.svg'], type: 'image/svg+xml' },
+] satisfies {
+  aliases?: string[];
+  extensions: string[];
+  type: BrandLogoInput['content_type'];
+}[];
+const logoAccept = logoFormats
+  .flatMap(({ aliases, extensions, type }) => [
+    type,
+    ...extensions,
+    ...(aliases ?? []),
+  ])
+  .join(',');
 const maxLogoSize = 2 * 1024 * 1024;
 const colorPattern = /^#[\da-f]{6}$/i;
 const fieldId = useId();
@@ -231,8 +264,15 @@ async function save() {
 }
 
 function selectLogo(file: File) {
-  const contentType = logoTypes.find((type) => type === file.type);
-  if (!contentType || file.size === 0 || file.size > maxLogoSize) {
+  const name = file.name.toLowerCase();
+  const format =
+    logoFormats.find(
+      ({ aliases, type }) => type === file.type || aliases?.includes(file.type),
+    ) ??
+    logoFormats.find(({ extensions }) =>
+      extensions.some((ext) => name.endsWith(ext)),
+    );
+  if (!format || file.size === 0 || file.size > maxLogoSize) {
     error.value = $t('page.brand.logoRule');
     return false;
   }
@@ -245,8 +285,9 @@ function selectLogo(file: File) {
     if (typeof reader.result !== 'string') return;
     const data = reader.result.slice(reader.result.indexOf(',') + 1);
     logoChange.value = {
-      input: { content_type: contentType, data },
-      url: reader.result,
+      input: { content_type: format.type, data },
+      name: file.name,
+      url: `data:${format.type};base64,${data}`,
     };
     imageFailed.value = false;
   });
@@ -419,21 +460,27 @@ defineExpose({
               />
               <div
                 v-else
-                class="flex flex-col items-center gap-2 text-sm text-muted-foreground"
+                class="flex min-w-0 flex-col items-center gap-2 text-center text-sm text-muted-foreground"
               >
                 <ImagePlus aria-hidden="true" class="size-6" />
-                {{
-                  $t(
-                    logoUrl
-                      ? 'page.brand.logoFailed'
-                      : 'page.brand.notConfigured',
-                  )
-                }}
+                <template v-if="logoChange">
+                  <span class="break-all">{{ logoChange.name }}</span>
+                  <span>{{ $t('page.brand.logoPreviewAfterSave') }}</span>
+                </template>
+                <template v-else>
+                  {{
+                    $t(
+                      logoUrl
+                        ? 'page.brand.logoFailed'
+                        : 'page.brand.notConfigured',
+                    )
+                  }}
+                </template>
               </div>
             </div>
             <Space v-if="canEdit" class="mt-3" wrap>
               <Upload
-                :accept="logoTypes.join(',')"
+                :accept="logoAccept"
                 :before-upload="selectLogo"
                 :disabled="!canSave"
                 :show-upload-list="false"
@@ -463,6 +510,9 @@ defineExpose({
                 {{ $t('page.brand.removeLogo') }}
               </Button>
             </Space>
+            <p v-if="canEdit" class="mb-0 mt-2 text-xs text-muted-foreground">
+              {{ $t('page.brand.logoRule') }}
+            </p>
           </div>
         </div>
       </Card>

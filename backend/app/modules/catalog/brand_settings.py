@@ -1,6 +1,6 @@
 from base64 import b64decode
 from binascii import Error as Base64Error
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -12,7 +12,7 @@ from app.modules.catalog.brand_profiles import BrandProfilePatch, lock_profile, 
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, version_response
 from app.modules.catalog.brands import BrandCreate, BrandPatch, WorkspaceInput, create_brand, update_brand
 from app.modules.catalog.identity import validate_brand_code
-from app.modules.catalog.logos import MAX_UPLOAD_BYTES, prepare_logo, read_upload, store_brand_logo
+from app.modules.catalog.logos import LOGO_MEDIA_TYPES, MAX_UPLOAD_BYTES, prepare_logo, read_upload, store_brand_logo
 
 
 router = APIRouter()
@@ -24,8 +24,16 @@ MAX_SETTINGS_BYTES = MAX_LOGO_BASE64_BYTES + 32 * 1024
 class LogoInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+    content_type: str = Field(max_length=64)
     data: str = Field(min_length=1, max_length=MAX_LOGO_BASE64_BYTES)
+
+    @field_validator("content_type")
+    @classmethod
+    def check_content_type(cls, value: str) -> str:
+        value = value.strip().lower()
+        if value not in LOGO_MEDIA_TYPES:
+            raise ValueError("Logo 图片格式不受支持。")
+        return value
 
 
 class PublicProfileInput(BrandProfilePatch):
