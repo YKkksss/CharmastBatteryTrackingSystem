@@ -207,11 +207,14 @@ def render_attachments(rows: list[InfoRow], labels: PageLabels) -> str:
     return f'<div class="attachments">{"".join(cards)}</div>' if cards else ""
 
 
-def render_group(group: dict, labels: PageLabels) -> str:
+def render_group(group: dict, labels: PageLabels, *, show_empty_fields: bool = False) -> str:
     columns, rows = group["columns"], group["rows"]
     heading = f'<h3>{escape(group["title"])}</h3>'
     if not columns or (not rows and (len(columns) == 1 or group.get("key") == "links")):
-        return f'<div class="field-group">{heading}<div class="empty-value">—</div></div>'
+        details = '<div class="empty-value">—</div>'
+        if show_empty_fields and columns:
+            details = render_rows([InfoRow(column["label"], "") for column in columns], labels)
+        return f'<div class="field-group">{heading}{details}</div>'
     if group.get("key") == "links":
         cards = []
         for item in rows:
@@ -239,7 +242,7 @@ def render_group(group: dict, labels: PageLabels) -> str:
             f'<tbody>{"".join(records)}</tbody></table></div></div>')
 
 
-def render_section(section: Section, labels: PageLabels, locale: str) -> str:
+def render_section(section: Section, labels: PageLabels, locale: str, *, show_empty_fields: bool = False) -> str:
     number = f'<span class="section-number">{escape(section.number)}</span>' if section.number else ""
     rows = [row for row in section.rows if not row.file]
     attachments = [row for row in section.rows if row.file]
@@ -262,7 +265,7 @@ def render_section(section: Section, labels: PageLabels, locale: str) -> str:
         rows = [row for row in rows if row.key not in CAPACITY]
         attachments = [row for row in attachments if row.role != "product_image"]
     fields.append(render_rows(rows, labels))
-    fields.extend(render_group(group, labels) for group in section.groups)
+    fields.extend(render_group(group, labels, show_empty_fields=show_empty_fields) for group in section.groups)
     fields.append(render_attachments(attachments, labels))
     content = "".join(fields) or '<div class="empty-value">—</div>'
     return (f'<section class="panel" id="{escape(section.anchor)}"><h2>{number}<span>{escape(section.title)}</span></h2>'
@@ -366,7 +369,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
         contents = f"""<nav class="contents" aria-label="{labels.contents}"><p>{labels.contents}</p><ul>{nav}</ul></nav>
 <div class="mobile-nav"><details><summary>{labels.contents}<span aria-hidden="true">⌄</span></summary>
 <nav aria-label="{labels.contents}"><ul>{nav}</ul></nav></details>{documents}</div>"""
-    content = "".join(render_section(section, labels, locale) for section in sections)
+    content = "".join(render_section(section, labels, locale, show_empty_fields=model_preview) for section in sections)
     regulation = summary_fields.get("regulation") or (labels.heading if product and not page_content else "")
     kicker = f'<p class="category">{escape(regulation)}</p>' if regulation else ""
     product_name = f'<p class="product-name">{escape(product)}</p>' if product and page_content else ""
@@ -381,7 +384,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
         if image:
             hero_image = (f'<img class="hero-image" src="{escape(image.file.url)}" '
                           f'alt="{escape(image.label)}" fetchpriority="high">')
-        elif draft:
+        elif draft and not model_preview:
             hero_image = f'<div class="hero-image hero-image-empty">{labels.image}</div>'
     accent = theme.get("primary_color")
     accent_style = ""

@@ -191,6 +191,14 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert initial["version"] == legacy["version"]
             assert initial["source"] == "model"
             assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/draft/content")).status_code == 404
+            preview = (await response_data(await client.get(scan_preview_path)))["html"]
+            assert preview.count('<section class="panel"') == len(NUMBERED_SECTIONS)
+            for number, key in enumerate(NUMBERED_SECTIONS, 1):
+                anchor = "documents" if key == "reports" else key
+                assert f'id="{anchor}"><h2><span class="section-number">{number:02d}</span>' in preview
+            assert '<dt>Postal code</dt><dd class="field-value">—</dd>' in preview
+            assert '<dt>Warning</dt><dd class="field-value">—</dd>' in preview
+            assert '<dt>HTTPS address</dt><dd class="field-value">—</dd>' in preview
 
             photo = await upload_file(client, database_dsn, tmp_path, brand["id"], "battery.png", "image/png", png_bytes("navy"))
             source = content_form()
@@ -209,11 +217,12 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
             file_link = f'/api/v1/files/{photo["file"]["id"]}/versions/{photo["version"]["id"]}/content'
             assert all(value in preview for value in (
-                "Battery handbook", "5000 mAh", model["brand_model"], 'href="about:srcdoc#basic"',
+                "Battery handbook", "5000 mAh", model["brand_model"], model["factory_model"],
+                'href="about:srcdoc#basic"', 'href="about:srcdoc#manufacturer"', 'id="manufacturer"',
                 f'src="{file_link}"', 'download="Product photo.png"',
             ))
             assert all(value not in preview for value in (
-                'id="manufacturer"', 'id="documents"', "Hidden material", "Batch number", "Manufactured", "<dt>Colour</dt>",
+                'id="documents"', 'href="about:srcdoc#documents"', "Hidden material", "Batch number", "Manufactured", "<dt>Colour</dt>",
             ))
             assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/scan-page-preview")).status_code == 404
             assert await response_data(await client.get(path)) == seeded
@@ -222,7 +231,10 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert old_batch["batch"]["source"]["kind"] == "product_template"
 
             source["basic_info"]["rated_capacity"] = "7500 mAh"
-            source["content"]["sections"]["manufacturer"] = {"fields": {"name": {"value": "Model supplier"}}}
+            source["content"]["removed_sections"] = ["representative"]
+            source["content"]["sections"]["manufacturer"] = {"fields": {
+                "name": {"value": "Model supplier"}, "phone": {"value": "Hidden contact", "visible": False},
+            }}
             live = await response_data(await client.post(f"{path}-preview", json=source))
             assert all(value in live["html"] for value in (
                 model["brand_model"], model["factory_model"], "7500 mAh", "Model supplier",
@@ -234,7 +246,9 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert (await client.put(path, json=source, headers=headers)).status_code == 412
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
             assert all(value in preview for value in ("7500 mAh", "Model supplier"))
-            assert "5000 mAh" not in preview
+            assert all(value not in preview for value in (
+                "5000 mAh", "Hidden contact", 'id="representative"', 'href="about:srcdoc#representative"',
+            ))
 
             _, new_path = await publication_batch(client, brand, variant, "AFTER-MODEL-EDIT")
             new_batch = await response_data(await client.get(f"{new_path}/draft/content"))

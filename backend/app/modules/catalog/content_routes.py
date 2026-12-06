@@ -184,11 +184,10 @@ async def render_scan_preview(
     assets = {item["slot_key"]: f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content' for item in files}
     if profile["logo_file_id"]:
         assets["logo"] = f'/api/v1/brands/{brand_id}/profile-draft/logo-files/{profile["logo_file_id"]}'
-    draft_preview = not model_preview
     approved = {"identity": identity, "brand_code": profile_row["code"], "brand_theme": profile, "locale": locale,
-                "draft_preview": draft_preview,
+                "draft_preview": True,
                 "basic_info": basics, "attachments": files,
-                "page_content": project_for_page(document, basics, identity, locale, draft_preview=draft_preview)}
+                "page_content": project_for_page(document, basics, identity, locale, draft_preview=True)}
     return render_page(approved, assets, model_preview=model_preview).decode()
 
 
@@ -204,8 +203,11 @@ async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
         row = await model_content_row(connection, brand_id, model_id)
         source, _ = await model_content_source(connection, brand_id, model, row)
-        document = {**source["source_data"]}
-        document.setdefault("product_content", {})
+        content = source["source_data"].get("product_content") or {}
+        document = {**source["source_data"], "product_content": {
+            **content,
+            "basic_hidden": [*content.get("basic_hidden", []), "color", "batch_code", "manufacture_month"],
+        }}
         files = await list_revision_refs(connection, brand_id, source["id"])
         html = await render_scan_preview(
             connection, brand_id, document, source["source_locale"],
