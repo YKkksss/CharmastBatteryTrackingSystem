@@ -452,16 +452,22 @@ async function confirmCopy() {
     />
     <ModelDetailsDrawer ref="modelDetails" @change="reload" />
     <CopyModal
-      class="w-[500px]"
+      class="w-[min(400px,calc(100vw_-_20px))]"
       centered
+      content-class="min-h-0 px-5"
       :fullscreen-button="false"
       :submitting="copyEditor.saving.value"
       :confirm-disabled="copyEditor.stale.value"
       :confirm-text="$t('catalog.copyModelConfirm')"
-      :title="$t('catalog.copyModelPrompt')"
+      :title="$t('catalog.copyModelTitle')"
     >
-      <p v-if="copySource" class="break-words text-sm text-muted-foreground">
-        {{ copySource.model.brand_name }} · {{ copySource.model.brand_model }}
+      <p
+        v-if="copySource"
+        class="text-center text-sm leading-relaxed wrap-anywhere"
+      >
+        {{
+          $t('catalog.copyModelPrompt', { model: copySource.model.brand_model })
+        }}
       </p>
       <Alert
         v-if="copyEditor.error.value"
