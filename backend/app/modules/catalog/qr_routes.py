@@ -12,7 +12,7 @@ from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, write_brand_audit
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
-from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, list_links, safety_block, selected_links, selection_pin
+from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, list_links, public_link, safety_block, selected_links, selection_pin
 from app.modules.catalog.qr_tasks import ARTIFACT_TYPES, artifact_sha256, export_folder
 from app.responses import success
 
@@ -65,6 +65,34 @@ async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]
     async with brand_connection(request) as connection:
         data = await list_links(connection, query, isolation=test_environment(request))
     return success(request, {**data, "test_only": test_environment(request)})
+
+
+@router.get("/batch-links/{batch_id}")
+async def get_batch_qr_link(request: Request, batch_id: UUID, session: Admin):
+    test_only = test_environment(request)
+    async with brand_connection(request) as connection:
+        rows = await selected_links(connection, [batch_id])
+        if not rows:
+            raise ApiError(404, "RESOURCE_NOT_FOUND", "找不到该批次。")
+        row = rows[0]
+        link = public_link(row, isolation=test_only)
+        run_id = None
+        if link["blocked_reason"] is None:
+            identity = {
+                "actor_id": str(session.user_id), "batch_ids": [str(batch_id)],
+                "delivery": "single", "pins": [selection_pin(row)], "test_only": test_only,
+            }
+            result = await connection.execute("""
+                SELECT id FROM public.background_jobs
+                WHERE kind = %s AND payload @> %s
+                  AND (state IN ('queued', 'running')
+                       OR (state = 'succeeded' AND finished_at + %s * interval '1 day' > CURRENT_TIMESTAMP))
+                ORDER BY created_at DESC, id DESC LIMIT 1
+            """, (QR_JOB, Jsonb(identity), RETENTION_DAYS))
+            previous = await result.fetchone()
+            if previous:
+                run_id = previous[0]
+    return success(request, {"link": link, "single_run_id": run_id, "test_only": test_only})
 
 
 @router.post(EXPORTS, status_code=202)
@@ -170,7 +198,10 @@ async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQ
 @router.get(f"{RUN}/qr-artifacts/{{artifact_id}}")
 async def download_qr_artifact(
     request: Request, run_id: UUID, artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv"], session: Admin,
+    preview: bool = False,
 ):
+    if preview and artifact_id != "batch.png":
+        raise ApiError(422, "VALIDATION_FAILED", "仅支持预览 PNG 二维码。")
     async with brand_connection(request) as connection, connection.transaction():
         await lock_brand_admin(connection, session)
         job = await owned_run(connection, run_id, session)
@@ -194,13 +225,15 @@ async def download_qr_artifact(
             intact = False
         if not intact:
             raise ApiError(404, "RESOURCE_NOT_FOUND", "二维码文件不可用，请重新导出。")
-        for brand_id in sorted({row["brand_id"] for row in rows}):
-            await write_brand_audit(
-                connection, request.state.request_id, session, brand_id,
-                action="batch_qr_download", object_kind="qr_export", object_id=run_id,
-                changes={"artifact": artifact_id, "test_only": payload["test_only"]},
-            )
+        if not preview:
+            for brand_id in sorted({row["brand_id"] for row in rows}):
+                await write_brand_audit(
+                    connection, request.state.request_id, session, brand_id,
+                    action="batch_qr_download", object_kind="qr_export", object_id=run_id,
+                    changes={"artifact": artifact_id, "test_only": payload["test_only"]},
+                )
     return FileResponse(
         path, filename=artifact["filename"], media_type=ARTIFACT_TYPES[artifact_id],
+        content_disposition_type="inline" if preview else "attachment",
         headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )

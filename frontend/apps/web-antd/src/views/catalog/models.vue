@@ -221,9 +221,19 @@ function openBatches() {
   );
 }
 
-function onModelSaved(brandId: string) {
+function onModelSaved(brandId: string, createdModelId?: string) {
   if (allBrands.value || brandId === brand.value?.id) reload();
   else workspace.chooseBrand(brandId);
+  if (createdModelId && route.name === 'CatalogModelsHome') {
+    const opener = document.activeElement;
+    modelDetails.value?.open(
+      brandId,
+      createdModelId,
+      opener instanceof HTMLElement && opener !== document.body
+        ? opener
+        : undefined,
+    );
+  }
 }
 
 function openDetails(brandId: string, modelId: string, event: MouseEvent) {

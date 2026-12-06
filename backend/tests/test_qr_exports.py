@@ -72,6 +72,9 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                     "delivery": "single", "selection": {"batch_ids": [batch["id"]]},
                 })
                 assert (blocked.status_code, blocked.json()["code"]) == (409, "QR_NOT_READY")
+                row_link = (await client.get(f"/api/v1/batch-links/{batch['id']}")).json()["data"]
+                assert row_link["link"]["blocked_reason"] == "publication_unverified"
+                assert row_link["single_run_id"] is None
                 confirmation = await submit(client, path, await read_preview(client, path))
                 assert confirmation.status_code == 201, confirmation.text
                 head = confirmation.json()["data"]["id"]
@@ -133,15 +136,37 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             })
             assert single_response.status_code == 202
             single = single_response.json()["data"]["resource_id"]
+            row_link_url = f"/api/v1/batch-links/{ids[0]}"
+            row_link = (await client.get(row_link_url)).json()["data"]
+            assert row_link["single_run_id"] == single
+            assert row_link["link"]["qr_url"] == targets[0][2]["qr_url"]
+            assert row_link["test_only"] is test_only
+            sibling_link = (await client.get(f"/api/v1/batch-links/{ids[1]}")).json()["data"]
+            assert sibling_link["single_run_id"] is None
             yield_worker()
+            assert (await client.get(row_link_url)).json()["data"]["single_run_id"] == single
+            preview_url = f"{RUNS}/{single}/qr-artifacts/batch.png?preview=true"
+            preview = await client.get(preview_url)
+            assert preview.status_code == 200 and preview.headers["content-disposition"].startswith("inline")
+            assert audit_count(database_dsn, brand["id"], "batch_qr_download") == 1
+            assert (await client.get(preview_url, headers={"Cookie": ""})).status_code == 401
+            assert (await client.get(f"{RUNS}/{single}/qr-artifacts/batch.svg?preview=true")).status_code == 422
             for suffix in ("png", "svg"):
                 image = await client.get(f"{RUNS}/{single}/qr-artifacts/batch.{suffix}")
                 assert image.status_code == 200
                 verify_qr(suffix, image.content, targets[0][2]["qr_url"])
+                if suffix == "png":
+                    assert image.content == preview.content
             with psycopg.connect(database_dsn) as connection:
+                connection.execute("UPDATE public.batch_publication_heads SET generation = 2 WHERE batch_id = %s", (ids[0],))
+            assert (await client.get(row_link_url)).json()["data"]["single_run_id"] is None
+            assert (await client.get(preview_url)).status_code == 409
+            with psycopg.connect(database_dsn) as connection:
+                connection.execute("UPDATE public.batch_publication_heads SET generation = 1 WHERE batch_id = %s", (ids[0],))
                 connection.execute("UPDATE public.background_jobs SET finished_at = now() - interval '8 days' WHERE id = %s", (single,))
             expired = await client.get(f"{RUNS}/{single}/qr-artifacts/batch.png")
             assert expired.status_code == 410
+            assert (await client.get(row_link_url)).json()["data"]["single_run_id"] is None
             assert (await client.get(f"{EXPORTS}/{single}")).json()["data"]["artifacts"] == []
 
             def corrupt(url):

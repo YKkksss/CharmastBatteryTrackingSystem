@@ -6,7 +6,7 @@ import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
-import { RotateCw } from '@vben/icons';
+import { Plus, RotateCw } from '@vben/icons';
 import {
   Alert,
   Button,
@@ -15,6 +15,7 @@ import {
   FormItem,
   Input,
   Select,
+  Tag,
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
@@ -38,18 +39,23 @@ const props = defineProps<{
   }[];
   model?: CatalogModel | undefined;
 }>();
-const emit = defineEmits<{ saved: [brandId: string] }>();
+const emit = defineEmits<{
+  saved: [brandId: string, createdModelId?: string];
+}>();
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const editing = shallowRef<Item>();
+const colorInput = ref('');
 const fields = reactive<{
   brandId: string | undefined;
+  colorNames: string[];
   factory: string;
   key: string;
   name: string;
   templateId: string | undefined;
 }>({
   brandId: undefined,
+  colorNames: [],
   factory: '',
   key: '',
   name: '',
@@ -70,10 +76,13 @@ const title = computed(() =>
 );
 let controller: AbortController | undefined;
 let initialFields = '';
+let createdModel: { brandId: string; id: string } | undefined;
 
 function fill(item?: Item) {
   editing.value = item;
   fields.brandId = props.brand?.id;
+  fields.colorNames = [];
+  colorInput.value = '';
   fields.templateId = undefined;
   fields.key = item
     ? 'color_key' in item
@@ -97,6 +106,9 @@ const [Modal, modalApi] = useVbenModal({
   onClosed() {
     fill();
     reset();
+    const created = createdModel;
+    createdModel = undefined;
+    if (created) emit('saved', created.brandId, created.id);
   },
   onConfirm: save,
   onOpenChange(open) {
@@ -106,7 +118,9 @@ const [Modal, modalApi] = useVbenModal({
 const dismissOutside = useDialogDismiss({
   close: () => modalApi.close(),
   isBusy: () => saving.value,
-  isDirty: () => JSON.stringify(fields) !== initialFields,
+  isDirty: () =>
+    Boolean(colorInput.value.trim()) ||
+    JSON.stringify(fields) !== initialFields,
 });
 
 onScopeDispose(() => controller?.abort());
@@ -123,6 +137,31 @@ function changeBrand(value: unknown) {
   if (fields.brandId === brandId) return;
   fields.brandId = brandId;
   fields.templateId = undefined;
+}
+
+function initialColorNames() {
+  return [
+    ...new Set(
+      [...fields.colorNames, ...colorInput.value.split(/[,，、;；\r\n]/u)]
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function addInitialColors(event?: KeyboardEvent) {
+  if (event?.isComposing) return;
+  event?.preventDefault();
+  fields.colorNames = initialColorNames();
+  colorInput.value = '';
+}
+
+function pasteInitialColors(event: ClipboardEvent) {
+  const value = event.clipboardData?.getData('text');
+  if (!value || !/[\r\n]/u.test(value)) return;
+  event.preventDefault();
+  colorInput.value = `${colorInput.value}\n${value}`;
+  addInitialColors();
 }
 
 async function reload() {
@@ -180,6 +219,15 @@ async function save() {
     error.value = $t('catalog.keyRule');
     return;
   }
+  const colorNames = initialColorNames();
+  if (
+    choosingBrand.value &&
+    (colorNames.length > 100 ||
+      colorNames.some((color) => [...color].length > 120))
+  ) {
+    error.value = $t('catalog.initialColorsLimit');
+    return;
+  }
   await persist<Item>(
     () => {
       if (model) {
@@ -199,6 +247,9 @@ async function save() {
       const data = {
         brand_model: name,
         factory_model: factory,
+        ...(choosingBrand.value && colorNames.length
+          ? { color_names: colorNames }
+          : {}),
         ...(key && !item ? { model_key: key } : {}),
         ...(choosingBrand.value && fields.templateId
           ? { product_template_id: fields.templateId }
@@ -212,9 +263,10 @@ async function save() {
             idempotencyKey({ brandId, ...data }),
           );
     },
-    () => {
+    (saved) => {
+      if (!model && !item) createdModel = { brandId, id: saved.id };
       modalApi.close();
-      emit('saved', brandId);
+      if (model || item) emit('saved', brandId);
     },
   );
 }
@@ -224,7 +276,7 @@ defineExpose({ open });
 
 <template>
   <Modal
-    class="w-[640px]"
+    class="w-[min(640px,calc(100vw-2rem))]"
     animation-type="scale"
     centered
     open-auto-focus
@@ -323,6 +375,49 @@ defineExpose({ open });
             />
           </FormItem>
         </div>
+        <FormItem
+          v-if="choosingBrand"
+          :extra="$t('catalog.initialColorsHint')"
+          :label="$t('catalog.initialColors')"
+          class="mb-0 mt-4"
+          html-for="identity-initial-colors"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <Input
+              id="identity-initial-colors"
+              v-model:value="colorInput"
+              :aria-label="$t('catalog.initialColors')"
+              :placeholder="$t('catalog.initialColorsPlaceholder')"
+              class="min-w-0 flex-[1_1_10rem]"
+              @paste="pasteInitialColors"
+              @press-enter="addInitialColors"
+            />
+            <Button :disabled="!colorInput.trim()" @click="addInitialColors()">
+              <template #icon
+                ><Plus aria-hidden="true" class="size-4"
+              /></template>
+              {{ $t('catalog.addColor') }}
+            </Button>
+          </div>
+          <div
+            v-if="fields.colorNames.length"
+            class="mt-2 flex flex-wrap gap-2"
+          >
+            <Tag
+              v-for="color in fields.colorNames"
+              :key="color"
+              class="!m-0 max-w-full break-all whitespace-normal"
+              closable
+              @close="
+                fields.colorNames = fields.colorNames.filter(
+                  (name) => name !== color,
+                )
+              "
+            >
+              {{ color }}
+            </Tag>
+          </div>
+        </FormItem>
       </Card>
       <Card
         :title="$t('catalog.inherit')"

@@ -1,13 +1,21 @@
 <script lang="ts" setup>
 import type { TableColumnsType } from 'ant-design-vue';
 
-import type { CatalogVariant } from '#/api/core/catalog';
+import type { CatalogBatch, CatalogVariant } from '#/api/core/catalog';
 
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
-import { Download, List, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
+import {
+  Download,
+  Eye,
+  List,
+  Plus,
+  RotateCw,
+  Search,
+  SquarePen,
+} from '@vben/icons';
 
 import {
   Alert,
@@ -28,6 +36,7 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
+import BatchEditor from './batch-editor.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
@@ -38,8 +47,10 @@ import { useCatalogLoad, useTableSearch } from './catalog-state';
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
 const variantEditor = useTemplateRef('variantEditor');
+const batchEditor = useTemplateRef('batchEditor');
 const scanEditor = useTemplateRef('scanEditor');
 const selection = shallowRef<readonly [brandId: string, modelId: string]>();
+const createdBatch = shallowRef<CatalogBatch>();
 const activeTab = ref('colors');
 const page = ref(1);
 const pageSize = ref(20);
@@ -57,6 +68,14 @@ const showRelatedBatches = useDialogDismiss({
   ...closeGuard,
   close: openBatches,
 });
+const showCreatedBatch = useDialogDismiss({
+  ...closeGuard,
+  close: () => openCreatedBatch(),
+});
+const editCreatedBatch = useDialogDismiss({
+  ...closeGuard,
+  close: () => openCreatedBatch(true),
+});
 
 const [Drawer, drawerApi] = useVbenDrawer({
   onBeforeClose: () => !closeGuard.isBusy(),
@@ -66,6 +85,7 @@ const [Drawer, drawerApi] = useVbenDrawer({
     scheduleSearch.cancel();
     scanEditor.value?.clear();
     selection.value = undefined;
+    createdBatch.value = undefined;
     if (trigger?.isConnected && trigger.getClientRects().length) {
       trigger.focus({ preventScroll: true });
     }
@@ -153,12 +173,13 @@ const columns = computed<TableColumnsType<CatalogVariant>>(() => [
   { title: $t('catalog.colorKey'), dataIndex: 'color_key', width: 320 },
   { title: $t('catalog.relatedBatches'), dataIndex: 'batch_count', width: 84 },
   { title: $t('catalog.status'), key: 'status', width: 90 },
-  { title: $t('catalog.operations'), key: 'action', width: 105 },
+  { title: $t('catalog.operations'), key: 'action', width: 216 },
 ]);
 
 function open(brandId: string, modelId: string, opener?: HTMLElement) {
   trigger = opener;
   selection.value = [brandId, modelId];
+  createdBatch.value = undefined;
   activeTab.value = 'colors';
   page.value = 1;
   pageSize.value = 20;
@@ -243,6 +264,34 @@ function onVariantSaved() {
 function editVariant(id: string) {
   const variant = variants.value?.items.find((item) => item.id === id);
   if (variant) variantEditor.value?.open(variant);
+}
+
+function createBatch(id: string) {
+  const current = details.value;
+  const variant = variants.value?.items.find((item) => item.id === id);
+  if (!current || !canEdit.value || !variant) return;
+  batchEditor.value?.openForVariant(current.brand, current.model, variant);
+}
+
+function onBatchSaved(batch: CatalogBatch, editContent: boolean) {
+  createdBatch.value = batch;
+  reloadVariants();
+  if (editContent) editCreatedBatch();
+}
+
+async function openCreatedBatch(editContent = false) {
+  const current = details.value;
+  const batch = createdBatch.value;
+  if (!current || !batch) return;
+  const failure = await router.push({
+    name: 'CatalogBatch',
+    params: { brandKey: current.brand.code, batchId: batch.id },
+    query: editContent ? { edit: 'scan' } : undefined,
+  });
+  if (!failure) {
+    trigger = undefined;
+    await drawerApi.close();
+  }
 }
 
 defineExpose({ open });
@@ -337,6 +386,30 @@ defineExpose({ open });
                 {{ $t('catalog.addColor') }}
               </Button>
             </header>
+            <div v-if="createdBatch" class="px-3 pb-3">
+              <Alert
+                :message="$t('catalog.batchSaved')"
+                show-icon
+                type="success"
+              >
+                <template #description>
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
+                  >
+                    <span class="min-w-0 break-words">
+                      {{ createdBatch.color_name }} ·
+                      {{ createdBatch.batch_code }}
+                    </span>
+                    <Button size="small" @click="showCreatedBatch">
+                      <template #icon>
+                        <Eye aria-hidden="true" class="size-4" />
+                      </template>
+                      {{ $t('catalog.batchDetail') }}
+                    </Button>
+                  </div>
+                </template>
+              </Alert>
+            </div>
             <Alert
               v-if="variantsError"
               class="m-3"
@@ -366,7 +439,7 @@ defineExpose({ open });
               :data-source="variants.items"
               :loading="{ spinning: variantsLoading, delay: 200 }"
               :pagination="false"
-              :scroll="{ x: 740 }"
+              :scroll="{ x: 890 }"
               row-key="id"
               size="middle"
               table-layout="fixed"
@@ -392,20 +465,31 @@ defineExpose({ open });
                     )
                   }}
                 </Tag>
-                <Button
+                <div
                   v-else-if="
                     column.key === 'action' &&
                     canEdit &&
                     record.status === 'active'
                   "
-                  type="link"
-                  size="small"
-                  @click="editVariant(record.id)"
-                  ><template #icon
-                    ><SquarePen aria-hidden="true" class="size-4"
-                  /></template>
-                  {{ $t('catalog.editColor') }}
-                </Button>
+                  class="flex flex-wrap items-center gap-x-2 gap-y-1"
+                >
+                  <Button size="small" @click="createBatch(record.id)">
+                    <template #icon>
+                      <Plus aria-hidden="true" class="size-4" />
+                    </template>
+                    {{ $t('catalog.createBatch') }}
+                  </Button>
+                  <Button
+                    type="link"
+                    size="small"
+                    @click="editVariant(record.id)"
+                  >
+                    <template #icon>
+                      <SquarePen aria-hidden="true" class="size-4" />
+                    </template>
+                    {{ $t('catalog.editColor') }}
+                  </Button>
+                </div>
               </template>
             </Table>
             <CatalogPagination
@@ -508,6 +592,7 @@ defineExpose({ open });
         :model="model"
         @saved="onVariantSaved"
       />
+      <BatchEditor ref="batchEditor" @saved="onBatchSaved" />
     </template>
     <template #prepend-footer>
       <Button

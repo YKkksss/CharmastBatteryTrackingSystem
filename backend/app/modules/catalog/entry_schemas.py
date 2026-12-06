@@ -72,6 +72,14 @@ class ModelCreate(EntryInput):
     brand_model: EntryText
     model_key: EntryKey | None = None
     product_template_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    color_names: list[EntryText] = Field(default_factory=list, max_length=100, exclude_if=lambda value: not value)
+
+    @field_validator("color_names")
+    @classmethod
+    def validate_colors(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("初始颜色名称不能重复。")
+        return value
 
 
 class ModelPatch(EntryPatch):

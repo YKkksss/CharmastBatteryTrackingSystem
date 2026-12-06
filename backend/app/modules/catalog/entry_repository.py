@@ -531,6 +531,14 @@ async def create_catalog_entry(
 
     await read_brand_status(connection, brand_id, write=True)
     entry_id = await insert_entry(connection, entry, brand_id, parent_id, body, session.user_id)
+    if isinstance(body, ModelCreate):
+        for color_name in body.color_names:
+            color = VariantCreate(color_name=color_name)
+            variant_id = await insert_entry(connection, VARIANT, brand_id, entry_id, color, session.user_id)
+            await write_brand_audit(
+                connection, request_id, session, brand_id, action="variant_create",
+                object_kind=VARIANT.table, object_id=variant_id, changes={"after": color.model_dump()},
+            )
     created = await fetch_entry(connection, entry, brand_id, entry_id, parent_id)
     await store_catalog_create_request(connection, session.user_id, brand_id, request_key, request_hash, created)
     await write_brand_audit(

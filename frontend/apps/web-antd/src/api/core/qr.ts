@@ -24,6 +24,12 @@ export interface BatchLink {
   verified_at: null | string;
 }
 
+interface BatchQrLink {
+  link: BatchLink;
+  single_run_id: null | string;
+  test_only: boolean;
+}
+
 export type QrDelivery = 'package' | 'single';
 type QrArtifactId =
   | 'batch.png'
@@ -71,6 +77,11 @@ export interface QrItem {
 const exportPath = '/bulk-runs/qr-exports';
 const runPath = (id: string) => '/bulk-runs/' + encodeURIComponent(id);
 
+function artifactUrl(id: string, file: QrArtifactId) {
+  const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
+  return base + runPath(id) + '/qr-artifacts/' + encodeURIComponent(file);
+}
+
 export const qrApi = {
   links(
     params: Record<string, number | string | undefined>,
@@ -79,6 +90,12 @@ export const qrApi = {
     return requestClient.get<CatalogPage<BatchLink> & { test_only: boolean }>(
       '/batch-links',
       { params, signal },
+    );
+  },
+  link(batchId: string, signal: AbortSignal) {
+    return requestClient.get<BatchQrLink>(
+      '/batch-links/' + encodeURIComponent(batchId),
+      { signal },
     );
   },
   create(batchIds: string[], delivery: QrDelivery, key: string) {
@@ -107,8 +124,8 @@ export const qrApi = {
       signal,
     });
   },
-  artifact(id: string, file: QrArtifactId) {
-    const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
-    return base + runPath(id) + '/qr-artifacts/' + encodeURIComponent(file);
+  artifact: artifactUrl,
+  preview(id: string) {
+    return artifactUrl(id, 'batch.png') + '?preview=true';
   },
 };

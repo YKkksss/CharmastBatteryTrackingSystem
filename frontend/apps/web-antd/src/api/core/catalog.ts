@@ -239,7 +239,11 @@ export const catalogApi = {
   },
   createModel(
     brand: string,
-    data: ModelWrite & { model_key?: string; product_template_id?: string },
+    data: ModelWrite & {
+      color_names?: string[];
+      model_key?: string;
+      product_template_id?: string;
+    },
     key: string,
   ) {
     return create<CatalogModel>(modelsPath(brand), data, key);

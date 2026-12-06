@@ -197,7 +197,7 @@ D01–D12 的建档、查询和在用记录编辑已进入 02.03 实现。GET `/
 | --- | --- | --- | --- | --- | --- |
 | D01 | GET | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `q,status,sort,page,page_size` | 200 Model 列表，可按工厂或品牌型号搜索。 |
 | D01A | GET | `/api/v1/catalog/models` | staff / 紧急 | `q,status,sort,page,page_size` | 200 全部品牌的 Model 列表，统一排序和分页。与 D01 都返回 `brand_id,brand_code,brand_name`，支持按工厂型号、品牌型号、颜色搜索。 |
-| D02 | POST | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `factory_model,brand_model`，可选 `model_key` 和同品牌 `product_template_id`，幂等键 | 201 Model。选用产品资料模板时，复制当前修订为独立的型号扫码资料草稿。 |
+| D02 | POST | `/api/v1/brands/{brand_id}/models` | staff / 紧急 | `factory_model,brand_model`，可选 `model_key`、同品牌 `product_template_id` 和 `color_names`，幂等键 | 201 Model。选用模板时复制独立的型号扫码资料草稿；提交颜色时在同一事务中建立型号和颜色。 |
 | D03 | GET | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急 | 路径 ID | 200 Model 及 ETag，附颜色数量和默认资料 ID。 |
 | D04 | PATCH | `/api/v1/brands/{brand_id}/models/{model_id}` | staff / 紧急；归档 admin | `factory_model,brand_model,status`，If-Match，归档理由 | 200 Model。保持 `model_key`，展示变更纳入待审资料；归档复核经营及路由保护。 |
 | D05 | GET | `/api/v1/brands/{brand_id}/models/{model_id}/variants` | staff / 紧急 | `q,status`、分页 | 200 Variant 列表。 |
@@ -490,6 +490,7 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | Q01 | GET | `/api/v1/batch-links` | 紧急 admin / 完整 staff | `brand_id`、`model_id`、`variant_id`、`q`、`state`、`verification_status`、公共分页。 | 200 分页 `BatchLink`。未正式可用的批次标示状态及无法量产导出的原因。 |
+| Q01A | GET | `/api/v1/batch-links/{batch_id}` | admin | 批次 UUID。 | 200 `{link,single_run_id,test_only}`。`link` 返回当前批次的导出资格及阻塞原因；`single_run_id` 返回发起人同一已核验发布版本、同一环境的可复用单码作业，可为空。 |
 | Q02 | GET | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 无。 | 200 `BatchRouteView`，附当前视图的强 ETag `"<version>"`。未分配时 `state=unassigned`，`route_id,canonical_url,qr_url` 为 `null`。初次分配后 `state=reserved` 并返回规范地址。`legacy_urls` 返回旧码原文，按登记时间降序、ID 升序排列。登记旧码同时推进视图版本。 |
 | Q02A | PUT | `/api/v1/brands/{brand_id}/batches/{batch_id}/route` | admin / 02.06 | 正文为 JSON 空对象 `{}`，按管理端规则校验 CSRF。请求以批次资源路径天然幂等。 | 首次 201，`Location` 指向本路径，同时返回强 ETag 及 `state=reserved` 的 `BatchRouteView`。同一批次再次提交返回 200 和原地址，沿用既有登记。非空对象、缺失对象或未知字段返回 422。 |
 | Q03 | POST | `/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases` | admin / 02.07 历史迁移或恢复 | JSON `{legacy_url,evidence_ref,reason,identity_keys?}`，`If-Match` 使用 Q02 的强 ETag，另传 `Idempotency-Key`。省略 `identity_keys` 时推断身份键，显式数组指定身份键，`[]` 表示仅按路径识别。 | 首次 201，`Location` 指向集合。相同请求重试 200。`data` 含 `{id,original_url,identity_keys,evidence_ref,reason,registered_at,status,version}`，`status=registered`，`version` 与响应 ETag 对应当前 Q02 视图。 |
@@ -497,7 +498,7 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 | Q04 | POST | `/api/v1/bulk-runs/qr-exports` | 紧急 admin / 完整 staff | `selection.batch_ids` 接受 1–1,000 个不同批次，`delivery=single/package`，幂等键必填。`single` 限一个批次。 | 202，`resource_id=run_id`。冻结本次 URL、发布代数与摘要。正式码只接受已生效真实 HTTPS 批次。 |
 | Q05 | GET | `/api/v1/bulk-runs/{run_id}/qr-items` | 紧急作业授权 admin / 完整作业授权 staff | `decode_status`、`sample_status`、公共分页。 | 200 分页 `QrItem`，列出逐批 PNG 与 SVG 解码、线上身份比对和错误。 |
 | Q06 | GET | `/api/v1/bulk-runs/qr-exports/{run_id}` | 本人 admin | 路径作业 UUID。 | 200 状态、已核验数量、失败代码、选择集、测试标记和可下载的产物。 |
-| Q07 | GET | `/api/v1/bulk-runs/{run_id}/qr-artifacts/{artifact_id}` | 本人 admin | 产物 ID 为 `batch.png`、`batch.svg`、`qr-export.zip` 或 `manifest.csv`。 | 200 私有文件。复核当前发布与摘要并记录下载，过期返回 410，失去本轮放行条件返回 409。 |
+| Q07 | GET | `/api/v1/bulk-runs/{run_id}/qr-artifacts/{artifact_id}` | 本人 admin | 产物 ID 为 `batch.png`、`batch.svg`、`qr-export.zip` 或 `manifest.csv`。单码 PNG 可用 `preview=true` 内联预览。 | 200 私有文件。预览与下载均复核当前发布与摘要，下载记入审计。过期返回 410，失去本轮放行条件返回 409。 |
 
 Q02/Q02A 的 `BatchRouteView` 为 `{brand_id,model_id,variant_id,batch_id,product_label,color_label,batch_code,route_id,canonical_url,qr_url,legacy_urls,state,publication_id,issued_at,verified_at,verification_status,version}`。`product_label` 和 `color_label` 取当前展示名。02.07 的 `publication_id`、`issued_at`、`verified_at` 为 `null`，`verification_status` 为 `not_checked`。`version` 是批次、型号、颜色及主路由版本之和。未分配时主路由版本按零计，Q03 每笔新登记递增主路由版本。
 

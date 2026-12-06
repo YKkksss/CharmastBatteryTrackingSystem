@@ -12,6 +12,7 @@ import {
   Eye,
   ListPlus,
   Plus,
+  QrCode,
   RotateCw,
   Search,
   SlidersHorizontal,
@@ -40,6 +41,7 @@ import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
+import BatchQrDialog from './batch-qr-dialog.vue';
 import {
   draftStates,
   modelOptions,
@@ -65,6 +67,7 @@ const route = useRoute();
 const router = useRouter();
 const editor = useTemplateRef('editor');
 const contentEditor = useTemplateRef('contentEditor');
+const qrDialog = useTemplateRef('qrDialog');
 const workspace = useCatalogBrand('CatalogBatches', { allowAllBrands: true });
 const {
   brand,
@@ -93,9 +96,10 @@ const canCreate = computed(() =>
     : creationBrandOptions.value.some((item) => !item.disabled),
 );
 const userStore = useUserStore();
-const canIntake = computed(
-  () => canCreate.value && userStore.userInfo?.roles?.includes('admin'),
+const canExportQr = computed(
+  () => userStore.userInfo?.roles?.includes('admin') === true,
 );
+const canIntake = computed(() => canCreate.value && canExportQr.value);
 const intakeBrandId = ref<string>();
 const intakeBrand = computed(() =>
   brandById.value.get(intakeBrandId.value ?? ''),
@@ -257,7 +261,11 @@ const columns = computed<TableColumnsType<CatalogBatch>>(() => [
   { title: $t('catalog.batchOwner'), key: 'owner', width: 140 },
   { title: $t('catalog.drafts'), key: 'draft', width: 115 },
   { title: $t('catalog.publishedState'), key: 'publication', width: 115 },
-  { title: $t('catalog.operations'), key: 'action', width: 165 },
+  {
+    title: $t('catalog.operations'),
+    key: 'action',
+    width: canExportQr.value ? 238 : 165,
+  },
 ]);
 
 function changeModel(id?: string) {
@@ -640,7 +648,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: 1010 }"
+        :scroll="{ x: canExportQr ? 1083 : 1010 }"
         row-key="id"
       >
         <template #emptyText>
@@ -681,7 +689,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             v-else-if="
               column.key === 'action' && brandById.has(record.brand_id)
             "
-            class="flex flex-wrap items-center justify-center gap-2"
+            class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
           >
             <RouterLink
               class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
@@ -711,6 +719,19 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
                 ><SquarePen aria-hidden="true" class="size-4"
               /></template>
               {{ $t('content-editor.batchEdit') }}
+            </Button>
+            <Button
+              v-if="canExportQr"
+              aria-haspopup="dialog"
+              size="small"
+              type="link"
+              class="!p-0"
+              @click="qrDialog?.open(record.id)"
+            >
+              <template #icon
+                ><QrCode aria-hidden="true" class="size-4"
+              /></template>
+              {{ $t('qr.batchQr') }}
             </Button>
           </div>
         </template>
@@ -752,5 +773,6 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
       @saved="onBatchSaved"
     />
     <ContentEditorDrawer ref="contentEditor" @saved="reload" />
+    <BatchQrDialog v-if="canExportQr" ref="qrDialog" />
   </CatalogPage>
 </template>

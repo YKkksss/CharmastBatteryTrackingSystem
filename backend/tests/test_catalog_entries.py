@@ -43,6 +43,45 @@ def test_basic_document_revisions_keep_field_identifiers():
     assert inherited["fields"][1]["value"] == "3.9 V"
 
 
+def test_model_create_with_initial_colors_is_atomic_and_idempotent(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = (await client.get(BRANDS)).json()["data"]["items"][0]
+            path = f"{BRANDS}/{brand['id']}/models"
+            body = {"factory_model": "初始工厂型号", "brand_model": "初始颜色型号", "model_key": "initial-colors"}
+            headers = {"Idempotency-Key": uuid4().hex}
+            invalid = await client.post(path, json={**body, "color_names": ["蓝黑", "蓝黑"]}, headers=headers)
+            assert invalid.status_code == 422
+            assert (await client.get(path)).json()["data"]["total"] == 0
+
+            colors = ["蓝黑", "银灰", "珍珠白"]
+            payload = {**body, "color_names": colors}
+            response, replay = await asyncio.gather(
+                client.post(path, json=payload, headers=headers),
+                client.post(path, json=payload, headers=headers),
+            )
+            assert response.status_code == 201 and replay.status_code == 201
+            model = response.json()["data"]
+            assert model == replay.json()["data"]
+            assert model["variant_count"] == len(colors) and set(model["color_names"]) == set(colors)
+            variants = (await client.get(f"{path}/{model['id']}/variants")).json()["data"]["items"]
+            assert {item["color_name"] for item in variants} == set(colors)
+            assert all(item["model_id"] == model["id"] and item["default_subject_id"] for item in variants)
+            assert len({item["color_key"] for item in variants}) == len(colors)
+            changed = await client.post(path, json={**body, "color_names": ["橙色"]}, headers=headers)
+            assert changed.status_code == 409 and changed.json()["code"] == "IDEMPOTENCY_CONFLICT"
+
+            no_colors = {"factory_model": "常规工厂型号", "brand_model": "待补颜色型号"}
+            empty_headers = {"Idempotency-Key": uuid4().hex}
+            old = await client.post(path, json=no_colors, headers=empty_headers)
+            empty = await client.post(path, json={**no_colors, "color_names": []}, headers=empty_headers)
+            assert old.status_code == 201 and empty.status_code == 201
+            assert old.json()["data"] == empty.json()["data"]
+            assert old.json()["data"]["variant_count"] == 0
+
+    run(check())
+
+
 def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, user_id):
