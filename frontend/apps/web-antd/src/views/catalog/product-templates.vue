@@ -24,6 +24,7 @@ import {
 
 import { contentApi } from '#/api/core/product-content';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -95,6 +96,7 @@ const data = useCatalogLoad(
     contentApi.templates(id, q, current, limit, signal),
 );
 
+const { rowSelection } = usePageRowSelection(() => data.data.value?.items);
 const columns = computed<TableColumnsType<ProductTemplate>>(() => [
   { key: 'brand', title: $t('catalog.brand'), width: 145 },
   { dataIndex: 'name', title: $t('content-editor.templateName'), width: 220 },
@@ -227,6 +229,7 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
         v-else
         class="catalog-table"
         :columns="columns"
+        :row-selection="rowSelection"
         :data-source="data.data.value?.items ?? []"
         :loading="{ spinning: data.loading.value, delay: 200 }"
         :pagination="false"

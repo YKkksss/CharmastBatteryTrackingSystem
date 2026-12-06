@@ -31,6 +31,7 @@ import { queryAudit, readAudit } from '#/api/core/audit';
 import { getBrandsApi } from '#/api/core/brands';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import StaffPage from '#/components/staff-page.vue';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
@@ -121,6 +122,7 @@ const loading = computed(() =>
 const error = computed(() =>
   id.value ? detail.error.value : list.error.value,
 );
+const { rowSelection } = usePageRowSelection(() => listing.value?.items);
 const columns = computed<TableColumnsType<AuditRecord>>(() => [
   { title: $t('audit.time'), key: 'time', width: 168 },
   { title: $t('audit.brand'), key: 'brand', width: 146 },
@@ -142,6 +144,7 @@ const actions = computed(() =>
     'brand_create',
     'brand_update',
     'brand_profile_update',
+    'brand_delete',
     'model_create',
     'model_update',
     'model_copy',
@@ -404,6 +407,7 @@ function reload() {
       <Table
         v-else-if="listing"
         :columns="columns"
+        :row-selection="rowSelection"
         :data-source="listing.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"

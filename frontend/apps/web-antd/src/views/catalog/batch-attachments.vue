@@ -43,6 +43,7 @@ import {
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
@@ -84,6 +85,7 @@ const dismiss = useDialogDismiss({
 });
 let controller: AbortController | undefined;
 
+const { rowSelection } = usePageRowSelection(() => data.value?.attachments);
 const columns = computed<TableColumnsType<BatchAttachment>>(() => [
   { title: $t('files.name'), key: 'name' },
   { title: $t('files.category'), dataIndex: 'category_name', width: 160 },
@@ -274,6 +276,7 @@ async function save() {
     <Table
       v-else-if="data"
       :columns="columns"
+      :row-selection="rowSelection"
       :data-source="data.attachments"
       :pagination="false"
       :locale="{ emptyText: $t('attachments.empty') }"

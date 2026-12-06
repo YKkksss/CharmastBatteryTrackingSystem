@@ -3,6 +3,7 @@ import type { BrandWorkspace } from '#/api/core/brands';
 
 import {
   computed,
+  h,
   nextTick,
   ref,
   shallowRef,
@@ -12,7 +13,15 @@ import {
 import { useRoute } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Building2, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
+import {
+  Building2,
+  Plus,
+  RotateCw,
+  Search,
+  SquarePen,
+  Trash2,
+  X,
+} from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import { useSessionStorage } from '@vueuse/core';
@@ -24,11 +33,13 @@ import {
   Empty,
   Input,
   message,
+  Modal,
   Skeleton,
   Tag,
 } from 'ant-design-vue';
 
-import { getBrandsApi } from '#/api/core/brands';
+import { deleteBrandApi, getBrandsApi } from '#/api/core/brands';
+import { getApiMessage, getHttpStatus } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
@@ -52,6 +63,9 @@ const savedBrandId = useSessionStorage(
 );
 const profile = useTemplateRef('profile');
 const profileBrand = shallowRef<BrandWorkspace | null>();
+const deleteTarget = shallowRef<BrandWorkspace>();
+const deleting = ref(false);
+const deleteError = ref('');
 const brands = shallowRef<BrandWorkspace[]>([]);
 const search = ref('');
 const loading = ref(false);
@@ -108,6 +122,15 @@ function selectBrand(brand: BrandWorkspace) {
   if (userId.value) savedBrandId.value = brand.id;
 }
 
+function syncSavedBrand() {
+  if (!userId.value || brands.value.some(({ id }) => id === savedBrandId.value))
+    return;
+  const fallback =
+    orderedBrands.value.find(({ status }) => status === 'active') ??
+    orderedBrands.value[0];
+  savedBrandId.value = fallback?.id ?? '';
+}
+
 function openProfile(event: MouseEvent, brand?: BrandWorkspace) {
   if (brand) selectBrand(brand);
   profileTrigger =
@@ -116,6 +139,42 @@ function openProfile(event: MouseEvent, brand?: BrandWorkspace) {
       : undefined;
   profileBrand.value = brand ?? null;
   profileModalApi.open();
+}
+
+function openDelete(brand: BrandWorkspace) {
+  deleteError.value = '';
+  deleteTarget.value = brand;
+}
+
+function cancelDelete() {
+  if (!deleting.value) deleteTarget.value = undefined;
+}
+
+async function confirmDelete() {
+  const brand = deleteTarget.value;
+  const account = userId.value;
+  if (!brand || !account || !isAdmin.value || deleting.value) return;
+  deleteError.value = '';
+  deleting.value = true;
+  try {
+    await deleteBrandApi(brand.id, brand.version);
+    if (userId.value !== account) return;
+    brands.value = brands.value.filter(({ id }) => id !== brand.id);
+    syncSavedBrand();
+    deleteTarget.value = undefined;
+    message.success($t('page.brand.deleted'));
+  } catch (error) {
+    if (userId.value !== account) return;
+    const status = getHttpStatus(error);
+    if (status === 404 || status === 412) {
+      deleteTarget.value = undefined;
+      loadRequest.value += 1;
+    } else {
+      deleteError.value = getApiMessage(error, $t('page.brand.deleteFailed'));
+    }
+  } finally {
+    deleting.value = false;
+  }
 }
 
 async function focusBrand(brand: BrandWorkspace) {
@@ -173,11 +232,8 @@ watch(
       if (match) {
         loading.value = false;
         void focusBrand(match);
-      } else if (!collected.has(savedBrandId.value)) {
-        const fallback =
-          orderedBrands.value.find((brand) => brand.status === 'active') ??
-          orderedBrands.value[0];
-        if (fallback) selectBrand(fallback);
+      } else {
+        syncSavedBrand();
       }
     } catch {
       if (!controller.signal.aborted) failed.value = true;
@@ -374,10 +430,59 @@ watch(
                 )
               }}
             </Button>
+            <Button
+              v-if="isAdmin"
+              aria-haspopup="dialog"
+              danger
+              @click="openDelete(brand)"
+            >
+              <template #icon
+                ><Trash2 aria-hidden="true" class="size-4"
+              /></template>
+              {{ $t('page.brand.delete') }}
+            </Button>
           </div>
         </footer>
       </Card>
     </div>
+
+    <Modal
+      :open="deleteTarget !== undefined"
+      :cancel-button-props="{
+        disabled: deleting,
+        icon: h(X, { class: 'size-4' }),
+      }"
+      :cancel-text="$t('catalog.cancel')"
+      :closable="!deleting"
+      :confirm-loading="deleting"
+      :keyboard="!deleting"
+      :mask-closable="!deleting"
+      :ok-button-props="{ danger: true, icon: h(Trash2, { class: 'size-4' }) }"
+      :ok-text="$t('page.brand.delete')"
+      :title="$t('page.brand.deleteTitle')"
+      :width="400"
+      centered
+      @cancel="cancelDelete"
+      @ok="confirmDelete"
+    >
+      <p class="m-0">{{ $t('page.brand.deleteConfirm') }}</p>
+      <p v-if="deleteTarget" class="mb-0 mt-2 break-words font-medium">
+        {{ deleteTarget.internal_name }}
+        <span
+          v-if="deleteTarget.code !== deleteTarget.internal_name"
+          class="text-muted-foreground"
+        >
+          · {{ deleteTarget.code }}
+        </span>
+      </p>
+      <Alert
+        v-if="deleteError"
+        class="mt-3"
+        :message="deleteError"
+        show-icon
+        type="error"
+      />
+    </Modal>
 
     <ProfileModal
       class="w-[960px]"

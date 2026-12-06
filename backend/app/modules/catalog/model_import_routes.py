@@ -209,7 +209,9 @@ async def post_model_import(request: Request, brand_id: UUID, session: Staff):
                 raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此请求标识已用于另一笔操作。")
             return success(request, stored_response, status_code=201)
 
-        locked = await connection.execute("SELECT status FROM public.brand_workspaces WHERE id = %s FOR UPDATE", (brand_id,))
+        locked = await connection.execute("""
+            SELECT status FROM public.brand_workspaces WHERE id = %s AND deleted_at IS NULL FOR UPDATE
+        """, (brand_id,))
         brand = await locked.fetchone()
         if brand is None:
             raise brand_not_found()

@@ -44,6 +44,7 @@
     "brand_create": "Create brand",
     "brand_update": "Update brand",
     "brand_profile_update": "Update brand profile",
+    "brand_delete": "Delete brand",
     "model_create": "Create model",
     "model_update": "Update model",
     "model_copy": "Copy model",

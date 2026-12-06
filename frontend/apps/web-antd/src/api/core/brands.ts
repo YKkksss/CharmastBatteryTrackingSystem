@@ -70,6 +70,13 @@ function createBrandSettingsApi(
   });
 }
 
+function deleteBrandApi(id: string, version: number) {
+  return requestClient.delete<{ deleted: true; id: string }>(
+    `/brands/${encodeURIComponent(id)}`,
+    { headers: { 'If-Match': `"${version}"` } },
+  );
+}
+
 function updateBrandSettingsApi(
   id: string,
   values: BrandSettingsInput & {
@@ -94,6 +101,7 @@ function brandLogoUrl(id: string, fileId: string) {
 export {
   brandLogoUrl,
   createBrandSettingsApi,
+  deleteBrandApi,
   getBrandApi,
   getBrandProfileApi,
   getBrandsApi,

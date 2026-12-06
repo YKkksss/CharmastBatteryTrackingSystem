@@ -40,6 +40,7 @@ import {
 import { batchIntakeApi } from '#/api/core/batch-intake';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import { useBatchIntakeChoices } from './batch-intake-choices';
@@ -166,6 +167,12 @@ const visibleResults = computed(() =>
   results.value.slice((page.value - 1) * size.value, page.value * size.value),
 );
 
+const { rowSelection: formSelection } = usePageRowSelection(
+  () => visibleRows.value,
+);
+const { rowSelection: resultSelection } = usePageRowSelection(
+  () => visibleResults.value,
+);
 watch(
   brandId,
   () => {
@@ -275,7 +282,9 @@ async function focusRow(row: number) {
   await nextTick();
   const element = document.querySelector(`#intake-row-${row}`);
   element?.scrollIntoView({ block: 'nearest' });
-  element?.querySelector('input')?.focus();
+  element
+    ?.querySelector<HTMLInputElement>('input:not([type="checkbox"])')
+    ?.focus();
 }
 
 function clearRun() {
@@ -533,6 +542,7 @@ function batchLocation(id: string) {
           class="catalog-table intake-table"
           :columns="formColumns"
           :custom-row="rowElement"
+          :row-selection="formSelection"
           :data-source="visibleRows"
           :pagination="false"
           :scroll="{ x: 945 }"
@@ -670,6 +680,7 @@ function batchLocation(id: string) {
         <Table
           class="catalog-table intake-table"
           :columns="resultColumns"
+          :row-selection="resultSelection"
           :data-source="visibleResults"
           :loading="resultsLoading"
           :pagination="false"

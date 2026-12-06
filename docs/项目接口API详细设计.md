@@ -171,8 +171,11 @@ A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维
 | G17 | GET | `/api/v1/brands/{brand_id}/profile-draft/logo-files/{file_id}` | staff / 紧急 | 路径品牌和文件 UUID | 200 `image/png`，`Cache-Control: private, no-store`。无该品牌对应文件返回 404。 |
 | G18 | POST | `/api/v1/brands/settings` | admin / 紧急 | `code,description,profile`，可选 `internal_name,logo`，`Idempotency-Key` | 201 Brand。原子新建工作区及首版资料草稿。省略 `internal_name` 时取本次 `profile.public_name` 作为独立初始值。 |
 | G19 | PUT | `/api/v1/brands/{brand_id}/settings` | admin / 紧急 | `workspace_version,profile_version,description,profile`，可选 `internal_name,logo` | 200 Brand。任一版本冲突返回 412 且整次修改回滚。省略 `internal_name` 时保留既有后台名称。 |
+| G20 | DELETE | `/api/v1/brands/{brand_id}` | admin | 路径品牌 UUID，`If-Match` 匹配工作区版本 | 200 `{id,deleted:true}`。逻辑删除品牌并移出后台品牌列表，保留原有记录及审计。版本过期返回 412，受发布或扫码地址保护返回 409 `BRAND_DELETE_PROTECTED`。 |
 
 `BrandProfileDraft` 返回 `public_name,official_website_url,primary_color,logo_file_id,version`。G14 返回的强 `ETag` 属于品牌模板草稿，G03 的强 `ETag` 属于工作区信息。G15 和 G16 使用草稿版本。保存草稿前检查权限及版本，旧版本请求按 412 返回当前版本。官网使用 HTTPS 地址，主色用 `#RRGGBB`，charmast 的公开名称固定为全小写。品牌资料写入保留原有模板其余字段，实际变更追加草稿版本并记录审计。公开版随后由发布流程从确认的版本构建。
+
+G20 以甲方 §5.1、§5.4、§5.6 的删除保护与审计要求为依据。普通品牌删除需管理员确认，服务端在事务中重新核对当前状态与受保护的域名、发布和扫码地址记录。删除后保留品牌标识、工作区资料与历史引用，对象仍可关联到业务日志中的 `brand_delete` 事件。
 
 G16 接受至多 2 MiB、最长边至多 2048 像素的静态图片。服务端按内容解析并转为去除元数据、支持透明通道的 PNG，等比例缩放至最长边不超过 512 像素。同一品牌相同规范化图片复用文件 ID。无权限、超大、类型不支持和尺寸超限分别按 403、413、415 和 422 返回。图片由后台内部入口预览。
 

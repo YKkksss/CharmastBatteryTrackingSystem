@@ -20,6 +20,7 @@ from app.modules.catalog.product_content import ContentForm, apply_form, file_se
 TEMPLATES = """
     SELECT t.id, t.brand_id, t.name, t.description, t.updated_at, s.draft_version AS version
     FROM public.product_content_templates t
+    JOIN public.brand_workspaces b ON b.id = t.brand_id AND b.deleted_at IS NULL
     JOIN public.content_subjects s ON s.brand_id = t.brand_id AND s.product_template_id = t.id
 """
 

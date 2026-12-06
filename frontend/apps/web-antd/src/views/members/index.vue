@@ -28,6 +28,7 @@ import {
 
 import { listMembers } from '#/api/core/members';
 import StaffPage from '#/components/staff-page.vue';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
@@ -70,6 +71,10 @@ const statuses = computed(() => [
   { label: $t('members.status.active'), value: 'active' },
   { label: $t('members.status.disabled'), value: 'disabled' },
 ]);
+const { rowSelection } = usePageRowSelection(() => data.value?.items);
+const { rowSelection: permissionSelection } = usePageRowSelection(
+  () => activeTab.value,
+);
 const columns = computed<TableColumnsType<TeamMember>>(() => [
   { dataIndex: 'username', title: $t('members.username'), width: 180 },
   { dataIndex: 'display_name', title: $t('members.displayName'), width: 165 },
@@ -228,6 +233,7 @@ function paginate(page: number, size: number) {
           <Table
             v-else-if="data"
             :columns="columns"
+            :row-selection="rowSelection"
             :data-source="data.items"
             :loading="{ spinning: loading, delay: 200 }"
             :pagination="false"
@@ -281,6 +287,7 @@ function paginate(page: number, size: number) {
           </p>
           <Table
             :columns="permissionColumns"
+            :row-selection="permissionSelection"
             :data-source="permissions"
             :pagination="false"
             :scroll="{ x: 600 }"

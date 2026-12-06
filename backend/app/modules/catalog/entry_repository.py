@@ -60,6 +60,7 @@ VARIANT = Entry(
      WHERE b.brand_id = e.brand_id AND b.variant_id = e.id AND b.status <> 'deleted_test') AS batch_count
     """, """
     FROM public.model_variants e
+    JOIN public.brand_workspaces brand ON brand.id = e.brand_id
     JOIN public.app_users updater ON updater.id = e.updated_by
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
     """, ("e.color_name", "e.color_key"), "color_name",
@@ -114,6 +115,7 @@ BATCH = Entry(
     ), '{{}}'::jsonb) AS basic_info
     """, f"""
     FROM public.production_batches e
+    JOIN public.brand_workspaces brand ON brand.id = e.brand_id
     JOIN public.app_users updater ON updater.id = e.updated_by
     JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
     JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
@@ -144,7 +146,9 @@ def rejected_filter(field: str, message: str) -> ApiError:
 
 async def read_brand_status(connection, brand_id: UUID, *, write: bool = False) -> str:
     lock = "FOR SHARE" if write else ""
-    result = await connection.execute(f"SELECT status FROM public.brand_workspaces WHERE id = %s {lock}", (brand_id,))
+    result = await connection.execute(f"""
+        SELECT status FROM public.brand_workspaces WHERE id = %s AND deleted_at IS NULL {lock}
+    """, (brand_id,))
     row = await result.fetchone()
     if row is None:
         raise brand_not_found()
@@ -234,7 +238,7 @@ async def read_batch_defaults(connection, brand_id: UUID, model_id: UUID, varian
 
 
 def scoped(entry: Entry, brand_id: UUID | None, parent_id: UUID | None = None) -> tuple[list[str], list]:
-    conditions = []
+    conditions = ["brand.deleted_at IS NULL"]
     params = []
     if brand_id is not None:
         conditions.append("e.brand_id = %s")
@@ -317,7 +321,8 @@ async def list_batches(connection, query: BatchQuery, brand_id: UUID | None = No
 
 
 async def list_models(connection, query: NamedQuery) -> dict:
-    return await entry_page(connection, MODEL, query, [], [])
+    conditions, params = scoped(MODEL, None)
+    return await entry_page(connection, MODEL, query, conditions, params)
 
 
 async def entry_page(
@@ -390,6 +395,7 @@ async def dashboard_summary(connection) -> dict:
                    COALESCE(c.effective, 0) AS effective, COALESCE(c.publishing, 0) AS publishing,
                    COALESCE(c.failed, 0) AS failed
             FROM public.brand_workspaces b LEFT JOIN counts c ON c.brand_id = b.id
+            WHERE b.deleted_at IS NULL
             ORDER BY b.code, b.id
         """)
         return {"brands": await cursor.fetchall()}

@@ -79,7 +79,7 @@ async def load_profile(connection, brand_id: UUID) -> dict:
             JOIN public.brand_workspaces AS b ON b.id = s.brand_id
             JOIN public.content_revisions AS r
               ON r.brand_id = s.brand_id AND r.subject_id = s.id AND r.id = s.draft_revision_id
-            WHERE s.brand_id = %s AND s.subject_kind = 'brand_template'
+            WHERE s.brand_id = %s AND s.subject_kind = 'brand_template' AND b.deleted_at IS NULL
         """, (brand_id,))
         row = await cursor.fetchone()
     if row is None:
@@ -92,7 +92,7 @@ async def lock_profile(connection, brand_id: UUID, expected_version: int) -> dic
         SELECT s.draft_version, b.status
         FROM public.brand_workspaces AS b
         JOIN public.content_subjects AS s ON s.brand_id = b.id AND s.subject_kind = 'brand_template'
-        WHERE b.id = %s FOR SHARE OF b FOR UPDATE OF s
+        WHERE b.id = %s AND b.deleted_at IS NULL FOR SHARE OF b FOR UPDATE OF s
     """, (brand_id,))
     row = await result.fetchone()
     if row is None:

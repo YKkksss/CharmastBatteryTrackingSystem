@@ -24,6 +24,7 @@ import {
 import { getBrandsApi } from '#/api/core/brands';
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import StaffPage from '#/components/staff-page.vue';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
@@ -110,6 +111,7 @@ const formats = ['pdf', 'jpeg', 'png', 'webp', 'gif'].map((value) => ({
   label: value.toUpperCase(),
   value,
 }));
+const { rowSelection } = usePageRowSelection(() => data.value?.items);
 const columns = computed<TableColumnsType<LibraryFile>>(() => [
   { title: $t('files.name'), key: 'name', width: 252 },
   { title: $t('files.category'), dataIndex: 'category_name', width: 156 },
@@ -266,6 +268,7 @@ function refreshOptions() {
       <Table
         v-else-if="data"
         :columns="columns"
+        :row-selection="rowSelection"
         :data-source="data.items"
         :pagination="false"
         :loading="{ spinning: loading, delay: 200 }"

@@ -36,6 +36,7 @@ import {
 import { queryAudit } from '#/api/core/audit';
 import { getDashboardSummary } from '#/api/core/dashboard';
 import StaffPage from '#/components/staff-page.vue';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from '../catalog/catalog-state';
@@ -143,6 +144,9 @@ const sortedBrands = computed(() => {
     ? [...visibleBrands.value].sort((a, b) => b[key] - a[key])
     : visibleBrands.value;
 });
+const { rowSelection, clearSelection } = usePageRowSelection(
+  () => sortedBrands.value,
+);
 const brandManagement = computed(() => ({
   name: 'BrandManagement',
   query: { brand: selected.value?.code },
@@ -328,6 +332,7 @@ function reload() {
         <Table
           v-if="summary.data.value"
           :columns="columns"
+          :row-selection="rowSelection"
           :data-source="sortedBrands"
           :pagination="
             sortedBrands.length > 8
@@ -340,6 +345,7 @@ function reload() {
           class="dashboard-brand-table"
           size="middle"
           table-layout="fixed"
+          @change="clearSelection"
         >
           <template #bodyCell="{ column, record }">
             <RouterLink

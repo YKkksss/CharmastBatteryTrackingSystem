@@ -58,7 +58,7 @@ async def preview_test_batch_deletion(connection, brand_id: UUID, batch_id: UUID
             {BATCH_CONTEXT}
             LEFT JOIN public.batch_routes r ON r.brand_id = b.brand_id AND r.batch_id = b.id AND r.kind = 'primary'
             CROSS JOIN LATERAL public.test_batch_delete_eligibility(b.brand_id, b.id, b.usage_class) d
-            WHERE b.brand_id = %s AND b.id = %s AND b.status <> 'deleted_test'
+            WHERE b.brand_id = %s AND b.id = %s AND b.status <> 'deleted_test' AND w.deleted_at IS NULL
         """, (brand_id, batch_id))
         result = await cursor.fetchone()
     if result is None:

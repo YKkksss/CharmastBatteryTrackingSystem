@@ -27,7 +27,7 @@ class Database:
         try:
             async with asyncio.timeout(3), self.pool.connection() as connection:
                 await connection.execute(
-                    "SELECT EXISTS (SELECT 1 FROM public.brand_workspaces WHERE updated_at IS NOT NULL), "
+                    "SELECT EXISTS (SELECT deleted_at FROM public.brand_workspaces WHERE updated_at IS NOT NULL), "
                     "EXISTS (SELECT username FROM public.app_users), "
                     "EXISTS (SELECT 1 FROM public.user_sessions), "
                     "EXISTS (SELECT 1 FROM public.brand_domains), "

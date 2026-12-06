@@ -41,7 +41,7 @@ LINKS = """
     LEFT JOIN public.batch_publication_heads h ON h.brand_id = b.brand_id AND h.batch_id = b.id
     LEFT JOIN public.emergency_publication_confirmations c
         ON c.brand_id = h.brand_id AND c.batch_id = h.batch_id AND c.id = h.confirmation_id
-    WHERE b.status <> 'deleted_test'
+    WHERE b.status <> 'deleted_test' AND w.deleted_at IS NULL
 """
 
 

@@ -30,6 +30,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -91,6 +92,7 @@ const {
   ),
 );
 const aliases = computed(() => resultPage.value?.items ?? []);
+const { rowSelection } = usePageRowSelection(() => aliases.value);
 const total = computed(() => resultPage.value?.total ?? 0);
 const canSubmit = computed(
   () =>
@@ -312,6 +314,7 @@ defineExpose({ open });
         <Table
           class="catalog-table"
           :columns="columns"
+          :row-selection="rowSelection"
           :data-source="aliases"
           :loading="{ spinning: listLoading, delay: 100 }"
           :pagination="false"

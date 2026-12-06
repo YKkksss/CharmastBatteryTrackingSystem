@@ -18,6 +18,7 @@ import {
 } from 'ant-design-vue';
 
 import { fileContentUrl, libraryApi } from '#/api/core/files';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import { useCatalogLoad, useTableSearch } from './catalog-state';
@@ -82,6 +83,12 @@ const versions = useCatalogLoad(
       },
       signal,
     ),
+);
+const { rowSelection: fileSelection } = usePageRowSelection(
+  () => library.data.value?.items,
+);
+const { rowSelection: versionSelection } = usePageRowSelection(
+  () => versions.data.value?.items,
 );
 const fileColumns = computed<TableColumnsType<LibraryFile>>(() => [
   { title: $t('files.name'), key: 'name' },
@@ -151,6 +158,7 @@ function selectVersion(version: AuthorizedFileVersion) {
       </Alert>
       <Table
         :columns="versionColumns"
+        :row-selection="versionSelection"
         :data-source="versions.data.value?.items ?? []"
         :loading="versions.loading.value"
         :pagination="false"
@@ -247,6 +255,7 @@ function selectVersion(version: AuthorizedFileVersion) {
       </Alert>
       <Table
         :columns="fileColumns"
+        :row-selection="fileSelection"
         :data-source="library.data.value?.items ?? []"
         :loading="library.loading.value"
         :pagination="false"

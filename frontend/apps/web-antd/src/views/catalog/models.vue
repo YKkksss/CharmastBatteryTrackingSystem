@@ -30,6 +30,7 @@ import {
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
@@ -158,6 +159,7 @@ const { data, error, loading, reload } = useCatalogLoad(
       : catalogApi.allModels(params, signal);
   },
 );
+const { rowSelection } = usePageRowSelection(() => data.value?.items);
 const columns = computed<TableColumnsType<CatalogModel>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 140 },
   { title: $t('catalog.brandModel'), dataIndex: 'brand_model', width: 170 },
@@ -369,6 +371,7 @@ async function confirmCopy() {
         v-else-if="data"
         class="catalog-table"
         :columns="columns"
+        :row-selection="rowSelection"
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"

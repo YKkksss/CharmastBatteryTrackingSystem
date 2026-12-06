@@ -44,6 +44,7 @@
     "brand_create": "新增品牌",
     "brand_update": "更新品牌",
     "brand_profile_update": "更新品牌资料",
+    "brand_delete": "删除品牌",
     "model_create": "新增型号",
     "model_update": "更新型号",
     "model_copy": "复制型号",

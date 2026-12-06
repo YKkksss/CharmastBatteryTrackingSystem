@@ -25,6 +25,7 @@ import { getBrandApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
 import { contentApi } from '#/api/core/product-content';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -146,6 +147,7 @@ const {
     signal,
   ),
 );
+const { rowSelection } = usePageRowSelection(() => variants.value?.items);
 const columns = computed<TableColumnsType<CatalogVariant>>(() => [
   { title: $t('catalog.colorName'), dataIndex: 'color_name', width: 140 },
   { title: $t('catalog.colorKey'), dataIndex: 'color_key', width: 320 },
@@ -369,6 +371,7 @@ defineExpose({ open });
               v-else-if="variants"
               class="model-variant-table"
               :columns="columns"
+              :row-selection="rowSelection"
               :data-source="variants.items"
               :loading="{ spinning: variantsLoading, delay: 200 }"
               :pagination="false"

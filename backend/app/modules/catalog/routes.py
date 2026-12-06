@@ -18,7 +18,9 @@ from app.modules.catalog.brand_support import (
     validate_display_text,
     version_response,
 )
-from app.modules.catalog.brands import BRAND_COLUMNS, BRAND_RELATIONS, BrandCreate, BrandPatch, create_brand, find_brand, update_brand
+from app.modules.catalog.brands import (
+    BRAND_COLUMNS, BRAND_RELATIONS, BrandCreate, BrandPatch, create_brand, delete_brand, find_brand, update_brand,
+)
 from app.responses import success
 
 
@@ -51,7 +53,7 @@ async def list_brands(
         await cursor.execute(f"""
             WITH matched AS (
                 SELECT {BRAND_COLUMNS} {BRAND_RELATIONS}
-                WHERE (%s::text IS NULL OR b.status = %s)
+                WHERE b.deleted_at IS NULL AND (%s::text IS NULL OR b.status = %s)
                   AND (strpos(lower(b.code), lower(%s)) > 0 OR
                        strpos(lower(b.internal_name), lower(%s)) > 0)
             ), selected AS (
@@ -91,6 +93,17 @@ async def edit_brand(request: Request, brand_id: UUID, body: BrandPatch, session
         await lock_brand_admin(connection, session)
         brand = await update_brand(connection, brand_id, body, expected, session, request.state.request_id)
     return version_response(request, brand)
+
+
+@router.delete("/brands/{brand_id}")
+async def remove_brand(request: Request, brand_id: UUID, session: BrandAdmin):
+    expected = require_version(request)
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_brand_admin(connection, session)
+        blocker = await delete_brand(connection, brand_id, expected, session, request.state.request_id)
+    if blocker is not None:
+        raise blocker
+    return success(request, {"id": brand_id, "deleted": True})
 
 
 @router.get("/brands/{brand_id}/profile-draft")

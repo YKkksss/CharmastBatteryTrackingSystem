@@ -36,6 +36,7 @@ import {
 
 import { catalogApi } from '#/api/core/catalog';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
@@ -243,6 +244,7 @@ const visibilityOptions = computed(() => [
   { label: $t('catalog.active'), value: 'active' },
   { label: $t('catalog.archived'), value: 'archived' },
 ]);
+const { rowSelection } = usePageRowSelection(() => data.value?.items);
 const columns = computed<TableColumnsType<CatalogBatch>>(() => [
   { title: $t('catalog.brand'), key: 'brand', width: 125 },
   { title: $t('catalog.batchCode'), dataIndex: 'batch_code', width: 164 },
@@ -634,6 +636,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
         v-else-if="data"
         class="catalog-table"
         :columns="columns"
+        :row-selection="rowSelection"
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"

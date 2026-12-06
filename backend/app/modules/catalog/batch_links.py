@@ -35,7 +35,7 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
             JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
             LEFT JOIN public.batch_routes r ON r.brand_id = e.brand_id AND r.batch_id = e.id AND r.kind = 'primary'
             LEFT JOIN public.batch_publication_heads h ON h.brand_id = e.brand_id AND h.batch_id = e.id
-            WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test'
+            WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test' AND b.deleted_at IS NULL
             {lock}
         """, (brand_id, batch_id))
         target = await cursor.fetchone()

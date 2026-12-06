@@ -35,6 +35,14 @@ BRAND_RELATIONS = """
     ) AS d ON true
 """
 
+BRAND_DELETE_BLOCKERS = {
+    "published_brand": "该品牌曾经公开，必须保留原品牌和公开资料。",
+    "issued_qr": "该品牌已签发二维码，必须保留原链接和批次归属。",
+    "legacy_address": "该品牌已登记历史地址，必须保留原地址和批次归属。",
+    "reserved_address": "该品牌已有固定批次地址，必须保留原地址和批次归属。",
+    "verified_domain": "该品牌已有通过验证的域名，必须保留原网站绑定。",
+}
+
 
 class WorkspaceInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -77,7 +85,7 @@ class BrandPatch(WorkspaceInput):
 async def find_brand(connection, brand_id: UUID) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT {BRAND_COLUMNS} {BRAND_RELATIONS} WHERE b.id = %s
+            SELECT {BRAND_COLUMNS} {BRAND_RELATIONS} WHERE b.id = %s AND b.deleted_at IS NULL
         """, (brand_id,))
         result = await cursor.fetchone()
     if result is None:
@@ -97,13 +105,16 @@ async def create_brand(
         f"brand-create:{session.user_id}:{request_key}",
     ))
     replay = await connection.execute("""
-        SELECT request_hash, response_data
-        FROM public.brand_create_requests WHERE actor_id = %s AND request_key = %s
+        SELECT r.request_hash, r.response_data, b.deleted_at
+        FROM public.brand_create_requests r JOIN public.brand_workspaces b ON b.id = r.brand_id
+        WHERE r.actor_id = %s AND r.request_key = %s
     """, (session.user_id, request_key))
     existing = await replay.fetchone()
     if existing is not None:
         if existing[0] != request_hash:
             raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔品牌新增请求。")
+        if existing[2] is not None:
+            raise ApiError(409, "STATE_CONFLICT", "此请求创建的品牌已删除。")
         return existing[1]
 
     result = await connection.execute("""
@@ -168,7 +179,7 @@ async def update_brand(connection, brand_id: UUID, body: BrandPatch, expected: i
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT internal_name, description, status, lock_version AS version
-            FROM public.brand_workspaces WHERE id = %s FOR UPDATE
+            FROM public.brand_workspaces WHERE id = %s AND deleted_at IS NULL FOR UPDATE
         """, (brand_id,))
         current = await cursor.fetchone()
     if current is None:
@@ -192,3 +203,72 @@ async def update_brand(connection, brand_id: UUID, body: BrandPatch, expected: i
             changes={"before": before, "after": after},
         )
     return await find_brand(connection, brand_id)
+
+
+async def delete_brand(connection, brand_id: UUID, expected: int, session, request_id: str) -> ApiError | None:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute("""
+            SELECT code, internal_name, status, lock_version AS version, deleted_at
+            FROM public.brand_workspaces WHERE id = %s FOR UPDATE
+        """, (brand_id,))
+        current = await cursor.fetchone()
+        if current is None:
+            raise brand_not_found()
+        if current["deleted_at"] is not None:
+            match_version(expected, current["version"] - 1)
+            return None
+        match_version(expected, current["version"])
+
+        await cursor.execute("""
+            WITH target(brand_id) AS (VALUES (%s::uuid))
+            SELECT CASE
+                WHEN EXISTS (
+                    SELECT 1 FROM public.content_subjects s
+                    WHERE s.brand_id = target.brand_id AND s.subject_kind = 'brand_template'
+                      AND s.effective_revision_id IS NOT NULL
+                ) OR EXISTS (
+                    SELECT 1 FROM public.batch_routes r WHERE r.brand_id = target.brand_id AND r.ever_served
+                ) OR EXISTS (
+                    SELECT 1 FROM public.batch_publication_heads h WHERE h.brand_id = target.brand_id
+                ) THEN 'published_brand'
+                WHEN EXISTS (
+                    SELECT 1 FROM public.batch_routes r WHERE r.brand_id = target.brand_id AND r.issued_at IS NOT NULL
+                ) THEN 'issued_qr'
+                WHEN EXISTS (
+                    SELECT 1 FROM public.legacy_qr_routes l WHERE l.brand_id = target.brand_id
+                ) THEN 'legacy_address'
+                WHEN EXISTS (
+                    SELECT 1 FROM public.batch_routes r WHERE r.brand_id = target.brand_id
+                ) THEN 'reserved_address'
+                WHEN EXISTS (
+                    SELECT 1 FROM public.brand_domains d
+                    WHERE d.brand_id = target.brand_id AND (
+                        d.state = 'verified' OR (d.dns_verified_at IS NOT NULL AND d.tls_verified_at IS NOT NULL)
+                    )
+                ) THEN 'verified_domain'
+            END AS blocker
+            FROM target
+        """, (brand_id,))
+        blocker = (await cursor.fetchone())["blocker"]
+        if blocker is not None:
+            await write_brand_audit(
+                connection, request_id, session, brand_id,
+                action="brand_delete", object_kind="brand_workspace", object_id=brand_id,
+                changes={"blocker": blocker}, outcome="blocked",
+            )
+            return ApiError(409, "BRAND_DELETE_PROTECTED", BRAND_DELETE_BLOCKERS[blocker], details={"blocker": blocker})
+
+        await cursor.execute("""
+            UPDATE public.brand_workspaces
+            SET status = 'archived', deleted_at = clock_timestamp(), updated_at = clock_timestamp(),
+                lock_version = lock_version + 1, updated_by = %s
+            WHERE id = %s RETURNING status, deleted_at
+        """, (session.user_id, brand_id))
+        deleted = await cursor.fetchone()
+
+    await write_brand_audit(
+        connection, request_id, session, brand_id,
+        action="brand_delete", object_kind="brand_workspace", object_id=brand_id,
+        changes={"before": current, "after": deleted},
+    )
+    return None

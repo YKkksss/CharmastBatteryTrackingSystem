@@ -12,6 +12,7 @@ import { Alert, Button, Card, Space, Spin, Table, Tag } from 'ant-design-vue';
 import { qrApi } from '#/api/core/qr';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -40,6 +41,11 @@ const items = useCatalogLoad(itemsKey, ([jobId, current, size], signal) =>
   qrApi.items(jobId, { page: current, page_size: size }, signal),
 );
 const back = computed(() => ({ name: 'CatalogLinksHome', query: route.query }));
+const { rowSelection } = usePageRowSelection(() => [
+  id.value,
+  page.value,
+  pageSize.value,
+]);
 const columns = computed<TableColumnsType<QrItem>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand', width: 124 },
   { title: $t('qr.modelColor'), key: 'identity', width: 170 },
@@ -226,6 +232,7 @@ async function retry() {
         <Table
           v-else
           :columns="columns"
+          :row-selection="rowSelection"
           :data-source="items.data.value?.items ?? []"
           :loading="items.loading.value"
           :pagination="false"
