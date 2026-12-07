@@ -19,6 +19,17 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'CatalogProductTemplates',
+    path: '/manage/product-templates',
+    component: () => import('#/views/catalog/product-templates.vue'),
+    meta: {
+      fullPathKey: false,
+      icon: 'lucide:file-stack',
+      order: 20.5,
+      title: $t('content-editor.templateList'),
+    },
+  },
+  {
     name: 'CatalogBatchesHome',
     path: '/manage/batches',
     component: batchList,
@@ -27,17 +38,6 @@ const routes: RouteRecordRaw[] = [
       icon: 'lucide:layers-3',
       order: 21,
       title: $t('catalog.batches'),
-    },
-  },
-  {
-    name: 'CatalogProductTemplates',
-    path: '/manage/product-templates',
-    component: () => import('#/views/catalog/product-templates.vue'),
-    meta: {
-      fullPathKey: false,
-      icon: 'lucide:file-stack',
-      order: 21.5,
-      title: $t('content-editor.templateList'),
     },
   },
   {
