@@ -473,7 +473,11 @@ defineExpose({ open });
                   "
                   class="flex flex-wrap items-center gap-x-2 gap-y-1"
                 >
-                  <Button size="small" @click="createBatch(record.id)">
+                  <Button
+                    type="link"
+                    size="small"
+                    @click="createBatch(record.id)"
+                  >
                     <template #icon>
                       <Plus aria-hidden="true" class="size-4" />
                     </template>
