@@ -58,7 +58,7 @@ import {
   Tooltip,
 } from 'ant-design-vue';
 
-import { getBrandProfileApi } from '#/api/core/brands';
+import { getBrandOptionApi } from '#/api/core/brands';
 import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -138,7 +138,7 @@ const resources = useCatalogLoad(target, async (record, signal) => {
     contentApi.layout(signal),
     record.id ? getDraft(record.brandId, record.id, signal) : undefined,
     record.mode === 'model'
-      ? getBrandProfileApi(record.brandId, signal)
+      ? getBrandOptionApi(record.brandId, signal)
       : undefined,
   ]);
   return {

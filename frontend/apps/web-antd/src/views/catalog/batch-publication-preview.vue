@@ -37,6 +37,7 @@ import { fileContentUrl } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -138,6 +139,7 @@ const backLink = computed(() => ({
   params: { brandKey: brand.value?.code, batchId: id.value },
   query: route.query,
 }));
+const { allowsPage } = useStaffPermissions();
 const logoUrl = computed(() => {
   const file = preview.value?.brand_theme.logo_file_id;
   return brand.value && file ? brandLogoUrl(brand.value.id, file) : undefined;
@@ -515,14 +517,14 @@ async function retryBuild() {
                     </p>
                   </div>
                   <a
-                    v-if="item.available"
+                    v-if="item.available && allowsPage('page.files')"
                     :href="fileContentUrl(item.file_id, item.file_version_id)"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="shrink-0 text-primary hover:underline"
                     >{{ $t('files.preview') }}</a
                   >
-                  <Tag v-else color="red">{{
+                  <Tag v-else-if="!item.available" color="red">{{
                     $t('attachments.unavailable')
                   }}</Tag>
                 </li>

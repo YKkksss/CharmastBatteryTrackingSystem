@@ -45,7 +45,8 @@ const props = defineProps<{
   role: ContentAttachmentRole;
 }>();
 const attachments = defineModel<BatchAttachment[]>({ required: true });
-const { allows } = useStaffPermissions();
+const { allows, allowsPage } = useStaffPermissions();
+const canUseLibrary = computed(() => allowsPage('page.files'));
 const choosing = ref(false);
 const uploading = ref(false);
 const pickerVersion = ref(0);
@@ -134,7 +135,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           /></template>
           {{ $t('content-editor.upload') }}
         </Button>
-        <Button size="small" @click="openPicker()"
+        <Button v-if="canUseLibrary" size="small" @click="openPicker()"
           ><template #icon
             ><FolderOpen aria-hidden="true" class="size-4" /></template
           >{{ $t('content-editor.addAttachment') }}</Button
@@ -153,6 +154,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Space wrap>
             <a
+              v-if="canUseLibrary"
               :href="fileContentUrl(item.file_id, item.file_version_id)"
               target="_blank"
               rel="noopener noreferrer"
@@ -160,6 +162,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
             >
               {{ item.original_filename }}
             </a>
+            <span v-else class="break-all">{{ item.original_filename }}</span>
             <Tag>{{ item.version_label || `V${item.version_no}` }}</Tag>
             <Tag v-if="!item.available" color="red">{{
               $t('attachments.unavailable')
@@ -184,7 +187,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
               ><template #icon
                 ><ArrowDown aria-hidden="true" class="size-4" /></template
             ></Button>
-            <Button size="small" @click="openPicker(item.slot_key)"
+            <Button v-if="canUseLibrary" size="small" @click="openPicker(item.slot_key)"
               ><template #icon
                 ><ArrowRightLeft aria-hidden="true" class="size-4" /></template
               >{{ $t('attachments.replace') }}</Button
@@ -223,6 +226,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
     </div>
   </Card>
   <Modal
+    v-if="canUseLibrary"
     v-model:open="choosing"
     :title="$t('content-editor.addAttachment')"
     width="min(960px, calc(100vw - 32px))"

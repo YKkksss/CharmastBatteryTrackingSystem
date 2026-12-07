@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
 
 from app.errors import ApiError
-from app.modules.auth.permissions import lock_permissions, require_permission
+from app.modules.auth.permissions import lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_profiles import BrandProfilePatch, load_profile, lock_profile, profile_view, save_profile_revision
@@ -28,15 +28,18 @@ from app.responses import success
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
 BrandAdmin = Annotated[StaffSession, Depends(require_brand_admin)]
 BrandDraftEditor = Annotated[StaffSession, Depends(require_permission("brand.draft.edit"))]
+BrandSelectors = Depends(require_page(
+    "page.brands", "page.models", "page.batches", "page.templates", "page.links", "page.files", "page.audit",
+))
+BRAND_OPTION_FIELDS = ("id", "code", "internal_name", "status", "public_name", "primary_domain")
 
 
-@router.get("/brands")
-async def list_brands(
+async def query_brands(
     request: Request,
-    page: Annotated[int, Query(ge=1, le=2_147_483_647)] = 1,
-    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
-    q: Annotated[str | None, Query(max_length=120)] = None,
-    status: Literal["active", "archived"] | None = None,
+    page: int,
+    page_size: int,
+    q: str | None,
+    status: Literal["active", "archived"] | None,
 ):
     if page_size not in {10, 20, 50, 100}:
         raise ApiError(
@@ -67,10 +70,43 @@ async def list_brands(
             FROM selected
         """, (status, status, search, search, page_size, (page - 1) * page_size))
         result = await cursor.fetchone()
-    return success(request, {**result, "page": page, "page_size": page_size})
+    return {**result, "page": page, "page_size": page_size}
 
 
-@router.post("/brands", status_code=201)
+@router.get("/brands", dependencies=[Depends(require_page("page.brands"))])
+async def list_brands(
+    request: Request,
+    page: Annotated[int, Query(ge=1, le=2_147_483_647)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    q: Annotated[str | None, Query(max_length=120)] = None,
+    status: Literal["active", "archived"] | None = None,
+):
+    return success(request, await query_brands(request, page, page_size, q, status))
+
+
+@router.get("/catalog/brand-options", dependencies=[BrandSelectors])
+async def list_brand_options(
+    request: Request,
+    page: Annotated[int, Query(ge=1, le=2_147_483_647)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+):
+    result = await query_brands(request, page, page_size, None, None)
+    items = [{key: brand[key] for key in BRAND_OPTION_FIELDS} for brand in result["items"]]
+    return success(request, {**result, "items": items})
+
+
+@router.get("/catalog/brand-options/{brand_id}", dependencies=[Depends(require_page("page.models"))])
+async def read_brand_option(request: Request, brand_id: UUID):
+    async with brand_connection(request) as connection:
+        brand = await find_brand(connection, brand_id)
+        profile = profile_view(await load_profile(connection, brand_id))
+    return success(request, {
+        **{key: brand[key] for key in BRAND_OPTION_FIELDS},
+        "public_name": profile["public_name"],
+    })
+
+
+@router.post("/brands", status_code=201, dependencies=[Depends(require_page("page.brands"))])
 async def add_brand(request: Request, body: BrandCreate, session: BrandAdmin):
     request_key = require_idempotency_key(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -81,14 +117,14 @@ async def add_brand(request: Request, body: BrandCreate, session: BrandAdmin):
     return response
 
 
-@router.get("/brands/{brand_id}")
+@router.get("/brands/{brand_id}", dependencies=[Depends(require_page("page.brands"))])
 async def read_brand(request: Request, brand_id: UUID):
     async with brand_connection(request) as connection:
         brand = await find_brand(connection, brand_id)
     return version_response(request, brand)
 
 
-@router.patch("/brands/{brand_id}")
+@router.patch("/brands/{brand_id}", dependencies=[Depends(require_page("page.brands"))])
 async def edit_brand(request: Request, brand_id: UUID, body: BrandPatch, session: BrandAdmin):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -97,7 +133,7 @@ async def edit_brand(request: Request, brand_id: UUID, body: BrandPatch, session
     return version_response(request, brand)
 
 
-@router.delete("/brands/{brand_id}")
+@router.delete("/brands/{brand_id}", dependencies=[Depends(require_page("page.brands"))])
 async def remove_brand(request: Request, brand_id: UUID, session: BrandAdmin):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -108,14 +144,14 @@ async def remove_brand(request: Request, brand_id: UUID, session: BrandAdmin):
     return success(request, {"id": brand_id, "deleted": True})
 
 
-@router.get("/brands/{brand_id}/profile-draft")
+@router.get("/brands/{brand_id}/profile-draft", dependencies=[Depends(require_page("page.brands"))])
 async def read_brand_profile(request: Request, brand_id: UUID):
     async with brand_connection(request) as connection:
         profile = profile_view(await load_profile(connection, brand_id))
     return version_response(request, profile)
 
 
-@router.patch("/brands/{brand_id}/profile-draft")
+@router.patch("/brands/{brand_id}/profile-draft", dependencies=[Depends(require_page("page.brands"))])
 async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfilePatch, session: BrandDraftEditor):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():

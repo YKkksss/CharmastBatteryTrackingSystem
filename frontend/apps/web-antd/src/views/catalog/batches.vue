@@ -204,7 +204,7 @@ const selectedModelKey = computed(() =>
 );
 const { data: selectedModel } = useCatalogLoad(
   selectedModelKey,
-  ([id, model], signal) => catalogApi.model(id, model, signal),
+  ([id, model], signal) => catalogApi.modelOption(id, model, signal),
 );
 const selectedVariantKey = computed(() =>
   selectedModelKey.value && form.variant_id
@@ -214,7 +214,7 @@ const selectedVariantKey = computed(() =>
 const { data: selectedVariant } = useCatalogLoad(
   selectedVariantKey,
   ([id, model, variant], signal) =>
-    catalogApi.variant(id, model, variant, signal),
+    catalogApi.variantOption(id, model, variant, signal),
 );
 const initialModel = computed(() =>
   selectedModel.value

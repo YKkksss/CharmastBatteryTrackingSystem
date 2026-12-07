@@ -21,6 +21,7 @@ export interface StaffSession {
   id: string;
   last_seen_at: string;
   mfa_verified_at: null | string;
+  pages?: string[];
   user: StaffUser;
 }
 

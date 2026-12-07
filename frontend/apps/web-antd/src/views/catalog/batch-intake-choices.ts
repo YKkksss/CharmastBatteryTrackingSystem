@@ -30,7 +30,7 @@ export function useBatchIntakeChoices(
 ) {
   const models = useCatalogLoad(brandId, (id, signal) =>
     allItems((page) =>
-      catalogApi.models(id, { page, page_size: 100, status: 'active' }, signal),
+      catalogApi.modelOptions(id, { page, page_size: 100, status: 'active' }, signal),
     ),
   );
   const owners = useCatalogLoad(brandId, (_id, signal) =>
@@ -78,7 +78,7 @@ export function useBatchIntakeChoices(
     colorErrors.delete(key);
     try {
       const variants = await allItems((page) =>
-        catalogApi.variants(
+        catalogApi.variantOptions(
           id,
           model.id,
           { page, page_size: 100, status: 'active' },

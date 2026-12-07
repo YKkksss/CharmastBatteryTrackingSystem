@@ -48,6 +48,16 @@ export interface CatalogVariant extends CatalogRecord {
   model_id: string;
 }
 
+type CatalogModelOption = Pick<
+  CatalogModel,
+  'brand_model' | 'factory_model' | 'id' | 'model_key' | 'status'
+>;
+
+type CatalogVariantOption = Pick<
+  CatalogVariant,
+  'color_key' | 'color_name' | 'id' | 'status'
+>;
+
 export interface CatalogOwner {
   id: string;
   display_name: string;
@@ -202,6 +212,9 @@ function update<T>(path: string, data: object, version: number) {
 const modelsPath = (brand: string) => `/brands/${brand}/models`;
 const modelPath = (brand: string, model: string) =>
   `${modelsPath(brand)}/${model}`;
+const modelOptionsPath = (brand: string) => `/brands/${brand}/model-options`;
+const variantOptionsPath = (brand: string, model: string) =>
+  `${modelOptionsPath(brand)}/${model}/variant-options`;
 const variantsPath = (brand: string, model: string) =>
   `${modelPath(brand, model)}/variants`;
 const batchesPath = (brand: string) => `/brands/${brand}/batches`;
@@ -217,6 +230,12 @@ export const catalogApi = {
   },
   model(brand: string, model: string, signal?: AbortSignal) {
     return get<CatalogModel>(modelPath(brand, model), signal);
+  },
+  modelOptions(brand: string, params: CatalogQuery, signal?: AbortSignal) {
+    return list<CatalogModelOption>(modelOptionsPath(brand), params, signal);
+  },
+  modelOption(brand: string, model: string, signal?: AbortSignal) {
+    return get<CatalogModelOption>(`${modelOptionsPath(brand)}/${model}`, signal);
   },
   copyModel(brand: string, model: string, key: string) {
     return create<CatalogModel>(`${modelPath(brand, model)}/copy`, {}, key);
@@ -274,6 +293,29 @@ export const catalogApi = {
   variant(brand: string, model: string, variant: string, signal?: AbortSignal) {
     return get<CatalogVariant>(
       `${variantsPath(brand, model)}/${variant}`,
+      signal,
+    );
+  },
+  variantOptions(
+    brand: string,
+    model: string,
+    params: CatalogQuery,
+    signal?: AbortSignal,
+  ) {
+    return list<CatalogVariantOption>(
+      variantOptionsPath(brand, model),
+      params,
+      signal,
+    );
+  },
+  variantOption(
+    brand: string,
+    model: string,
+    variant: string,
+    signal?: AbortSignal,
+  ) {
+    return get<CatalogVariantOption>(
+      `${variantOptionsPath(brand, model)}/${variant}`,
       signal,
     );
   },

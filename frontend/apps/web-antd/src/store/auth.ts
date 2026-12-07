@@ -14,6 +14,7 @@ import { defineStore } from 'pinia';
 import { getSessionApi, loginApi, logoutApi } from '#/api/core/auth';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import { $t } from '#/locales';
+import { staffAuthorities } from '#/router/page-access';
 import { safeReturnPath } from '#/router/return-path';
 import { routes } from '#/router/routes';
 
@@ -58,6 +59,16 @@ export const useAuthStore = defineStore('auth', () => {
         if (revision !== sessionRevision) {
           return { status: 'anonymous' };
         }
+        const previous = session.value;
+        if (
+          previous &&
+          (previous.id !== result.id ||
+            staffAuthorities(previous).join() !==
+              staffAuthorities(result).join())
+        ) {
+          accessStore.setIsAccessChecked(false);
+          accessStore.setAccessMenus([]);
+        }
         session.value = result;
         sessionChecked.value = true;
         sessionError.value = '';
@@ -100,6 +111,24 @@ export const useAuthStore = defineStore('auth', () => {
       });
 
     return pendingSession;
+  }
+
+  async function refreshAccess() {
+    const current = router.currentRoute.value;
+    const result = await restoreSession(true);
+    if (
+      result.status !== 'unavailable' &&
+      !accessStore.isAccessChecked &&
+      router.currentRoute.value === current &&
+      current.path !== LOGIN_PATH
+    ) {
+      await router.replace({
+        force: true,
+        hash: current.hash,
+        path: current.path,
+        query: current.query,
+      });
+    }
   }
 
   async function authLogin(params: LoginParams) {
@@ -195,6 +224,7 @@ export const useAuthStore = defineStore('auth', () => {
     expireSession,
     loginLoading,
     logout,
+    refreshAccess,
     restoreSession,
     session,
     sessionError,

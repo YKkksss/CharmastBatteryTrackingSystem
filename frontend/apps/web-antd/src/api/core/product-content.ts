@@ -135,7 +135,12 @@ export const contentApi = {
     q: string,
     signal: AbortSignal,
   ): Promise<{ label: string; value: string }[]> {
-    const { items } = await contentApi.templates(brand, q, 1, 50, signal);
+    const { items } = await requestClient.get<
+      CatalogPage<Pick<ProductTemplate, 'id' | 'name'>>
+    >(`${brandPath(brand)}/product-template-options`, {
+      params: { page: 1, page_size: 50, q: q || undefined },
+      signal,
+    });
     return items.map(({ id, name }) => ({ label: name, value: id }));
   },
   template(brand: string, id: string, signal: AbortSignal) {

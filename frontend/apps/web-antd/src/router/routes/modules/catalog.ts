@@ -12,6 +12,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/models',
     component: modelList,
     meta: {
+      authority: ['page.models'],
       fullPathKey: false,
       icon: 'lucide:boxes',
       order: 20,
@@ -23,6 +24,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/product-templates',
     component: () => import('#/views/catalog/product-templates.vue'),
     meta: {
+      authority: ['page.templates'],
       fullPathKey: false,
       icon: 'lucide:file-stack',
       order: 20.5,
@@ -34,6 +36,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/batches',
     component: batchList,
     meta: {
+      authority: ['page.batches'],
       fullPathKey: false,
       icon: 'lucide:layers-3',
       order: 21,
@@ -45,6 +48,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/links',
     component: () => import('#/views/catalog/batch-links.vue'),
     meta: {
+      authority: ['page.links'],
       fullPathKey: false,
       icon: 'lucide:qr-code',
       order: 22,
@@ -59,13 +63,19 @@ const routes: RouteRecordRaw[] = [
       query: { ...to.query, brand: to.params.brandKey },
       hash: to.hash,
     }),
-    meta: { hideInMenu: true, hideInTab: true, title: $t('qr.title') },
+    meta: {
+      authority: ['page.links'],
+      hideInMenu: true,
+      hideInTab: true,
+      title: $t('qr.title'),
+    },
   },
   {
     name: 'CatalogQrExport',
     path: '/manage/jobs/:jobId',
     component: () => import('#/views/catalog/qr-export-run.vue'),
     meta: {
+      authority: ['page.links'],
       activePath: '/manage/links',
       hideInMenu: true,
       title: $t('qr.runTitle'),
@@ -84,6 +94,7 @@ const routes: RouteRecordRaw[] = [
       hash: to.hash,
     }),
     meta: {
+      authority: ['page.models'],
       activePath: '/manage/models',
       fullPathKey: false,
       hideInMenu: true,
@@ -105,6 +116,7 @@ const routes: RouteRecordRaw[] = [
       hash: to.hash,
     }),
     meta: {
+      authority: ['page.models'],
       activePath: '/manage/models',
       fullPathKey: false,
       hideInMenu: true,
@@ -117,6 +129,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/models/:brandId/:modelId/scan-preview',
     component: () => import('#/views/catalog/model-scan-preview.vue'),
     meta: {
+      authority: ['page.models'],
       hideInMenu: true,
       hideInTab: true,
       noBasicLayout: true,
@@ -132,6 +145,7 @@ const routes: RouteRecordRaw[] = [
       hash: to.hash,
     }),
     meta: {
+      authority: ['page.batches'],
       activePath: '/manage/batches',
       fullPathKey: false,
       hideInMenu: true,
@@ -144,6 +158,7 @@ const routes: RouteRecordRaw[] = [
     path: `${brandPath}/batches/intake`,
     component: () => import('#/views/catalog/batch-intake.vue'),
     meta: {
+      authority: ['page.batches'],
       activePath: '/manage/batches',
       fullPathKey: false,
       hideInMenu: true,
@@ -155,6 +170,7 @@ const routes: RouteRecordRaw[] = [
     path: `${brandPath}/batches/:batchId`,
     component: () => import('#/views/catalog/batch-detail.vue'),
     meta: {
+      authority: ['page.batches'],
       activePath: '/manage/batches',
       fullPathKey: false,
       hideInMenu: true,
@@ -166,6 +182,7 @@ const routes: RouteRecordRaw[] = [
     path: `${brandPath}/batches/:batchId/preview`,
     component: () => import('#/views/catalog/batch-publication-preview.vue'),
     meta: {
+      authority: ['page.batches'],
       activePath: '/manage/batches',
       fullPathKey: false,
       hideInMenu: true,

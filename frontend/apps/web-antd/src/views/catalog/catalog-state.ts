@@ -19,7 +19,7 @@ import { useUserStore } from '@vben/stores';
 import { useDebounceFn, useSessionStorage } from '@vueuse/core';
 import dayjs from 'dayjs';
 
-import { getBrandsApi } from '#/api/core/brands';
+import { getBrandOptionsApi } from '#/api/core/brands';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
@@ -94,7 +94,7 @@ export function useCatalogBrand(
   const result = useCatalogLoad(accountId, async (_account, signal) => {
     const brands = [];
     for (let page = 1; ; page += 1) {
-      const data = await getBrandsApi(page, signal);
+      const data = await getBrandOptionsApi(page, signal);
       brands.push(...data.items);
       if (data.items.length === 0 || page * data.page_size >= data.total) break;
     }

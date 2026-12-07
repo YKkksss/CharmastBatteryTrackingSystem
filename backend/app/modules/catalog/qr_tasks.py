@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from psycopg.types.json import Jsonb
 from segno import DataOverflowError
 
-from app.modules.auth.permissions import effective_permissions
+from app.modules.auth.permissions import effective_pages, effective_permissions, permitted_operations
 from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, current_release
 from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
@@ -61,15 +61,17 @@ def artifact_prefix(payload: dict) -> str:
 def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
     suffix = " FOR SHARE" if lock else ""
     account = connection.execute("""
-        SELECT role, operation_permissions FROM public.app_users
+        SELECT role, operation_permissions, page_permissions FROM public.app_users
         WHERE id = %s AND auth_version = %s AND status = 'active'
     """ + suffix, (payload["actor_id"], payload["auth_version"])).fetchone()
     if account is None:
         return False
-    role, stored = account
+    role, stored, stored_pages = account
     if role != "admin" and (payload.get("purpose") == "preprint" or not payload.get("issued_only")):
         return False
-    return qr_export_permission(payload["delivery"]) in effective_permissions(role, stored)
+    return qr_export_permission(payload["delivery"]) in permitted_operations(
+        effective_permissions(role, stored), effective_pages(role, stored_pages),
+    )
 
 
 def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: str | None = None) -> None:

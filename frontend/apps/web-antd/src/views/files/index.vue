@@ -19,7 +19,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { getBrandsApi } from '#/api/core/brands';
+import { getBrandOptionsApi } from '#/api/core/brands';
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
@@ -73,7 +73,7 @@ const brands = useCatalogLoad(
   async (_enabled, signal) => {
     const options = [];
     for (let index = 1; ; index += 1) {
-      const result = await getBrandsApi(index, signal);
+      const result = await getBrandOptionsApi(index, signal);
       options.push(...result.items);
       if (!result.items.length || options.length >= result.total)
         return options;

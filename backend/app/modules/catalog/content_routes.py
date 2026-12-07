@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field, StringConstraints, model_validator
 
 from app.errors import ApiError
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import lock_permissions, require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_attachments, list_revision_refs, resolve_refs
@@ -65,26 +65,34 @@ class ModelContentPreview(ContentPreview):
     model_identity: ModelIdentityValues | None = None
 
 
-@router.get("/catalog/content-layout")
+@router.get("/catalog/content-layout", dependencies=[Depends(require_page("page.models", "page.batches", "page.templates"))])
 async def get_content_layout(request: Request):
     return success(request, {"sections": LAYOUT, "identity": IDENTITY})
 
 
-@router.get(TEMPLATES)
+@router.get(TEMPLATES, dependencies=[Depends(require_page("page.templates"))])
 async def get_templates(request: Request, brand_id: UUID, query: Annotated[PageQuery, Query()]):
     async with brand_connection(request) as connection:
         data = await list_product_templates(connection, query, brand_id)
     return success(request, data)
 
 
-@router.get("/catalog/product-templates")
+@router.get(f"{BRAND}/product-template-options", dependencies=[Depends(require_page("page.models", "page.templates"))])
+async def get_template_options(request: Request, brand_id: UUID, query: Annotated[PageQuery, Query()]):
+    async with brand_connection(request) as connection:
+        data = await list_product_templates(connection, query, brand_id)
+    items = [{"id": row["id"], "name": row["name"]} for row in data["items"]]
+    return success(request, {**data, "items": items})
+
+
+@router.get("/catalog/product-templates", dependencies=[Depends(require_page("page.templates"))])
 async def get_catalog_templates(request: Request, query: Annotated[PageQuery, Query()]):
     async with brand_connection(request) as connection:
         data = await list_product_templates(connection, query)
     return success(request, data)
 
 
-@router.post(TEMPLATES, status_code=201)
+@router.post(TEMPLATES, status_code=201, dependencies=[Depends(require_page("page.templates"))])
 async def post_template(request: Request, brand_id: UUID, body: ProductTemplateWrite, session: Staff):
     key = require_idempotency_key(request, "创建产品资料模板")
     async with brand_connection(request) as connection, connection.transaction():
@@ -92,7 +100,7 @@ async def post_template(request: Request, brand_id: UUID, body: ProductTemplateW
     return version_response(request, data, status_code=201)
 
 
-@router.get(f"{TEMPLATES}/{{template_id}}")
+@router.get(f"{TEMPLATES}/{{template_id}}", dependencies=[Depends(require_page("page.templates"))])
 async def get_template(request: Request, brand_id: UUID, template_id: UUID):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -100,7 +108,7 @@ async def get_template(request: Request, brand_id: UUID, template_id: UUID):
     return version_response(request, data)
 
 
-@router.put(f"{TEMPLATES}/{{template_id}}")
+@router.put(f"{TEMPLATES}/{{template_id}}", dependencies=[Depends(require_page("page.templates"))])
 async def put_template(request: Request, brand_id: UUID, template_id: UUID, body: ProductTemplateWrite, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -108,7 +116,7 @@ async def put_template(request: Request, brand_id: UUID, template_id: UUID, body
     return version_response(request, data)
 
 
-@router.put(f"{MODEL_PATH}/product-template")
+@router.put(f"{MODEL_PATH}/product-template", dependencies=[Depends(require_page("page.models"))])
 async def put_model_template(request: Request, brand_id: UUID, model_id: UUID, body: TemplateBinding, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -116,7 +124,7 @@ async def put_model_template(request: Request, brand_id: UUID, model_id: UUID, b
     return version_response(request, data)
 
 
-@router.get(f"{MODEL_PATH}/draft/content")
+@router.get(f"{MODEL_PATH}/draft/content", dependencies=[Depends(require_page("page.models"))])
 async def get_model_content(request: Request, brand_id: UUID, model_id: UUID):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -126,7 +134,7 @@ async def get_model_content(request: Request, brand_id: UUID, model_id: UUID):
     return version_response(request, data)
 
 
-@router.put(f"{MODEL_PATH}/draft/content")
+@router.put(f"{MODEL_PATH}/draft/content", dependencies=[Depends(require_page("page.models"))])
 async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, body: ModelContentEdit, session: Staff):
     expected = require_version(request)
     identity = body.model_identity
@@ -166,7 +174,7 @@ async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, bo
     return version_response(request, data)
 
 
-@router.get(f"{BATCH_PATH}/draft/content")
+@router.get(f"{BATCH_PATH}/draft/content", dependencies=[Depends(require_page("page.batches"))])
 async def get_batch_content(request: Request, brand_id: UUID, batch_id: UUID):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -176,7 +184,7 @@ async def get_batch_content(request: Request, brand_id: UUID, batch_id: UUID):
     return version_response(request, data)
 
 
-@router.put(f"{BATCH_PATH}/draft/content")
+@router.put(f"{BATCH_PATH}/draft/content", dependencies=[Depends(require_page("page.batches"))])
 async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, body: ContentEdit, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -234,7 +242,7 @@ async def preview_page(connection, brand_id: UUID, body: ContentPreview, overrid
     return await render_scan_preview(connection, brand_id, apply_form({}, body), body.locale, files, overrides)
 
 
-@router.get(f"{MODEL_PATH}/scan-page-preview")
+@router.get(f"{MODEL_PATH}/scan-page-preview", dependencies=[Depends(require_page("page.models"))])
 async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id: UUID):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -255,7 +263,7 @@ async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id
     return success(request, {"html": html})
 
 
-@router.post(f"{BATCH_PATH}/draft/content-preview")
+@router.post(f"{BATCH_PATH}/draft/content-preview", dependencies=[Depends(require_page("page.batches"))])
 async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UUID, body: ContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
@@ -266,7 +274,7 @@ async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UU
     return success(request, {"html": html})
 
 
-@router.post(f"{MODEL_PATH}/draft/content-preview")
+@router.post(f"{MODEL_PATH}/draft/content-preview", dependencies=[Depends(require_page("page.models"))])
 async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UUID, body: ModelContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
@@ -277,7 +285,7 @@ async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UU
     return success(request, {"html": html})
 
 
-@router.post(f"{BRAND}/product-template-preview")
+@router.post(f"{BRAND}/product-template-preview", dependencies=[Depends(require_page("page.templates"))])
 async def post_template_live_preview(request: Request, brand_id: UUID, body: ContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         html = await preview_page(connection, brand_id, body)

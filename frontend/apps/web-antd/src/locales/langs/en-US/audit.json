@@ -17,11 +17,13 @@
   "fields": {
     "username": "Username",
     "permissions": "Operation permissions",
+    "pages": "Page permissions",
     "role": "Role",
     "status": "Status",
     "method": "Request method",
     "route": "Staff endpoint",
     "missing_permissions": "Missing permissions",
+    "missing_pages": "Missing page permissions",
     "name": "Name",
     "internal_name": "Workspace display name",
     "public_name": "Public display name",

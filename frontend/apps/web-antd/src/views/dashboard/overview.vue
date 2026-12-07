@@ -37,6 +37,7 @@ import { queryAudit } from '#/api/core/audit';
 import { getDashboardSummary } from '#/api/core/dashboard';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from '../catalog/catalog-state';
@@ -51,6 +52,7 @@ const statisticStyle = {
   fontVariantNumeric: 'tabular-nums',
 };
 const user = useUserStore();
+const { allowsPage } = useStaffPermissions();
 const account = computed(() => user.userInfo?.userId);
 const selection = ref(allBrands);
 const highlighted = ref<Metric>();
@@ -76,7 +78,9 @@ const options = computed(() => [
   })),
 ]);
 const activityScope = computed(() =>
-  account.value ? ([account.value, selection.value] as const) : undefined,
+  account.value && allowsPage('page.audit')
+    ? ([account.value, selection.value] as const)
+    : undefined,
 );
 const activity = useCatalogLoad(activityScope, ([, brandId], signal) =>
   queryAudit(
@@ -157,8 +161,9 @@ const batchEntry = computed(() =>
     ? batchList(selected.value.code)
     : { name: 'CatalogBatchesHome' },
 );
-const shortcuts = computed(() => [
+const shortcuts = computed(() => ([
   {
+    page: 'page.models',
     label: 'catalog.modelsMenu',
     icon: ListIcon,
     to: selected.value
@@ -166,16 +171,18 @@ const shortcuts = computed(() => [
       : { name: 'CatalogModelsHome' },
   },
   {
+    page: 'page.files',
     label: 'files.menu',
     icon: Inbox,
     to: { name: 'FileLibrary', query: { owner_brand_id: selected.value?.id } },
   },
   {
+    page: 'page.brands',
     label: 'page.brand.workspaceTitle',
     icon: LayoutGrid,
     to: brandManagement.value,
   },
-]);
+] as const).filter((link) => allowsPage(link.page)));
 
 function isMetric(value: unknown): value is Metric {
   return metricConfig.some((metric) => metric.key === value);
@@ -235,7 +242,12 @@ function reload() {
             <template #icon><RotateCw class="size-4" /></template>
           </Button>
         </div>
-        <RouterLink v-slot="{ href, navigate }" :to="batchEntry" custom>
+        <RouterLink
+          v-if="allowsPage('page.batches')"
+          v-slot="{ href, navigate }"
+          :to="batchEntry"
+          custom
+        >
           <Button :href="href" type="primary" @click="navigate"
             ><template #icon
               ><ListIcon aria-hidden="true" class="size-4"
@@ -273,7 +285,11 @@ function reload() {
             <LayoutGrid class="size-5" aria-hidden="true" />
           </span>
         </div>
-        <RouterLink :to="brandManagement" class="dashboard-metric-action">
+        <RouterLink
+          v-if="allowsPage('page.brands')"
+          :to="brandManagement"
+          class="dashboard-metric-action"
+        >
           {{ $t('page.brand.workspaceTitle') }}
           <ChevronRight class="size-4" aria-hidden="true" />
         </RouterLink>
@@ -300,7 +316,7 @@ function reload() {
           </span>
         </div>
         <RouterLink
-          v-if="selected"
+          v-if="selected && allowsPage('page.batches')"
           :to="batchList(selected.code, metric.key)"
           class="dashboard-metric-action"
         >
@@ -308,7 +324,7 @@ function reload() {
           <ChevronRight class="size-4" aria-hidden="true" />
         </RouterLink>
         <Button
-          v-else
+          v-else-if="!selected"
           :aria-label="`${$t('page.dashboard.byBrand')} · ${$t(metric.label)}`"
           :aria-pressed="highlighted === metric.key"
           type="link"
@@ -349,25 +365,31 @@ function reload() {
         >
           <template #bodyCell="{ column, record }">
             <RouterLink
-              v-if="column.key === 'brand'"
+              v-if="column.key === 'brand' && allowsPage('page.brands')"
               :title="record.internal_name"
               :to="{ name: 'BrandManagement', query: { brand: record.code } }"
               class="block truncate font-medium text-foreground hover:text-primary"
             >
               {{ record.internal_name }}
             </RouterLink>
+            <span v-else-if="column.key === 'brand'" class="block truncate font-medium">
+              {{ record.internal_name }}
+            </span>
             <template v-else-if="isMetric(column.key)">
               <RouterLink
-                v-if="record[column.key] > 0"
+                v-if="record[column.key] > 0 && allowsPage('page.batches')"
                 :to="batchList(record.code, column.key)"
                 :data-status="column.key"
                 class="dashboard-count"
               >
                 {{ record[column.key] }}
               </RouterLink>
-              <span v-else class="dashboard-count dashboard-count-empty"
-                >0</span
-              >
+              <span
+                v-else
+                :class="{ 'dashboard-count-empty': record[column.key] === 0 }"
+                :data-status="column.key"
+                class="dashboard-count"
+              >{{ record[column.key] }}</span>
             </template>
           </template>
         </Table>
@@ -375,8 +397,9 @@ function reload() {
       </Card>
     </section>
 
-    <div class="dashboard-lower">
+    <div v-if="allowsPage('page.audit') || shortcuts.length" class="dashboard-lower">
       <Card
+        v-if="allowsPage('page.audit')"
         class="dashboard-panel min-w-0"
         :body-style="{ padding: '4px 20px 12px' }"
       >
@@ -454,6 +477,7 @@ function reload() {
       </Card>
 
       <Card
+        v-if="shortcuts.length"
         class="dashboard-panel min-w-0"
         :body-style="{ padding: '4px 20px 12px' }"
       >

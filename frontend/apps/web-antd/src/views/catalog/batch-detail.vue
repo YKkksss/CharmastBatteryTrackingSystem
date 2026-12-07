@@ -63,7 +63,7 @@ const editor = useTemplateRef('editor');
 const contentEditor = useTemplateRef('contentEditor');
 const legacyRoutes = useTemplateRef('legacyRoutes');
 const userStore = useUserStore();
-const { allows } = useStaffPermissions();
+const { allows, allowsPage } = useStaffPermissions();
 const { copied, copy } = useClipboard({ legacy: true });
 const workspace = useCatalogBrand('CatalogBatches');
 const { brand, brandError, brandLoading, brandOptions } = workspace;
@@ -256,7 +256,7 @@ function finishDeletion() {
     </template>
     <template #actions>
       <RouterLink
-        v-if="isAdmin && brand && batch"
+        v-if="isAdmin && brand && batch && allowsPage('page.links')"
         v-slot="{ navigate }"
         :to="{
           name: 'CatalogLinksHome',

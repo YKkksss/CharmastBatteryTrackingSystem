@@ -10,7 +10,15 @@ import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 import { useVbenModal } from '@vben/common-ui';
 import { Check, RotateCw } from '@vben/icons';
 
-import { Alert, Button, Checkbox, Skeleton, message } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Skeleton,
+  TabPane,
+  Tabs,
+  message,
+} from 'ant-design-vue';
 
 import {
   getMemberDialogError,
@@ -23,21 +31,38 @@ import { $t } from '#/locales';
 
 const member = shallowRef<TeamMember>();
 const original = shallowRef<MemberPermissions>();
-const selected = shallowRef(new Set<string>());
+const selectedPages = shallowRef(new Set<string>());
+const selectedOperations = shallowRef(new Set<string>());
+const activeTab = ref('pages');
 const error = ref('');
 const loading = ref(false);
 const saving = ref(false);
 const stale = ref(false);
 let controller: AbortController | undefined;
 
-const dirty = computed(() => {
-  const current = original.value?.permissions;
-  return Boolean(
-    current &&
-    (selected.value.size !== current.length ||
-      current.some((permission) => !selected.value.has(permission))),
-  );
-});
+const dirty = computed(() =>
+  original.value
+    ? selectionChanged(original.value.pages, selectedPages.value) ||
+      selectionChanged(original.value.permissions, selectedOperations.value)
+    : false,
+);
+const pageTitleKeys: Record<string, string> = {
+  'page.audit': 'audit.title',
+  'page.batches': 'catalog.batches',
+  'page.brands': 'page.brand.workspaceTitle',
+  'page.files': 'files.menu',
+  'page.links': 'qr.title',
+  'page.models': 'catalog.modelsMenu',
+  'page.templates': 'content-editor.templateList',
+  'page.tutorial': 'tutorial.title',
+  'page.workspace': 'page.dashboard.workspace',
+};
+const pages = computed(() =>
+  (original.value?.available_pages ?? []).map(({ code, label }) => {
+    const title = pageTitleKeys[code];
+    return { code, label: title ? $t(title) : label };
+  }),
+);
 const groups = computed(() => {
   const result = new Map<string, AssignablePermission[]>();
   for (const item of original.value?.available ?? []) {
@@ -65,12 +90,21 @@ const [Dialog, modal] = useVbenModal({
 
 onBeforeUnmount(() => controller?.abort());
 
+function selectionChanged(current: string[], selection: Set<string>) {
+  return (
+    selection.size !== current.length ||
+    current.some((code) => !selection.has(code))
+  );
+}
+
 function reset() {
   controller?.abort();
   controller = undefined;
   member.value = undefined;
   original.value = undefined;
-  selected.value = new Set();
+  selectedPages.value = new Set();
+  selectedOperations.value = new Set();
+  activeTab.value = 'pages';
   error.value = '';
   stale.value = false;
   loading.value = false;
@@ -78,7 +112,8 @@ function reset() {
 
 function apply(result: MemberPermissions) {
   original.value = result;
-  selected.value = new Set(result.permissions);
+  selectedPages.value = new Set(result.pages);
+  selectedOperations.value = new Set(result.permissions);
 }
 
 async function load() {
@@ -95,6 +130,14 @@ async function load() {
       if (result.role !== 'editor') {
         original.value = undefined;
         error.value = $t('members.authorization.administratorsHelp');
+        return;
+      }
+      if (
+        !Array.isArray(result.pages) ||
+        !Array.isArray(result.available_pages)
+      ) {
+        original.value = undefined;
+        error.value = $t('members.authorization.pagesUnavailable');
         return;
       }
       apply(result);
@@ -120,13 +163,12 @@ function open(target: TeamMember) {
   void load();
 }
 
-function toggle(items: AssignablePermission[], checked: boolean) {
-  const next = new Set(selected.value);
-  for (const { code } of items) {
-    if (checked) next.add(code);
-    else next.delete(code);
-  }
-  selected.value = next;
+function toggle(type: 'operations' | 'pages', code: string, checked: boolean) {
+  const selection = type === 'pages' ? selectedPages : selectedOperations;
+  const next = new Set(selection.value);
+  if (checked) next.add(code);
+  else next.delete(code);
+  selection.value = next;
 }
 
 async function save() {
@@ -136,7 +178,8 @@ async function save() {
   try {
     apply(
       await updateMemberPermissions(member.value.id, {
-        permissions: [...selected.value].sort(),
+        pages: [...selectedPages.value].sort(),
+        permissions: [...selectedOperations.value].sort(),
         version: original.value.version,
       }),
     );
@@ -178,23 +221,13 @@ defineExpose({ open });
           {{ member?.username }}
         </span>
       </div>
-      <div class="grid gap-3 rounded-md bg-muted/60 p-4 text-sm sm:grid-cols-2">
-        <div>
-          <p class="mb-1 font-medium">
-            {{ $t('members.authorization.allMembers') }}
-          </p>
-          <p class="m-0 text-muted-foreground">
-            {{ $t('members.authorization.allMembersHelp') }}
-          </p>
-        </div>
-        <div>
-          <p class="mb-1 font-medium">
-            {{ $t('members.authorization.administrators') }}
-          </p>
-          <p class="m-0 text-muted-foreground">
-            {{ $t('members.authorization.administratorsHelp') }}
-          </p>
-        </div>
+      <div class="rounded-md bg-muted/60 p-4 text-sm">
+        <p class="mb-1 font-medium">
+          {{ $t('members.authorization.administrators') }}
+        </p>
+        <p class="m-0 text-muted-foreground">
+          {{ $t('members.authorization.administratorsHelp') }}
+        </p>
       </div>
       <Alert v-if="error" :message="error" show-icon type="error">
         <template v-if="stale || !original" #action>
@@ -207,28 +240,54 @@ defineExpose({ open });
         </template>
       </Alert>
       <Skeleton v-if="loading" active :paragraph="{ rows: 5 }" />
-      <fieldset
-        v-for="[group, items] in groups"
-        v-else
-        :key="group"
-        class="m-0 min-w-0 rounded-md border border-border p-3"
-      >
-        <legend class="mb-0 w-auto px-1.5 text-sm font-medium">
-          {{ group }}
-        </legend>
-        <div class="grid gap-x-4 gap-y-2 sm:grid-cols-2">
-          <Checkbox
-            v-for="item in items"
-            :key="item.code"
-            :aria-label="item.label"
-            :checked="selected.has(item.code)"
-            :disabled="saving || stale"
-            @update:checked="toggle([item], Boolean($event))"
+      <Tabs v-else-if="original" v-model:active-key="activeTab">
+        <TabPane key="pages" :tab="$t('members.authorization.pages')">
+          <p class="mb-3 text-sm text-muted-foreground">
+            {{ $t('members.authorization.pagesHelp') }}
+          </p>
+          <div
+            class="grid gap-x-4 gap-y-2 rounded-md border border-border p-3 sm:grid-cols-2"
           >
-            {{ item.label }}
-          </Checkbox>
-        </div>
-      </fieldset>
+            <Checkbox
+              v-for="item in pages"
+              :key="item.code"
+              :aria-label="item.label"
+              :checked="selectedPages.has(item.code)"
+              :disabled="saving || stale"
+              @update:checked="toggle('pages', item.code, Boolean($event))"
+            >
+              {{ item.label }}
+            </Checkbox>
+          </div>
+        </TabPane>
+        <TabPane key="operations" :tab="$t('members.authorization.operations')">
+          <div class="space-y-3">
+            <fieldset
+              v-for="[group, items] in groups"
+              :key="group"
+              class="m-0 min-w-0 rounded-md border border-border p-3"
+            >
+              <legend class="mb-0 w-auto px-1.5 text-sm font-medium">
+                {{ group }}
+              </legend>
+              <div class="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+                <Checkbox
+                  v-for="item in items"
+                  :key="item.code"
+                  :aria-label="item.label"
+                  :checked="selectedOperations.has(item.code)"
+                  :disabled="saving || stale"
+                  @update:checked="
+                    toggle('operations', item.code, Boolean($event))
+                  "
+                >
+                  {{ item.label }}
+                </Checkbox>
+              </div>
+            </fieldset>
+          </div>
+        </TabPane>
+      </Tabs>
     </div>
     <template #confirmIcon
       ><Check aria-hidden="true" class="size-4"

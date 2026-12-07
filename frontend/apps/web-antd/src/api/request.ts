@@ -15,7 +15,7 @@ interface ApiFailure {
     config?: { showErrorMessage?: boolean };
     data?: {
       code?: unknown;
-      details?: { missing_permissions?: unknown };
+      details?: { missing_pages?: unknown; missing_permissions?: unknown };
       message?: unknown;
     };
     status?: number;
@@ -79,16 +79,17 @@ export const requestClient = createRequestClient();
 requestClient.addResponseInterceptor({
   async rejected(error) {
     const status = getHttpStatus(error);
+    const details = (error as ApiFailure | undefined)?.response?.data?.details;
     const changedPermissions =
       status === 403 &&
-      Array.isArray(
-        (error as ApiFailure).response?.data?.details?.missing_permissions,
-      );
+      (getApiErrorCode(error) === 'PAGE_ACCESS_DENIED' ||
+        Array.isArray(details?.missing_pages) ||
+        Array.isArray(details?.missing_permissions));
     if (status === 401 || changedPermissions) {
       const { useAuthStore } = await import('#/store');
       const auth = useAuthStore();
       if (status === 401) void auth.expireSession();
-      else void auth.restoreSession(true);
+      else void auth.refreshAccess();
     }
     throw error;
   },

@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from app.modules.auth.permissions import require_permission
+from app.modules.auth.permissions import require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import (
     brand_connection, require_idempotency_key, require_version, version_response,
@@ -14,7 +14,7 @@ from app.responses import success
 
 
 batch_import_permission = require_permission("batch.import")
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(batch_import_permission)])
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_page("page.batches")), Depends(batch_import_permission)])
 BatchImporter = Annotated[StaffSession, Depends(batch_import_permission)]
 IMPORTS = "/bulk-runs/imports"
 RUN_DETAIL = "/bulk-runs/{run_id}"

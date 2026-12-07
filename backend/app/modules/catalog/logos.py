@@ -14,7 +14,7 @@ from starlette.requests import ClientDisconnect
 
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
-from app.modules.auth.permissions import lock_permissions, require_permission
+from app.modules.auth.permissions import lock_permissions, require_page, require_permission
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_profiles import lock_profile, save_profile_revision
 from app.modules.catalog.brand_support import (
@@ -158,7 +158,7 @@ async def store_brand_logo(connection, brand_id: UUID, data: bytes, actor_id: UU
     return image[0]
 
 
-@router.put("/{brand_id}/profile-draft/logo")
+@router.put("/{brand_id}/profile-draft/logo", dependencies=[Depends(require_page("page.brands"))])
 async def upload_draft_logo(
     brand_id: UUID,
     request: Request,
@@ -177,7 +177,9 @@ async def upload_draft_logo(
     return version_response(request, updated)
 
 
-@router.get("/{brand_id}/profile-draft/logo-files/{file_id}")
+@router.get("/{brand_id}/profile-draft/logo-files/{file_id}", dependencies=[
+    Depends(require_page("page.brands", "page.models", "page.batches", "page.templates")),
+])
 async def read_draft_logo(
     brand_id: UUID,
     file_id: UUID,

@@ -1,12 +1,12 @@
 from uuid import UUID
 
-from app.modules.auth.permissions import OPERATION_PERMISSIONS
+from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_info_view
 from app.modules.catalog.product_content import SECTIONS
 
 
 MISSING = object()
-MEMBER_FIELDS = frozenset({"username", "role", "status", "permissions"})
+MEMBER_FIELDS = frozenset({"username", "role", "status", "permissions", "pages"})
 ENTRY_FIELDS = frozenset({
     "internal_name", "description", "public_name", "official_website_url", "primary_color", "logo_file_id",
     "name", "factory_model", "brand_model", "product_template_id", "model_key", "color_name", "color_key",
@@ -23,7 +23,7 @@ BUSINESS_METADATA = frozenset({
     "path", "purpose", "reused_blob", "route_id", "source_model_id", "source_row", "test_only", "variant_count",
     "bulk_run_id", "revision_id", "before_revision_id", "published_revision_id", "publication_id", "snapshot_id",
 })
-SECURITY_METADATA = frozenset({"method", "route", "missing_permissions"})
+SECURITY_METADATA = frozenset({"method", "route", "missing_permissions", "missing_pages"})
 RUN_FIELDS = frozenset({
     "total", "valid", "invalid", "processed", "created", "filename", "sheet", "file_name", "sheet_name",
     "source_row", "row", "cell",
@@ -97,6 +97,10 @@ def permission_labels(codes):
     return [OPERATION_PERMISSIONS[code][1] for code in codes if isinstance(code, str) and code in OPERATION_PERMISSIONS]
 
 
+def page_labels(codes):
+    return [PAGE_PERMISSIONS[code] for code in codes if isinstance(code, str) and code in PAGE_PERMISSIONS]
+
+
 def content_snapshot(row):
     source = row["source_data"]
     content = source.get("product_content", {})
@@ -165,14 +169,19 @@ async def audit_detail(cursor, event, *, security):
     after = projected(data.get("after", MISSING), fields)
     if security:
         for state in (before, after):
-            if isinstance(state, dict) and isinstance(state.get("permissions"), list):
-                state["permissions"] = permission_labels(state["permissions"])
+            if isinstance(state, dict):
+                if isinstance(state.get("permissions"), list):
+                    state["permissions"] = permission_labels(state["permissions"])
+                if isinstance(state.get("pages"), list):
+                    state["pages"] = page_labels(state["pages"])
     changes = list(changes_between(before, after, root))
     if not security and (revision_pair := await revision_changes(cursor, event)):
         changes.extend(changes_between(*revision_pair))
     metadata = projected(data, SECURITY_METADATA if security else BUSINESS_METADATA)
     if security and isinstance(metadata.get("missing_permissions"), list):
         metadata["missing_permissions"] = permission_labels(metadata["missing_permissions"])
+    if security and isinstance(metadata.get("missing_pages"), list):
+        metadata["missing_pages"] = page_labels(metadata["missing_pages"])
     if not security:
         for key in ("summary", "import_source"):
             if key in data:

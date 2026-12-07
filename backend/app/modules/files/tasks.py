@@ -2,14 +2,14 @@ from pathlib import Path
 from time import time
 from uuid import UUID
 
-from app.modules.auth.permissions import effective_permissions
+from app.modules.auth.permissions import effective_pages, effective_permissions, permitted_operations
 from app.modules.files.storage import FILE_LIBRARY_LOCK, file_digest, matches_media, staging_path, storage_key
 
 
 def verify_file_upload(connection, job_id: UUID, payload: dict, *, root: Path) -> dict:
     upload_id = UUID(payload["upload_id"])
     account = connection.execute("""
-        SELECT u.role, u.operation_permissions, u.auth_version
+        SELECT u.role, u.operation_permissions, u.auth_version, u.page_permissions
         FROM public.file_upload_sessions f JOIN public.app_users u ON u.id = f.actor_id
         WHERE f.id = %s AND f.verify_job_id = %s AND u.status = 'active' FOR SHARE OF u
     """, (upload_id, job_id)).fetchone()
@@ -23,8 +23,9 @@ def verify_file_upload(connection, job_id: UUID, payload: dict, *, root: Path) -
     if expired:
         connection.execute("UPDATE public.file_upload_sessions SET status = 'expired' WHERE id = %s", (upload_id,))
         return {"status": "expired"}
-    if (account is None or payload.get("auth_version", account[2]) != account[2]
-            or "file.upload" not in effective_permissions(account[0], account[1])):
+    if (account is None or payload.get("auth_version", account[2]) != account[2] or "file.upload" not in permitted_operations(
+        effective_permissions(account[0], account[1]), effective_pages(account[0], account[3]),
+    )):
         connection.execute("""
             UPDATE public.file_upload_sessions SET status = 'failed', error = 'ACCESS_DENIED' WHERE id = %s
         """, (upload_id,))

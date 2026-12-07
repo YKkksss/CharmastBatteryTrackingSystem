@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse
 
-from app.modules.auth.permissions import require_permission
+from app.modules.auth.permissions import require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, require_idempotency_key, version_response
@@ -17,7 +17,7 @@ from app.modules.files.uploads import create_upload, find_upload, queue_verifica
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["文件库"], dependencies=[Depends(require_staff)])
+router = APIRouter(prefix="/api/v1", tags=["文件库"], dependencies=[Depends(require_page("page.files")), Depends(require_staff)])
 Uploader = Annotated[StaffSession, Depends(require_permission("file.upload"))]
 UPLOADS = "/file-upload-sessions"
 UPLOAD = f"{UPLOADS}/{{upload_id}}"

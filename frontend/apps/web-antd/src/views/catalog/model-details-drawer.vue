@@ -29,7 +29,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { getBrandApi } from '#/api/core/brands';
+import { getBrandOptionApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
 import { contentApi } from '#/api/core/product-content';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -47,7 +47,7 @@ import { useCatalogLoad, useTableSearch } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
-const { allows } = useStaffPermissions();
+const { allows, allowsPage } = useStaffPermissions();
 const variantEditor = useTemplateRef('variantEditor');
 const batchEditor = useTemplateRef('batchEditor');
 const scanEditor = useTemplateRef('scanEditor');
@@ -102,7 +102,7 @@ const {
   reload: reloadDetails,
 } = useCatalogLoad(selection, async ([brandId, modelId], signal) => {
   const [brand, model] = await Promise.all([
-    getBrandApi(brandId, signal),
+    getBrandOptionApi(brandId, signal),
     catalogApi.model(brandId, modelId, signal),
   ]);
   return { brand, model };
@@ -204,7 +204,7 @@ function paginate(current: number, size: number) {
 
 async function openBatches() {
   const current = details.value;
-  if (!current) return;
+  if (!current || !allowsPage('page.batches')) return;
   const failure = await router.push({
     name: 'CatalogBatches',
     params: { brandKey: current.brand.code },
@@ -607,7 +607,7 @@ defineExpose({ open });
     </template>
     <template #prepend-footer>
       <Button
-        v-if="model"
+        v-if="model && allowsPage('page.batches')"
         :disabled="closeGuard.isBusy()"
         @click="showRelatedBatches"
         ><template #icon><List aria-hidden="true" class="size-4" /></template

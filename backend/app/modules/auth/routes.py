@@ -172,10 +172,11 @@ async def require_staff(request: Request) -> StaffSession:
 async def staff_api_error_handler(request: Request, exc: ApiError) -> Response:
     session = getattr(request.state, "audit_session", None)
     account = getattr(request.state, "audit_login_account", None)
-    if (exc.code == "ACCESS_DENIED" and session is not None) or (exc.code == "INVALID_CREDENTIALS" and account is not None):
+    access_denied = exc.code in {"ACCESS_DENIED", "PAGE_ACCESS_DENIED"}
+    if (access_denied and session is not None) or (exc.code == "INVALID_CREDENTIALS" and account is not None):
         route = getattr(request.scope.get("route"), "path", None)
         details = exc.details or {}
-        if exc.code == "ACCESS_DENIED":
+        if access_denied:
             actor_id, actor_name, action = session.user_id, session.display_name, "permission_denied"
             outcome = "blocked"
         else:
@@ -189,6 +190,7 @@ async def staff_api_error_handler(request: Request, exc: ApiError) -> Response:
                     VALUES (%s, 'employee', %s, 'staff_request', %s, %s, %s, %s, %s)
                 """, (actor_id, actor_name, request.state.request_id, action, outcome, Jsonb({
                     "method": request.method, "route": route, "missing_permissions": details.get("missing_permissions", []),
+                    "missing_pages": details.get("missing_pages", []),
                 }), UUID(request.state.request_id)))
         except (ApiError, DatabaseError):
             getLogger(__name__).warning("写入安全审计失败，关联编号 %s", request.state.request_id)

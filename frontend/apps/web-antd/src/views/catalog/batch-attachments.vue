@@ -44,6 +44,7 @@ import { fileContentUrl, libraryApi } from '#/api/core/files';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
@@ -56,6 +57,8 @@ const props = defineProps<{
   version: number;
 }>();
 const emit = defineEmits<{ saved: [] }>();
+const { allowsPage } = useStaffPermissions();
+const canUseLibrary = computed(() => allowsPage('page.files'));
 const result = useCatalogLoad(
   computed(() => [props.brandId, props.batchId] as const),
   ([brand, batch], signal) => libraryApi.batchAttachments(brand, batch, signal),
@@ -129,7 +132,7 @@ function loadEditor(draft: BatchAttachmentDraft) {
   editError.value = '';
   selectionNotice.value = '';
   selectedSlot.value = undefined;
-  tab.value = items.value.length ? 'draft' : 'library';
+  tab.value = items.value.length || !canUseLibrary.value ? 'draft' : 'library';
 }
 
 function open() {
@@ -306,7 +309,7 @@ async function save() {
           }}</Tag>
         </template>
         <a
-          v-else-if="column.key === 'actions' && record.available"
+          v-else-if="column.key === 'actions' && record.available && canUseLibrary"
           :href="fileContentUrl(record.file_id, record.file_version_id)"
           target="_blank"
           rel="noopener noreferrer"
@@ -409,6 +412,7 @@ async function save() {
                     size="small"
                     type="text"
                     :disabled="working"
+                    v-if="canUseLibrary"
                     @click="replace(item)"
                     ><template #icon
                       ><ArrowRightLeft
@@ -464,7 +468,7 @@ async function save() {
             </section>
           </Form>
         </TabPane>
-        <TabPane key="library" :tab="$t('attachments.library')">
+        <TabPane v-if="canUseLibrary" key="library" :tab="$t('attachments.library')">
           <div class="grid gap-3">
             <Alert
               v-if="selectedSlot"

@@ -14,7 +14,7 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.errors import ApiError
-from app.modules.auth.permissions import check_permissions, lock_permissions, require_permission
+from app.modules.auth.permissions import check_permissions, lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.batch_attachments import list_revision_refs
 from app.modules.catalog.brand_support import (
@@ -37,7 +37,7 @@ from app.modules.catalog.product_templates import ContentEdit, append_content, m
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["型号资料导入"])
+router = APIRouter(prefix="/api/v1", tags=["型号资料导入"], dependencies=[Depends(require_page("page.models"))])
 ModelImporter = Annotated[StaffSession, Depends(require_permission("model.import"))]
 PATH = "/brands/{brand_id}/models/import"
 MAX_FILES = 20
@@ -437,7 +437,7 @@ async def validate_items(
                 try:
                     check_permissions(preview_session, *accepted.permissions(item, model_id))
                 except ApiError as exc:
-                    if exc.code != "ACCESS_DENIED":
+                    if exc.code not in {"ACCESS_DENIED", "PAGE_ACCESS_DENIED"}:
                         raise
                     errors.append(exc.message)
             if not errors:

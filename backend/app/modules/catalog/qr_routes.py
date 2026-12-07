@@ -9,7 +9,7 @@ from pydantic import Field, model_validator
 from starlette.responses import FileResponse
 
 from app.errors import ApiError
-from app.modules.auth.permissions import check_permissions, lock_permissions
+from app.modules.auth.permissions import check_pages, check_permissions, lock_permissions, require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_links import reserve_batch_link
@@ -84,7 +84,7 @@ def obsolete_qr_artifact(job: dict, payload: dict) -> bool:
     return payload["test_only"] or payload["delivery"] == "single"
 
 
-@router.get("/batch-links")
+@router.get("/batch-links", dependencies=[Depends(require_page("page.links"))])
 async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()], session: Staff):
     test_only = test_environment(request)
     async with brand_connection(request) as connection:
@@ -94,7 +94,7 @@ async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]
     return success(request, {**data, "test_only": test_only})
 
 
-@router.get("/batch-links/{batch_id}")
+@router.get("/batch-links/{batch_id}", dependencies=[Depends(require_page("page.batches", "page.links"))])
 async def get_batch_qr_link(request: Request, batch_id: UUID, session: Staff):
     test_only = test_environment(request)
     async with brand_connection(request) as connection:
@@ -152,6 +152,8 @@ def check_export_rows(
 
 
 def authorize_qr_export(session: StaffSession, delivery: str, purpose: str) -> None:
+    pages = ("page.links",) if delivery == "package" else ("page.batches", "page.links")
+    check_pages(session, *pages)
     if purpose == "preprint" and session.role != "admin":
         raise ApiError(403, "ACCESS_DENIED", "只有管理员可以提前生成印刷二维码。")
     check_permissions(session, qr_export_permission(delivery))

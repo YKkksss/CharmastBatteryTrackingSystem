@@ -1,5 +1,5 @@
 {
-  "description": "Manage staff accounts and assign individual editor permissions.",
+  "description": "Manage staff accounts and assign each editor page and action permissions.",
   "membersTab": "Members",
   "rolesTab": "Roles and permissions",
   "create": "Add member",
@@ -16,7 +16,7 @@
   "search": "Search username or display name",
   "allRoles": "All roles",
   "allStatuses": "All statuses",
-  "roleHelp": "All active staff can view records for every brand. Editor permissions are assigned individually.",
+  "roleHelp": "Page access and action permissions are assigned per editor account.",
   "allowed": "Allowed",
   "assignable": "Assigned per member",
   "restricted": "Restricted",
@@ -30,8 +30,10 @@
   },
   "authorization": {
     "title": "Permissions",
-    "allMembers": "Available to all staff",
-    "allMembersHelp": "View records, drafts, files, published versions, and activity logs for every brand.",
+    "pages": "Page permissions",
+    "pagesHelp": "Select the pages this member can access. To perform an action, the member must have both access to its page and permission to perform it.",
+    "pagesUnavailable": "This server does not yet support page permissions. Check that it has been updated, then reload.",
+    "operations": "Action permissions",
     "administrators": "Administrators only",
     "administratorsHelp": "Staff management, domain settings, approvals, publication, rollback, advance QR issuance, and formal deletion.",
     "save": "Save permissions",
@@ -59,7 +61,7 @@
   },
   "permission": {
     "label": "Permission",
-    "readCatalog": "View records, files, and activity logs",
+    "readCatalog": "Access business pages",
     "maintainDrafts": "Maintain models, colors, and batch drafts",
     "changePassword": "Change own password",
     "manageFiles": "Upload files to the library",

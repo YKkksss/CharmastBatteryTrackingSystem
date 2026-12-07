@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 
+from app.modules.auth.permissions import require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_links import read_batch_link, reserve_batch_link
@@ -14,7 +15,7 @@ from app.modules.catalog.legacy_links import RegisterLegacyRoute, list_legacy_ro
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_page("page.batches")), Depends(require_staff)])
 Admin = Annotated[StaffSession, Depends(require_brand_admin)]
 BATCH_LINK = "/brands/{brand_id}/batches/{batch_id}/route"
 LEGACY_LINKS = f"{BATCH_LINK}/aliases"

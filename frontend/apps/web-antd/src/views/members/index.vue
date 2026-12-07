@@ -131,7 +131,7 @@ const columns = computed<TableColumnsType<TeamMember>>(() => [
   { key: 'actions', title: $t('catalog.operations'), width: 300 },
 ]);
 const permissions = [
-  { key: 'readCatalog', editor: 'allowed' },
+  { key: 'readCatalog', editor: 'assignable' },
   { key: 'maintainDrafts', editor: 'assignable' },
   { key: 'changePassword', editor: 'allowed' },
   { key: 'manageFiles', editor: 'assignable' },

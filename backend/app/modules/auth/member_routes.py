@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError
-from app.modules.auth.permissions import OPERATION_PERMISSIONS, effective_permissions
+from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions
 from app.modules.auth.repository import (
     StaffSession, change_password, create_member, find_account, list_members, permission_view, read_member_permissions,
     reserve_credential_attempt, reset_member_password, update_member_access, update_member_permissions,
@@ -74,12 +74,20 @@ class UpdatePermissionsBody(BaseModel):
 
     version: int = Field(ge=1, strict=True)
     permissions: list[str] = Field(max_length=len(OPERATION_PERMISSIONS))
+    pages: list[str] | None = Field(default=None, max_length=len(PAGE_PERMISSIONS))
 
     @field_validator("permissions")
     @classmethod
     def validate_permissions(cls, items: list[str]) -> list[str]:
         if len(set(items)) != len(items) or any(item not in OPERATION_PERMISSIONS for item in items):
             raise ValueError("权限包含无效或重复的操作。")
+        return items
+
+    @field_validator("pages")
+    @classmethod
+    def validate_pages(cls, items: list[str] | None) -> list[str] | None:
+        if items is not None and (len(set(items)) != len(items) or any(item not in PAGE_PERMISSIONS for item in items)):
+            raise ValueError("权限包含无效或重复的页面。")
         return items
 
 
@@ -141,7 +149,10 @@ async def post_member(request: Request, body: CreateMemberBody, session: Admin) 
 async def get_member_permissions(request: Request, member_id: UUID, _session: Admin) -> Response:
     async with auth_connection(request) as connection:
         member = await read_member_permissions(connection, member_id)
-    view = permission_view(effective_permissions(member["role"], member["operation_permissions"]), member["permissions_version"])
+    view = permission_view(
+        effective_permissions(member["role"], member["operation_permissions"]),
+        effective_pages(member["role"], member["page_permissions"]), member["permissions_version"],
+    )
     return success(request, {**view, "role": member["role"], "status": member["status"]})
 
 
@@ -149,7 +160,7 @@ async def get_member_permissions(request: Request, member_id: UUID, _session: Ad
 async def put_member_permissions(request: Request, member_id: UUID, body: UpdatePermissionsBody, session: Admin) -> Response:
     async with auth_connection(request) as connection:
         updated = await update_member_permissions(
-            connection, session, member_id, body.permissions, body.version, UUID(request.state.request_id),
+            connection, session, member_id, body.permissions, body.version, UUID(request.state.request_id), pages=body.pages,
         )
     return success(request, updated)
 

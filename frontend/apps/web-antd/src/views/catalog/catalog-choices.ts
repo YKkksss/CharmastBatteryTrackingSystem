@@ -15,7 +15,7 @@ export async function modelOptions(
   search: string,
   signal: AbortSignal,
 ) {
-  const result = await catalogApi.models(
+  const result = await catalogApi.modelOptions(
     brand,
     { q: search || undefined, page: 1, page_size: 50, status: 'active' },
     signal,
@@ -32,7 +32,7 @@ export async function variantOptions(
   search: string,
   signal: AbortSignal,
 ) {
-  const result = await catalogApi.variants(
+  const result = await catalogApi.variantOptions(
     brand,
     model,
     { q: search || undefined, page: 1, page_size: 50, status: 'active' },

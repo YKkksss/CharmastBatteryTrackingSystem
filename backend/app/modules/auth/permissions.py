@@ -33,6 +33,39 @@ OPERATION_PERMISSIONS = {
     "qr.export.bulk": ("链接与二维码", "批量导出已签发二维码"),
 }
 ALL_OPERATIONS = frozenset(OPERATION_PERMISSIONS)
+PAGE_PERMISSIONS = {
+    "page.workspace": "工作台",
+    "page.brands": "品牌管理",
+    "page.models": "型号与颜色",
+    "page.templates": "产品资料模板",
+    "page.batches": "批次列表",
+    "page.links": "链接与二维码",
+    "page.files": "文件库",
+    "page.audit": "业务操作日志",
+    "page.tutorial": "使用教程",
+}
+ALL_PAGES = frozenset(PAGE_PERMISSIONS)
+OPERATION_PAGES = {
+    "brand.draft.edit": ("page.brands",),
+    "model.create": ("page.models",),
+    "model.edit": ("page.models",),
+    "model.copy": ("page.models",),
+    "variant.create": ("page.models",),
+    "variant.edit": ("page.models",),
+    "model.content.edit": ("page.models",),
+    "batch.create": ("page.batches",),
+    "batch.edit": ("page.batches",),
+    "batch.content.edit": ("page.batches",),
+    "batch.attachments.edit": ("page.batches",),
+    "template.create": ("page.templates",),
+    "template.edit": ("page.templates",),
+    "template.bind": ("page.models", "page.templates"),
+    "model.import": ("page.models",),
+    "batch.import": ("page.batches",),
+    "file.upload": ("page.files",),
+    "qr.export.single": ("page.links", "page.batches"),
+    "qr.export.bulk": ("page.links",),
+}
 
 
 def effective_permissions(role: str, stored: Iterable[str] | None) -> frozenset[str]:
@@ -41,6 +74,38 @@ def effective_permissions(role: str, stored: Iterable[str] | None) -> frozenset[
     if role == "editor":
         return ALL_OPERATIONS.intersection(stored or ())
     return frozenset()
+
+
+def effective_pages(role: str, stored: Iterable[str] | None) -> frozenset[str]:
+    if role == "admin" or (role == "editor" and stored is None):
+        return ALL_PAGES
+    if role == "editor":
+        return ALL_PAGES.intersection(stored or ())
+    return frozenset()
+
+
+def permitted_operations(operations: Iterable[str], pages: frozenset[str]) -> frozenset[str]:
+    return frozenset(code for code in operations if not pages.isdisjoint(OPERATION_PAGES[code]))
+
+
+def check_allowed_pages(allowed: frozenset[str], codes: tuple[str, ...]) -> None:
+    if allowed.isdisjoint(codes):
+        labels = "、".join(PAGE_PERMISSIONS[code] for code in codes)
+        raise ApiError(403, "PAGE_ACCESS_DENIED", f"当前账号无权访问「{labels}」。", details={"missing_pages": list(codes)})
+
+
+def check_pages(session: StaffSession, *codes: str) -> None:
+    check_allowed_pages(session.pages, codes)
+
+
+def require_page(*codes: str):
+    from app.modules.auth.routes import require_staff
+
+    async def dependency(session=Depends(require_staff)):
+        check_pages(session, *codes)
+        return session
+
+    return dependency
 
 
 def check_allowed(allowed: frozenset[str], codes: Iterable[str]) -> None:
@@ -52,6 +117,8 @@ def check_allowed(allowed: frozenset[str], codes: Iterable[str]) -> None:
 
 def check_permissions(session: StaffSession, *codes: str) -> None:
     check_allowed(session.permissions, codes)
+    for code in codes:
+        check_pages(session, *OPERATION_PAGES[code])
 
 
 def require_permission(code: str):
@@ -66,7 +133,7 @@ def require_permission(code: str):
 
 async def lock_permissions(connection, session: StaffSession, *codes: str) -> None:
     result = await connection.execute("""
-        SELECT operation_permissions FROM public.app_users
+        SELECT operation_permissions, page_permissions FROM public.app_users
         WHERE id = %s AND role = %s AND status = 'active' AND auth_version = %s
         FOR SHARE
     """, (session.user_id, session.role, session.auth_version))
@@ -80,4 +147,8 @@ async def lock_permissions(connection, session: StaffSession, *codes: str) -> No
     """, (session.id, session.user_id))
     if await active.fetchone() is None:
         raise ApiError(401, "SESSION_EXPIRED", "登录会话已失效，请重新登录。")
-    check_allowed(effective_permissions(session.role, account[0]), codes)
+    operations = effective_permissions(session.role, account[0])
+    pages = effective_pages(session.role, account[1])
+    check_allowed(operations, codes)
+    for code in codes:
+        check_allowed_pages(pages, OPERATION_PAGES[code])

@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { BrandWorkspace } from '#/api/core/brands';
+import type { BrandReference } from '#/api/core/brands';
 import type {
   BatchUsage,
   BatchWrite,
@@ -44,7 +44,7 @@ import CatalogPicker from './catalog-picker.vue';
 import { useCatalogLoad } from './catalog-state';
 
 const props = defineProps<{
-  brand?: BrandWorkspace;
+  brand?: BrandReference;
   creationBrandOptions?: { disabled: boolean; label: string; value: string }[];
 }>();
 const emit = defineEmits<{
@@ -55,7 +55,7 @@ const { error, idempotencyKey, persist, reset, saving, stale } =
 const userStore = useUserStore();
 const editing = shallowRef<CatalogBatch>();
 const sourceVariant = shallowRef<{
-  brand: BrandWorkspace;
+  brand: BrandReference;
   model: CatalogModel;
   variant: CatalogVariant;
 }>();
@@ -90,7 +90,7 @@ const modelKey = computed(() =>
 );
 const { data: model } = useCatalogLoad(
   computed(() => (sourceVariant.value ? undefined : modelKey.value)),
-  ([id, model], signal) => catalogApi.model(id, model, signal),
+  ([id, model], signal) => catalogApi.modelOption(id, model, signal),
 );
 const defaultsKey = computed(() =>
   modelKey.value && fields.variantId
@@ -204,7 +204,7 @@ function open(batch?: CatalogBatch) {
 }
 
 function openForVariant(
-  brand: BrandWorkspace,
+  brand: BrandReference,
   model: CatalogModel,
   variant: CatalogVariant,
 ) {

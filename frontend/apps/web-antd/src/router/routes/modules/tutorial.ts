@@ -8,6 +8,7 @@ export default [
     path: '/manage/help',
     component: () => import('#/views/tutorial/index.vue'),
     meta: {
+      authority: ['page.tutorial'],
       fullPathKey: false,
       icon: 'lucide:book-open',
       order: 61,

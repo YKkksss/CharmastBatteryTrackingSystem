@@ -3,6 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
 
+from app.modules.auth.permissions import require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_publication import ConfirmPublication, collect_preview, confirm_publication
@@ -11,7 +12,7 @@ from app.modules.catalog.publication_queue import retry_publication
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["批次发布准备"], dependencies=[Depends(require_staff)])
+router = APIRouter(prefix="/api/v1", tags=["批次发布准备"], dependencies=[Depends(require_page("page.batches")), Depends(require_staff)])
 Admin = Annotated[StaffSession, Depends(require_brand_admin)]
 BATCH = "/brands/{brand_id}/batches/{batch_id}"
 

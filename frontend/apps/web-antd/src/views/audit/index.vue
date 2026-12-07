@@ -35,7 +35,7 @@ import {
 import dayjs from 'dayjs';
 
 import { queryAudit, readAudit } from '#/api/core/audit';
-import { getBrandsApi } from '#/api/core/brands';
+import { getBrandOptionsApi } from '#/api/core/brands';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
@@ -122,7 +122,7 @@ const brands = useCatalogLoad(
   async (_enabled, signal) => {
     const items = [];
     for (let next = 1; ; next += 1) {
-      const result = await getBrandsApi(next, signal);
+      const result = await getBrandOptionsApi(next, signal);
       items.push(...result.items);
       if (!result.items.length || items.length >= result.total) return items;
     }

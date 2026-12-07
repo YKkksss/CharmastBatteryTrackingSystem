@@ -50,8 +50,13 @@ interface BrandSettingsInput {
   };
 }
 
-interface BrandWorkspacePage {
-  items: BrandWorkspace[];
+type BrandReference = Pick<
+  BrandWorkspace,
+  'code' | 'id' | 'internal_name' | 'primary_domain' | 'public_name' | 'status'
+>;
+
+interface BrandWorkspacePage<T = BrandWorkspace> {
+  items: T[];
   page: number;
   page_size: number;
   total: number;
@@ -67,6 +72,20 @@ function getBrandsApi(page: number, signal: AbortSignal) {
 function getBrandApi(id: string, signal?: AbortSignal) {
   return requestClient.get<BrandWorkspace>(
     `/brands/${encodeURIComponent(id)}`,
+    { signal },
+  );
+}
+
+function getBrandOptionsApi(page: number, signal: AbortSignal) {
+  return requestClient.get<BrandWorkspacePage<BrandReference>>(
+    '/catalog/brand-options',
+    { params: { page, page_size: 100 }, signal },
+  );
+}
+
+function getBrandOptionApi(id: string, signal?: AbortSignal) {
+  return requestClient.get<BrandReference>(
+    `/catalog/brand-options/${encodeURIComponent(id)}`,
     { signal },
   );
 }
@@ -145,6 +164,8 @@ export {
   createBrandSettingsApi,
   deleteBrandApi,
   getBrandApi,
+  getBrandOptionApi,
+  getBrandOptionsApi,
   getBrandProfileApi,
   getBrandsApi,
   updateBrandProfileApi,
@@ -154,6 +175,7 @@ export {
 export type {
   BrandLogoInput,
   BrandProfileDraft,
+  BrandReference,
   BrandSettingsInput,
   BrandWorkspace,
 };

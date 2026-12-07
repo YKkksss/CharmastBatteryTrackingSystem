@@ -7,6 +7,7 @@ import { generateAccessible } from '@vben/access';
 
 import { BasicLayout, IFrameView } from '#/layouts';
 
+import { permitsRoute } from './page-access';
 import { flattenSidebarMenus } from './sidebar-menu';
 
 const forbiddenComponent = () => import('#/views/_core/fallback/forbidden.vue');
@@ -26,6 +27,28 @@ async function generateAccess(options: GenerateMenuAndRoutesOptions) {
       forbiddenComponent,
       layoutMap,
       pageMap,
+      routes: options.routes.map((route) =>
+        permitsRoute(route.meta?.authority, options.roles ?? [])
+          ? route
+          : {
+              alias: route.alias ?? [],
+              component: forbiddenComponent,
+              meta: {
+                ...route.meta,
+                affixTab: false,
+                hideInBreadcrumb: true,
+                hideInMenu: true,
+                hideInTab: true,
+                keepAlive: false,
+                menuVisibleWithForbidden: true,
+                title: route.meta?.title ?? 'ui.fallback.forbidden',
+              },
+              name: route.name,
+              path: route.path,
+              sensitive: route.sensitive,
+              strict: route.strict,
+            },
+      ),
     },
   );
 

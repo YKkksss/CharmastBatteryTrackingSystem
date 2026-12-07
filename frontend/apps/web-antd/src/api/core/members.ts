@@ -38,14 +38,19 @@ interface CreateMemberInput {
   username: string;
 }
 
-export interface AssignablePermission {
+export interface AssignablePage {
   code: string;
-  group: string;
   label: string;
+}
+
+export interface AssignablePermission extends AssignablePage {
+  group: string;
 }
 
 export interface MemberPermissions {
   available: AssignablePermission[];
+  available_pages: AssignablePage[];
+  pages: string[];
   permissions: string[];
   version: number;
 }
@@ -89,7 +94,7 @@ export function getMemberDialogError(error: unknown, fallback: string): string {
 
 export function updateMemberPermissions(
   id: string,
-  input: Pick<MemberPermissions, 'permissions' | 'version'>,
+  input: Pick<MemberPermissions, 'pages' | 'permissions' | 'version'>,
 ) {
   return requestClient.put<MemberPermissions>(
     `/team/users/${id}/permissions`,

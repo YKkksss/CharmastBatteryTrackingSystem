@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { BrandWorkspace } from '#/api/core/brands';
+import type { BrandReference } from '#/api/core/brands';
 import type { CatalogModel, CatalogVariant } from '#/api/core/catalog';
 
 import { computed, onScopeDispose, reactive, ref, shallowRef } from 'vue';
@@ -32,7 +32,7 @@ import CatalogPicker from './catalog-picker.vue';
 type Item = CatalogModel | CatalogVariant;
 
 const props = defineProps<{
-  brand?: BrandWorkspace | undefined;
+  brand?: BrandReference | undefined;
   modelCreationBrandOptions?: {
     disabled: boolean;
     label: string;

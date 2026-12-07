@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { TableColumnsType } from 'ant-design-vue';
 
-import type { BrandWorkspace } from '#/api/core/brands';
+import type { BrandReference } from '#/api/core/brands';
 import type { ProductTemplate } from '#/api/core/product-content';
 
 import { computed, ref, useTemplateRef } from 'vue';
@@ -64,7 +64,7 @@ const creationBrandId = ref<string>();
 const creationBrand = computed(() =>
   brandById.value.get(creationBrandId.value ?? ''),
 );
-let pendingBrand: BrandWorkspace | undefined;
+let pendingBrand: BrandReference | undefined;
 const [BrandModal, brandModal] = useVbenModal({
   onClickOutside() {
     dismissBrandPicker();
@@ -151,7 +151,7 @@ function editTemplate(item: ProductTemplate) {
   if (current) open(current, item);
 }
 
-function open(current: BrandWorkspace, item?: ProductTemplate) {
+function open(current: BrandReference, item?: ProductTemplate) {
   editor.value?.open({
     brandId: current.id,
     brandCode: current.code,

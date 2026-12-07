@@ -6,17 +6,24 @@ import { useWatermark } from '@vben/hooks';
 import { LockKeyhole } from '@vben/icons';
 import { BasicLayout, UserDropdown } from '@vben/layouts';
 import { preferences } from '@vben/preferences';
-import { useUserStore } from '@vben/stores';
+import { useAccessStore, useUserStore } from '@vben/stores';
+
+import { useEventListener } from '@vueuse/core';
 
 import ChangePasswordDialog from '#/components/change-password-dialog.vue';
 import PlatformMark from '#/components/platform-mark.vue';
 import { $t } from '#/locales';
+import { staffHomePath } from '#/router/page-access';
 import { useAuthStore } from '#/store';
 
 const shortName = '电池资料与追溯';
 const serviceName = '电池资料与追溯服务';
 const userStore = useUserStore();
 const authStore = useAuthStore();
+const accessStore = useAccessStore();
+const homePath = computed(() =>
+  staffHomePath(accessStore.accessMenus, preferences.app.defaultHomePath),
+);
 const { destroyWatermark, updateWatermark } = useWatermark();
 const avatar = computed(
   () => userStore.userInfo?.avatar || preferences.app.defaultAvatar,
@@ -33,6 +40,12 @@ const userMenus = computed(() => [
 function handleLogout() {
   return authStore.logout();
 }
+
+useEventListener(window, 'focus', () => {
+  if (authStore.session?.user.role === 'editor') {
+    void authStore.refreshAccess();
+  }
+});
 
 watch(
   () =>
@@ -66,8 +79,8 @@ watch(
   >
     <template #sidebar-logo="{ collapsed }">
       <RouterLink
-        :to="preferences.app.defaultHomePath"
-        :aria-label="$t('page.dashboard.workspace')"
+        :to="homePath"
+        :aria-label="shortName"
         class="platform-sidebar-brand"
         :class="{ 'is-collapsed': collapsed }"
       >
