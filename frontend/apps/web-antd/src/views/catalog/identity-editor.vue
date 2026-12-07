@@ -23,6 +23,7 @@ import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
@@ -63,6 +64,7 @@ const fields = reactive<{
 });
 const reading = ref(false);
 const choosingBrand = computed(() => !props.model && !editing.value);
+const { allows } = useStaffPermissions();
 const title = computed(() =>
   $t(
     props.model
@@ -376,7 +378,7 @@ defineExpose({ open });
           </FormItem>
         </div>
         <FormItem
-          v-if="choosingBrand"
+          v-if="choosingBrand && allows('variant.create')"
           :extra="$t('catalog.initialColorsHint')"
           :label="$t('catalog.initialColors')"
           class="mb-0 mt-4"
@@ -425,7 +427,7 @@ defineExpose({ open });
         size="small"
       >
         <FormItem
-          v-if="choosingBrand"
+          v-if="choosingBrand && allows('template.bind')"
           class="mb-0"
           :extra="$t('catalog.copyProductTemplateHelp')"
           :label="$t('catalog.optionalProductTemplate')"

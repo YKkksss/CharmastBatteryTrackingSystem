@@ -4,11 +4,12 @@ from uuid import UUID, uuid4
 from psycopg.rows import dict_row
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import write_brand_audit
 from app.modules.catalog.entry_content import adopted_source, append_entry_revision, insert_entry_subject
 from app.modules.catalog.entry_repository import (
-    MODEL, VARIANT, fetch_entry, insert_catalog_row, lock_actor, lock_catalog_create_request, read_brand_status,
+    MODEL, VARIANT, fetch_entry, insert_catalog_row, lock_catalog_create_request, read_brand_status,
     store_catalog_create_request,
 )
 
@@ -53,7 +54,7 @@ async def copy_subject(
 async def duplicate_model(
     connection, brand_id: UUID, model_id: UUID, session: StaffSession, request_id: str, request_key: str,
 ) -> dict:
-    await lock_actor(connection, session)
+    await lock_permissions(connection, session, "model.copy", "model.create", "model.content.edit")
     request_hash = sha256(f"model_copy:{model_id}".encode()).digest()
     existing = await lock_catalog_create_request(connection, session.user_id, brand_id, request_key)
     if existing is not None:
@@ -68,15 +69,6 @@ async def duplicate_model(
     if initial_template and initial_template["subject_kind"] != "product_template":
         initial_template = None
 
-    suffix = "（副本）"
-    new_id = await insert_catalog_row(connection, MODEL, {
-        "brand_id": brand_id, "updated_by": session.user_id, "factory_model": source["factory_model"],
-        "brand_model": f"{source['brand_model'][:120 - len(suffix)].rstrip()}{suffix}", "model_key": f"m-{uuid4().hex}",
-        "product_template_id": source["product_template_id"],
-    })
-    await copy_subject(
-        connection, brand_id, MODEL.subject_kind, source["default_subject_id"], new_id, session.user_id, initial_template,
-    )
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT v.color_name, v.color_key, v.status, s.id AS subject_id
@@ -87,6 +79,20 @@ async def duplicate_model(
             FOR SHARE OF v
         """, (brand_id, model_id))
         colors = await cursor.fetchall()
+    if source["product_template_id"] is not None:
+        await lock_permissions(connection, session, "template.bind")
+    if colors:
+        await lock_permissions(connection, session, "variant.create")
+
+    suffix = "（副本）"
+    new_id = await insert_catalog_row(connection, MODEL, {
+        "brand_id": brand_id, "updated_by": session.user_id, "factory_model": source["factory_model"],
+        "brand_model": f"{source['brand_model'][:120 - len(suffix)].rstrip()}{suffix}", "model_key": f"m-{uuid4().hex}",
+        "product_template_id": source["product_template_id"],
+    })
+    await copy_subject(
+        connection, brand_id, MODEL.subject_kind, source["default_subject_id"], new_id, session.user_id, initial_template,
+    )
     for color in colors:
         color_id = await insert_catalog_row(connection, VARIANT, {
             "brand_id": brand_id, "updated_by": session.user_id, "model_id": new_id,

@@ -16,6 +16,7 @@ from app.config import read_settings
 from app.main import create_app
 from app.migrate import migrate
 from app.modules.auth.bootstrap import bootstrap_administrator
+from app.modules.auth.permissions import ALL_OPERATIONS
 from app.modules.auth.routes import PREAUTH_COOKIE, SESSION_COOKIE
 from app.modules.auth.security import cookie_digest, csrf_token, verify_csrf
 
@@ -57,6 +58,19 @@ def test_csrf_is_bound_to_session_purpose_origin_and_expiry():
     assert not verify_csrf(token, "r" * 43, "preauth", ORIGIN, 100, 60)
     assert not verify_csrf(token, sample, "preauth", ORIGIN, 150, 60)
     assert not verify_csrf(token, sample, "preauth", ORIGIN, 80, 60)
+
+
+def test_database_rejects_changes_to_audit_history(database_dsn):
+    bootstrap_administrator(database_dsn, USERNAME, "审计保护", "t-" + uuid4().hex)
+    with psycopg.connect(database_dsn) as connection:
+        for statement in (
+            "UPDATE public.audit_events SET action = 'changed'",
+            "DELETE FROM public.audit_events",
+            "TRUNCATE public.audit_events",
+        ):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), connection.transaction():
+                connection.execute(statement)
+        assert connection.execute("SELECT action FROM public.audit_events").fetchall() == [("bootstrap_admin",)]
 
 
 def test_production_refuses_http_and_dev_requires_loopback():
@@ -191,7 +205,7 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
                 assert first_session and second_session and first_session != second_session
                 session = (await second.get("/api/v1/auth/session")).json()["data"]
                 assert session["user"] == user
-                assert session["capabilities"] == ["catalog.read", "team.manage"]
+                assert set(session["capabilities"]) == {"catalog.read", "team.manage", *ALL_OPERATIONS}
                 with psycopg.connect(database_dsn) as verification:
                     rows = verification.execute(
                         "SELECT token_digest, expires_at - created_at FROM user_sessions"
@@ -218,7 +232,7 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
                 assert (await second.get("/api/v1/auth/session")).status_code == 401
         with psycopg.connect(database_dsn) as connection:
             rows = connection.execute("SELECT action, COUNT(*) FROM audit_events GROUP BY action").fetchall()
-            assert dict(rows) == {"bootstrap_admin": 1, "login": 2, "logout": 1}
+            assert dict(rows) == {"bootstrap_admin": 1, "login": 2, "login_failed": 1, "logout": 1}
 
     run(check())
 
@@ -227,6 +241,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
     admin_password = "t-" + uuid4().hex
     editor_password = "t-" + uuid4().hex
     replacement_password = "t-" + uuid4().hex
+    reset_password = "t-" + uuid4().hex
     admin_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", admin_password)
     settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn)
     app = create_app(settings)
@@ -267,6 +282,10 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             )
             duplicate = await admin.post(users_path, headers=admin_headers, json=entry)
             assert (duplicate.status_code, duplicate.json()["code"]) == (409, "USERNAME_TAKEN")
+            last_admin = await admin.patch(f"{users_path}/{admin_id}/access", headers=admin_headers, json={
+                "version": 1, "role": "editor", "status": "active",
+            })
+            assert (last_admin.status_code, last_admin.json()["code"]) == (409, "LAST_ADMIN_REQUIRED")
             next_admin = await admin.post(users_path, headers=admin_headers, json={
                 "username": "admin.02", "password": "t-" + uuid4().hex, "role": "admin",
             })
@@ -279,7 +298,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
 
             for client in (editor, second_editor):
                 assert (await login(client, member["username"], editor_password)).status_code == 200
-            assert (await editor.get(session_path)).json()["data"]["capabilities"] == ["catalog.read"]
+            assert set((await editor.get(session_path)).json()["data"]["capabilities"]) == {"catalog.read", *ALL_OPERATIONS}
             brands = await editor.get("/api/v1/brands")
             assert brands.status_code == 200
             brand_id = brands.json()["data"]["items"][0]["id"]
@@ -296,6 +315,27 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             publish_path = f"/api/v1/brands/{uuid4()}/batches/{uuid4()}/confirm-publish"
             assert (await editor.post(publish_path, headers=editor_headers, json={})).status_code == 403
 
+            permissions_path = f'{users_path}/{member["id"]}/permissions'
+            initial = (await admin.get(permissions_path)).json()["data"]
+            assert set(initial["permissions"]) == ALL_OPERATIONS
+            assert (await second_editor.get(permissions_path)).status_code == 403
+            granted = ["variant.create"]
+            body = {"version": initial["version"], "permissions": granted}
+            assert (await editor.put(permissions_path, headers=editor_headers, json=body)).status_code == 403
+            assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "permissions": ["team.manage"]})).status_code == 422
+            updated = await admin.put(permissions_path, headers=admin_headers, json=body)
+            assert updated.status_code == 200
+            assert updated.json()["data"]["permissions"] == granted
+            assert (await admin.put(permissions_path, headers=admin_headers, json=body)).status_code == 409
+            assert (await admin.put(f"{users_path}/{admin_id}/permissions", headers=admin_headers, json=body)).status_code == 409
+            assert (await editor.get(session_path)).json()["data"]["capabilities"] == ["catalog.read", *granted]
+            assert (await editor.get("/api/v1/brands")).status_code == 200
+            blocked = await editor.post(f"/api/v1/brands/{brand_id}/models", headers={
+                **editor_headers, "Idempotency-Key": uuid4().hex,
+            }, json={"brand_model": "不得写入的测试型号"})
+            assert (blocked.status_code, blocked.json()["code"]) == (403, "ACCESS_DENIED")
+            assert (await second_editor.post("/api/v1/file-upload-sessions", headers=await write_headers(second_editor), json={})).status_code == 403
+
             change = {"current_password": editor_password, "new_password": replacement_password}
             assert (await editor.post(password_path, headers={"Origin": ORIGIN}, json=change)).status_code == 403
             invalid = await editor.post(password_path, headers=editor_headers, json={**change, "current_password": "wrong"})
@@ -307,18 +347,44 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert (await admin.get(session_path)).status_code == 200
             assert (await login(editor, member["username"], editor_password)).status_code == 401
             assert (await login(editor, member["username"], replacement_password)).status_code == 200
+            access_path = f'{users_path}/{member["id"]}/access'
+            reset_path = f'{users_path}/{member["id"]}/reset-password'
+            access = {"version": updated.json()["data"]["version"], "role": "editor", "status": "disabled"}
+            assert (await editor.patch(access_path, headers=await write_headers(editor), json=access)).status_code == 403
+            disabled = await admin.patch(access_path, headers=admin_headers, json=access)
+            assert disabled.status_code == 200
+            assert (await editor.get(session_path)).status_code == 401
+            assert (await login(editor, member["username"], replacement_password)).status_code == 401
+            assert (await admin.post(reset_path, headers=admin_headers, json={"password": reset_password})).status_code == 204
+            assert (await admin.patch(access_path, headers=admin_headers, json={
+                **access, "version": disabled.json()["data"]["version"], "status": "active",
+            })).status_code == 200
+            assert (await login(editor, member["username"], reset_password)).status_code == 200
         with psycopg.connect(database_dsn) as connection:
             account = connection.execute(
                 "SELECT password_hash, auth_version FROM app_users WHERE id = %s", (member["id"],),
             ).fetchone()
-            assert account[0].startswith("scrypt-v1$") and replacement_password not in account[0] and account[1] == 2
+            assert account[0].startswith("scrypt-v1$") and reset_password not in account[0] and account[1] == 5
             audit = connection.execute("""
                 SELECT action, actor_id, changes FROM audit_events
                 WHERE object_id = %s ORDER BY occurred_at
             """, (member["id"],)).fetchall()
             assert audit == [
                 ("member_create", admin_id, {"after": {"username": "editor.01", "role": "editor", "status": "active"}}),
+                ("member_permissions_update", admin_id, {
+                    "before": {"username": "editor.01", "permissions": sorted(ALL_OPERATIONS)},
+                    "after": {"username": "editor.01", "permissions": ["variant.create"]},
+                }),
                 ("password_change", UUID(member["id"]), {}),
+                ("member_access_update", admin_id, {
+                    "before": {"username": "editor.01", "role": "editor", "status": "active"},
+                    "after": {"username": "editor.01", "role": "editor", "status": "disabled"},
+                }),
+                ("member_password_reset", admin_id, {}),
+                ("member_access_update", admin_id, {
+                    "before": {"username": "editor.01", "role": "editor", "status": "disabled"},
+                    "after": {"username": "editor.01", "role": "editor", "status": "active"},
+                }),
             ]
 
     run(check())

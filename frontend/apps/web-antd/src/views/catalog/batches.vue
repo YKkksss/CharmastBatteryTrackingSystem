@@ -18,7 +18,6 @@ import {
   SlidersHorizontal,
   SquarePen,
 } from '@vben/icons';
-import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
@@ -38,6 +37,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
@@ -90,16 +90,16 @@ const brandOptions = computed(() => [
 const missingBrand = computed(
   () => Boolean(brandKey.value) && !brand.value && !brandLoading.value,
 );
-const canCreate = computed(() =>
+const { allows } = useStaffPermissions();
+const writableSelection = computed(() =>
   brandKey.value
     ? brand.value?.status === 'active'
     : creationBrandOptions.value.some((item) => !item.disabled),
 );
-const userStore = useUserStore();
-const canExportQr = computed(
-  () => userStore.userInfo?.roles?.includes('admin') === true,
+const canCreate = computed(
+  () => writableSelection.value && allows('batch.create'),
 );
-const canIntake = computed(() => canCreate.value && canExportQr.value);
+const canIntake = computed(() => canCreate.value && allows('batch.import'));
 const intakeBrandId = ref<string>();
 const intakeBrand = computed(() =>
   brandById.value.get(intakeBrandId.value ?? ''),
@@ -264,7 +264,7 @@ const columns = computed<TableColumnsType<CatalogBatch>>(() => [
   {
     title: $t('catalog.operations'),
     key: 'action',
-    width: canExportQr.value ? 238 : 165,
+    width: 238,
   },
 ]);
 
@@ -648,7 +648,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
         :data-source="data.items"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :scroll="{ x: canExportQr ? 1083 : 1010 }"
+        :scroll="{ x: 1083 }"
         row-key="id"
       >
         <template #emptyText>
@@ -707,6 +707,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             </RouterLink>
             <Button
               v-if="
+                allows('batch.content.edit') &&
                 brandById.get(record.brand_id)?.status === 'active' &&
                 record.status === 'active' &&
                 record.draft_state !== 'pending_review'
@@ -721,7 +722,6 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
               {{ $t('content-editor.batchEdit') }}
             </Button>
             <Button
-              v-if="canExportQr"
               aria-haspopup="dialog"
               size="small"
               type="link"
@@ -773,6 +773,6 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
       @saved="onBatchSaved"
     />
     <ContentEditorDrawer ref="contentEditor" @saved="reload" />
-    <BatchQrDialog v-if="canExportQr" ref="qrDialog" />
+    <BatchQrDialog ref="qrDialog" />
   </CatalogPage>
 </template>

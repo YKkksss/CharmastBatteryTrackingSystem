@@ -8,8 +8,6 @@ import type { ContentAttachmentRole } from './content-attachment-role';
 
 import { computed, ref } from 'vue';
 
-import { useUserStore } from '@vben/stores';
-
 import {
   ArrowDown,
   ArrowRightLeft,
@@ -32,6 +30,7 @@ import {
 } from 'ant-design-vue';
 
 import { fileContentUrl, libraryApi } from '#/api/core/files';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import UploadDialog from '#/views/files/upload-dialog.vue';
 
@@ -46,7 +45,7 @@ const props = defineProps<{
   role: ContentAttachmentRole;
 }>();
 const attachments = defineModel<BatchAttachment[]>({ required: true });
-const user = useUserStore();
+const { allows } = useStaffPermissions();
 const choosing = ref(false);
 const uploading = ref(false);
 const pickerVersion = ref(0);
@@ -127,7 +126,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
     <template #extra>
       <Space v-if="!disabled" wrap>
         <Button
-          v-if="user.userInfo?.roles?.includes('admin')"
+          v-if="allows('file.upload')"
           size="small"
           @click="uploading = true"
           ><template #icon
@@ -247,7 +246,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
     />
   </Modal>
   <UploadDialog
-    v-if="user.userInfo?.roles?.includes('admin')"
+    v-if="allows('file.upload')"
     v-model:open="uploading"
     :z-index="1160"
     :brands="[{ label: brandName, value: brandId }]"

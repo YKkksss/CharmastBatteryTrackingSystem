@@ -33,6 +33,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import BatchAttachments from './batch-attachments.vue';
@@ -62,6 +63,7 @@ const editor = useTemplateRef('editor');
 const contentEditor = useTemplateRef('contentEditor');
 const legacyRoutes = useTemplateRef('legacyRoutes');
 const userStore = useUserStore();
+const { allows } = useStaffPermissions();
 const { copied, copy } = useClipboard({ legacy: true });
 const workspace = useCatalogBrand('CatalogBatches');
 const { brand, brandError, brandLoading, brandOptions } = workspace;
@@ -283,12 +285,17 @@ function finishDeletion() {
           >{{ $t('publication.preview') }}</Button
         >
       </RouterLink>
-      <Button v-if="canEdit" @click="editor?.open(batch)"
+      <Button
+        v-if="canEdit && allows('batch.edit')"
+        @click="editor?.open(batch)"
         ><template #icon
           ><SquarePen aria-hidden="true" class="size-4" /></template
         >{{ $t('content-editor.batchIdentityEdit') }}</Button
       >
-      <Button v-if="canEdit" type="primary" @click="openScanEditor"
+      <Button
+        v-if="canEdit && allows('batch.content.edit')"
+        type="primary"
+        @click="openScanEditor"
         ><template #icon
           ><SquarePen aria-hidden="true" class="size-4" /></template
         >{{ $t('content-editor.batchEdit') }}</Button
@@ -448,7 +455,7 @@ function finishDeletion() {
           :key="batch.id"
           :brand-id="brand.id"
           :batch-id="batch.id"
-          :editable="false"
+          :editable="canEdit && allows('batch.attachments.edit')"
           :version="batch.draft_version"
           @saved="reload"
         />

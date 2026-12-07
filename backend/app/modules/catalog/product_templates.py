@@ -9,10 +9,14 @@ from psycopg.types.json import Jsonb
 from pydantic import StringConstraints, field_validator
 
 from app.errors import ApiError
-from app.modules.catalog.batch_attachments import BatchAttachmentsWrite, insert_revision_refs, list_revision_refs, resolve_refs
+from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.repository import StaffSession
+from app.modules.catalog.batch_attachments import (
+    BatchAttachmentsWrite, attachment_fields, insert_revision_refs, list_revision_refs, resolve_refs,
+)
 from app.modules.catalog.brand_support import match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.entry_content import adopted_source, append_entry_revision, entry_draft
-from app.modules.catalog.entry_repository import MODEL, add_search, fetch_entry, lock_actor, page_result, read_brand_status, resource_not_found
+from app.modules.catalog.entry_repository import MODEL, add_search, fetch_entry, page_result, read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.product_content import ContentForm, apply_form, file_section, form_from_document
 
@@ -105,6 +109,7 @@ async def model_content_view(connection, brand_id: UUID, model: dict, row: dict)
 
 async def append_content(
     connection, brand_id: UUID, row: dict, body: ContentEdit, actor_id: UUID, *, adopted: bool, force: bool = False,
+    batch_session: StaffSession | None = None,
 ) -> tuple[UUID, bool]:
     old_document = row["source_data"]
     current = await list_revision_refs(connection, brand_id, row["id"]) if row["id"] else []
@@ -117,6 +122,8 @@ async def append_content(
             if file_section({"role": role}) not in removed:
                 attachments.append(item)
     resolved = await resolve_refs(connection, brand_id, attachments, current)
+    if batch_session is not None and [attachment_fields(item) for item in current] != [attachment_fields(item) for item in resolved]:
+        await lock_permissions(connection, batch_session, "batch.attachments.edit")
     manifest = jsonable_encoder(resolved)
     document = {**apply_form(old_document, body), "attachments": manifest}
     if not force and document == old_document and body.locale == row["source_locale"]:
@@ -136,7 +143,7 @@ def template_name_conflict() -> ApiError:
 
 
 async def create_product_template(connection, brand_id: UUID, body: ProductTemplateWrite, session, request_id: str, key: str) -> dict:
-    await lock_actor(connection, session)
+    await lock_permissions(connection, session, "template.create")
     await read_brand_status(connection, brand_id, write=True)
     request_hash = sha256(b"product-template\0" + body.model_dump_json().encode()).digest()
     await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
@@ -171,7 +178,7 @@ async def create_product_template(connection, brand_id: UUID, body: ProductTempl
     view = await product_template_view(connection, brand_id, template_id)
     await write_brand_audit(connection, request_id, session, brand_id, action="product_template_create",
                             object_kind="product_content_templates", object_id=template_id,
-                            changes={"name": body.name, "revision_id": view["revision_id"]})
+                            changes={"after": {"name": body.name, "description": body.description}, "revision_id": view["revision_id"]})
     await connection.execute("""
         INSERT INTO public.catalog_create_requests (actor_id, brand_id, request_key, request_hash, response_data)
         VALUES (%s, %s, %s, %s, %s)
@@ -181,7 +188,7 @@ async def create_product_template(connection, brand_id: UUID, body: ProductTempl
 
 async def update_product_template(connection, brand_id: UUID, template_id: UUID, body: ProductTemplateWrite,
                                   expected: int, session, request_id: str) -> dict:
-    await lock_actor(connection, session)
+    await lock_permissions(connection, session, "template.edit")
     await read_brand_status(connection, brand_id, write=True)
     current = await template_record(connection, brand_id, template_id, locked=True)
     row = await entry_draft(connection, brand_id, "product_template", template_id, locked=True)
@@ -199,13 +206,17 @@ async def update_product_template(connection, brand_id: UUID, template_id: UUID,
             raise template_name_conflict() from error
         await write_brand_audit(connection, request_id, session, brand_id, action="product_template_update",
                                 object_kind="product_content_templates", object_id=template_id,
-                                changes={"name": body.name, "before_revision_id": row["id"], "revision_id": revision_id})
+                                changes={
+                                    "before": {"name": current["name"], "description": current["description"]},
+                                    "after": {"name": body.name, "description": body.description},
+                                    "before_revision_id": row["id"], "revision_id": revision_id,
+                                })
     return await product_template_view(connection, brand_id, template_id)
 
 
 async def bind_product_template(connection, brand_id: UUID, model_id: UUID, template_id: UUID | None,
                                 expected: int, session, request_id: str) -> dict:
-    await lock_actor(connection, session)
+    await lock_permissions(connection, session, "template.bind")
     await read_brand_status(connection, brand_id, write=True)
     model = await fetch_entry(connection, MODEL, brand_id, model_id, locked=True)
     match_version(expected, model["version"])
@@ -222,5 +233,6 @@ async def bind_product_template(connection, brand_id: UUID, model_id: UUID, temp
     """, (template_id, session.user_id, brand_id, model_id))
     await write_brand_audit(connection, request_id, session, brand_id, action="model_template_bind",
                             object_kind="product_models", object_id=model_id,
-                            changes={"before": model["product_template_id"], "after": template_id})
+                            changes={"before": {"product_template_id": model["product_template_id"]},
+                                     "after": {"product_template_id": template_id}})
     return await fetch_entry(connection, MODEL, brand_id, model_id)

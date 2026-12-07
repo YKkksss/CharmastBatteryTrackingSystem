@@ -36,6 +36,7 @@ import {
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
@@ -58,13 +59,8 @@ import {
 const route = useRoute();
 const router = useRouter();
 const userStore = useUserStore();
+const { administrator: canDelete, allows } = useStaffPermissions();
 const accountId = computed(() => userStore.userInfo?.userId);
-const canDelete = computed(
-  () =>
-    userStore.userInfo?.roles?.some(
-      (role) => role === 'admin' || role === 'super_admin',
-    ) === true,
-);
 const deleteTarget = shallowRef<CatalogModel>();
 const deleting = ref(false);
 const deleteError = ref('');
@@ -92,13 +88,28 @@ const brandOptions = computed(() => [
     value: item.code,
   })),
 ]);
-const canCreate = computed(
+const writableSelection = computed(
   () =>
     !brandLoading.value &&
     !brandError.value &&
     (allBrands.value
       ? modelCreationBrandOptions.value.some((option) => !option.disabled)
       : brand.value?.status === 'active'),
+);
+const canCreate = computed(
+  () => allows('model.create') && writableSelection.value,
+);
+const canImport = computed(
+  () => allows('model.import') && writableSelection.value,
+);
+const canEdit = computed(
+  () =>
+    allows('model.edit') ||
+    allows('model.content.edit') ||
+    allows('variant.create') ||
+    allows('variant.edit') ||
+    allows('batch.create') ||
+    allows('template.bind'),
 );
 const writableBrands = computed(
   () =>
@@ -109,6 +120,9 @@ const writableBrands = computed(
     ),
 );
 const copySource = shallowRef<{ model: CatalogModel; opener?: HTMLElement }>();
+const canCopy = computed(() =>
+  allows('model.copy', 'model.create', 'model.content.edit'),
+);
 const copyEditor = useCatalogEditor();
 let copiedModel: CatalogModel | undefined;
 const [CopyModal, copyModalApi] = useVbenModal({
@@ -275,8 +289,17 @@ function previewUrl(brandId: string, modelId: string) {
   }).href;
 }
 
+function canCopyModel(model: CatalogModel) {
+  return (
+    canCopy.value &&
+    writableBrands.value.has(model.brand_id) &&
+    (!model.product_template_id || allows('template.bind')) &&
+    (!model.variant_count || allows('variant.create'))
+  );
+}
+
 function askToCopy(model: CatalogModel, event: MouseEvent) {
-  if (!writableBrands.value.has(model.brand_id) || copySource.value) return;
+  if (!canCopyModel(model) || copySource.value) return;
   copySource.value = {
     model,
     opener:
@@ -379,7 +402,7 @@ async function confirmDelete() {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button v-if="canCreate" @click="modelImport?.open()">
+      <Button v-if="canImport" @click="modelImport?.open()">
         <template #icon><Upload aria-hidden="true" class="size-4" /></template>
         {{ $t('model-import.title') }}
       </Button>
@@ -519,18 +542,27 @@ async function confirmDelete() {
                 size="small"
                 @click="openDetails(record.brand_id, record.id, $event)"
               >
-                <template #icon
-                  ><SquarePen aria-hidden="true" class="size-4"
-                /></template>
-                {{ $t('catalog.editModelAction') }}
+                <template #icon>
+                  <component
+                    :is="canEdit ? SquarePen : Eye"
+                    aria-hidden="true"
+                    class="size-4"
+                  />
+                </template>
+                {{
+                  $t(
+                    canEdit ? 'catalog.editModelAction' : 'catalog.modelDetail',
+                  )
+                }}
               </Button>
               <Button
+                v-if="canCopy"
                 aria-haspopup="dialog"
                 class="!px-0"
                 type="link"
                 size="small"
                 :disabled="
-                  !writableBrands.has(record.brand_id) ||
+                  !canCopyModel(record as CatalogModel) ||
                   copyEditor.saving.value
                 "
                 @click="askToCopy(record as CatalogModel, $event)"
@@ -576,7 +608,7 @@ async function confirmDelete() {
       @saved="onModelSaved"
     />
     <ModelImportDialog
-      v-if="canCreate"
+      v-if="canImport"
       ref="modelImport"
       :brand-options="
         modelCreationBrandOptions.filter((option) => !option.disabled)

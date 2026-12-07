@@ -1,5 +1,5 @@
 {
-  "description": "Manage staff accounts and view role permissions.",
+  "description": "Manage staff accounts and assign individual editor permissions.",
   "membersTab": "Members",
   "rolesTab": "Roles and permissions",
   "create": "Add member",
@@ -16,9 +16,32 @@
   "search": "Search username or display name",
   "allRoles": "All roles",
   "allStatuses": "All statuses",
-  "roleHelp": "Assign a role when creating an account. Both roles can view records for all brands.",
+  "roleHelp": "All active staff can view records for every brand. Assign editor permissions from the member list.",
   "allowed": "Allowed",
+  "assignable": "Assigned per member",
   "restricted": "Restricted",
+  "authorization": {
+    "title": "Permissions",
+    "allMembers": "Available to all staff",
+    "allMembersHelp": "View records, drafts, files, published versions, and activity logs for every brand.",
+    "administrators": "Administrators only",
+    "administratorsHelp": "Staff management, domain settings, approvals, publication, rollback, advance QR issuance, and formal deletion.",
+    "save": "Save permissions",
+    "saved": "Member permissions updated.",
+    "loadFailed": "Unable to load this member's permissions. Try again.",
+    "saveFailed": "Unable to save permissions. Try again."
+  },
+  "account": {
+    "edit": "Edit account",
+    "resetPassword": "Reset password",
+    "newPassword": "New password",
+    "save": "Save",
+    "saved": "Account updated.",
+    "passwordSaved": "Account password reset.",
+    "sessionNotice": "Saving will end the account's current sessions.",
+    "loadFailed": "Unable to load this account. Reopen the dialog to try again.",
+    "saveFailed": "Unable to save this account change."
+  },
   "role": { "label": "Role", "admin": "Administrator", "editor": "Editor" },
   "status": {
     "label": "Account status",
@@ -33,7 +56,7 @@
     "changePassword": "Change own password",
     "manageFiles": "Upload files to the library",
     "publishBatches": "Confirm or retry batch publication",
-    "manageBrands": "Manage brand information",
+    "manageBrands": "Add brands, manage domain settings, and formally delete records",
     "manageMembers": "Create and view staff accounts"
   }
 }

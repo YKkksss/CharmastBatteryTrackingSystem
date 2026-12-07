@@ -28,6 +28,7 @@ import {
   qrApi,
 } from '#/api/core/qr';
 import { getApiMessage } from '#/api/request';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -50,6 +51,7 @@ const router = useRouter();
 const workspace = useCatalogBrand('CatalogLinks', { allowAllBrands: true });
 const { brand, brandError, brandLoading, brands } = workspace;
 const clipboard = useClipboard({ legacy: true });
+const { administrator, allows } = useStaffPermissions();
 
 const search = ref('');
 const status = computed(() => paramText(route.query.state));
@@ -259,11 +261,17 @@ async function copyLink(target: string | null) {
 }
 
 function canExportLink(row: BatchLink) {
-  return row.blocked_reason === null;
+  return (
+    row.blocked_reason === null &&
+    (administrator.value || (row.state === 'serving' && Boolean(row.issued_at)))
+  );
 }
 
 function canSelectLink(row: BatchLink) {
-  return canExportLink(row) || canPreprintLink(row);
+  return (
+    (allows('qr.export.bulk') && canExportLink(row)) ||
+    (administrator.value && canPreprintLink(row))
+  );
 }
 
 function showPreview(source: string) {
@@ -276,6 +284,12 @@ function openExport(
   rows: BatchLink[],
   purpose: QrPurpose = 'publication',
 ) {
+  if (
+    purpose === 'preprint'
+      ? !administrator.value
+      : !allows(mode === 'single' ? 'qr.export.single' : 'qr.export.bulk')
+  )
+    return;
   const eligible = purpose === 'preprint' ? canPreprintLink : canExportLink;
   if (!rows.length || !rows.every(eligible)) return;
   delivery.value = mode;
@@ -325,6 +339,7 @@ async function submitExport() {
   >
     <template #actions>
       <Button
+        v-if="administrator"
         :disabled="!canPreprintSelection"
         @click="openExport('package', selectedRows, 'preprint')"
       >
@@ -332,6 +347,7 @@ async function submitExport() {
         {{ $t('qr.preprint.exportPackage') }}
       </Button>
       <Button
+        v-if="allows('qr.export.bulk')"
         type="primary"
         :disabled="!canExportSelection"
         @click="openExport('package', selectedRows)"
@@ -561,9 +577,13 @@ async function submitExport() {
                 >{{ $t('qr.copy') }}</Button
               >
               <Button
+                v-if="allows('qr.export.single')"
                 size="small"
                 type="link"
-                :disabled="!canSelectLink(record as BatchLink)"
+                :disabled="
+                  !canExportLink(record as BatchLink) &&
+                  !(administrator && canPreprintLink(record as BatchLink))
+                "
                 @click="
                   openExport(
                     'single',

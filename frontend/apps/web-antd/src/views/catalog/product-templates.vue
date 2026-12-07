@@ -25,6 +25,7 @@ import {
 import { contentApi } from '#/api/core/product-content';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
@@ -38,6 +39,7 @@ import {
 import ContentEditorDrawer from './content-editor-drawer.vue';
 
 const editor = useTemplateRef('editor');
+const { allows } = useStaffPermissions();
 const workspace = useCatalogBrand('CatalogProductTemplates', {
   allowAllBrands: true,
 });
@@ -49,10 +51,14 @@ const brandOptions = computed(() => [
 const brandById = computed(
   () => new Map(workspace.brands.value?.map((item) => [item.id, item])),
 );
-const canCreate = computed(() =>
-  brandId.value
-    ? brandById.value.get(brandId.value)?.status === 'active'
-    : workspace.modelCreationBrandOptions.value.some((item) => !item.disabled),
+const canCreate = computed(
+  () =>
+    allows('template.create') &&
+    (brandId.value
+      ? brandById.value.get(brandId.value)?.status === 'active'
+      : workspace.modelCreationBrandOptions.value.some(
+          (item) => !item.disabled,
+        )),
 );
 const creationBrandId = ref<string>();
 const creationBrand = computed(() =>
@@ -151,7 +157,9 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
     brandCode: current.code,
     brandName: current.internal_name,
     mode: 'template',
-    readonly: current.status !== 'active',
+    readonly:
+      current.status !== 'active' ||
+      !allows(item ? 'template.edit' : 'template.create'),
     ...(item ? { id: item.id } : {}),
   });
 }
@@ -167,7 +175,12 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
-      <Button type="primary" :disabled="!canCreate" @click="createTemplate">
+      <Button
+        v-if="allows('template.create')"
+        type="primary"
+        :disabled="!canCreate"
+        @click="createTemplate"
+      >
         <template #icon><Plus aria-hidden="true" class="size-4" /></template>
         {{ $t('content-editor.newTemplate') }}
       </Button>
@@ -271,6 +284,7 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
             ><template #icon
               ><component
                 :is="
+                  allows('template.edit') &&
                   brandById.get(record.brand_id)?.status === 'active'
                     ? SquarePen
                     : Eye
@@ -280,7 +294,8 @@ function open(current: BrandWorkspace, item?: ProductTemplate) {
             /></template>
             {{
               $t(
-                brandById.get(record.brand_id)?.status === 'active'
+                allows('template.edit') &&
+                  brandById.get(record.brand_id)?.status === 'active'
                   ? 'content-editor.editTemplate'
                   : 'catalog.view',
               )

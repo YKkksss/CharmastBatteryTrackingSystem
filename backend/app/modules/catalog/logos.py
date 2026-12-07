@@ -14,10 +14,11 @@ from starlette.requests import ClientDisconnect
 
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
+from app.modules.auth.permissions import lock_permissions, require_permission
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_profiles import lock_profile, save_profile_revision
 from app.modules.catalog.brand_support import (
-    brand_connection, lock_brand_admin, require_brand_admin, require_version, version_response,
+    brand_connection, require_version, version_response,
 )
 
 
@@ -161,13 +162,13 @@ async def store_brand_logo(connection, brand_id: UUID, data: bytes, actor_id: UU
 async def upload_draft_logo(
     brand_id: UUID,
     request: Request,
-    session: StaffSession = Depends(require_brand_admin),
+    session: StaffSession = Depends(require_permission("brand.draft.edit")),
 ):
     expected_version = require_version(request)
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     data = await prepare_logo(request, content_type)
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_brand_admin(connection, session)
+        await lock_permissions(connection, session, "brand.draft.edit")
         profile = await lock_profile(connection, brand_id, expected_version)
         logo_id = await store_brand_logo(connection, brand_id, data, session.user_id)
         updated = await save_profile_revision(

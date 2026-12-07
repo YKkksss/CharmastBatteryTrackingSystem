@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -7,6 +7,9 @@ from psycopg.rows import dict_row
 from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, model_validator
 
 from app.errors import ApiError
+from app.modules.audit_changes import audit_detail
+from app.modules.auth.member_routes import require_member_admin
+from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, validate_display_text
 from app.modules.catalog.entry_repository import add_search
@@ -14,19 +17,27 @@ from app.modules.catalog.entry_schemas import PaginationQuery
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1/audit-events", tags=["业务操作日志"], dependencies=[Depends(require_staff)])
+router = APIRouter(prefix="/api/v1/audit-events", tags=["操作审计"])
+Staff = Annotated[StaffSession, Depends(require_staff)]
+AuditScope = Literal["business", "security"]
 
 BUSINESS_ACTIONS = [
     "brand_create", "brand_update", "brand_profile_update", "brand_delete",
     "model_create", "model_update", "model_copy", "model_delete", "model_default_basics_update",
-    "variant_create", "variant_update", "batch_create", "batch_update", "batch_delete_test", "batch_attachment_update",
+    "model_content_update", "variant_create", "variant_update", "variant_delete", "batch_create", "batch_update",
+    "batch_delete_test", "batch_attachment_update",
     "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register", "file_create", "file_reuse",
     "batch_publication_confirm", "batch_publication_activate", "batch_publication_retry", "batch_publication_verify",
     "batch_qr_export", "batch_qr_download",
     "batch_content_update", "product_template_create", "product_template_update", "model_template_bind",
 ]
+SECURITY_ACTIONS = [
+    "login", "logout", "login_failed", "password_change", "member_create", "member_permissions_update",
+    "member_access_update", "member_password_reset", "permission_denied",
+]
 SUMMARY_COLUMNS = "id, occurred_at, actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome"
 BUSINESS_SCOPE = "brand_id IS NOT NULL AND action = ANY(%s)"
+SECURITY_SCOPE = "brand_id IS NULL AND action = ANY(%s)"
 FILTER_FIELDS = ("brand_id", "actor_id", "object_kind", "object_id", "action", "outcome")
 
 
@@ -38,9 +49,11 @@ FilterValue = Annotated[str, StringConstraints(min_length=1, max_length=128), Be
 
 
 class AuditQuery(PaginationQuery):
+    scope: AuditScope = "business"
     brand_id: UUID | None = None
     actor_id: UUID | None = None
     actor_id_contains: FilterValue | None = None
+    actor_name_contains: FilterValue | None = None
     object_kind: FilterValue | None = None
     object_id: FilterValue | None = None
     object_id_contains: FilterValue | None = None
@@ -68,16 +81,25 @@ def audit_summary(row: dict) -> dict:
     }
 
 
+async def audit_scope(scope: AuditScope, session: StaffSession) -> tuple[str, list[str]]:
+    if scope == "security":
+        await require_member_admin(session)
+        return SECURITY_SCOPE, SECURITY_ACTIONS
+    return BUSINESS_SCOPE, BUSINESS_ACTIONS
+
+
 @router.get("")
-async def list_audit_events(request: Request, query: Annotated[AuditQuery, Query()]):
-    conditions = [BUSINESS_SCOPE]
-    parameters: list[object] = [BUSINESS_ACTIONS]
+async def list_audit_events(request: Request, query: Annotated[AuditQuery, Query()], session: Staff):
+    scope, actions = await audit_scope(query.scope, session)
+    conditions = [scope]
+    parameters: list[object] = [actions]
     for field in FILTER_FIELDS:
         value = getattr(query, field)
         if value is not None:
             conditions.append(f"{field} = %s")
             parameters.append(value)
     add_search(conditions, parameters, ("actor_id::text",), query.actor_id_contains or "")
+    add_search(conditions, parameters, ("actor_snapshot",), query.actor_name_contains or "")
     add_search(conditions, parameters, ("object_id",), query.object_id_contains or "")
     if query.from_ is not None:
         conditions.append("occurred_at >= %s")
@@ -105,13 +127,15 @@ async def list_audit_events(request: Request, query: Annotated[AuditQuery, Query
 
 
 @router.get("/{event_id}")
-async def get_audit_event(request: Request, event_id: UUID):
+async def get_audit_event(request: Request, event_id: UUID, session: Staff, scope: AuditScope = "business"):
+    condition, actions = await audit_scope(scope, session)
     async with brand_connection(request) as connection, connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT {SUMMARY_COLUMNS}, reason, correlation_id
-            FROM public.audit_events WHERE {BUSINESS_SCOPE} AND id = %s
-        """, (BUSINESS_ACTIONS, event_id))
+            SELECT {SUMMARY_COLUMNS}, reason, correlation_id, changes
+            FROM public.audit_events WHERE {condition} AND id = %s
+        """, (actions, event_id))
         event = await cursor.fetchone()
-    if event is None:
-        raise ApiError(404, "RESOURCE_NOT_FOUND", "没有找到该业务操作记录。")
-    return success(request, {**audit_summary(event), "reason": event["reason"], "correlation_id": event["correlation_id"]})
+        if event is None:
+            raise ApiError(404, "RESOURCE_NOT_FOUND", "没有找到该操作记录。")
+        detail = await audit_detail(cursor, event, security=scope == "security")
+    return success(request, {**audit_summary(event), **detail, "correlation_id": event["correlation_id"]})

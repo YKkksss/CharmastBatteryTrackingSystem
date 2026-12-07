@@ -13,6 +13,7 @@ import { qrApi } from '#/api/core/qr';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
@@ -20,6 +21,7 @@ import { displayTime, paramText, useCatalogLoad } from './catalog-state';
 
 const route = useRoute();
 const router = useRouter();
+const { administrator, allows } = useStaffPermissions();
 const active = ref(true);
 const retrying = ref(false);
 const retryError = ref('');
@@ -30,6 +32,14 @@ const id = computed(() =>
   active.value ? paramText(route.params.jobId) || undefined : undefined,
 );
 const { data: job, error, loading, reload } = useCatalogLoad(id, qrApi.run);
+const canDownload = computed(() => {
+  const current = job.value;
+  if (!current) return false;
+  if (current.purpose === 'preprint') return administrator.value;
+  return allows(
+    current.delivery === 'single' ? 'qr.export.single' : 'qr.export.bulk',
+  );
+});
 const itemsKey = computed(() =>
   id.value &&
   job.value &&
@@ -102,7 +112,7 @@ function checkStatus(
 
 async function retry() {
   const current = job.value;
-  if (!current || retrying.value) return;
+  if (!current || !canDownload.value || retrying.value) return;
   retrying.value = true;
   retryError.value = '';
   retryKey ||= crypto.randomUUID();
@@ -201,7 +211,7 @@ async function retry() {
           type="error"
         />
         <div
-          v-if="job.artifacts?.length"
+          v-if="canDownload && job.artifacts?.length"
           class="mt-4 flex flex-wrap items-center gap-3"
         >
           <Space wrap>
@@ -229,6 +239,7 @@ async function retry() {
         </p>
         <Button
           v-if="
+            canDownload &&
             (job.state === 'failed' || job.expired) &&
             (job.purpose !== 'preprint' || job.confirmed_hosts)
           "

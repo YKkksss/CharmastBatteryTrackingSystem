@@ -11,7 +11,11 @@ import { message } from 'ant-design-vue';
 
 interface ApiFailure {
   response?: {
-    data?: { code?: unknown; message?: unknown };
+    data?: {
+      code?: unknown;
+      details?: { missing_permissions?: unknown };
+      message?: unknown;
+    };
     status?: number;
   };
 }
@@ -71,9 +75,17 @@ export const requestClient = createRequestClient();
 
 requestClient.addResponseInterceptor({
   async rejected(error) {
-    if (getHttpStatus(error) === 401) {
+    const status = getHttpStatus(error);
+    const changedPermissions =
+      status === 403 &&
+      Array.isArray(
+        (error as ApiFailure).response?.data?.details?.missing_permissions,
+      );
+    if (status === 401 || changedPermissions) {
       const { useAuthStore } = await import('#/store');
-      void useAuthStore().expireSession();
+      const auth = useAuthStore();
+      if (status === 401) void auth.expireSession();
+      else void auth.restoreSession(true);
     }
     throw error;
   },

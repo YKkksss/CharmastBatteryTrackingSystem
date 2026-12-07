@@ -7,10 +7,11 @@ from psycopg.types.json import Jsonb
 from pydantic import Field, StrictBool, StringConstraints, field_validator, model_validator
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.entry_content import append_entry_revision, entry_draft
-from app.modules.catalog.entry_repository import BATCH, fetch_entry, lock_actor, read_brand_status
+from app.modules.catalog.entry_repository import BATCH, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput
 
 
@@ -151,7 +152,7 @@ async def save_batch_attachments(
     connection, brand_id: UUID, batch_id: UUID, body: BatchAttachmentsWrite,
     expected: int, session: StaffSession, request_id: str,
 ) -> dict:
-    await lock_actor(connection, session)
+    await lock_permissions(connection, session, "batch.attachments.edit")
     await read_brand_status(connection, brand_id, write=True)
     batch = await fetch_entry(connection, BATCH, brand_id, batch_id, locked=True)
     if batch["status"] != "active" or batch["draft_state"] != "draft":

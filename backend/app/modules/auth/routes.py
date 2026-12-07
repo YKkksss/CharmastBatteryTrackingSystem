@@ -2,17 +2,19 @@ from asyncio import Semaphore, to_thread
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from ipaddress import ip_address
+from logging import getLogger
 from secrets import token_urlsafe
 from time import time
 from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import APIRouter, Request, Response
-from psycopg import OperationalError
+from psycopg import Error as DatabaseError, OperationalError
+from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.config import ConfigurationError, read_origins
-from app.errors import ApiError
+from app.errors import ApiError, api_error_handler
 from app.modules.auth.repository import (
     StaffSession,
     create_session,
@@ -163,7 +165,34 @@ async def require_staff(request: Request) -> StaffSession:
         raise ApiError(401, code, "请先登录员工后台。")
     if write:
         require_csrf(request, cookie, "session", origin)
+    request.state.audit_session = session
     return session
+
+
+async def staff_api_error_handler(request: Request, exc: ApiError) -> Response:
+    session = getattr(request.state, "audit_session", None)
+    account = getattr(request.state, "audit_login_account", None)
+    if (exc.code == "ACCESS_DENIED" and session is not None) or (exc.code == "INVALID_CREDENTIALS" and account is not None):
+        route = getattr(request.scope.get("route"), "path", None)
+        details = exc.details or {}
+        if exc.code == "ACCESS_DENIED":
+            actor_id, actor_name, action = session.user_id, session.display_name, "permission_denied"
+            outcome = "blocked"
+        else:
+            actor_id, actor_name, action = account.id, account.display_name, "login_failed"
+            outcome = "failure"
+        try:
+            async with auth_connection(request) as connection:
+                await connection.execute("""
+                    INSERT INTO public.audit_events
+                        (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
+                    VALUES (%s, 'employee', %s, 'staff_request', %s, %s, %s, %s, %s)
+                """, (actor_id, actor_name, request.state.request_id, action, outcome, Jsonb({
+                    "method": request.method, "route": route, "missing_permissions": details.get("missing_permissions", []),
+                }), UUID(request.state.request_id)))
+        except (ApiError, DatabaseError):
+            getLogger(__name__).warning("写入安全审计失败，关联编号 %s", request.state.request_id)
+    return await api_error_handler(request, exc)
 
 
 @router.get("/csrf")
@@ -209,6 +238,7 @@ async def login(request: Request, body: LoginBody) -> Response:
     async with password_slots(request):
         verified = await to_thread(verify_password, body.password, account.password_hash if usable else None)
     if not usable or not verified:
+        request.state.audit_login_account = account
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")
 
     token = token_urlsafe(32)

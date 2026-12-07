@@ -7,7 +7,8 @@ from starlette.concurrency import run_in_threadpool
 from app.config import Settings
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
-from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audit
+from app.modules.auth.permissions import lock_permissions
+from app.modules.catalog.brand_support import write_brand_audit
 from app.modules.catalog.entry_repository import read_brand_status
 from app.modules.catalog.entry_schemas import PaginationQuery
 from app.modules.files.schemas import CategoryQuery, CreateFile, FileQuery, VersionQuery
@@ -153,7 +154,7 @@ async def registered_result(connection, file_id: UUID, version_id: UUID, reused:
 async def create_library_file(
     connection, body: CreateFile, key: str, session: StaffSession, settings: Settings, request_id: str,
 ) -> tuple[dict, bool]:
-    await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "file.upload")
     await connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
     request_hash = request_digest(body)
     replay = await connection.execute("""
@@ -186,12 +187,20 @@ async def create_library_file(
         UPDATE public.file_upload_sessions SET status = 'consumed', consume_key = %s, consume_hash = %s,
             consumed_file_id = %s, consumed_version_id = %s, consumed_reused_blob = %s WHERE id = %s
     """, (key, request_hash, file_id, version_id, reused, body.upload_id))
+    result = await registered_result(connection, file_id, version_id, reused)
+    changes = {"file_version_id": version_id, "reused_blob": reused}
+    if created:
+        changes["after"] = {
+            "display_name": body.display_name, "category_id": body.category_id,
+            "original_filename": upload["original_filename"], "media_type": upload["media_type"],
+            "byte_size": upload["declared_byte_size"], "file_version_id": version_id,
+        }
     await write_brand_audit(
         connection, request_id, session, body.owner_brand_id,
         action="file_create" if created else "file_reuse", object_kind="library_files", object_id=file_id,
-        changes={"file_version_id": version_id, "reused_blob": reused},
+        changes=changes,
     )
-    return await registered_result(connection, file_id, version_id, reused), created
+    return result, created
 
 
 async def ensure_file_blob(connection, upload_id: UUID, upload: dict, settings: Settings) -> tuple[UUID, bool]:

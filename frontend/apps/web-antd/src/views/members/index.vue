@@ -10,7 +10,16 @@ import type {
 
 import { computed, reactive, ref, shallowRef, useTemplateRef } from 'vue';
 
-import { Check, Eraser, Plus, RotateCw, Search } from '@vben/icons';
+import {
+  Check,
+  Eraser,
+  LockKeyhole,
+  Plus,
+  RotateCw,
+  Search,
+  Settings,
+  SquarePen,
+} from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
 import {
@@ -38,6 +47,8 @@ import {
   useTableSearch,
 } from '../catalog/catalog-state';
 import CreateMemberDialog from './create-member-dialog.vue';
+import MemberAccountDialog from './member-account-dialog.vue';
+import MemberPermissionsDialog from './member-permissions-dialog.vue';
 
 const userStore = useUserStore();
 const canManage = computed(
@@ -45,6 +56,8 @@ const canManage = computed(
 );
 const activeTab = ref('members');
 const editor = useTemplateRef('editor');
+const authorization = useTemplateRef('authorization');
+const account = useTemplateRef('account');
 const filters = reactive<{
   role: MemberRole | undefined;
   search: string;
@@ -72,25 +85,23 @@ const statuses = computed(() => [
   { label: $t('members.status.disabled'), value: 'disabled' },
 ]);
 const { rowSelection } = usePageRowSelection(() => data.value?.items);
-const { rowSelection: permissionSelection } = usePageRowSelection(
-  () => activeTab.value,
-);
 const columns = computed<TableColumnsType<TeamMember>>(() => [
   { dataIndex: 'username', title: $t('members.username'), width: 180 },
   { dataIndex: 'display_name', title: $t('members.displayName'), width: 165 },
   { key: 'role', title: $t('members.role.label'), width: 125 },
   { key: 'status', title: $t('members.status.label'), width: 115 },
   { key: 'created_at', title: $t('members.createdAt'), width: 175 },
+  { key: 'actions', title: $t('catalog.operations'), width: 300 },
 ]);
 const permissions = [
-  { key: 'readCatalog', editor: true },
-  { key: 'maintainDrafts', editor: true },
-  { key: 'changePassword', editor: true },
-  { key: 'manageFiles', editor: false },
-  { key: 'publishBatches', editor: false },
-  { key: 'manageBrands', editor: false },
-  { key: 'manageMembers', editor: false },
-];
+  { key: 'readCatalog', editor: 'allowed' },
+  { key: 'maintainDrafts', editor: 'assignable' },
+  { key: 'changePassword', editor: 'allowed' },
+  { key: 'manageFiles', editor: 'assignable' },
+  { key: 'publishBatches', editor: 'restricted' },
+  { key: 'manageBrands', editor: 'restricted' },
+  { key: 'manageMembers', editor: 'restricted' },
+] as const;
 const permissionColumns = computed<
   TableColumnsType<(typeof permissions)[number]>
 >(() => [
@@ -237,7 +248,7 @@ function paginate(page: number, size: number) {
             :data-source="data.items"
             :loading="{ spinning: loading, delay: 200 }"
             :pagination="false"
-            :scroll="{ x: 760 }"
+            :scroll="{ x: 1080 }"
             row-key="id"
           >
             <template #emptyText>
@@ -266,6 +277,43 @@ function paginate(page: number, size: number) {
               <span v-else-if="column.key === 'created_at'">{{
                 displayTime(record.created_at)
               }}</span>
+              <div
+                v-else-if="column.key === 'actions'"
+                class="flex flex-wrap items-center gap-x-1"
+              >
+                <Button
+                  size="small"
+                  type="link"
+                  @click="account?.open(record as TeamMember, 'access')"
+                >
+                  <template #icon
+                    ><SquarePen aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('members.account.edit') }}
+                </Button>
+                <Button
+                  v-if="record.role === 'editor'"
+                  size="small"
+                  type="link"
+                  @click="authorization?.open(record as TeamMember)"
+                >
+                  <template #icon
+                    ><Settings aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('members.authorization.title') }}
+                </Button>
+                <Button
+                  v-if="record.id !== userStore.userInfo?.userId"
+                  size="small"
+                  type="link"
+                  @click="account?.open(record as TeamMember, 'password')"
+                >
+                  <template #icon
+                    ><LockKeyhole aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('members.account.resetPassword') }}
+                </Button>
+              </div>
             </template>
           </Table>
           <CatalogPagination
@@ -287,8 +335,7 @@ function paginate(page: number, size: number) {
           </p>
           <Table
             :columns="permissionColumns"
-            :row-selection="permissionSelection"
-            :data-source="permissions"
+            :data-source="[...permissions]"
             :pagination="false"
             :scroll="{ x: 600 }"
             row-key="key"
@@ -301,12 +348,14 @@ function paginate(page: number, size: number) {
                 v-else
                 class="inline-flex items-center justify-center gap-1.5"
               >
-                <template v-if="column.key === 'admin' || record.editor">
+                <template
+                  v-if="column.key === 'admin' || record.editor === 'allowed'"
+                >
                   <Check aria-hidden="true" class="size-4 text-success" />
                   {{ $t('members.allowed') }}
                 </template>
                 <span v-else class="text-muted-foreground">{{
-                  $t('members.restricted')
+                  $t(`members.${record.editor}`)
                 }}</span>
               </span>
             </template>
@@ -315,5 +364,7 @@ function paginate(page: number, size: number) {
       </TabPane>
     </Tabs>
     <CreateMemberDialog v-if="canManage" ref="editor" @created="reload" />
+    <MemberAccountDialog v-if="canManage" ref="account" @changed="reload" />
+    <MemberPermissionsDialog v-if="canManage" ref="authorization" />
   </StaffPage>
 </template>

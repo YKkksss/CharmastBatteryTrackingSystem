@@ -62,6 +62,7 @@ import { getBrandProfileApi } from '#/api/core/brands';
 import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { describeDraftSource } from './catalog-choices';
@@ -201,14 +202,37 @@ const modelIdentityChange = computed(() => {
     version: initial.version,
   };
 });
+const { allows } = useStaffPermissions();
+const canEditContent = computed(() => {
+  const record = target.value;
+  if (!record) return false;
+  if (record.mode === 'model') return allows('model.content.edit');
+  if (record.mode === 'batch') return allows('batch.content.edit');
+  return allows(
+    record.id || template.value?.id ? 'template.edit' : 'template.create',
+  );
+});
+const canEditIdentity = computed(
+  () => target.value?.mode === 'model' && allows('model.edit'),
+);
+const canEditAttachments = computed(
+  () => target.value?.mode !== 'batch' || allows('batch.attachments.edit'),
+);
 const changed = computed(() =>
   Boolean(form.value && (contentChanged.value || modelIdentityChange.value)),
 );
 const readOnly = computed(() =>
-  Boolean(target.value?.readonly || model.value?.status === 'archived'),
+  Boolean(
+    target.value?.readonly ||
+    model.value?.status === 'archived' ||
+    (!canEditContent.value && !canEditIdentity.value),
+  ),
 );
 const editorDisabled = computed(() =>
   Boolean(readOnly.value || saving.value || stale.value),
+);
+const contentDisabled = computed(
+  () => editorDisabled.value || !canEditContent.value,
 );
 const previewModelIdentity = computed<ModelNames | undefined>(() => {
   const initial = initialModelIdentity.value;
@@ -511,7 +535,7 @@ function loadModelContent(draft: ModelContentDraft) {
 
 function moveSection(offset: number, event: MouseEvent) {
   const order = form.value?.content.order;
-  if (!order || editorDisabled.value) return;
+  if (!order || contentDisabled.value) return;
   const from = order.indexOf(selectedSection.value);
   const to = from + offset;
   if (from < 0 || to < 0 || to >= order.length) return;
@@ -532,7 +556,8 @@ function moveSection(offset: number, event: MouseEvent) {
 
 function addSection() {
   const content = form.value?.content;
-  if (!content || content.custom_sections.length >= 20) return;
+  if (!content || contentDisabled.value || content.custom_sections.length >= 20)
+    return;
   const id = crypto.randomUUID();
   content.custom_sections.push({ fields: [], id, title: '', visible: true });
   content.order.push(id);
@@ -546,9 +571,15 @@ function closeSectionConfirmation() {
 
 function confirmSectionRemoval(key: string) {
   const content = form.value?.content;
+  const role = contentAttachmentRole[key];
   if (
     !content?.order.includes(key) ||
-    editorDisabled.value ||
+    contentDisabled.value ||
+    (role &&
+      !canEditAttachments.value &&
+      form.value?.attachments.some((item) =>
+        belongsToContentRole(item, role),
+      )) ||
     sectionConfirmation
   )
     return;
@@ -565,13 +596,12 @@ function confirmSectionRemoval(key: string) {
     },
     onOk() {
       const current = form.value;
-      if (current?.content !== content || editorDisabled.value) return;
+      if (current?.content !== content || contentDisabled.value) return;
       const position = content.order.indexOf(key);
       if (position === -1) return;
       if (layout.value?.sections.some((item) => item.key === key)) {
         content.removed_sections = [...(content.removed_sections ?? []), key];
         delete content.sections[key];
-        const role = contentAttachmentRole[key];
         if (role) {
           current.attachments = current.attachments.filter(
             (item) => !belongsToContentRole(item, role),
@@ -858,7 +888,7 @@ defineExpose({
                 'content-navigation-item-sortable':
                   item.number &&
                   selectedSection === item.key &&
-                  !editorDisabled,
+                  !contentDisabled,
                 'bg-primary/10': selectedSection === item.key,
                 'hover:bg-muted': selectedSection !== item.key,
               }"
@@ -888,7 +918,9 @@ defineExpose({
               </button>
               <div
                 v-if="
-                  selectedSection === item.key && item.number && !editorDisabled
+                  selectedSection === item.key &&
+                  item.number &&
+                  !contentDisabled
                 "
                 class="absolute end-1.5 top-1/2 flex -translate-y-1/2 gap-0.5"
               >
@@ -933,7 +965,7 @@ defineExpose({
               </div>
             </div>
             <Button
-              v-if="!editorDisabled"
+              v-if="!contentDisabled"
               size="small"
               class="mt-2"
               :disabled="form.content.custom_sections.length >= 20"
@@ -951,7 +983,8 @@ defineExpose({
               :brand-name="
                 resources.data.value?.publicBrandName ?? target.brandCode
               "
-              :disabled="editorDisabled"
+              :identity-disabled="editorDisabled || !canEditIdentity"
+              :visibility-disabled="contentDisabled"
               :model="model"
             />
             <ContentSectionForm
@@ -961,7 +994,8 @@ defineExpose({
               :basic="form.basic_info"
               :brand-id="target.brandId"
               :brand-name="target.brandName"
-              :disabled="editorDisabled"
+              :disabled="contentDisabled"
+              :attachments-disabled="contentDisabled || !canEditAttachments"
               :identity="editorIdentity"
               :layout="layout"
             />

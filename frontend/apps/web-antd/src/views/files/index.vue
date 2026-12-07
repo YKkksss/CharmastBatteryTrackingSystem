@@ -8,8 +8,6 @@ import type { LibraryFile } from '#/api/core/files';
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
-import { useUserStore } from '@vben/stores';
-
 import {
   Alert,
   Button,
@@ -25,6 +23,7 @@ import { getBrandsApi } from '#/api/core/brands';
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
@@ -41,10 +40,8 @@ import UploadDialog from './upload-dialog.vue';
 
 const route = useRoute();
 const router = useRouter();
-const user = useUserStore();
-const canUpload = computed(
-  () => user.userInfo?.roles?.includes('admin') === true,
-);
+const { allows } = useStaffPermissions();
+const canUpload = computed(() => allows('file.upload'));
 const showUpload = ref(false);
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));

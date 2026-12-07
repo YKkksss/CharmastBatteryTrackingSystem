@@ -124,7 +124,7 @@ async def delete_test_batch(
     await write_brand_audit(
         connection, request_id, session, brand_id, action="batch_delete_test", object_kind="production_batches",
         object_id=batch_id, changes={
-            "previous_status": batch["status"], "status": "deleted_test",
+            "before": {"status": batch["status"]}, "after": {"status": "deleted_test"},
             "address_retained": eligibility["has_reserved_address"],
         }, reason=body.reason,
     )

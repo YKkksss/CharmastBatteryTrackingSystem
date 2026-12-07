@@ -5,8 +5,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.repository import StaffSession
-from app.modules.catalog.brand_support import lock_brand_admin, match_version, write_brand_audit
+from app.modules.catalog.brand_support import match_version, write_brand_audit
 from app.modules.catalog.bulk_schemas import BULK_SCHEMA_VERSION, BulkImport
 from app.modules.catalog.bulk_validation import CheckedRow, calculate_digest, check_rows
 from app.modules.catalog.entry_repository import BATCH, insert_entry, read_brand_status
@@ -54,7 +55,7 @@ async def save_rows(connection, run_id: UUID, brand_id: UUID, rows: list[Checked
 
 
 async def create_run(connection, body: BulkImport, session: StaffSession, request_key: str) -> dict:
-    await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "batch.import", "batch.create")
     payload_digest = calculate_digest(body.model_dump(mode="json"))
     await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
         f"bulk-intake:{session.user_id}:{request_key}",
@@ -109,7 +110,7 @@ async def confirm_run(
     connection, run_id: UUID, session: StaffSession, request_id: str,
     request_key: str, expected_version: int, validation_digest: str,
 ) -> dict:
-    await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "batch.import", "batch.create")
     run = await read_run(connection, run_id, session.user_id, locked=True)
     if run["confirm_key"] == request_key:
         if run["validation_digest"] != validation_digest or run["confirm_version"] != expected_version:

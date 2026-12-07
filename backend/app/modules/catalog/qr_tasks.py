@@ -14,11 +14,14 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from psycopg.types.json import Jsonb
 from segno import DataOverflowError
 
+from app.modules.auth.permissions import effective_permissions
 from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, current_release
 from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
 from app.modules.catalog.qr_images import QR_ERROR_LEVEL, QR_IMAGE_STANDARD, QR_QUIET_ZONE, QrDecodeError, encode_qr, verify_qr
-from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, preprint_identity, safety_block, selection_pin, worker_links
+from app.modules.catalog.qr_links import (
+    QR_JOB, RETENTION_DAYS, preprint_identity, qr_export_permission, safety_block, selection_pin, worker_links,
+)
 from app.modules.catalog.qr_workbook import write_qr_workbook
 
 
@@ -57,10 +60,16 @@ def artifact_prefix(payload: dict) -> str:
 
 def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
     suffix = " FOR SHARE" if lock else ""
-    return connection.execute("""
-        SELECT 1 FROM public.app_users
-        WHERE id = %s AND auth_version = %s AND role = 'admin' AND status = 'active'
-    """ + suffix, (payload["actor_id"], payload["auth_version"])).fetchone() is not None
+    account = connection.execute("""
+        SELECT role, operation_permissions FROM public.app_users
+        WHERE id = %s AND auth_version = %s AND status = 'active'
+    """ + suffix, (payload["actor_id"], payload["auth_version"])).fetchone()
+    if account is None:
+        return False
+    role, stored = account
+    if role != "admin" and (payload.get("purpose") == "preprint" or not payload.get("issued_only")):
+        return False
+    return qr_export_permission(payload["delivery"]) in effective_permissions(role, stored)
 
 
 def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: str | None = None) -> None:
@@ -89,7 +98,8 @@ def check_current(connection, payload: dict) -> list[dict]:
     purpose = payload.get("purpose", "publication")
     for row in rows:
         pin = selection_pin(row, purpose=purpose)
-        if not pin["url"] or safety_block(row, isolation=payload["test_only"], purpose=purpose) or pin != pins.get(pin["batch_id"]):
+        blocked = safety_block(row, isolation=payload["test_only"], purpose=purpose, issued_only=payload.get("issued_only", False))
+        if not pin["url"] or blocked or pin != pins.get(pin["batch_id"]):
             raise QrExportFailure("QR_SELECTION_CHANGED", [{"batch_id": pin["batch_id"], "error": "QR_SELECTION_CHANGED"}])
     return rows
 

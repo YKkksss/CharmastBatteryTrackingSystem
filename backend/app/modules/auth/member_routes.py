@@ -7,8 +7,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError
+from app.modules.auth.permissions import OPERATION_PERMISSIONS, effective_permissions
 from app.modules.auth.repository import (
-    StaffSession, change_password, create_member, find_account, list_members, reserve_credential_attempt,
+    StaffSession, change_password, create_member, find_account, list_members, permission_view, read_member_permissions,
+    reserve_credential_attempt, reset_member_password, update_member_access, update_member_permissions,
 )
 from app.modules.auth.routes import (
     LoginBody, auth_connection, auth_context, auth_cookie_names, clear_cookie, password_slots, require_staff,
@@ -63,6 +65,34 @@ class CreateMemberBody(LoginBody):
     role: Role = "editor"
 
 
+class UpdatePermissionsBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, strict=True)
+    permissions: list[str] = Field(max_length=len(OPERATION_PERMISSIONS))
+
+    @field_validator("permissions")
+    @classmethod
+    def validate_permissions(cls, items: list[str]) -> list[str]:
+        if len(set(items)) != len(items) or any(item not in OPERATION_PERMISSIONS for item in items):
+            raise ValueError("权限包含无效或重复的操作。")
+        return items
+
+
+class UpdateAccessBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = Field(ge=1, strict=True)
+    role: Role
+    status: Literal["active", "disabled"]
+
+
+class ResetPasswordBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    password: NewPassword = Field(repr=False)
+
+
 class ChangePasswordBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -101,6 +131,43 @@ async def post_member(request: Request, body: CreateMemberBody, session: Admin) 
             connection, session, body.username, body.role, password_hash, UUID(request.state.request_id),
         )
     return success(request, member, status_code=201)
+
+
+@router.get("/team/users/{member_id}/permissions")
+async def get_member_permissions(request: Request, member_id: UUID, _session: Admin) -> Response:
+    async with auth_connection(request) as connection:
+        member = await read_member_permissions(connection, member_id)
+    view = permission_view(effective_permissions(member["role"], member["operation_permissions"]), member["permissions_version"])
+    return success(request, {**view, "role": member["role"], "status": member["status"]})
+
+
+@router.put("/team/users/{member_id}/permissions")
+async def put_member_permissions(request: Request, member_id: UUID, body: UpdatePermissionsBody, session: Admin) -> Response:
+    async with auth_connection(request) as connection:
+        updated = await update_member_permissions(
+            connection, session, member_id, body.permissions, body.version, UUID(request.state.request_id),
+        )
+    return success(request, updated)
+
+
+@router.patch("/team/users/{member_id}/access")
+async def patch_member_access(request: Request, member_id: UUID, body: UpdateAccessBody, session: Admin) -> Response:
+    async with auth_connection(request) as connection:
+        updated = await update_member_access(
+            connection, session, member_id, body.role, body.status, body.version, UUID(request.state.request_id),
+        )
+    return success(request, updated)
+
+
+@router.post("/team/users/{member_id}/reset-password", status_code=204)
+async def post_member_password_reset(request: Request, member_id: UUID, body: ResetPasswordBody, session: Admin) -> Response:
+    if member_id == session.user_id:
+        raise ApiError(409, "USE_CHANGE_PASSWORD", "请通过个人设置修改自己的密码。")
+    async with password_slots(request):
+        password_hash = await to_thread(hash_password, body.password)
+    async with auth_connection(request) as connection:
+        await reset_member_password(connection, session, member_id, password_hash, UUID(request.state.request_id))
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/me/password", status_code=204)

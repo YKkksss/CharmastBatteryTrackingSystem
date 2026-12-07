@@ -44,7 +44,9 @@ import {
   createBrandSettingsApi,
   getBrandApi,
   getBrandProfileApi,
+  updateBrandProfileApi,
   updateBrandSettingsApi,
+  uploadBrandProfileLogo,
 } from '#/api/core/brands';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
@@ -53,6 +55,7 @@ import { $t } from '#/locales';
 const props = defineProps<{
   brand?: BrandWorkspace | undefined;
   canEdit: boolean;
+  canManage?: boolean;
 }>();
 const emit = defineEmits<{ saved: [brand: BrandWorkspace] }>();
 const workspace = shallowRef<BrandWorkspace>();
@@ -238,11 +241,32 @@ async function save() {
   let updated: BrandWorkspace;
   try {
     if (workspace.value && draft.value) {
-      updated = await updateBrandSettingsApi(workspace.value.id, {
-        ...values,
-        profile_version: draft.value.version,
-        workspace_version: workspace.value.version,
-      });
+      const current = workspace.value;
+      if (props.canManage) {
+        updated = await updateBrandSettingsApi(current.id, {
+          ...values,
+          profile_version: draft.value.version,
+          workspace_version: current.version,
+        });
+      } else {
+        if (logoChange.value) {
+          draft.value = await uploadBrandProfileLogo(
+            current.id,
+            logoChange.value.input,
+            draft.value.version,
+          );
+          logoChange.value = undefined;
+        }
+        const saved = await updateBrandProfileApi(
+          current.id,
+          values.profile,
+          draft.value.version,
+        );
+        draft.value = saved;
+        logoChange.value = undefined;
+        initialFields.value = fieldSnapshot();
+        updated = { ...current, draft_logo_file_id: saved.logo_file_id };
+      }
     } else {
       const input = { ...values, code };
       const payload = JSON.stringify(input);
@@ -579,7 +603,7 @@ defineExpose({
             :label="$t('page.brand.internalDisplayName')"
           >
             <Input
-              v-if="canEdit"
+              v-if="canEdit && canManage"
               :id="fieldId + '-internal'"
               v-model:value="fields.internalName"
               :maxlength="120"
@@ -598,7 +622,7 @@ defineExpose({
             :label="$t('page.brand.description')"
           >
             <Textarea
-              v-if="canEdit"
+              v-if="canEdit && canManage"
               :id="fieldId + '-description'"
               v-model:value="fields.description"
               :maxlength="2000"

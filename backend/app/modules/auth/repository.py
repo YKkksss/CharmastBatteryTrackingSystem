@@ -7,6 +7,7 @@ from psycopg.rows import class_row, dict_row
 from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
+from app.modules.auth.permissions import OPERATION_PERMISSIONS, effective_permissions, lock_permissions
 
 
 AUDIT_SQL = """
@@ -50,6 +51,11 @@ class StaffSession:
     last_seen_at: datetime
     expires_at: datetime
     mfa_verified_at: datetime | None
+    operation_permissions: list[str] | None = None
+
+    @property
+    def permissions(self) -> frozenset[str]:
+        return effective_permissions(self.role, self.operation_permissions)
 
     def view(self) -> dict:
         return {
@@ -65,7 +71,7 @@ class StaffSession:
                 "role": self.role,
                 "status": self.status,
             },
-            "capabilities": ["catalog.read", "team.manage"] if self.role == "admin" else ["catalog.read"],
+            "capabilities": ["catalog.read", *(["team.manage"] if self.role == "admin" else ()), *sorted(self.permissions)],
             "mfa_verified_at": self.mfa_verified_at,
         }
 
@@ -121,7 +127,7 @@ async def find_session(
     async with connection.cursor(row_factory=class_row(StaffSession)) as cursor:
         await cursor.execute("""
             SELECT s.id, u.id AS user_id, u.username, u.display_name, u.role, u.status,
-                   s.auth_version, s.created_at, s.last_seen_at, s.expires_at, s.mfa_verified_at
+                   s.auth_version, s.created_at, s.last_seen_at, s.expires_at, s.mfa_verified_at, u.operation_permissions
             FROM public.user_sessions AS s
             JOIN public.app_users AS u ON u.id = s.user_id
             WHERE s.token_digest = %s AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP
@@ -218,6 +224,118 @@ async def list_members(
         """, (role, role, status, status, q, q, q, page_size, (page - 1) * page_size))
         result = await cursor.fetchone()
     return {**result, "page": page, "page_size": page_size}
+
+
+def permission_view(permissions: frozenset[str], version: int) -> dict:
+    return {
+        "permissions": [code for code in OPERATION_PERMISSIONS if code in permissions],
+        "available": [{"code": code, "group": group, "label": label} for code, (group, label) in OPERATION_PERMISSIONS.items()],
+        "version": version,
+    }
+
+
+async def read_member_permissions(connection: AsyncConnection, member_id: UUID, *, lock: bool = False):
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute("""
+            SELECT username, role, status, operation_permissions, permissions_version, password_hash IS NOT NULL AS has_password
+            FROM public.app_users WHERE id = %s
+        """ + (" FOR UPDATE" if lock else ""), (member_id,))
+        member = await cursor.fetchone()
+    if member is None:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "没有找到该成员。")
+    return member
+
+
+async def update_member_permissions(
+    connection: AsyncConnection, actor: StaffSession, member_id: UUID, permissions: list[str], version: int, request_id: UUID,
+) -> dict:
+    async with connection.transaction():
+        await lock_permissions(connection, actor)
+        if actor.role != "admin":
+            raise ApiError(403, "ACCESS_DENIED", "只有管理员可以分配成员权限。")
+        member = await read_member_permissions(connection, member_id, lock=True)
+        if member["role"] != "editor":
+            raise ApiError(409, "ADMIN_PERMISSIONS_FIXED", "管理员的权限由管理员身份决定。")
+        if member["permissions_version"] != version:
+            raise ApiError(409, "VERSION_MISMATCH", "成员权限已被修改，请刷新后重新核对。")
+        before = effective_permissions(member["role"], member["operation_permissions"])
+        after = frozenset(permissions)
+        if before == after:
+            return permission_view(before, version)
+        await connection.execute("""
+            UPDATE public.app_users SET operation_permissions = %s, permissions_version = permissions_version + 1,
+                updated_at = CURRENT_TIMESTAMP WHERE id = %s
+        """, (sorted(after), member_id))
+        await connection.execute("""
+            INSERT INTO public.audit_events
+                (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
+            VALUES (%s, 'employee', %s, 'app_user', %s, 'member_permissions_update', 'success', %s, %s)
+        """, (actor.user_id, actor.display_name, str(member_id), Jsonb({
+            "before": {"username": member["username"], "permissions": sorted(before)},
+            "after": {"username": member["username"], "permissions": sorted(after)},
+        }), request_id))
+    return permission_view(after, version + 1)
+
+
+async def revoke_member_sessions(connection: AsyncConnection, member_id: UUID) -> None:
+    await connection.execute("""
+        UPDATE public.user_sessions SET revoked_at = CURRENT_TIMESTAMP
+        WHERE user_id = %s AND revoked_at IS NULL
+    """, (member_id,))
+
+
+async def update_member_access(
+    connection: AsyncConnection, actor: StaffSession, member_id: UUID, role: str, status: str, version: int, request_id: UUID,
+) -> dict:
+    async with connection.transaction():
+        await connection.execute("SELECT pg_advisory_xact_lock(27314427)")
+        await lock_permissions(connection, actor)
+        member = await read_member_permissions(connection, member_id, lock=True)
+        if member["permissions_version"] != version:
+            raise ApiError(409, "VERSION_MISMATCH", "成员信息已被修改，请刷新后重新核对。")
+        if status == "active" and not member["has_password"]:
+            raise ApiError(409, "PASSWORD_REQUIRED", "启用该成员前请先重置密码。")
+        before = {"username": member["username"], "role": member["role"], "status": member["status"]}
+        after = {"username": member["username"], "role": role, "status": status}
+        if before == after:
+            return {**after, "version": version}
+        if member["role"] == "admin" and member["status"] == "active" and (role, status) != ("admin", "active"):
+            remaining = await connection.execute("""
+                SELECT 1 FROM public.app_users WHERE id <> %s AND role = 'admin' AND status = 'active' LIMIT 1
+            """, (member_id,))
+            if await remaining.fetchone() is None:
+                raise ApiError(409, "LAST_ADMIN_REQUIRED", "至少保留一个启用的管理员账号。")
+        await connection.execute("""
+            UPDATE public.app_users SET role = %s, status = %s,
+                disabled_at = CASE WHEN %s = 'disabled' THEN COALESCE(disabled_at, CURRENT_TIMESTAMP) ELSE NULL END,
+                auth_version = auth_version + 1, permissions_version = permissions_version + 1,
+                updated_at = CURRENT_TIMESTAMP WHERE id = %s
+        """, (role, status, status, member_id))
+        await revoke_member_sessions(connection, member_id)
+        await connection.execute("""
+            INSERT INTO public.audit_events
+                (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
+            VALUES (%s, 'employee', %s, 'app_user', %s, 'member_access_update', 'success', %s, %s)
+        """, (actor.user_id, actor.display_name, str(member_id), Jsonb({"before": before, "after": after}), request_id))
+    return {**after, "version": version + 1}
+
+
+async def reset_member_password(
+    connection: AsyncConnection, actor: StaffSession, member_id: UUID, password_hash: str, request_id: UUID,
+) -> None:
+    async with connection.transaction():
+        await connection.execute("SELECT pg_advisory_xact_lock(27314427)")
+        await lock_permissions(connection, actor)
+        await read_member_permissions(connection, member_id, lock=True)
+        await connection.execute("""
+            UPDATE public.app_users SET password_hash = %s, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = %s
+        """, (password_hash, member_id))
+        await revoke_member_sessions(connection, member_id)
+        await connection.execute(AUDIT_SQL, (
+            actor.user_id, "employee", actor.display_name, "app_user", str(member_id),
+            "member_password_reset", "success", request_id,
+        ))
 
 
 async def create_member(

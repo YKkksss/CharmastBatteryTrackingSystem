@@ -65,6 +65,6 @@
   "confirmFailed": "未能获取确认结果，请重试确认以查询同一次操作。",
   "checkFailed": "预检查请求失败，请重试。",
   "templateFailed": "下载模板失败，请重试。",
-  "adminOnly": "只有管理员可以多行录入批次。",
+  "adminOnly": "当前账号没有多行录入和建档批次所需的权限。",
   "brandArchived": "该品牌已归档，无法录入新的批次。"
 }

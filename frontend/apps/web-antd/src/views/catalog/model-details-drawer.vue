@@ -34,6 +34,7 @@ import { catalogApi } from '#/api/core/catalog';
 import { contentApi } from '#/api/core/product-content';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
@@ -46,6 +47,7 @@ import { useCatalogLoad, useTableSearch } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
+const { allows } = useStaffPermissions();
 const variantEditor = useTemplateRef('variantEditor');
 const batchEditor = useTemplateRef('batchEditor');
 const scanEditor = useTemplateRef('scanEditor');
@@ -129,9 +131,10 @@ watch(model, (current, previous) => {
   if (current?.version !== previous?.version || current?.id !== previous?.id)
     binding.reset();
 });
-const canEdit = computed(
+const writable = computed(
   () => brand.value?.status === 'active' && model.value?.status === 'active',
 );
+const canBind = computed(() => writable.value && allows('template.bind'));
 const bindingChanged = computed(
   () =>
     (selectedTemplate.value ?? null) !==
@@ -146,7 +149,7 @@ watch(scanEditor, (editor) => {
     brandCode: current.brand.code,
     brandId: current.brand.id,
     brandName: current.brand.internal_name,
-    readonly: !canEdit.value,
+    readonly: !writable.value,
   });
 });
 const tableKey = computed(() =>
@@ -230,7 +233,7 @@ function onScanPageSaved() {
 async function saveTemplateBinding() {
   const current = details.value;
   const editor = scanEditor.value;
-  if (!current || !editor || !canEdit.value || closeGuard.isBusy()) return;
+  if (!current || !editor || !canBind.value || closeGuard.isBusy()) return;
   if (editor.changed && !(await editor.confirmDiscard())) return;
   await binding.persist(
     () =>
@@ -263,13 +266,15 @@ function onVariantSaved() {
 
 function editVariant(id: string) {
   const variant = variants.value?.items.find((item) => item.id === id);
-  if (variant) variantEditor.value?.open(variant);
+  if (variant && writable.value && allows('variant.edit'))
+    variantEditor.value?.open(variant);
 }
 
 function createBatch(id: string) {
   const current = details.value;
   const variant = variants.value?.items.find((item) => item.id === id);
-  if (!current || !canEdit.value || !variant) return;
+  if (!current || !writable.value || !variant || !allows('batch.create'))
+    return;
   batchEditor.value?.openForVariant(current.brand, current.model, variant);
 }
 
@@ -336,8 +341,8 @@ defineExpose({ open });
           <span class="text-sm text-muted-foreground">{{
             $t('catalog.variantsCount', { count: model.variant_count })
           }}</span>
-          <Tag :color="canEdit ? 'blue' : undefined" class="!m-0">
-            {{ $t(canEdit ? 'catalog.active' : 'catalog.archivedReadonly') }}
+          <Tag :color="writable ? 'blue' : undefined" class="!m-0">
+            {{ $t(writable ? 'catalog.active' : 'catalog.archivedReadonly') }}
           </Tag>
         </div>
       </section>
@@ -378,7 +383,7 @@ defineExpose({ open });
                 >
               </form>
               <Button
-                v-if="canEdit"
+                v-if="writable && allows('variant.create')"
                 type="primary"
                 @click="variantEditor?.open()"
               >
@@ -468,12 +473,13 @@ defineExpose({ open });
                 <div
                   v-else-if="
                     column.key === 'action' &&
-                    canEdit &&
+                    writable &&
                     record.status === 'active'
                   "
                   class="flex flex-wrap items-center gap-x-2 gap-y-1"
                 >
                   <Button
+                    v-if="allows('batch.create')"
                     type="link"
                     size="small"
                     @click="createBatch(record.id)"
@@ -484,6 +490,7 @@ defineExpose({ open });
                     {{ $t('catalog.createBatch') }}
                   </Button>
                   <Button
+                    v-if="allows('variant.edit')"
                     type="link"
                     size="small"
                     @click="editVariant(record.id)"
@@ -533,7 +540,7 @@ defineExpose({ open });
                       class="w-60 max-w-full"
                       :initial="existingTemplate"
                       :disabled="
-                        !canEdit || closeGuard.isBusy() || binding.stale.value
+                        !canBind || closeGuard.isBusy() || binding.stale.value
                       "
                       :label="$t('content-editor.chooseTemplate')"
                       :load="
@@ -543,7 +550,7 @@ defineExpose({ open });
                       :scope="brand.id"
                     />
                     <Button
-                      v-if="canEdit"
+                      v-if="canBind"
                       :loading="binding.saving.value"
                       :disabled="
                         closeGuard.isBusy() ||

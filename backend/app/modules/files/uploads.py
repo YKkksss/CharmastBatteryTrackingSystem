@@ -14,7 +14,8 @@ from starlette.requests import ClientDisconnect, Request
 from app.config import Settings
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
-from app.modules.catalog.brand_support import brand_connection, lock_brand_admin
+from app.modules.auth.permissions import lock_permissions
+from app.modules.catalog.brand_support import brand_connection
 from app.modules.files.schemas import StartUpload
 from app.modules.files.storage import FILE_LIBRARY_LOCK, FORMATS, UPLOAD_JOB, staging_path, transfer_path
 
@@ -94,7 +95,7 @@ async def library_size(connection) -> int:
 async def create_upload(
     connection, body: StartUpload, key: str, session: StaffSession, settings: Settings,
 ) -> tuple[dict, bool]:
-    await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "file.upload")
     await connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
     digest = request_digest(body)
     existing = await connection.execute("""
@@ -143,7 +144,7 @@ class Transfer:
 
 
 async def claim_transfer(connection, request: Request, upload_id: UUID, session: StaffSession) -> Transfer:
-    await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "file.upload")
     row = await find_upload(connection, session.user_id, upload_id, lock=True)
     check_expiry(row)
     if row["status"] not in {"pending", "uploaded", "verifying", "ready"}:
@@ -212,7 +213,7 @@ async def receive_upload(request: Request, upload_id: UUID, session: StaffSessio
         if transfer.declared_digest is not None and digest != transfer.declared_digest:
             raise ApiError(422, "FILE_CHECKSUM_MISMATCH", "实收文件的 SHA-256 与声明不一致。")
         async with brand_connection(request) as connection, connection.transaction():
-            await lock_brand_admin(connection, session)
+            await lock_permissions(connection, session, "file.upload")
             current = await find_upload(connection, session.user_id, upload_id, lock=True)
             check_expiry(current)
             if current["status"] != "pending" or current["transfer_token"] != token or not current["transfer_live"]:
@@ -238,7 +239,7 @@ async def receive_upload(request: Request, upload_id: UUID, session: StaffSessio
 
 
 async def queue_verification(connection, upload_id: UUID, key: str, session: StaffSession) -> dict:
-    await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "file.upload")
     row = await find_upload(connection, session.user_id, upload_id, lock=True)
     check_expiry(row)
     if row["verify_job_id"] is not None:
@@ -247,7 +248,7 @@ async def queue_verification(connection, upload_id: UUID, key: str, session: Sta
         raise ApiError(409, "UPLOAD_STATE_CONFLICT", "文件完整传输后才可以校验。")
     created = await connection.execute("""
         INSERT INTO public.background_jobs (kind, payload, idempotency_key) VALUES (%s, %s, %s) RETURNING id
-    """, (UPLOAD_JOB, Jsonb({"upload_id": str(upload_id)}), f"verify-upload:{upload_id}"))
+    """, (UPLOAD_JOB, Jsonb({"upload_id": str(upload_id), "auth_version": session.auth_version}), f"verify-upload:{upload_id}"))
     job_id = (await created.fetchone())[0]
     await connection.execute("""
         UPDATE public.file_upload_sessions SET status = 'verifying', verify_job_id = %s, complete_key = %s WHERE id = %s

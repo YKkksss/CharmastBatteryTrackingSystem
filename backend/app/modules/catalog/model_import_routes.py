@@ -14,8 +14,8 @@ from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
 from app.errors import ApiError
+from app.modules.auth.permissions import check_permissions, lock_permissions, require_permission
 from app.modules.auth.repository import StaffSession
-from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_attachments import list_revision_refs
 from app.modules.catalog.brand_support import (
     brand_connection, brand_not_found, require_idempotency_key, validate_display_text, write_brand_audit,
@@ -23,7 +23,7 @@ from app.modules.catalog.brand_support import (
 from app.modules.catalog.brands import BRAND_RELATIONS
 from app.modules.catalog.entry_content import adopted_source, read_product_template_source
 from app.modules.catalog.entry_repository import (
-    BATCH, MODEL, VARIANT, insert_entry, lock_actor, lock_catalog_create_request, read_brand_status, resource_not_found,
+    BATCH, MODEL, VARIANT, insert_entry, lock_catalog_create_request, read_brand_status, resource_not_found,
     store_catalog_create_request,
 )
 from app.modules.catalog.entry_schemas import BatchCreate, EntryInput, ModelCreate, VariantCreate
@@ -38,7 +38,7 @@ from app.responses import success
 
 
 router = APIRouter(prefix="/api/v1", tags=["型号资料导入"])
-Staff = Annotated[StaffSession, Depends(require_staff)]
+ModelImporter = Annotated[StaffSession, Depends(require_permission("model.import"))]
 PATH = "/brands/{brand_id}/models/import"
 MAX_FILES = 20
 MAX_ITEMS = 200
@@ -356,11 +356,25 @@ class ValidImport:
     matches: list[ImportColorMatch]
     snapshots: dict[UUID | None, dict]
 
+    def permissions(self, item: ModelImportItem, model_id: UUID | None) -> list[str]:
+        permissions = []
+        if model_id is None:
+            permissions.extend(("model.create", "model.content.edit"))
+            if self.model.product_template_id is not None:
+                permissions.append("template.bind")
+        if any(match.variant_id is None for match in self.matches):
+            permissions.append("variant.create")
+        if item.planned_batch_count:
+            permissions.append("batch.create")
+            if model_id is not None:
+                permissions.append("batch.content.edit")
+        return permissions
+
 
 async def validate_items(
     connection, brand_id: UUID | None, items: list[ModelImportItem], template_id: UUID | None = None,
     *, preview: list[dict] | None = None, names: dict[str, set[UUID]] | None = None,
-    require_brand: bool = True, source_counts: Counter | None = None,
+    require_brand: bool = True, source_counts: Counter | None = None, preview_session: StaffSession | None = None,
 ) -> tuple[list[dict], list[ValidImport]]:
     counts = Counter(key_text(item.brand_model) for item in items if item.brand_model)
     sources = source_counts if source_counts is not None else Counter((item.filename, item.sheet, item.row) for item in items)
@@ -417,15 +431,24 @@ async def validate_items(
                 snapshots = await existing_batch_snapshots(connection, brand_id, model_id, matches, draft, source)
             except ValidationError:
                 errors.append("与已有资料合并后，扫码页字段格式或容量超出限制，请核对型号默认资料。")
-        findings.append({**item.source(), "errors": list(dict.fromkeys(errors))})
         if not errors and model is not None and draft is not None:
-            valid.append(ValidImport(model, draft, matches, snapshots))
+            accepted = ValidImport(model, draft, matches, snapshots)
+            if preview_session is not None:
+                try:
+                    check_permissions(preview_session, *accepted.permissions(item, model_id))
+                except ApiError as exc:
+                    if exc.code != "ACCESS_DENIED":
+                        raise
+                    errors.append(exc.message)
+            if not errors:
+                valid.append(accepted)
+        findings.append({**item.source(), "errors": list(dict.fromkeys(errors))})
     return findings, valid
 
 
 async def validate_import_groups(
     connection, items: list[ModelImportItem], brand_ids: list[UUID | None], brands: ImportBrands,
-    *, preview: list[dict] | None = None,
+    *, preview: list[dict] | None = None, preview_session: StaffSession | None = None,
 ) -> tuple[list[dict], dict[int, ValidImport]]:
     groups: dict[UUID, list[int]] = defaultdict(list)
     findings = []
@@ -440,7 +463,7 @@ async def validate_import_groups(
         group_findings, group_validated = await validate_items(
             connection, brand_id, [items[index] for index in indexes],
             preview=[preview[index] for index in indexes] if preview is not None else None,
-            names=brands.names, require_brand=False, source_counts=source_counts,
+            names=brands.names, require_brand=False, source_counts=source_counts, preview_session=preview_session,
         )
         for index, finding in zip(indexes, group_findings, strict=True):
             findings[index] = finding
@@ -460,16 +483,16 @@ async def selected_import_template(connection, brand_id: UUID, body: ModelImport
 
 
 @router.post("/models/import-preview")
-async def post_auto_model_import_preview(request: Request, _session: Staff):
-    return await preview_workbooks(request, None)
+async def post_auto_model_import_preview(request: Request, session: ModelImporter):
+    return await preview_workbooks(request, None, session)
 
 
 @router.post(f"{PATH}-preview")
-async def post_model_import_preview(request: Request, brand_id: UUID, _session: Staff):
-    return await preview_workbooks(request, brand_id)
+async def post_model_import_preview(request: Request, brand_id: UUID, session: ModelImporter):
+    return await preview_workbooks(request, brand_id, session)
 
 
-async def preview_workbooks(request: Request, brand_id: UUID | None):
+async def preview_workbooks(request: Request, brand_id: UUID | None, session: StaffSession):
     rows, items, files, selected_id = await read_workbooks(request, global_import=brand_id is None)
     data = {"files": files}
     async with brand_connection(request) as connection:
@@ -485,7 +508,7 @@ async def preview_workbooks(request: Request, brand_id: UUID | None):
                     row.setdefault("errors", []).append(error)
                 else:
                     row.update(brand_id=resolved, brand_name=brands.labels[resolved], brand_source=source)
-            findings, _ = await validate_import_groups(connection, items, brand_ids, brands, preview=rows)
+            findings, _ = await validate_import_groups(connection, items, brand_ids, brands, preview=rows, preview_session=session)
             if len(set(brand_ids)) == 1 and not files and all(not row["errors"] for row in findings):
                 data["brand_id"] = brand_ids[0]
         else:
@@ -502,7 +525,9 @@ async def preview_workbooks(request: Request, brand_id: UUID | None):
                 ]
                 items = [parsed_item(row) for row in rows]
                 data["template"] = {"id": selected_id, "name": template["template_name"], "version": template["revision_no"]}
-            findings, _ = await validate_items(connection, brand_id, items, selected_id, preview=rows, names=brands.names)
+            findings, _ = await validate_items(
+                connection, brand_id, items, selected_id, preview=rows, names=brands.names, preview_session=session,
+            )
     for row, issue, item in zip(rows, findings, items, strict=True):
         row.pop("brand_cell", None)
         row.pop("model_cell", None)
@@ -513,12 +538,14 @@ async def preview_workbooks(request: Request, brand_id: UUID | None):
 
 
 @router.post(f"{PATH}-validate")
-async def post_model_import_validate(request: Request, brand_id: UUID, _session: Staff):
+async def post_model_import_validate(request: Request, brand_id: UUID, session: ModelImporter):
     body = await read_selection(request, ModelImportSelection)
     async with brand_connection(request) as connection:
         await read_brand_status(connection, brand_id, write=True)
         template = await selected_import_template(connection, brand_id, body)
-        findings, _ = await validate_items(connection, brand_id, body.items, template["product_template_id"] if template else None)
+        findings, _ = await validate_items(
+            connection, brand_id, body.items, template["product_template_id"] if template else None, preview_session=session,
+        )
     return success(request, {"items": findings})
 
 
@@ -600,14 +627,14 @@ def import_replay(existing: tuple | None, digest: bytes) -> dict | None:
 
 
 @router.post("/models/import", status_code=201)
-async def post_global_model_import(request: Request, session: Staff):
+async def post_global_model_import(request: Request, session: ModelImporter):
     key = require_idempotency_key(request, "型号 Excel 导入")
     request_key = "model-import-global:" + sha256(key.encode()).hexdigest()
     body = await read_selection(request, GlobalModelImportSelection)
     digest = sha256(b"model-import-global\0" + body.model_dump_json().encode()).digest()
     proposed_ids = sorted({item.brand_id for item in body.items})
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_actor(connection, session)
+        await lock_permissions(connection, session, "model.import")
         await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
             f"catalog-create:{session.user_id}:{request_key}",
         ))
@@ -636,6 +663,11 @@ async def post_global_model_import(request: Request, session: Staff):
                 finding["errors"].append(error)
         require_valid_import(findings)
 
+        required = {
+            code for index, item in enumerate(body.items)
+            for code in validated[index].permissions(item, item.existing_model_id)
+        }
+        await lock_permissions(connection, session, *sorted(required))
         created = []
         for index, item in enumerate(body.items):
             record = await save_import_item(connection, item.brand_id, item, validated[index], session, request.state.request_id)
@@ -646,12 +678,12 @@ async def post_global_model_import(request: Request, session: Staff):
 
 
 @router.post(PATH, status_code=201)
-async def post_model_import(request: Request, brand_id: UUID, session: Staff):
+async def post_model_import(request: Request, brand_id: UUID, session: ModelImporter):
     key = require_idempotency_key(request, "型号 Excel 导入")
     body = await read_selection(request, ModelImportSelection)
     digest = sha256(b"model-import\0" + body.model_dump_json().encode()).digest()
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_actor(connection, session)
+        await lock_permissions(connection, session, "model.import")
         existing = await lock_catalog_create_request(connection, session.user_id, brand_id, key)
         if (replay := import_replay(existing, digest)) is not None:
             return success(request, replay, status_code=201)
@@ -667,6 +699,11 @@ async def post_model_import(request: Request, brand_id: UUID, session: Staff):
         template = await selected_import_template(connection, brand_id, body)
         findings, valid = await validate_items(connection, brand_id, body.items, template["product_template_id"] if template else None)
         require_valid_import(findings)
+        required = {
+            code for item, validated in zip(body.items, valid, strict=True)
+            for code in validated.permissions(item, item.existing_model_id)
+        }
+        await lock_permissions(connection, session, *sorted(required))
         created = [
             await save_import_item(connection, brand_id, item, validated, session, request.state.request_id, template)
             for item, validated in zip(body.items, valid, strict=True)

@@ -65,6 +65,6 @@
   "confirmFailed": "The confirmation result could not be retrieved. Retry to recover the same operation.",
   "checkFailed": "Preflight failed. Please retry.",
   "templateFailed": "The template download failed. Please retry.",
-  "adminOnly": "Multi-row batch entry requires an administrator account.",
+  "adminOnly": "This account needs permission to import and create batches.",
   "brandArchived": "This brand is archived and cannot accept new batches."
 }

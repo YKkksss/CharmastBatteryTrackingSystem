@@ -54,7 +54,13 @@ LINKS = f"""
 """
 
 
-def safety_block(row: dict, *, isolation: bool, purpose: str = "publication") -> str | None:
+def qr_export_permission(delivery: str) -> str:
+    return "qr.export.single" if delivery == "single" else "qr.export.bulk"
+
+
+def safety_block(
+    row: dict, *, isolation: bool, purpose: str = "publication", issued_only: bool = False,
+) -> str | None:
     if purpose == "preprint":
         if row["blocked_reason"] in {"test_batch", "inactive", "route_withdrawn"}:
             return row["blocked_reason"]
@@ -63,6 +69,8 @@ def safety_block(row: dict, *, isolation: bool, purpose: str = "publication") ->
         return None
     if row["blocked_reason"]:
         return row["blocked_reason"]
+    if issued_only and (row["state"] != "serving" or row["issued_at"] is None):
+        return "publication_unverified"
     if not production_host(row["host"]) and not isolation:
         return "domain_unverified"
     return None
@@ -96,11 +104,14 @@ def public_link(row: dict, *, isolation: bool) -> dict:
     return result
 
 
-def add_link_previews(items: list[dict]) -> None:
+def add_link_previews(items: list[dict], *, allow_preprint: bool = True) -> None:
     for item in items:
+        published = item["blocked_reason"] is None and item["verification_status"] == "passed"
+        if not allow_preprint:
+            published = published and item["state"] == "serving" and item["issued_at"] is not None
         can_preview = (
-            (item["blocked_reason"] is None and item["verification_status"] == "passed")
-            or (item["preprint_blocked_reason"] is None and item["preprinted_at"] is not None)
+            published
+            or (allow_preprint and item["preprint_blocked_reason"] is None and item["preprinted_at"] is not None)
         )
         item["preview_png"] = encode_qr_preview(item["qr_url"]) if can_preview and item["qr_url"] else None
 

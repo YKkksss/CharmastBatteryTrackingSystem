@@ -17,12 +17,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.config import ConfigurationError, Settings, get_settings
 from app.database import Database
 from app.errors import (
-    ApiError, UnexpectedErrorMiddleware, api_error_handler, http_error_handler,
+    ApiError, UnexpectedErrorMiddleware, http_error_handler,
     validation_error_handler,
 )
 from app.modules.audit_routes import router as audit_router
 from app.modules.auth.member_routes import router as member_router
-from app.modules.auth.routes import router as auth_router
+from app.modules.auth.routes import router as auth_router, staff_api_error_handler
 from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.batch_publication_routes import router as batch_publication_router
 from app.modules.catalog.bulk_routes import router as bulk_router
@@ -119,7 +119,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.state.settings = config
     app.state.logo_workers = asyncio.Semaphore(2)
     app.state.model_import_workers = asyncio.Semaphore(2)
-    app.add_exception_handler(ApiError, api_error_handler)
+    app.add_exception_handler(ApiError, staff_api_error_handler)
     app.add_exception_handler(HTTPException, http_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_middleware(UnexpectedErrorMiddleware)

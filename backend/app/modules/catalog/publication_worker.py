@@ -131,7 +131,11 @@ def record_activation(connection, candidate: dict, receipt: dict, verification: 
         UPDATE public.batch_routes SET ever_served = true WHERE brand_id = %s AND batch_id = %s AND id = %s
     """, (*scope, row[0]))
     if not already_active:
-        publication_audit(connection, row[1], "batch_publication_activate", "success", receipt)
+        publication_audit(connection, row[1], "batch_publication_activate", "success", {
+            **receipt,
+            "before": {"confirmation_id": receipt["previous_confirmation_id"], "generation": receipt["generation"] - 1},
+            "after": {"confirmation_id": receipt["confirmation_id"], "generation": receipt["generation"]},
+        })
     publication_audit(connection, row[1], "batch_publication_verify", "success", {**receipt, **verification})
     return {"status": "verified", "confirmation_id": str(current_id), "generation": receipt["generation"],
             "verification": verification}

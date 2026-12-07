@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import httpx
 import psycopg
+from psycopg.types.json import Jsonb
 
 from app.config import read_settings
 from app.main import create_app
@@ -119,7 +120,11 @@ def test_delete_confirmation_refresh_and_address_retention(database_dsn):
             assert result.status_code == 200
             detail = result.json()["data"]
             assert detail["reason"] == "测试台账已核对"
-            assert set(detail) == set(event) | {"reason", "correlation_id"}
+            assert set(detail) == set(event) | {"reason", "correlation_id", "field_changes", "metadata"}
+            assert detail["field_changes"] == [{
+                "path": ["status"], "before": {"present": True, "value": "active"},
+                "after": {"present": True, "value": "deleted_test"},
+            }]
 
     run(check())
 
@@ -210,7 +215,28 @@ def test_staff_audit_reads_across_brands_excluding_security_events(database_dsn)
                 security_id = connection.execute("""
                     SELECT id FROM public.audit_events WHERE object_kind = 'user_session' LIMIT 1
                 """).fetchone()[0]
+                permissions_id = connection.execute("""
+                    INSERT INTO public.audit_events
+                        (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
+                    VALUES (%s, 'employee', '品牌管理员', 'app_user', %s, 'member_permissions_update', 'success', %s, %s)
+                    RETURNING id
+                """, (user_id, str(uuid4()), Jsonb({
+                    "before": {"permissions": [], "password_hash": "sensitive"},
+                    "after": {"permissions": ["model.create"], "password_hash": "hidden"},
+                    "secret": "hidden",
+                }), uuid4())).fetchone()[0]
             assert (await client.get(f"{AUDIT}/{security_id}")).status_code == 404
+            assert (await client.get(f"{AUDIT}/{permissions_id}")).status_code == 404
+            assert (await client.get(f"{AUDIT}/{event['id']}", params={"scope": "security"})).status_code == 404
+            by_name = await audit_page(client, scope="security", action="member_permissions_update", actor_name_contains="管理员")
+            assert [item["id"] for item in by_name["items"]] == [str(permissions_id)]
+            security_detail = await client.get(f"{AUDIT}/{permissions_id}", params={"scope": "security"})
+            assert security_detail.status_code == 200
+            assert security_detail.json()["data"]["field_changes"] == [{
+                "path": ["permissions"], "before": {"present": True, "value": []},
+                "after": {"present": True, "value": ["新建型号"]},
+            }]
+            assert "password_hash" not in security_detail.text and "hidden" not in security_detail.text
 
             now = datetime.now(timezone.utc)
             editor = StaffSession(
@@ -225,6 +251,44 @@ def test_staff_audit_reads_across_brands_excluding_security_events(database_dsn)
                     app.dependency_overrides[require_staff] = lambda: editor
                     report = await audit_page(staff, action="batch_create")
                     assert {item["brand_id"] for item in report["items"]} == expected
+                    assert (await staff.get(AUDIT, params={"scope": "security"})).status_code == 403
+                    assert (await staff.get(f"{AUDIT}/{permissions_id}", params={"scope": "security"})).status_code == 403
                     assert (await remove_batch(staff, first_path, etag)).status_code == 403
+
+    run(check())
+
+
+def test_audit_displays_values_of_recorded_content_versions(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            brand_path = f"{BRANDS}/{brand['id']}"
+            model_path, _, variant = await sample(client, brand_path)
+            batch = await make_batch(client, brand_path, variant, "DIFF-01")
+            batch_path = f"{brand_path}/batches/{batch['id']}"
+            section = {"title": "警告", "groups": {"warnings": [
+                {"id": str(uuid4()), "values": {"text": "保持干燥"}, "visible": True},
+            ]}}
+            for object_path, action in ((model_path, "model_content_update"), (batch_path, "batch_content_update")):
+                path = f"{object_path}/draft/content"
+                draft = await client.get(path)
+                assert draft.status_code == 200, draft.text
+                values = []
+                for capacity in ("3 Ah", "4 Ah", "5 Ah"):
+                    draft = await client.put(path, headers={"If-Match": draft.headers["etag"]}, json={
+                        "locale": "zh-CN", "basic_info": {"rated_capacity": capacity},
+                        "content": {"sections": {"safety": section}}, "attachments": [],
+                    })
+                    assert draft.status_code == 200, draft.text
+                    if capacity == "4 Ah":
+                        audit = await audit_page(client, object_id=object_path.rsplit("/", 1)[-1], action=action)
+                        values = audit["items"]
+                detail = await client.get(f"{AUDIT}/{values[0]['id']}")
+                assert detail.status_code == 200, detail.text
+                assert detail.json()["data"]["field_changes"] == [{
+                    "path": ["basic_info", "rated_capacity"],
+                    "before": {"present": True, "value": "3 Ah"},
+                    "after": {"present": True, "value": "4 Ah"},
+                }]
 
     run(check())

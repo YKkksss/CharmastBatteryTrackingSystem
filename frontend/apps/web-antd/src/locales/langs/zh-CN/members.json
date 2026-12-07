@@ -1,5 +1,5 @@
 {
-  "description": "管理员工账号，查看各角色的权限。",
+  "description": "管理员工账号和每位维护专员的操作权限。",
   "membersTab": "成员",
   "rolesTab": "角色与权限",
   "create": "新增成员",
@@ -16,9 +16,32 @@
   "search": "搜索用户名或展示名称",
   "allRoles": "全部角色",
   "allStatuses": "全部状态",
-  "roleHelp": "创建账号时选择角色。两种角色都可以查看所有品牌的业务资料。",
+  "roleHelp": "所有启用的员工账号都可以查看全部品牌的业务资料。可在成员列表为维护专员设置具体操作权限。",
   "allowed": "允许",
+  "assignable": "按成员分配",
   "restricted": "无权限",
+  "authorization": {
+    "title": "权限设置",
+    "allMembers": "全员可查看",
+    "allMembersHelp": "全部品牌的资料、草稿、文件、公开版本和业务日志。",
+    "administrators": "管理员专属",
+    "administratorsHelp": "成员管理、网站绑定、审批、发布、回滚、提前出码和正式删除。",
+    "save": "保存权限",
+    "saved": "已更新该成员的操作权限。",
+    "loadFailed": "无法读取该成员的权限，请重新加载。",
+    "saveFailed": "无法保存权限，请重试。"
+  },
+  "account": {
+    "edit": "编辑账号",
+    "resetPassword": "重置密码",
+    "newPassword": "新密码",
+    "save": "保存",
+    "saved": "已更新该账号。",
+    "passwordSaved": "已重置该账号的密码。",
+    "sessionNotice": "保存后，该账号的现有登录会话将失效。",
+    "loadFailed": "无法读取该账号的状态，请重新打开。",
+    "saveFailed": "无法保存该账号的变更。"
+  },
   "role": { "label": "角色", "admin": "管理员", "editor": "维护专员" },
   "status": {
     "label": "账号状态",
@@ -33,7 +56,7 @@
     "changePassword": "修改自己的密码",
     "manageFiles": "上传文件并入库",
     "publishBatches": "确认或重试批次发布",
-    "manageBrands": "管理品牌资料",
+    "manageBrands": "新增品牌、管理网站绑定和正式删除",
     "manageMembers": "创建和查看成员账号"
   }
 }

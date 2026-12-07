@@ -37,6 +37,7 @@ import ContentAttachments from './content-attachments.vue';
 
 const props = defineProps<{
   active: string;
+  attachmentsDisabled: boolean;
   basic: BatchBasicInfo;
   brandId: string;
   brandName: string;
@@ -320,7 +321,7 @@ function addField(block: ContentSection | CustomSection) {
       :brand-id="brandId"
       :brand-name="brandName"
       :role="role"
-      :disabled="disabled"
+      :disabled="attachmentsDisabled"
     />
     <Card
       v-if="active !== 'summary' && (customFields.length || !disabled)"

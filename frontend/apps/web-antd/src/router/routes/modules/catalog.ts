@@ -45,7 +45,6 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/links',
     component: () => import('#/views/catalog/batch-links.vue'),
     meta: {
-      authority: ['admin'],
       fullPathKey: false,
       icon: 'lucide:qr-code',
       order: 22,
@@ -68,7 +67,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('#/views/catalog/qr-export-run.vue'),
     meta: {
       activePath: '/manage/links',
-      authority: ['admin'],
       hideInMenu: true,
       title: $t('qr.runTitle'),
     },
@@ -147,7 +145,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('#/views/catalog/batch-intake.vue'),
     meta: {
       activePath: '/manage/batches',
-      authority: ['admin'],
       fullPathKey: false,
       hideInMenu: true,
       title: $t('batch-intake.entry'),

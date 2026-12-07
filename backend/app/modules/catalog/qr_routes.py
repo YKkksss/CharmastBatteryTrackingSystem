@@ -9,19 +9,24 @@ from pydantic import Field, model_validator
 from starlette.responses import FileResponse
 
 from app.errors import ApiError
+from app.modules.auth.permissions import check_permissions, lock_permissions
 from app.modules.auth.repository import StaffSession
+from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_links import reserve_batch_link
-from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, write_brand_audit
+from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_idempotency_key, write_brand_audit
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
 from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD
-from app.modules.catalog.qr_links import MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, add_link_previews, list_links, public_link, safety_block, selected_links, selection_pin
+from app.modules.catalog.qr_links import (
+    MAX_QR_BATCHES, QR_JOB, RETENTION_DAYS, add_link_previews, list_links, public_link, qr_export_permission,
+    safety_block, selected_links, selection_pin,
+)
 from app.modules.catalog.qr_tasks import ARTIFACT_TYPES, artifact_sha256, export_folder
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_brand_admin)])
-Admin = Annotated[StaffSession, Depends(require_brand_admin)]
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
+Staff = Annotated[StaffSession, Depends(require_staff)]
 EXPORTS = "/bulk-runs/qr-exports"
 RUN = "/bulk-runs/{run_id}"
 
@@ -80,17 +85,17 @@ def obsolete_qr_artifact(job: dict, payload: dict) -> bool:
 
 
 @router.get("/batch-links")
-async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]):
+async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()], session: Staff):
     test_only = test_environment(request)
     async with brand_connection(request) as connection:
         data = await list_links(connection, query, isolation=test_only)
-    if query.include_preview:
-        await to_thread(add_link_previews, data["items"])
+    if query.include_preview and "qr.export.single" in session.permissions:
+        await to_thread(add_link_previews, data["items"], allow_preprint=session.role == "admin")
     return success(request, {**data, "test_only": test_only})
 
 
 @router.get("/batch-links/{batch_id}")
-async def get_batch_qr_link(request: Request, batch_id: UUID, session: Admin):
+async def get_batch_qr_link(request: Request, batch_id: UUID, session: Staff):
     test_only = test_environment(request)
     async with brand_connection(request) as connection:
         rows = await selected_links(connection, [batch_id])
@@ -99,13 +104,18 @@ async def get_batch_qr_link(request: Request, batch_id: UUID, session: Admin):
         row = rows[0]
         link = public_link(row, isolation=test_only)
         run_ids = {"publication": None, "preprint": None}
-        for purpose in run_ids:
-            if row["route_id"] is None or safety_block(row, isolation=test_only, purpose=purpose):
+        purposes = run_ids if session.role == "admin" else ("publication",)
+        if "qr.export.single" not in session.permissions:
+            purposes = ()
+        for purpose in purposes:
+            if row["route_id"] is None or safety_block(
+                row, isolation=test_only, purpose=purpose, issued_only=session.role != "admin",
+            ):
                 continue
             identity = {
                 "actor_id": str(session.user_id), "batch_ids": [str(batch_id)],
                 "delivery": "single", "pins": [selection_pin(row, purpose=purpose)], "test_only": test_only,
-                "image_standard": QR_IMAGE_STANDARD,
+                "image_standard": QR_IMAGE_STANDARD, "auth_version": session.auth_version,
             }
             result = await connection.execute("""
                 SELECT id FROM public.background_jobs
@@ -126,13 +136,14 @@ async def get_batch_qr_link(request: Request, batch_id: UUID, session: Admin):
 
 def check_export_rows(
     rows: list[dict], batch_ids: list[UUID], *, isolation: bool, purpose: str, hosts: dict[str, str] | None,
+    issued_only: bool = False,
 ) -> None:
     if len(rows) != len(batch_ids):
         raise ApiError(404, "RESOURCE_NOT_FOUND", "所选批次中有记录已无法访问。")
     blocked = [
         {"batch_id": row["batch_id"], "reason": reason}
         for row in rows
-        if (reason := safety_block(row, isolation=isolation, purpose=purpose))
+        if (reason := safety_block(row, isolation=isolation, purpose=purpose, issued_only=issued_only))
     ]
     if blocked:
         raise ApiError(409, "QR_NOT_READY", "所选批次中有记录尚未达到二维码导出条件。", details={"items": blocked})
@@ -140,17 +151,27 @@ def check_export_rows(
         raise ApiError(409, "PREPRINT_DOMAIN_CHANGED", "印刷域名已变化，请重新核对所选批次的域名。")
 
 
+def authorize_qr_export(session: StaffSession, delivery: str, purpose: str) -> None:
+    if purpose == "preprint" and session.role != "admin":
+        raise ApiError(403, "ACCESS_DENIED", "只有管理员可以提前生成印刷二维码。")
+    check_permissions(session, qr_export_permission(delivery))
+
+
 @router.post(EXPORTS, status_code=202)
-async def create_qr_export(request: Request, body: QrExportInput, session: Admin):
+async def create_qr_export(request: Request, body: QrExportInput, session: Staff):
     request_key = require_idempotency_key(request, "二维码导出")
     job_key = f"qr-export:{session.user_id}:{request_key}"
     batch_ids = sorted(body.selection.batch_ids)
     selection = [str(batch_id) for batch_id in batch_ids]
     test_only = test_environment(request)
     purpose = body.purpose
+    authorize_qr_export(session, body.delivery, purpose)
+    issued_only = session.role != "admin"
     hosts = {str(batch_id): host for batch_id, host in body.confirmed_hosts.items()} if body.confirmed_hosts else None
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_brand_admin(connection, session)
+        await lock_permissions(connection, session, qr_export_permission(body.delivery))
+        if purpose == "preprint":
+            await lock_brand_admin(connection, session)
         await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (job_key,))
         existing = await connection.execute("""
             SELECT id, payload FROM public.background_jobs WHERE kind = %s AND idempotency_key = %s
@@ -165,7 +186,7 @@ async def create_qr_export(request: Request, body: QrExportInput, session: Admin
                 raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔二维码导出。")
         else:
             rows = await selected_links(connection, batch_ids)
-            check_export_rows(rows, batch_ids, isolation=test_only, purpose=purpose, hosts=hosts)
+            check_export_rows(rows, batch_ids, isolation=test_only, purpose=purpose, hosts=hosts, issued_only=issued_only)
             if hosts is not None:
                 for row in sorted(rows, key=lambda item: (item["brand_id"], item["batch_id"])):
                     if row["route_id"] is None:
@@ -179,7 +200,7 @@ async def create_qr_export(request: Request, body: QrExportInput, session: Admin
                 "actor_id": str(session.user_id), "actor_name": session.display_name, "auth_version": session.auth_version,
                 "request_id": request.state.request_id, "batch_ids": selection,
                 "pins": [selection_pin(row, purpose=purpose) for row in rows], "delivery": body.delivery, "test_only": test_only,
-                "purpose": purpose,
+                "purpose": purpose, "issued_only": issued_only,
                 **({"confirmed_hosts": hosts} if hosts is not None else {}),
                 "image_standard": QR_IMAGE_STANDARD,
             }
@@ -208,11 +229,13 @@ async def owned_run(connection, run_id: UUID, session: StaffSession) -> dict:
         job = await cursor.fetchone()
     if job is None:
         raise ApiError(404, "RESOURCE_NOT_FOUND", "找不到该二维码导出任务。")
+    payload = job["payload"]
+    authorize_qr_export(session, payload["delivery"], payload.get("purpose", "publication"))
     return job
 
 
 @router.get(f"{EXPORTS}/{{run_id}}")
-async def get_qr_export(request: Request, run_id: UUID, session: Admin):
+async def get_qr_export(request: Request, run_id: UUID, session: Staff):
     async with brand_connection(request) as connection:
         job = await owned_run(connection, run_id, session)
     payload = job.pop("payload")
@@ -228,7 +251,7 @@ async def get_qr_export(request: Request, run_id: UUID, session: Admin):
 
 
 @router.get(f"{RUN}/qr-items")
-async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQuery, Query()], session: Admin):
+async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQuery, Query()], session: Staff):
     async with brand_connection(request) as connection:
         await owned_run(connection, run_id, session)
         async with connection.cursor(row_factory=dict_row) as cursor:
@@ -256,17 +279,17 @@ async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQ
 
 @router.get(f"{RUN}/qr-artifacts/{{artifact_id}}")
 async def download_qr_artifact(
-    request: Request, run_id: UUID, artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv"], session: Admin,
+    request: Request, run_id: UUID, artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv"], session: Staff,
     preview: bool = False,
 ):
     if preview and artifact_id != "batch.png":
         raise ApiError(422, "VALIDATION_FAILED", "仅支持预览 PNG 二维码。")
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_brand_admin(connection, session)
         job = await owned_run(connection, run_id, session)
         if job["expired"]:
             raise ApiError(410, "ARTIFACT_EXPIRED", "二维码下载已过期，请重新导出。")
         payload = job["payload"]
+        await lock_permissions(connection, session, qr_export_permission(payload["delivery"]))
         if obsolete_qr_artifact(job, payload):
             raise ApiError(409, "QR_IMAGE_STANDARD_CHANGED", "二维码生成标准已更新，请重新导出。")
         artifact = next((item for item in job["artifacts"] or [] if item["id"] == artifact_id), None)
@@ -277,7 +300,9 @@ async def download_qr_artifact(
         rows = await selected_links(connection, [UUID(batch_id) for batch_id in payload["batch_ids"]])
         purpose = payload.get("purpose", "publication")
         if [selection_pin(row, purpose=purpose) for row in rows] != payload["pins"] or any(
-            safety_block(row, isolation=payload["test_only"], purpose=purpose) for row in rows
+            safety_block(
+                row, isolation=payload["test_only"], purpose=purpose, issued_only=session.role != "admin",
+            ) for row in rows
         ):
             raise ApiError(409, "QR_SELECTION_CHANGED", "批次发布状态或版本已变化，请重新导出。")
         path = export_folder(request.app.state.settings.file_root, run_id) / artifact_id

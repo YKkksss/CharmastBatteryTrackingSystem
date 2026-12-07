@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import FileResponse
 
+from app.modules.auth.permissions import require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
-from app.modules.catalog.brand_support import brand_connection, require_brand_admin, require_idempotency_key, version_response
+from app.modules.catalog.brand_support import brand_connection, require_idempotency_key, version_response
 from app.modules.files.library import (
     content_path, create_library_file, list_categories, list_files, list_versions, read_file, read_version,
 )
@@ -17,7 +18,7 @@ from app.responses import success
 
 
 router = APIRouter(prefix="/api/v1", tags=["文件库"], dependencies=[Depends(require_staff)])
-Admin = Annotated[StaffSession, Depends(require_brand_admin)]
+Uploader = Annotated[StaffSession, Depends(require_permission("file.upload"))]
 UPLOADS = "/file-upload-sessions"
 UPLOAD = f"{UPLOADS}/{{upload_id}}"
 FILES = "/files"
@@ -27,7 +28,7 @@ VERSION = f"{VERSIONS}/{{version_id}}"
 
 
 @router.post(UPLOADS, status_code=201)
-async def post_upload(request: Request, body: StartUpload, session: Admin):
+async def post_upload(request: Request, body: StartUpload, session: Uploader):
     key = require_idempotency_key(request, "创建上传会话")
     async with brand_connection(request) as connection, connection.transaction():
         data, created = await create_upload(connection, body, key, session, request.app.state.settings)
@@ -38,13 +39,13 @@ async def post_upload(request: Request, body: StartUpload, session: Admin):
 
 
 @router.put(f"{UPLOAD}/content", status_code=204)
-async def put_upload(request: Request, upload_id: UUID, session: Admin):
+async def put_upload(request: Request, upload_id: UUID, session: Uploader):
     await receive_upload(request, upload_id, session, request.app.state.settings.file_root)
     return Response(status_code=204)
 
 
 @router.post(f"{UPLOAD}/complete", status_code=202)
-async def post_complete(request: Request, upload_id: UUID, _body: FinishUpload, session: Admin):
+async def post_complete(request: Request, upload_id: UUID, _body: FinishUpload, session: Uploader):
     key = require_idempotency_key(request, "确认文件传输")
     async with brand_connection(request) as connection, connection.transaction():
         data = await queue_verification(connection, upload_id, key, session)
@@ -54,7 +55,7 @@ async def post_complete(request: Request, upload_id: UUID, _body: FinishUpload, 
 
 
 @router.get(UPLOAD)
-async def get_upload(request: Request, upload_id: UUID, session: Admin):
+async def get_upload(request: Request, upload_id: UUID, session: Uploader):
     async with brand_connection(request) as connection:
         row = await find_upload(connection, session.user_id, upload_id)
     return success(request, upload_view(row))
@@ -68,7 +69,7 @@ async def get_files(request: Request, query: Annotated[FileQuery, Query()]):
 
 
 @router.post(FILES, status_code=201)
-async def post_file(request: Request, body: CreateFile, session: Admin):
+async def post_file(request: Request, body: CreateFile, session: Uploader):
     key = require_idempotency_key(request, "文件入库")
     async with brand_connection(request) as connection, connection.transaction():
         data, created = await create_library_file(

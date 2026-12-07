@@ -24,7 +24,6 @@ import {
   Trash2,
   X,
 } from '@vben/icons';
-import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
@@ -41,6 +40,7 @@ import { batchIntakeApi } from '#/api/core/batch-intake';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { useBatchIntakeChoices } from './batch-intake-choices';
@@ -54,12 +54,10 @@ import CatalogPagination from './catalog-pagination.vue';
 import { batchListBackLocation, useCatalogBrand } from './catalog-state';
 
 const route = useRoute();
-const userStore = useUserStore();
+const { allows } = useStaffPermissions();
 const { brand, brandError, brandLoading, reloadBrands } =
   useCatalogBrand('CatalogBatches');
-const allowed = computed(
-  () => userStore.userInfo?.roles?.includes('admin') === true,
-);
+const allowed = computed(() => allows('batch.import', 'batch.create'));
 const brandId = computed(() =>
   allowed.value && brand.value?.status === 'active'
     ? brand.value.id

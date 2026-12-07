@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_profiles import BrandProfilePatch, load_profile, lock_profile, profile_view, save_profile_revision
@@ -26,6 +27,7 @@ from app.responses import success
 
 router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
 BrandAdmin = Annotated[StaffSession, Depends(require_brand_admin)]
+BrandDraftEditor = Annotated[StaffSession, Depends(require_permission("brand.draft.edit"))]
 
 
 @router.get("/brands")
@@ -114,10 +116,10 @@ async def read_brand_profile(request: Request, brand_id: UUID):
 
 
 @router.patch("/brands/{brand_id}/profile-draft")
-async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfilePatch, session: BrandAdmin):
+async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfilePatch, session: BrandDraftEditor):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_brand_admin(connection, session)
+        await lock_permissions(connection, session, "brand.draft.edit")
         row = await lock_profile(connection, brand_id, expected)
         profile = await save_profile_revision(
             connection, row, body.model_dump(exclude_unset=True), session, request.state.request_id,

@@ -8,11 +8,13 @@ import { Alert, Button, Modal, Spin, Tag } from 'ant-design-vue';
 
 import { canPreprintLink, qrApi } from '#/api/core/qr';
 import { getApiErrorCode, getApiMessage } from '#/api/request';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from './catalog-state';
 
 const batchId = ref<string>();
+const { administrator, allows } = useStaffPermissions();
 const requestedRun = ref<{ id: string; purpose: QrPurpose }>();
 const confirmingHost = ref('');
 const submitting = ref(false);
@@ -59,6 +61,9 @@ const busy = computed(
 );
 const canGenerate = computed(
   () =>
+    allows('qr.export.single') &&
+    (administrator.value ||
+      (link.value?.state === 'serving' && Boolean(link.value.issued_at))) &&
     !checking.value &&
     !detailsError.value &&
     !runError.value &&
@@ -70,6 +75,7 @@ const preprintHost = computed(() =>
 );
 const canPreprint = computed(
   () =>
+    administrator.value &&
     Boolean(link.value?.blocked_reason) &&
     Boolean(preprintHost.value) &&
     !checking.value &&
@@ -77,6 +83,7 @@ const canPreprint = computed(
     !busy.value,
 );
 const preview = computed(() =>
+  allows('qr.export.single') &&
   run.value?.state === 'succeeded' &&
   Boolean(run.value.artifacts.some(({ id }) => id === 'batch.png')) &&
   !runError.value &&

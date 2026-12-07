@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_not_found, match_version, write_brand_audit
 from app.modules.catalog.entry_content import (
@@ -164,16 +165,6 @@ async def read_brand_status(connection, brand_id: UUID, *, write: bool = False, 
     return row[0]
 
 
-async def lock_actor(connection, session: StaffSession) -> None:
-    result = await connection.execute("""
-        SELECT id FROM public.app_users
-        WHERE id = %s AND role = %s AND status = 'active' AND auth_version = %s
-        FOR SHARE
-    """, (session.user_id, session.role, session.auth_version))
-    if await result.fetchone() is None:
-        raise ApiError(403, "ACCESS_DENIED", "员工权限已变更，请重新登录。")
-
-
 async def check_parent(connection, entry: Entry, brand_id: UUID | None, item_id: UUID, *, write: bool = False):
     lock = "FOR SHARE" if write else ""
     columns = "status, model_id" if entry is VARIANT else "status"
@@ -221,7 +212,7 @@ async def update_model_defaults(
     connection, brand_id: UUID, model_id: UUID, values: dict[str, str],
     expected: int, session: StaffSession, request_id: str,
 ) -> dict:
-    await lock_actor(connection, session)
+    await lock_permissions(connection, session, "model.content.edit")
     await read_brand_status(connection, brand_id, write=True)
     await check_parent(connection, MODEL, brand_id, model_id, write=True)
     row = await entry_draft(connection, brand_id, MODEL.subject_kind, model_id, locked=True)
@@ -539,7 +530,15 @@ async def create_catalog_entry(
     body: ModelCreate | VariantCreate | BatchCreate, session: StaffSession, request_id: str,
     request_key: str, parent_id: UUID | None = None,
 ) -> dict:
-    await lock_actor(connection, session)
+    permissions = [f"{entry.name}.create"]
+    if isinstance(body, ModelCreate):
+        if body.color_names:
+            permissions.append("variant.create")
+        if body.product_template_id is not None:
+            permissions.append("template.bind")
+    if isinstance(body, BatchCreate) and body.basic_info is not None:
+        permissions.append("batch.content.edit")
+    await lock_permissions(connection, session, *permissions)
     legacy_batch = isinstance(body, BatchCreate) and "expected_source_revision_id" not in body.model_fields_set
     excluded = {}
     if legacy_batch:
@@ -582,7 +581,10 @@ async def update_catalog_entry(
     body: ModelPatch | VariantPatch | BatchPatch, expected: int, session: StaffSession, request_id: str,
     parent_id: UUID | None = None,
 ) -> dict:
-    await lock_actor(connection, session)
+    permissions = [f"{entry.name}.edit"]
+    if isinstance(body, BatchPatch) and body.basic_info is not None:
+        permissions.append("batch.content.edit")
+    await lock_permissions(connection, session, *permissions)
     await read_brand_status(connection, brand_id, write=True)
     current = await fetch_entry(connection, entry, brand_id, entry_id, parent_id, locked=True)
     match_version(expected, current["version"])
@@ -595,6 +597,14 @@ async def update_catalog_entry(
     changes = {field: value for field, value in updates.items() if value != current[field]}
     audit_changes = dict(changes)
     if entry is BATCH:
+        if "usage_class" in changes and session.role != "admin":
+            issued = await connection.execute("""
+                SELECT 1 FROM public.batch_routes
+                WHERE brand_id = %s AND batch_id = %s
+                  AND (ever_served OR issued_at IS NOT NULL OR preprinted_at IS NOT NULL)
+            """, (brand_id, entry_id))
+            if await issued.fetchone() is not None:
+                raise ApiError(403, "ACCESS_DENIED", "已出码或公开的批次仅管理员可更改用途。")
         if "owner_id" in changes:
             await check_owner(connection, changes["owner_id"])
         if "manufacture_month" in changes:

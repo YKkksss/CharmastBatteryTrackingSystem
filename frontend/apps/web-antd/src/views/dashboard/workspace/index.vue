@@ -43,11 +43,13 @@ import { getApiMessage, getHttpStatus } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 
 import { displayTime } from '../../catalog/catalog-state';
 import BrandProfile from './brand-profile.vue';
 
 const userStore = useUserStore();
+const { allows } = useStaffPermissions();
 const route = useRoute();
 const requestedBrand = computed(() =>
   route.name === 'BrandManagement' ? route.query.brand : undefined,
@@ -429,7 +431,7 @@ watch(
               /></template>
               {{
                 $t(
-                  isAdmin && brand.status === 'active'
+                  allows('brand.draft.edit') && brand.status === 'active'
                     ? 'page.brand.editDetails'
                     : 'page.brand.details',
                 )
@@ -506,7 +508,8 @@ watch(
         :key="profileBrand?.id ?? 'new'"
         ref="profile"
         :brand="profileBrand ?? undefined"
-        :can-edit="isAdmin"
+        :can-edit="profileBrand ? allows('brand.draft.edit') : isAdmin"
+        :can-manage="isAdmin"
         @saved="saveWorkspace"
       />
     </ProfileModal>

@@ -5,13 +5,14 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import Field, StringConstraints, model_validator
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_attachments, list_revision_refs, resolve_refs
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
-from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, lock_actor, read_brand_status, update_catalog_entry
+from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, read_brand_status, update_catalog_entry
 from app.modules.catalog.entry_schemas import EntryInput, EntryText, FactoryModel, ModelPatch, PageQuery
 from app.modules.catalog.product_content import IDENTITY, LAYOUT, PreviewProductContent, apply_form, visible_files
 from app.modules.catalog.product_templates import (
@@ -130,8 +131,9 @@ async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, bo
     expected = require_version(request)
     identity = body.model_identity
     async with brand_connection(request) as connection, connection.transaction():
+        if body.save_content:
+            await lock_permissions(connection, session, "model.content.edit")
         if identity is None:
-            await lock_actor(connection, session)
             await read_brand_status(connection, brand_id, write=True)
             model = await fetch_entry(connection, MODEL, brand_id, model_id, locked=True)
         else:
@@ -178,14 +180,16 @@ async def get_batch_content(request: Request, brand_id: UUID, batch_id: UUID):
 async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, body: ContentEdit, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_actor(connection, session)
+        await lock_permissions(connection, session, "batch.content.edit")
         await read_brand_status(connection, brand_id, write=True)
         batch = await fetch_entry(connection, BATCH, brand_id, batch_id, locked=True)
         if batch["status"] != "active" or batch["draft_state"] not in {"draft", "returned"}:
             raise ApiError(409, "STATE_CONFLICT", "当前批次资料只读。")
         row = await draft_for_attachments(connection, brand_id, batch_id, locked=True)
         match_version(expected, row["draft_version"])
-        revision_id, changed = await append_content(connection, brand_id, row, body, session.user_id, adopted=False)
+        revision_id, changed = await append_content(
+            connection, brand_id, row, body, session.user_id, adopted=False, batch_session=session,
+        )
         if changed:
             await connection.execute("""
                 UPDATE public.production_batches SET lock_version = lock_version + 1,

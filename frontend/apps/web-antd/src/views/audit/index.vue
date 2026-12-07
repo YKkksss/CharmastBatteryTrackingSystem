@@ -4,12 +4,18 @@ import { ArrowLeft, Eraser, ListFilter, RotateCw, Search } from '@vben/icons';
 import type { Dayjs } from 'dayjs';
 import type { TableColumnsType } from 'ant-design-vue';
 
-import type { AuditRecord } from '#/api/core/audit';
+import type {
+  AuditDifference,
+  AuditRecord,
+  AuditScope,
+  AuditValue,
+} from '#/api/core/audit';
 
 import { computed, reactive, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { $te } from '@vben/locales';
+import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
@@ -20,6 +26,7 @@ import {
   DescriptionsItem,
   Empty,
   Input,
+  Segmented,
   Select,
   Skeleton,
   Table,
@@ -48,6 +55,14 @@ import {
 const { RangePicker } = DatePicker;
 const route = useRoute();
 const router = useRouter();
+const user = useUserStore();
+const isAdmin = computed(
+  () => user.userInfo?.roles?.includes('admin') ?? false,
+);
+const scope = computed<AuditScope>(() =>
+  route.query.scope === 'security' ? 'security' : 'business',
+);
+const security = computed(() => scope.value === 'security');
 const id = computed(() => paramText(route.params.eventId) || undefined);
 const page = computed(() => pageIn(route.query.page));
 const size = computed(() => pageSizeIn(route.query.page_size));
@@ -58,6 +73,7 @@ const filterFields = [
   'object_id_contains',
   'actor_id',
   'actor_id_contains',
+  'actor_name_contains',
   'action',
   'outcome',
   'from',
@@ -90,15 +106,19 @@ const list = useCatalogLoad(
           ...Object.fromEntries(
             Object.entries(filters.value).filter(([, value]) => value),
           ),
+          ...(security.value ? { scope: scope.value } : {}),
           page: page.value,
           page_size: size.value,
         },
   ),
   queryAudit,
 );
-const detail = useCatalogLoad(id, readAudit);
+const detail = useCatalogLoad(
+  computed(() => (id.value ? { id: id.value, scope: scope.value } : undefined)),
+  readAudit,
+);
 const brands = useCatalogLoad(
-  computed(() => true),
+  computed(() => (!security.value ? true : undefined)),
   async (_enabled, signal) => {
     const items = [];
     for (let next = 1; ; next += 1) {
@@ -116,6 +136,12 @@ const brandOptions = computed(() =>
 );
 const listing = list.data;
 const event = detail.data;
+const detailChanges = computed(() =>
+  (event.value?.field_changes ?? []).map((change, index) => ({
+    ...change,
+    index,
+  })),
+);
 const loading = computed(() =>
   id.value ? detail.loading.value : list.loading.value,
 );
@@ -125,7 +151,9 @@ const error = computed(() =>
 const { rowSelection } = usePageRowSelection(() => listing.value?.items);
 const columns = computed<TableColumnsType<AuditRecord>>(() => [
   { title: $t('audit.time'), key: 'time', width: 168 },
-  { title: $t('audit.brand'), key: 'brand', width: 146 },
+  ...(security.value
+    ? []
+    : [{ title: $t('audit.brand'), key: 'brand', width: 146 }]),
   { title: $t('audit.operator'), key: 'actor', width: 155 },
   { title: $t('audit.object'), key: 'object', width: 250 },
   { title: $t('audit.action'), key: 'action', width: 164 },
@@ -140,55 +168,151 @@ function choices(group: string, keys: string[]) {
   return keys.map((value) => ({ value, label: label(group, value) }));
 }
 const actions = computed(() =>
-  choices('actions', [
-    'brand_create',
-    'brand_update',
-    'brand_profile_update',
-    'brand_delete',
-    'model_create',
-    'model_update',
-    'model_copy',
-    'model_default_basics_update',
-    'model_template_bind',
-    'product_template_create',
-    'product_template_update',
-    'batch_content_update',
-    'variant_create',
-    'variant_update',
-    'batch_create',
-    'batch_update',
-    'batch_delete_test',
-    'bulk_import_confirm',
-    'batch_route_reserve',
-    'batch_legacy_route_register',
-    'batch_qr_export',
-    'batch_qr_download',
-    'file_create',
-    'file_reuse',
-  ]),
+  choices(
+    'actions',
+    security.value
+      ? [
+          'login',
+          'login_failed',
+          'logout',
+          'password_change',
+          'member_create',
+          'member_permissions_update',
+          'member_access_update',
+          'member_password_reset',
+          'permission_denied',
+        ]
+      : [
+          'brand_create',
+          'brand_update',
+          'brand_profile_update',
+          'brand_delete',
+          'model_create',
+          'model_update',
+          'model_copy',
+          'model_default_basics_update',
+          'model_content_update',
+          'model_template_bind',
+          'product_template_create',
+          'product_template_update',
+          'batch_content_update',
+          'variant_create',
+          'variant_update',
+          'variant_delete',
+          'batch_create',
+          'batch_update',
+          'batch_attachment_update',
+          'batch_publication_confirm',
+          'batch_publication_activate',
+          'batch_publication_verify',
+          'batch_publication_retry',
+          'batch_delete_test',
+          'bulk_import_confirm',
+          'batch_route_reserve',
+          'batch_legacy_route_register',
+          'batch_qr_export',
+          'batch_qr_download',
+          'file_create',
+          'file_reuse',
+        ],
+  ),
 );
 const kinds = computed(() =>
-  choices('objects', [
-    'brand_workspace',
-    'brand_template',
-    'product_models',
-    'model_variants',
-    'production_batches',
-    'model_default',
-    'bulk_runs',
-    'batch_routes',
-    'legacy_qr_routes',
-    'qr_export',
-    'library_files',
-  ]),
+  choices(
+    'objects',
+    security.value
+      ? ['app_user', 'user_session', 'staff_request']
+      : [
+          'brand_workspace',
+          'brand_template',
+          'product_models',
+          'model_variants',
+          'production_batches',
+          'model_default',
+          'product_content_templates',
+          'bulk_runs',
+          'batch_routes',
+          'legacy_qr_routes',
+          'qr_export',
+          'library_files',
+        ],
+  ),
 );
-const outcomes = computed(() => choices('outcomes', ['success', 'blocked']));
+const outcomes = computed(() =>
+  choices('outcomes', ['success', 'failure', 'blocked']),
+);
+const scopes = computed(() => [
+  { label: $t('audit.businessScope'), value: 'business' },
+  { label: $t('audit.securityScope'), value: 'security' },
+]);
+const changeColumns = computed<TableColumnsType<AuditDifference>>(() => [
+  { title: $t('audit.field'), key: 'field', width: 230 },
+  { title: $t('audit.before'), key: 'before' },
+  { title: $t('audit.after'), key: 'after' },
+]);
 
-function brandName(brandId: string) {
+function brandName(brandId: null | string) {
   return (
     brandOptions.value.find((brand) => brand.value === brandId)?.label ??
-    brandId
+    brandId ??
+    '—'
   );
+}
+
+function selectScope(value: number | string) {
+  scheduleSearch.cancel();
+  void router.push({
+    name: 'AuditEvents',
+    query: value === 'security' ? { scope: 'security' } : {},
+  });
+}
+
+function fieldLabel(value: string) {
+  if ($te(`audit.fields.${value}`)) return $t(`audit.fields.${value}`);
+  if ($te(`catalog.${value}`)) return $t(`catalog.${value}`);
+  return value;
+}
+
+function changeLabel(path: string[]) {
+  const visibleParts = path.filter(
+    (part) => !['fields', 'groups', 'sections', 'values'].includes(part),
+  );
+  if (visibleParts.length > 1 && visibleParts.at(-1) === 'value')
+    visibleParts.pop();
+  return visibleParts.map(fieldLabel).join(' / ') || $t('audit.value');
+}
+
+function formatValue(value: AuditValue, field?: string): string {
+  if (value === null) return $t('audit.emptyValue');
+  if (typeof value === 'boolean') return $t(value ? 'audit.yes' : 'audit.no');
+  if (Array.isArray(value))
+    return (
+      value.map((item) => formatValue(item, field)).join('\n') ||
+      $t('audit.emptyValue')
+    );
+  if (typeof value === 'object') {
+    return Object.entries(value)
+      .map(([key, item]) => `${fieldLabel(key)} · ${formatValue(item, key)}`)
+      .join('\n');
+  }
+  if (typeof value === 'string') {
+    if (
+      field &&
+      ['locale', 'role', 'status', 'usage_class'].includes(field) &&
+      $te(`audit.values.${value}`)
+    )
+      return $t(`audit.values.${value}`);
+    if (field && ['basic_hidden', 'order', 'removed_sections'].includes(field))
+      return fieldLabel(value);
+    return value || $t('audit.emptyValue');
+  }
+  return String(value);
+}
+
+function formatChange(value: AuditDifference['before'], field?: string) {
+  return value.present
+    ? formatValue(value.value, field)
+    : $t('audit.notPresent');
 }
 function changeRange(
   value: [Dayjs | string | null, Dayjs | string | null] | null,
@@ -211,7 +335,12 @@ function navigate(values = form, current = 1, pageSize = size.value) {
   );
   void router.replace({
     name: 'AuditEvents',
-    query: queryValues({ ...input, page: current, page_size: pageSize }),
+    query: queryValues({
+      ...input,
+      ...(security.value ? { scope: scope.value } : {}),
+      page: current,
+      page_size: pageSize,
+    }),
   });
 }
 
@@ -242,10 +371,18 @@ function reload() {
     <header class="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-[26px] font-semibold leading-tight">
-          {{ $t(id ? 'audit.details' : 'audit.title') }}
+          {{
+            $t(
+              id
+                ? 'audit.details'
+                : security
+                  ? 'audit.securityScope'
+                  : 'audit.title',
+            )
+          }}
         </h1>
         <p v-if="!id" class="mt-2 text-sm text-muted-foreground">
-          {{ $t('audit.subtitle') }}
+          {{ $t(security ? 'audit.securitySubtitle' : 'audit.subtitle') }}
         </p>
       </div>
       <Button
@@ -269,6 +406,14 @@ function reload() {
         >
       </div>
     </header>
+    <Segmented
+      v-if="!id && isAdmin"
+      :aria-label="$t('audit.scope')"
+      :options="scopes"
+      :value="scope"
+      class="mb-4"
+      @change="selectScope"
+    />
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
         <Button size="small" @click="reload"
@@ -280,61 +425,99 @@ function reload() {
     </Alert>
     <template v-if="id">
       <Skeleton v-if="loading && !event" active />
-      <div
-        v-else-if="event"
-        class="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]"
-      >
-        <Card :title="$t('audit.record')" size="small">
-          <Descriptions
-            :column="2"
-            class="readonly-descriptions"
-            size="small"
-            layout="vertical"
-          >
-            <DescriptionsItem
-              v-for="{ key, value } in [
-                { key: 'time', value: displayTime(event.occurred_at) },
-                { key: 'brand', value: brandName(event.brand_id) },
-                { key: 'operator', value: event.actor.name },
-                { key: 'action', value: label('actions', event.action) },
-                {
-                  key: 'object',
-                  value: `${label('objects', event.object.kind)} · ${event.object.id}`,
-                },
-              ]"
-              :key="key"
-              :label="$t(`audit.${key}`)"
+      <div v-else-if="event" class="space-y-4">
+        <div class="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
+          <Card :title="$t('audit.record')" size="small">
+            <Descriptions
+              :column="2"
+              class="readonly-descriptions"
+              size="small"
+              layout="vertical"
             >
-              <ReadonlyValue :label="$t(`audit.${key}`)" :value="value" />
-            </DescriptionsItem>
-            <DescriptionsItem :label="$t('audit.outcome')">
-              <Tag :color="event.outcome === 'success' ? 'green' : 'orange'">{{
-                label('outcomes', event.outcome)
-              }}</Tag>
-            </DescriptionsItem>
-          </Descriptions>
-        </Card>
-        <Card :title="$t('audit.related')" size="small">
-          <Descriptions :column="1" size="small" layout="vertical">
-            <DescriptionsItem v-if="event.reason" :label="$t('audit.reason')">
-              <ReadonlyValue
-                :label="$t('audit.reason')"
-                :value="event.reason"
-              />
-            </DescriptionsItem>
-            <DescriptionsItem :label="$t('audit.correlation')">
-              <ReadonlyValue
-                :label="$t('audit.correlation')"
-                :value="event.correlation_id"
-              />
-            </DescriptionsItem>
-          </Descriptions>
+              <DescriptionsItem
+                v-for="{ key, value } in [
+                  { key: 'time', value: displayTime(event.occurred_at) },
+                  ...(security
+                    ? []
+                    : [{ key: 'brand', value: brandName(event.brand_id) }]),
+                  { key: 'operator', value: event.actor.name },
+                  { key: 'action', value: label('actions', event.action) },
+                  {
+                    key: 'object',
+                    value: `${label('objects', event.object.kind)} · ${event.object.id}`,
+                  },
+                ]"
+                :key="key"
+                :label="$t(`audit.${key}`)"
+              >
+                <ReadonlyValue :label="$t(`audit.${key}`)" :value="value" />
+              </DescriptionsItem>
+              <DescriptionsItem :label="$t('audit.outcome')">
+                <Tag
+                  :color="event.outcome === 'success' ? 'green' : 'orange'"
+                  >{{ label('outcomes', event.outcome) }}</Tag
+                >
+              </DescriptionsItem>
+            </Descriptions>
+          </Card>
+          <Card :title="$t('audit.related')" size="small">
+            <Descriptions :column="1" size="small" layout="vertical">
+              <DescriptionsItem v-if="event.reason" :label="$t('audit.reason')">
+                <ReadonlyValue
+                  :label="$t('audit.reason')"
+                  :value="event.reason"
+                />
+              </DescriptionsItem>
+              <DescriptionsItem :label="$t('audit.correlation')">
+                <ReadonlyValue
+                  :label="$t('audit.correlation')"
+                  :value="event.correlation_id"
+                />
+              </DescriptionsItem>
+              <DescriptionsItem
+                v-for="(item, key) in event.metadata"
+                :key="key"
+                :label="fieldLabel(key)"
+              >
+                <span class="whitespace-pre-wrap break-all">{{
+                  formatValue(item, key)
+                }}</span>
+              </DescriptionsItem>
+            </Descriptions>
+          </Card>
+        </div>
+        <Card :title="$t('audit.changes')" size="small">
+          <Table
+            v-if="detailChanges.length"
+            :columns="changeColumns"
+            :data-source="detailChanges"
+            :pagination="false"
+            :scroll="{ x: 660 }"
+            row-key="index"
+            size="small"
+          >
+            <template #bodyCell="{ column, record }">
+              <span v-if="column.key === 'field'">{{
+                changeLabel(record.path)
+              }}</span>
+              <span v-else class="whitespace-pre-wrap break-all">{{
+                formatChange(
+                  column.key === 'before' ? record.before : record.after,
+                  record.path.at(-1),
+                )
+              }}</span>
+            </template>
+          </Table>
+          <p v-else class="text-sm text-muted-foreground">
+            {{ $t('audit.noChanges') }}
+          </p>
         </Card>
       </div>
     </template>
     <div v-else class="overflow-hidden rounded-lg border border-border bg-card">
       <form class="flex flex-wrap gap-2 p-3" @submit.prevent="applySearch">
         <Select
+          v-if="!security"
           v-model:value="form.brand_id"
           :aria-label="$t('audit.brand')"
           :options="brandOptions"
@@ -374,6 +557,15 @@ function reload() {
           allow-clear
           @press-enter.prevent="applySearch"
           @update:value="(value) => searchId('actor_id', value)"
+        />
+        <Input
+          v-model:value="form.actor_name_contains"
+          :aria-label="$t('audit.actorName')"
+          :placeholder="$t('audit.actorName')"
+          :maxlength="128"
+          class="!w-40"
+          allow-clear
+          @change="scheduleSearch"
         />
         <Select
           v-model:value="form.action"

@@ -1,0 +1,223 @@
+<script lang="ts" setup>
+import type { MemberRole, TeamMember } from '#/api/core/members';
+
+import { computed, ref, shallowRef } from 'vue';
+
+import { useVbenModal } from '@vben/common-ui';
+
+import {
+  Alert,
+  Form,
+  FormItem,
+  InputPassword,
+  Select,
+  message,
+} from 'ant-design-vue';
+
+import {
+  readMemberPermissions,
+  resetMemberPassword,
+  updateMemberAccess,
+} from '#/api/core/members';
+import { getApiErrorCode, getApiMessage } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { $t } from '#/locales';
+import { useAuthStore } from '#/store';
+
+const emit = defineEmits<{ changed: [] }>();
+const auth = useAuthStore();
+const member = shallowRef<TeamMember>();
+const mode = ref<'access' | 'password'>('access');
+const role = ref<MemberRole>('editor');
+const status = ref<'active' | 'disabled'>('disabled');
+const password = ref('');
+const version = ref<number>();
+const original = shallowRef<Pick<TeamMember, 'role' | 'status'>>();
+const error = ref('');
+const loading = ref(false);
+const saving = ref(false);
+const dirty = computed(() =>
+  mode.value === 'password'
+    ? Boolean(password.value)
+    : Boolean(
+        original.value &&
+        (role.value !== original.value.role ||
+          status.value !==
+            (original.value.status === 'active' ? 'active' : 'disabled')),
+      ),
+);
+const canSave = computed(
+  () =>
+    dirty.value &&
+    !loading.value &&
+    !saving.value &&
+    (mode.value === 'password' || !!version.value),
+);
+const dismiss = useDialogDismiss({
+  close: () => modal.close(),
+  isBusy: () => saving.value,
+  isDirty: () => dirty.value,
+});
+const [Dialog, modal] = useVbenModal({
+  onBeforeClose: () => !saving.value,
+  onCancel: dismiss,
+  onClickOutside: dismiss,
+  onClosed() {
+    member.value = undefined;
+    password.value = '';
+  },
+  onConfirm: save,
+});
+const roles = computed(() => [
+  { value: 'editor', label: $t('members.role.editor') },
+  { value: 'admin', label: $t('members.role.admin') },
+]);
+const statuses = computed(() => [
+  { value: 'active', label: $t('members.status.active') },
+  { value: 'disabled', label: $t('members.status.disabled') },
+]);
+
+async function open(target: TeamMember, action: 'access' | 'password') {
+  member.value = target;
+  mode.value = action;
+  role.value = target.role;
+  status.value = target.status === 'active' ? 'active' : 'disabled';
+  password.value = '';
+  version.value = undefined;
+  original.value = undefined;
+  error.value = '';
+  loading.value = action === 'access';
+  modal.open();
+  if (action === 'password') return;
+  try {
+    const result = await readMemberPermissions(target.id);
+    if (member.value === target && mode.value === action) {
+      role.value = result.role;
+      status.value = result.status === 'active' ? 'active' : 'disabled';
+      original.value = result;
+      version.value = result.version;
+    }
+  } catch (reason) {
+    if (member.value === target)
+      error.value = getApiMessage(reason, $t('members.account.loadFailed'));
+  } finally {
+    if (member.value === target) loading.value = false;
+  }
+}
+
+async function save() {
+  const target = member.value;
+  if (!target || !canSave.value) return;
+  const updatingPassword = mode.value === 'password';
+  const length = Array.from(password.value).length;
+  if (
+    updatingPassword &&
+    (length < 12 || length > 1024 || !password.value.trim())
+  ) {
+    error.value = $t('members.passwordLength');
+    return;
+  }
+  saving.value = true;
+  error.value = '';
+  try {
+    if (updatingPassword) await resetMemberPassword(target.id, password.value);
+    else if (version.value)
+      await updateMemberAccess(target.id, {
+        role: role.value,
+        status: status.value,
+        version: version.value,
+      });
+  } catch (reason) {
+    error.value = getApiMessage(reason, $t('members.account.saveFailed'));
+    if (getApiErrorCode(reason) === 'VERSION_MISMATCH') {
+      version.value = undefined;
+      emit('changed');
+    }
+    return;
+  } finally {
+    saving.value = false;
+  }
+  password.value = '';
+  await modal.close();
+  message.success(
+    $t(
+      updatingPassword
+        ? 'members.account.passwordSaved'
+        : 'members.account.saved',
+    ),
+  );
+  if (target.id === auth.session?.user.id) await auth.expireSession();
+  else emit('changed');
+}
+
+defineExpose({ open });
+</script>
+
+<template>
+  <Dialog
+    centered
+    class="w-[min(480px,calc(100vw_-_20px))]"
+    content-class="min-h-0 px-5"
+    :confirm-disabled="!canSave"
+    :confirm-text="$t('members.account.save')"
+    :fullscreen-button="false"
+    :submitting="saving"
+    :title="
+      $t(
+        mode === 'access'
+          ? 'members.account.edit'
+          : 'members.account.resetPassword',
+      )
+    "
+  >
+    <p class="mb-3 text-sm text-muted-foreground">
+      {{ member?.username }} · {{ $t('members.account.sessionNotice') }}
+    </p>
+    <Alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
+    <Form
+      :disabled="loading || saving"
+      layout="vertical"
+      @submit.prevent="save"
+    >
+      <template v-if="mode === 'access'">
+        <FormItem
+          :label="$t('members.role.label')"
+          html-for="update-member-role"
+        >
+          <Select
+            id="update-member-role"
+            v-model:value="role"
+            :options="roles"
+          />
+        </FormItem>
+        <FormItem
+          :label="$t('members.status.label')"
+          html-for="update-member-status"
+          class="!mb-0"
+        >
+          <Select
+            id="update-member-status"
+            v-model:value="status"
+            :options="statuses"
+          />
+        </FormItem>
+      </template>
+      <FormItem
+        v-else
+        :label="$t('members.account.newPassword')"
+        :extra="$t('members.passwordHint')"
+        html-for="reset-member-password"
+        class="!mb-0"
+        required
+      >
+        <InputPassword
+          id="reset-member-password"
+          v-model:value="password"
+          autocomplete="new-password"
+          aria-required="true"
+          @press-enter.prevent="save"
+        />
+      </FormItem>
+    </Form>
+  </Dialog>
+</template>

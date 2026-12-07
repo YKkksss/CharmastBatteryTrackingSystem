@@ -11,7 +11,12 @@ import { $t } from '#/locales';
 
 import { displayTime } from './catalog-state';
 
-defineProps<{ brandName: string; disabled: boolean; model: CatalogModel }>();
+defineProps<{
+  brandName: string;
+  identityDisabled: boolean;
+  visibilityDisabled: boolean;
+  model: CatalogModel;
+}>();
 const names = defineModel<ModelNames>('names', { required: true });
 const hidden = defineModel<string[]>('hidden', { required: true });
 const inputId = useId();
@@ -36,11 +41,7 @@ function changeVisibility(key: string, visible: boolean) {
     :title="$t('content-editor.identificationManufacturing')"
     class="dialog-form-section"
   >
-    <Form
-      :disabled="disabled"
-      class="dialog-form-fields sm:grid-cols-2"
-      layout="vertical"
-    >
+    <Form class="dialog-form-fields sm:grid-cols-2" layout="vertical">
       <FormItem
         v-for="field in fields"
         :key="field.key"
@@ -50,6 +51,7 @@ function changeVisibility(key: string, visible: boolean) {
       >
         <Input
           :id="`${inputId}-${field.key}`"
+          :disabled="identityDisabled"
           :aria-required="field.key === 'brand_model'"
           :maxlength="120"
           :placeholder="
@@ -61,6 +63,7 @@ function changeVisibility(key: string, visible: boolean) {
           @update:value="names = { ...names, [field.key]: $event }"
         />
         <Checkbox
+          :disabled="visibilityDisabled"
           :aria-label="
             $t('content-editor.fieldVisibility', { field: $t(field.label) })
           "
@@ -74,6 +77,7 @@ function changeVisibility(key: string, visible: boolean) {
       <FormItem :label="$t('catalog.brand')">
         <ReadonlyValue :label="$t('catalog.brand')" :value="brandName" />
         <Checkbox
+          :disabled="visibilityDisabled"
           :aria-label="
             $t('content-editor.fieldVisibility', { field: $t('catalog.brand') })
           "

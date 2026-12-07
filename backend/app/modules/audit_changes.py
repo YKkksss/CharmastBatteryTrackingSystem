@@ -1,0 +1,184 @@
+from uuid import UUID
+
+from app.modules.auth.permissions import OPERATION_PERMISSIONS
+from app.modules.catalog.entry_content import BASIC_FIELDS, basic_info_view
+from app.modules.catalog.product_content import SECTIONS
+
+
+MISSING = object()
+MEMBER_FIELDS = frozenset({"username", "role", "status", "permissions"})
+ENTRY_FIELDS = frozenset({
+    "internal_name", "description", "public_name", "official_website_url", "primary_color", "logo_file_id",
+    "name", "factory_model", "brand_model", "product_template_id", "model_key", "color_name", "color_key",
+    "color_names", "import_batch_code", "import_manufacture_month", "manufacture_month", "batch_code", "usage_class",
+    "owner_id", "model_id", "variant_id", "status", "display_name", "category_id", "file_version_id",
+    "original_filename", "original_file_name", "version_label", "media_type", "size_bytes", "byte_size", "sha256", "format",
+    "confirmation_id", "generation",
+    "slot_key", "role", "visible", "sort_order", "basic_info", "value", "label", "kind", "version", "locale",
+    *BASIC_FIELDS,
+})
+BUSINESS_METADATA = frozenset({
+    "address_retained", "archived_colors", "artifact", "batch_id", "blocker", "canonical_url", "confirmation_id",
+    "count", "delivery", "draft_revision_id", "error", "file_version_id", "host", "job_id", "manufacture_month",
+    "path", "purpose", "reused_blob", "route_id", "source_model_id", "source_row", "test_only", "variant_count",
+    "bulk_run_id", "revision_id", "before_revision_id", "published_revision_id", "publication_id", "snapshot_id",
+})
+SECURITY_METADATA = frozenset({"method", "route", "missing_permissions"})
+RUN_FIELDS = frozenset({
+    "total", "valid", "invalid", "processed", "created", "filename", "sheet", "file_name", "sheet_name",
+    "source_row", "row", "cell",
+})
+REVISION_OBJECTS = {
+    "model_content_update": ("model_default", "model_id"),
+    "batch_content_update": ("batch", "batch_id"),
+    "product_template_create": ("product_template", "product_template_id"),
+    "product_template_update": ("product_template", "product_template_id"),
+}
+
+
+def projected(value, fields):
+    if isinstance(value, dict):
+        return {key: projected(item, fields) for key, item in value.items() if key in fields}
+    if isinstance(value, list):
+        return [projected(item, fields) for item in value]
+    return value
+
+
+def display_value(value):
+    if value is MISSING:
+        return {"present": False, "value": None}
+    return {"present": True, "value": value}
+
+
+def keyed_records(value):
+    if not isinstance(value, list):
+        return None
+    rows = {}
+    for index, row in enumerate(value):
+        key = (row.get("slot_key") or row.get("id")) if isinstance(row, dict) else None
+        if not isinstance(key, str) or key in rows:
+            return None
+        name = row.get("display_name") or row.get("label") or row.get("title")
+        rows[key] = (name or str(index + 1), {**row, "sort_order": row.get("sort_order", index)})
+    return rows
+
+
+def changes_between(before, after, path=()):
+    if type(before) is type(after) and before == after:
+        return
+    if isinstance(before, dict) or isinstance(after, dict):
+        if before is MISSING or after is MISSING or isinstance(before, dict) and isinstance(after, dict):
+            old = before if isinstance(before, dict) else {}
+            new = after if isinstance(after, dict) else {}
+            for key in dict.fromkeys((*new, *old)):
+                if key not in {"id", "slot_key"}:
+                    yield from changes_between(old.get(key, MISSING), new.get(key, MISSING), (*path, key))
+            return
+    old_rows = keyed_records([] if before is MISSING else before)
+    new_rows = keyed_records([] if after is MISSING else after)
+    if old_rows is not None and new_rows is not None and (old_rows or new_rows):
+        for key in dict.fromkeys((*new_rows, *old_rows)):
+            old = old_rows.get(key)
+            new = new_rows.get(key)
+            name = (new or old)[0]
+            yield from changes_between(old[1] if old else MISSING, new[1] if new else MISSING, (*path, name))
+        return
+    yield {"path": path, "before": display_value(before), "after": display_value(after)}
+
+
+def read_uuid(value):
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError):
+        return None
+
+
+def permission_labels(codes):
+    return [OPERATION_PERMISSIONS[code][1] for code in codes if isinstance(code, str) and code in OPERATION_PERMISSIONS]
+
+
+def content_snapshot(row):
+    source = row["source_data"]
+    content = source.get("product_content", {})
+    sections = {}
+    for key, settings in content.get("sections", {}).items():
+        schema = SECTIONS.get(key)
+        if schema is None or not isinstance(settings, dict):
+            continue
+        schema_fields = {item["key"] for item in schema["fields"]}
+        row_fields = {item["key"] for group in schema["groups"] for item in group["fields"]}
+        groups = {group["key"] for group in schema["groups"]}
+        sections[key] = projected(settings, {
+            "title", "visible", "fields", "value", "groups", "values", "custom", "id", "label", "kind",
+            *schema_fields, *row_fields, *groups,
+        })
+    return {
+        "locale": row["source_locale"],
+        "basic_info": basic_info_view(source),
+        "sections": sections,
+        "custom_sections": projected(content.get("custom_sections", []),
+                                     {"id", "title", "visible", "fields", "label", "kind", "value"}),
+        "order": content.get("order", []),
+        "basic_hidden": content.get("basic_hidden", []),
+        "removed_sections": content.get("removed_sections", []),
+        "attachments": projected(source.get("attachments", []), ENTRY_FIELDS),
+    }
+
+
+async def revision_changes(cursor, event):
+    action = event["action"]
+    if action not in REVISION_OBJECTS:
+        return None
+    data = event["changes"]
+    old_id = read_uuid(data.get("before_revision_id"))
+    new_id = read_uuid(data.get("revision_id"))
+    object_id = read_uuid(event["object_id"])
+    created = action == "product_template_create"
+    if new_id is None or object_id is None or (old_id is None and not created):
+        return None
+    subject_kind, object_column = REVISION_OBJECTS[action]
+    await cursor.execute(f"""
+        SELECT r.id, r.source_data, r.source_locale
+        FROM public.content_revisions r
+        JOIN public.content_subjects s ON (s.brand_id, s.id) = (r.brand_id, r.subject_id)
+        WHERE r.brand_id = %s AND s.subject_kind = %s AND s.{object_column} = %s AND r.id = ANY(%s)
+    """, (event["brand_id"], subject_kind, object_id, [item for item in (old_id, new_id) if item]))
+    revisions = {row["id"]: content_snapshot(row) for row in await cursor.fetchall()}
+    if new_id not in revisions or (not created and old_id not in revisions):
+        return None
+    return revisions.get(old_id, {}), revisions[new_id]
+
+
+async def audit_detail(cursor, event, *, security):
+    data = event["changes"]
+    action = event["action"]
+    fields = MEMBER_FIELDS if security else ENTRY_FIELDS
+    root = ("attachments",) if action == "batch_attachment_update" else ()
+    if action == "model_template_bind":
+        data = {**data, **{
+            key: {"product_template_id": data[key]}
+            for key in ("before", "after") if key in data and not isinstance(data[key], dict)
+        }}
+    if action == "batch_delete_test" and "status" in data and "previous_status" in data:
+        data = {**data, "before": {"status": data["previous_status"]}, "after": {"status": data["status"]}}
+    before = projected(data.get("before", MISSING), fields)
+    after = projected(data.get("after", MISSING), fields)
+    if security:
+        for state in (before, after):
+            if isinstance(state, dict) and isinstance(state.get("permissions"), list):
+                state["permissions"] = permission_labels(state["permissions"])
+    changes = list(changes_between(before, after, root))
+    if not security and (revision_pair := await revision_changes(cursor, event)):
+        changes.extend(changes_between(*revision_pair))
+    metadata = projected(data, SECURITY_METADATA if security else BUSINESS_METADATA)
+    if security and isinstance(metadata.get("missing_permissions"), list):
+        metadata["missing_permissions"] = permission_labels(metadata["missing_permissions"])
+    if not security:
+        for key in ("summary", "import_source"):
+            if key in data:
+                metadata[key] = projected(data[key], RUN_FIELDS)
+    return {
+        "reason": None if security else event["reason"],
+        "field_changes": changes,
+        "metadata": metadata,
+    }

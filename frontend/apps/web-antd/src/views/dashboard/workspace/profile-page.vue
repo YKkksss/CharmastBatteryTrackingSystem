@@ -12,6 +12,7 @@ import { Alert, Button, Card, message, Skeleton } from 'ant-design-vue';
 import { getBrandApi } from '#/api/core/brands';
 import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 
 import { paramText, useCatalogLoad } from '../../catalog/catalog-state';
 import BrandProfile from './brand-profile.vue';
@@ -33,10 +34,9 @@ const {
   reload,
 } = useCatalogLoad(target, ([, id], signal) => getBrandApi(id, signal));
 const canEdit = computed(
-  () =>
-    brand.value?.status === 'active' &&
-    user.userInfo?.roles?.includes('admin') === true,
+  () => brand.value?.status === 'active' && allows('brand.draft.edit'),
 );
+const { administrator, allows } = useStaffPermissions();
 const back = computed(() => ({
   name: 'BrandManagement',
   query: { brand: brand.value?.code },
@@ -85,6 +85,7 @@ function onSaved(updated: BrandWorkspace) {
         ref="profile"
         :brand="brand"
         :can-edit="canEdit"
+        :can-manage="administrator"
         @saved="onSaved"
       />
       <div v-if="profile?.canEdit" class="mt-4 flex justify-end">

@@ -103,6 +103,38 @@ function getBrandProfileApi(id: string, signal?: AbortSignal) {
   });
 }
 
+function updateBrandProfileApi(
+  id: string,
+  values: BrandSettingsInput['profile'],
+  version: number,
+) {
+  return requestClient.request<BrandProfileDraft>(
+    `/brands/${id}/profile-draft`,
+    {
+      data: values,
+      headers: { 'If-Match': `"${version}"` },
+      method: 'PATCH',
+    },
+  );
+}
+
+function uploadBrandProfileLogo(
+  id: string,
+  { content_type, data }: BrandLogoInput,
+  version: number,
+) {
+  const image = Uint8Array.from(atob(data), (character) =>
+    character.charCodeAt(0),
+  );
+  return requestClient.put<BrandProfileDraft>(
+    `/brands/${id}/profile-draft/logo`,
+    new Blob([image], { type: content_type }),
+    {
+      headers: { 'Content-Type': content_type, 'If-Match': `"${version}"` },
+    },
+  );
+}
+
 function brandLogoUrl(id: string, fileId: string) {
   const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
   return `${base}/brands/${id}/profile-draft/logo-files/${fileId}`;
@@ -115,7 +147,9 @@ export {
   getBrandApi,
   getBrandProfileApi,
   getBrandsApi,
+  updateBrandProfileApi,
   updateBrandSettingsApi,
+  uploadBrandProfileLogo,
 };
 export type {
   BrandLogoInput,
