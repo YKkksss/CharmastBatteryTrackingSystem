@@ -20,6 +20,8 @@
   "allowed": "Allowed",
   "assignable": "Assigned per member",
   "restricted": "Restricted",
+  "managementUnavailable": "This server does not have the member management endpoint. Check that the server has been updated, then reload.",
+  "memberNotFound": "This member no longer exists. Refresh the member list.",
   "authorization": {
     "title": "Permissions",
     "allMembers": "Available to all staff",
@@ -39,7 +41,7 @@
     "saved": "Account updated.",
     "passwordSaved": "Account password reset.",
     "sessionNotice": "Saving will end the account's current sessions.",
-    "loadFailed": "Unable to load this account. Reopen the dialog to try again.",
+    "loadFailed": "Unable to load this account. Try reloading.",
     "saveFailed": "Unable to save this account change."
   },
   "role": { "label": "Role", "admin": "Administrator", "editor": "Editor" },

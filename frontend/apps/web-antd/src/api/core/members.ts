@@ -1,6 +1,12 @@
 import type { StaffUser } from './auth';
 
-import { requestClient } from '#/api/request';
+import {
+  getApiErrorCode,
+  getApiMessage,
+  getHttpStatus,
+  requestClient,
+} from '#/api/request';
+import { $t } from '#/locales';
 
 export type MemberRole = StaffUser['role'];
 export type MemberStatus = 'active' | 'disabled' | 'invited';
@@ -59,8 +65,25 @@ export function readMemberPermissions(id: string, signal?: AbortSignal) {
   return requestClient.get<
     MemberPermissions & Pick<TeamMember, 'role' | 'status'>
   >(`/team/users/${id}/permissions`, {
+    showErrorMessage: false,
     signal,
   });
+}
+
+export function getMemberDialogError(error: unknown, fallback: string): string {
+  const message = getApiMessage(error, '');
+  if (getHttpStatus(error) === 404) {
+    if (
+      getApiErrorCode(error) === 'MEMBER_NOT_FOUND' ||
+      message === '没有找到该成员。'
+    ) {
+      return $t('members.memberNotFound');
+    }
+    if (!message || message === '资源不存在') {
+      return $t('members.managementUnavailable');
+    }
+  }
+  return message || fallback;
 }
 
 export function updateMemberPermissions(
@@ -70,6 +93,7 @@ export function updateMemberPermissions(
   return requestClient.put<MemberPermissions>(
     `/team/users/${id}/permissions`,
     input,
+    { showErrorMessage: false },
   );
 }
 
@@ -80,6 +104,7 @@ export function updateMemberAccess(
   return requestClient.request(`/team/users/${id}/access`, {
     data: input,
     method: 'PATCH',
+    showErrorMessage: false,
   });
 }
 
@@ -89,6 +114,7 @@ export async function resetMemberPassword(id: string, password: string) {
     { password },
     {
       responseReturn: 'raw',
+      showErrorMessage: false,
     },
   );
 }

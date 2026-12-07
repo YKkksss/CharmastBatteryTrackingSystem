@@ -13,10 +13,11 @@ import { Check, RotateCw } from '@vben/icons';
 import { Alert, Button, Checkbox, Skeleton, message } from 'ant-design-vue';
 
 import {
+  getMemberDialogError,
   readMemberPermissions,
   updateMemberPermissions,
 } from '#/api/core/members';
-import { getApiMessage, getHttpStatus } from '#/api/request';
+import { getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
@@ -101,7 +102,7 @@ async function load() {
     }
   } catch (reason) {
     if (!current.signal.aborted) {
-      error.value = getApiMessage(
+      error.value = getMemberDialogError(
         reason,
         $t('members.authorization.loadFailed'),
       );
@@ -140,8 +141,11 @@ async function save() {
       }),
     );
   } catch (reason) {
-    stale.value = [409, 412].includes(getHttpStatus(reason) ?? 0);
-    error.value = getApiMessage(reason, $t('members.authorization.saveFailed'));
+    stale.value = [404, 409, 412].includes(getHttpStatus(reason) ?? 0);
+    error.value = getMemberDialogError(
+      reason,
+      $t('members.authorization.saveFailed'),
+    );
     return;
   } finally {
     saving.value = false;

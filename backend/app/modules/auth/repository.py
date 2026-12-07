@@ -242,7 +242,7 @@ async def read_member_permissions(connection: AsyncConnection, member_id: UUID, 
         """ + (" FOR UPDATE" if lock else ""), (member_id,))
         member = await cursor.fetchone()
     if member is None:
-        raise ApiError(404, "RESOURCE_NOT_FOUND", "没有找到该成员。")
+        raise ApiError(404, "MEMBER_NOT_FOUND", "没有找到该成员。")
     return member
 
 

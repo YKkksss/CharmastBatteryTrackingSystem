@@ -316,6 +316,8 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert (await editor.post(publish_path, headers=editor_headers, json={})).status_code == 403
 
             permissions_path = f'{users_path}/{member["id"]}/permissions'
+            missing = await admin.get(f"{users_path}/{uuid4()}/permissions")
+            assert (missing.status_code, missing.json()["code"]) == (404, "MEMBER_NOT_FOUND")
             initial = (await admin.get(permissions_path)).json()["data"]
             assert set(initial["permissions"]) == ALL_OPERATIONS
             assert (await second_editor.get(permissions_path)).status_code == 403

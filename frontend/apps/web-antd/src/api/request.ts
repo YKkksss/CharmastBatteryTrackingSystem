@@ -10,7 +10,9 @@ import {
 import { message } from 'ant-design-vue';
 
 interface ApiFailure {
+  config?: { showErrorMessage?: boolean };
   response?: {
+    config?: { showErrorMessage?: boolean };
     data?: {
       code?: unknown;
       details?: { missing_permissions?: unknown };
@@ -54,6 +56,7 @@ function createRequestClient() {
       if (config.method && writeMethods.has(config.method.toLowerCase())) {
         const csrf = await authRequestClient.get<{ csrf_token: string }>(
           '/auth/csrf',
+          { showErrorMessage: config.showErrorMessage },
         );
         config.headers['X-CSRF-Token'] = csrf.csrf_token;
       }
@@ -92,7 +95,9 @@ requestClient.addResponseInterceptor({
 });
 requestClient.addResponseInterceptor(
   errorMessageResponseInterceptor((fallback, error) => {
-    if (getHttpStatus(error) !== 401) {
+    const failure = error as ApiFailure | null | undefined;
+    const config = failure?.config ?? failure?.response?.config;
+    if (config?.showErrorMessage !== false && getHttpStatus(error) !== 401) {
       message.error(getApiMessage(error, fallback));
     }
   }),

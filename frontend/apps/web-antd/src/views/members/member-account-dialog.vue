@@ -1,12 +1,13 @@
 <script lang="ts" setup>
 import type { MemberRole, TeamMember } from '#/api/core/members';
 
-import { computed, ref, shallowRef } from 'vue';
+import { computed, onBeforeUnmount, ref, shallowRef } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 
 import {
   Alert,
+  Button,
   Form,
   FormItem,
   InputPassword,
@@ -15,11 +16,12 @@ import {
 } from 'ant-design-vue';
 
 import {
+  getMemberDialogError,
   readMemberPermissions,
   resetMemberPassword,
   updateMemberAccess,
 } from '#/api/core/members';
-import { getApiErrorCode, getApiMessage } from '#/api/request';
+import { getApiErrorCode, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 import { useAuthStore } from '#/store';
@@ -36,6 +38,7 @@ const original = shallowRef<Pick<TeamMember, 'role' | 'status'>>();
 const error = ref('');
 const loading = ref(false);
 const saving = ref(false);
+let controller: AbortController | undefined;
 const dirty = computed(() =>
   mode.value === 'password'
     ? Boolean(password.value)
@@ -63,11 +66,14 @@ const [Dialog, modal] = useVbenModal({
   onCancel: dismiss,
   onClickOutside: dismiss,
   onClosed() {
+    controller?.abort();
+    controller = undefined;
     member.value = undefined;
     password.value = '';
   },
   onConfirm: save,
 });
+onBeforeUnmount(() => controller?.abort());
 const roles = computed(() => [
   { value: 'editor', label: $t('members.role.editor') },
   { value: 'admin', label: $t('members.role.admin') },
@@ -77,7 +83,36 @@ const statuses = computed(() => [
   { value: 'disabled', label: $t('members.status.disabled') },
 ]);
 
-async function open(target: TeamMember, action: 'access' | 'password') {
+async function load() {
+  const target = member.value;
+  if (!target || mode.value !== 'access') return;
+  controller?.abort();
+  const current = new AbortController();
+  controller = current;
+  error.value = '';
+  loading.value = true;
+  try {
+    const result = await readMemberPermissions(target.id, current.signal);
+    if (controller !== current) return;
+    role.value = result.role;
+    status.value = result.status === 'active' ? 'active' : 'disabled';
+    original.value = result;
+    version.value = result.version;
+  } catch (reason) {
+    if (!current.signal.aborted) {
+      error.value = getMemberDialogError(
+        reason,
+        $t('members.account.loadFailed'),
+      );
+    }
+  } finally {
+    if (controller === current) loading.value = false;
+  }
+}
+
+function open(target: TeamMember, action: 'access' | 'password') {
+  controller?.abort();
+  controller = undefined;
   member.value = target;
   mode.value = action;
   role.value = target.role;
@@ -86,23 +121,9 @@ async function open(target: TeamMember, action: 'access' | 'password') {
   version.value = undefined;
   original.value = undefined;
   error.value = '';
-  loading.value = action === 'access';
+  loading.value = false;
   modal.open();
-  if (action === 'password') return;
-  try {
-    const result = await readMemberPermissions(target.id);
-    if (member.value === target && mode.value === action) {
-      role.value = result.role;
-      status.value = result.status === 'active' ? 'active' : 'disabled';
-      original.value = result;
-      version.value = result.version;
-    }
-  } catch (reason) {
-    if (member.value === target)
-      error.value = getApiMessage(reason, $t('members.account.loadFailed'));
-  } finally {
-    if (member.value === target) loading.value = false;
-  }
+  if (action === 'access') void load();
 }
 
 async function save() {
@@ -128,8 +149,15 @@ async function save() {
         version: version.value,
       });
   } catch (reason) {
-    error.value = getApiMessage(reason, $t('members.account.saveFailed'));
-    if (getApiErrorCode(reason) === 'VERSION_MISMATCH') {
+    error.value = getMemberDialogError(
+      reason,
+      $t('members.account.saveFailed'),
+    );
+    if (
+      !updatingPassword &&
+      (getHttpStatus(reason) === 404 ||
+        getApiErrorCode(reason) === 'VERSION_MISMATCH')
+    ) {
       version.value = undefined;
       emit('changed');
     }
@@ -173,9 +201,17 @@ defineExpose({ open });
     <p class="mb-3 text-sm text-muted-foreground">
       {{ member?.username }} · {{ $t('members.account.sessionNotice') }}
     </p>
-    <Alert v-if="error" :message="error" class="mb-4" show-icon type="error" />
+    <Alert v-if="error" :message="error" class="mb-4" show-icon type="error">
+      <template v-if="mode === 'access' && version === undefined" #action>
+        <Button :loading="loading" size="small" @click="load">
+          {{ $t('catalog.reload') }}
+        </Button>
+      </template>
+    </Alert>
     <Form
-      :disabled="loading || saving"
+      :disabled="
+        loading || saving || (mode === 'access' && version === undefined)
+      "
       layout="vertical"
       @submit.prevent="save"
     >

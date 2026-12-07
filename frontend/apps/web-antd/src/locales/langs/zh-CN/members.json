@@ -20,6 +20,8 @@
   "allowed": "允许",
   "assignable": "按成员分配",
   "restricted": "无权限",
+  "managementUnavailable": "当前后台还未提供成员管理接口。请确认后台已更新，再重新加载。",
+  "memberNotFound": "该成员已不存在，请刷新成员列表。",
   "authorization": {
     "title": "权限设置",
     "allMembers": "全员可查看",
@@ -39,7 +41,7 @@
     "saved": "已更新该账号。",
     "passwordSaved": "已重置该账号的密码。",
     "sessionNotice": "保存后，该账号的现有登录会话将失效。",
-    "loadFailed": "无法读取该账号的状态，请重新打开。",
+    "loadFailed": "无法读取该账号的状态，请重新加载。",
     "saveFailed": "无法保存该账号的变更。"
   },
   "role": { "label": "角色", "admin": "管理员", "editor": "维护专员" },
