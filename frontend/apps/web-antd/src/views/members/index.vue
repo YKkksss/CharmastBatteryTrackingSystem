@@ -73,6 +73,43 @@ const { data, error, loading, reload } = useCatalogLoad(
   listMembers,
 );
 const { apply, schedule } = useTableSearch(applyFilters);
+const editorSearch = ref('');
+const editorTerm = ref('');
+const selectedEditor = shallowRef<TeamMember>();
+const { schedule: scheduleEditorSearch, apply: applyEditorSearch } =
+  useTableSearch(() => {
+    editorTerm.value = editorSearch.value.trim().slice(0, 120);
+  });
+const {
+  data: editorPage,
+  error: editorError,
+  loading: loadingEditors,
+  reload: reloadEditors,
+} = useCatalogLoad(
+  computed<MemberQuery | undefined>(() =>
+    canManage.value && activeTab.value === 'roles'
+      ? { page: 1, page_size: 20, q: editorTerm.value, role: 'editor' }
+      : undefined,
+  ),
+  listMembers,
+);
+const noEditors = computed(
+  () =>
+    !editorTerm.value && !loadingEditors.value && editorPage.value?.total === 0,
+);
+const editorOptions = computed(() => {
+  const items = editorPage.value?.items ?? [];
+  const selected = selectedEditor.value;
+  const records =
+    selected && !items.some((item) => item.id === selected.id)
+      ? [selected, ...items]
+      : items;
+  return records.map(({ display_name, id, username }) => ({
+    label:
+      display_name === username ? username : `${display_name} · ${username}`,
+    value: id,
+  }));
+});
 const filtered = computed(() =>
   Boolean(query.value.q || query.value.role || query.value.status),
 );
@@ -139,6 +176,38 @@ function resetFilters() {
 
 function paginate(page: number, size: number) {
   query.value = { ...query.value, page, page_size: size };
+}
+
+function searchEditors(term: string) {
+  editorSearch.value = term;
+  scheduleEditorSearch();
+}
+
+function selectEditor(id: unknown) {
+  if (selectedEditor.value?.id !== id) {
+    selectedEditor.value = editorPage.value?.items.find(
+      (item) => item.id === id,
+    );
+  }
+}
+
+function refreshMembers() {
+  selectedEditor.value = undefined;
+  reload();
+  reloadEditors();
+}
+
+function memberCreated(member: TeamMember) {
+  refreshMembers();
+  if (activeTab.value === 'roles' && member.role === 'editor') {
+    editorSearch.value = '';
+    applyEditorSearch();
+    selectedEditor.value = member;
+  }
+}
+
+function assignPermissions() {
+  if (selectedEditor.value) authorization.value?.open(selectedEditor.value);
 }
 </script>
 
@@ -330,6 +399,62 @@ function paginate(page: number, size: number) {
         <section
           class="overflow-hidden rounded-lg border border-border bg-card"
         >
+          <div class="space-y-3 border-b border-border px-4 py-4">
+            <h2 class="text-base font-semibold">
+              {{ $t('members.assignment.title') }}
+            </h2>
+            <Alert
+              v-if="editorError"
+              :message="editorError"
+              show-icon
+              type="error"
+            >
+              <template #action>
+                <Button size="small" @click="reloadEditors">
+                  {{ $t('catalog.reload') }}
+                </Button>
+              </template>
+            </Alert>
+            <div
+              v-else-if="noEditors"
+              class="flex flex-wrap items-center gap-3"
+            >
+              <span class="text-sm text-muted-foreground">{{
+                $t('members.assignment.empty')
+              }}</span>
+              <Button type="primary" @click="editor?.open()">
+                <template #icon
+                  ><Plus aria-hidden="true" class="size-4"
+                /></template>
+                {{ $t('members.assignment.addEditor') }}
+              </Button>
+            </div>
+            <div v-else class="flex flex-wrap items-center gap-2">
+              <Select
+                :aria-label="$t('members.assignment.selectEditor')"
+                :filter-option="false"
+                :loading="loadingEditors"
+                :options="editorOptions"
+                :placeholder="$t('members.assignment.selectEditor')"
+                :value="selectedEditor?.id"
+                class="w-64 max-w-full"
+                allow-clear
+                show-search
+                @change="selectEditor"
+                @search="searchEditors"
+              />
+              <Button
+                type="primary"
+                :disabled="!selectedEditor"
+                @click="assignPermissions"
+              >
+                <template #icon
+                  ><Settings aria-hidden="true" class="size-4"
+                /></template>
+                {{ $t('members.authorization.title') }}
+              </Button>
+            </div>
+          </div>
           <p class="px-4 py-3 text-sm text-muted-foreground">
             {{ $t('members.roleHelp') }}
           </p>
@@ -363,8 +488,16 @@ function paginate(page: number, size: number) {
         </section>
       </TabPane>
     </Tabs>
-    <CreateMemberDialog v-if="canManage" ref="editor" @created="reload" />
-    <MemberAccountDialog v-if="canManage" ref="account" @changed="reload" />
+    <CreateMemberDialog
+      v-if="canManage"
+      ref="editor"
+      @created="memberCreated"
+    />
+    <MemberAccountDialog
+      v-if="canManage"
+      ref="account"
+      @changed="refreshMembers"
+    />
     <MemberPermissionsDialog v-if="canManage" ref="authorization" />
   </StaffPage>
 </template>

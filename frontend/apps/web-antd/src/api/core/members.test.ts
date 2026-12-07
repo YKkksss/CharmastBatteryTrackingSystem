@@ -4,7 +4,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { requestClient } from '#/api/request';
 
-import { getMemberDialogError, readMemberPermissions } from './members';
+import {
+  getMemberDialogError,
+  listMembers,
+  readMemberPermissions,
+} from './members';
 
 vi.mock('@vben/hooks', () => ({
   useAppConfig: () => ({ apiURL: '/api/v1' }),
@@ -21,7 +25,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('成员弹窗错误反馈', () => {
+describe('成员管理错误反馈', () => {
   it.each([
     {
       body: { code: 'RESOURCE_NOT_FOUND', message: '资源不存在' },
@@ -48,6 +52,24 @@ describe('成员弹窗错误反馈', () => {
       expect(message.error).not.toHaveBeenCalled();
     },
   );
+
+  it('维护专员列表查询失败时由页面显示错误', async () => {
+    const query = {
+      page: 1,
+      page_size: 20,
+      q: 'staff',
+      role: 'editor',
+    } as const;
+    adapter.onGet('/team/users', { params: query }).reply(500);
+
+    await expect(
+      listMembers(query, new AbortController().signal),
+    ).rejects.toMatchObject({
+      response: { status: 500 },
+    });
+
+    expect(message.error).not.toHaveBeenCalled();
+  });
 
   it('保留其他请求的全局错误提示', async () => {
     adapter.onGet(path).reply(404, { message: '资源不存在' });

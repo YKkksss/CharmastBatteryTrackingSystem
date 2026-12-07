@@ -53,6 +53,7 @@ export interface MemberPermissions {
 export function listMembers(query: MemberQuery, signal: AbortSignal) {
   return requestClient.get<MemberPage>('/team/users', {
     params: query,
+    showErrorMessage: false,
     signal,
   });
 }

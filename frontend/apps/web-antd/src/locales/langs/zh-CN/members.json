@@ -16,12 +16,18 @@
   "search": "搜索用户名或展示名称",
   "allRoles": "全部角色",
   "allStatuses": "全部状态",
-  "roleHelp": "所有启用的员工账号都可以查看全部品牌的业务资料。可在成员列表为维护专员设置具体操作权限。",
+  "roleHelp": "所有启用的员工账号都可以查看全部品牌的业务资料。维护专员的操作权限按人分配。",
   "allowed": "允许",
   "assignable": "按成员分配",
   "restricted": "无权限",
   "managementUnavailable": "当前后台还未提供成员管理接口。请确认后台已更新，再重新加载。",
   "memberNotFound": "该成员已不存在，请刷新成员列表。",
+  "assignment": {
+    "title": "分配操作权限",
+    "selectEditor": "选择维护专员",
+    "empty": "当前没有维护专员。",
+    "addEditor": "新增维护专员"
+  },
   "authorization": {
     "title": "权限设置",
     "allMembers": "全员可查看",

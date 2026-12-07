@@ -16,12 +16,18 @@
   "search": "Search username or display name",
   "allRoles": "All roles",
   "allStatuses": "All statuses",
-  "roleHelp": "All active staff can view records for every brand. Assign editor permissions from the member list.",
+  "roleHelp": "All active staff can view records for every brand. Editor permissions are assigned individually.",
   "allowed": "Allowed",
   "assignable": "Assigned per member",
   "restricted": "Restricted",
   "managementUnavailable": "This server does not have the member management endpoint. Check that the server has been updated, then reload.",
   "memberNotFound": "This member no longer exists. Refresh the member list.",
+  "assignment": {
+    "title": "Assign permissions",
+    "selectEditor": "Select an editor",
+    "empty": "There are no editors yet.",
+    "addEditor": "Add an editor"
+  },
   "authorization": {
     "title": "Permissions",
     "allMembers": "Available to all staff",
