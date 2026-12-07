@@ -1,8 +1,8 @@
 import type {
-  ModelImportInput,
   ModelImportIssue,
   ModelImportPreview,
   ModelImportPreviewRow,
+  ModelImportSelection,
 } from '#/api/core/model-import';
 
 export interface ImportProblem {
@@ -41,28 +41,35 @@ export function collectProblems(
   return problems;
 }
 
-export function prepareImport(preview: ModelImportPreview) {
+export function prepareImport(
+  preview: ModelImportPreview,
+  fallbackBrandId?: string,
+) {
   const problems = collectProblems(preview.files, preview.items);
-  const brand = preview.brand_id;
-  if (!brand || problems.length || !preview.items.length) return { problems };
-  const items: ModelImportInput[] = preview.items.map((row) => ({
-    filename: row.filename,
-    sheet: row.sheet,
-    row: row.row,
-    brand_hint: row.brand_hint,
-    factory_model: row.factory_model?.trim() ?? '',
-    brand_model: row.brand_model.trim(),
-    batch_number: row.batch_number,
-    manufacture_month: row.manufacture_month,
-    color_names: row.color_names,
-    color_matches: row.color_matches,
-    existing_model_id: row.existing_model_id,
-    locale: row.locale,
-    basic_info: row.basic_info,
-    content: row.content,
-    template_revision_id: row.template_revision_id,
-  }));
-  return { batch: { brand, items }, problems };
+  if (problems.length || !preview.items.length) return { problems };
+  const items: ModelImportSelection['items'] = [];
+  for (const row of preview.items) {
+    if (!row.brand_id) return { problems };
+    items.push({
+      filename: row.filename,
+      sheet: row.sheet,
+      row: row.row,
+      brand_id: row.brand_id,
+      brand_hint: row.brand_hint,
+      factory_model: row.factory_model?.trim() ?? '',
+      brand_model: row.brand_model.trim(),
+      batch_number: row.batch_number,
+      manufacture_month: row.manufacture_month,
+      color_names: row.color_names,
+      color_matches: row.color_matches,
+      existing_model_id: row.existing_model_id,
+      locale: row.locale,
+      basic_info: row.basic_info,
+      content: row.content,
+      template_revision_id: row.template_revision_id,
+    });
+  }
+  return { batch: { fallback_brand_id: fallbackBrandId, items }, problems };
 }
 
 export function fileIssue(file: File, files: File[]) {

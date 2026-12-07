@@ -17,6 +17,9 @@ function preview(): ModelImportPreview {
         filename: '产品.xlsx',
         sheet: '产品信息录入表',
         row: 5,
+        brand_id: 'veger',
+        brand_name: 'VEGER',
+        brand_source: 'workbook',
         brand_model: ' V009 ',
         brand_hint: 'VEGER',
         batch_number: '00067-A',
@@ -41,10 +44,11 @@ function preview(): ModelImportPreview {
 describe('型号 Excel 整批导入', () => {
   it('保留品牌、原始批号、制造年月和同一型号的全部颜色', () => {
     const result = prepareImport(preview());
-    expect(result.batch?.brand).toBe('veger');
+    expect(result.batch?.fallback_brand_id).toBeUndefined();
     expect(result.batch?.items).toMatchObject([
       {
         brand_model: 'V009',
+        brand_id: 'veger',
         brand_hint: 'VEGER',
         batch_number: '00067-A',
         manufacture_month: '2026-12',
@@ -53,6 +57,29 @@ describe('型号 Excel 整批导入', () => {
         basic_info: { rated_voltage: '3.7V' },
       },
     ]);
+  });
+  it('一次确认包含表内品牌与默认品牌的工作表，保留各自归属', () => {
+    const input = preview();
+    input.brand_id = null;
+    input.items.push({
+      ...input.items[0]!,
+      filename: '无品牌.xlsx',
+      brand_id: 'charmast',
+      brand_hint: undefined,
+      brand_name: 'Charmast',
+      brand_source: 'fallback',
+    });
+    const { batch, problems } = prepareImport(input, 'charmast');
+    expect(problems).toEqual([]);
+    expect(batch?.fallback_brand_id).toBe('charmast');
+    expect(batch?.items).toMatchObject([
+      { brand_id: 'veger', brand_hint: 'VEGER' },
+      { brand_id: 'charmast', filename: '无品牌.xlsx' },
+    ]);
+    const payload = JSON.parse(JSON.stringify(batch));
+    expect(payload.items[1]).not.toHaveProperty('brand_hint');
+    expect(payload.items[1]).not.toHaveProperty('brand_name');
+    expect(payload.items[1]).not.toHaveProperty('brand_source');
   });
   it('颜色留空时不补默认色，原表批号及年月仍提交给服务端', () => {
     const input = preview();
@@ -141,9 +168,8 @@ describe('型号 Excel 整批导入', () => {
   });
   it('没有品牌或产品工作表时不能提交', () => {
     const input = preview();
-    input.brand_id = null;
+    input.items[0]!.brand_id = null;
     expect(prepareImport(input).batch).toBeUndefined();
-    input.brand_id = 'veger';
     input.items = [];
     expect(prepareImport(input).batch).toBeUndefined();
   });

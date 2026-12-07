@@ -17,7 +17,7 @@ interface ModelImportSource {
 export interface ModelImportInput extends ModelImportSource {
   basic_info: BatchBasicInfo;
   batch_number: string;
-  brand_hint?: string;
+  brand_hint?: null | string;
   brand_model: string;
   color_matches?: { name: string; variant_id: null | string }[];
   color_names: string[];
@@ -37,6 +37,9 @@ export interface ModelImportIssue extends ModelImportSource {
 
 export interface ModelImportPreviewRow extends ModelImportInput {
   attachments?: BatchAttachment[];
+  brand_id?: null | string;
+  brand_name?: null | string;
+  brand_source?: 'fallback' | 'workbook' | null;
   errors: string[];
   planned_batch_count?: number;
   review_fields?: { cell: string; label: string; value: string }[];
@@ -55,9 +58,15 @@ export interface ModelImportPreview {
   template?: ModelImportTemplate;
 }
 
+export interface ModelImportSelection {
+  fallback_brand_id?: string;
+  items: (ModelImportInput & { brand_id: string })[];
+}
+
 interface ModelImportResult {
   items: (ModelImportSource & {
     batch_ids: string[];
+    brand_id: string;
     brand_model: string;
     factory_model: string;
     model_id: string;
@@ -70,9 +79,10 @@ const importPath = (brandId: string) =>
   `/brands/${encodeURIComponent(brandId)}/models/import`;
 
 export const modelImportApi = {
-  preview(files: File[], signal: AbortSignal) {
+  preview(files: File[], signal: AbortSignal, fallbackBrandId?: string) {
     const form = new FormData();
     for (const file of files) form.append('files', file);
+    if (fallbackBrandId) form.append('fallback_brand_id', fallbackBrandId);
     return requestClient.post<ModelImportPreview>(
       '/models/import-preview',
       form,
@@ -90,12 +100,11 @@ export const modelImportApi = {
       { signal, timeout: 60_000 },
     );
   },
-  save(brandId: string, items: ModelImportInput[], key: string) {
-    return requestClient.post<ModelImportResult>(
-      importPath(brandId),
-      { items },
-      { headers: { 'Idempotency-Key': key }, timeout: 120_000 },
-    );
+  save(selection: ModelImportSelection, key: string) {
+    return requestClient.post<ModelImportResult>('/models/import', selection, {
+      headers: { 'Idempotency-Key': key },
+      timeout: 120_000,
+    });
   },
 };
 

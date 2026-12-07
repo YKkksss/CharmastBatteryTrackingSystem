@@ -228,7 +228,7 @@ function resetSearch() {
   navigate('', '', 1, pageSize.value, '');
 }
 
-function onImported(brandId: string) {
+function onImported(brandId?: string) {
   const target = brands.value?.find((item) => item.id === brandId);
   const next = allBrands.value ? '' : (target?.code ?? '');
   search.value = '';
@@ -578,6 +578,9 @@ async function confirmDelete() {
     <ModelImportDialog
       v-if="canCreate"
       ref="modelImport"
+      :brand-options="
+        modelCreationBrandOptions.filter((option) => !option.disabled)
+      "
       @imported="onImported"
     />
     <ModelDetailsDrawer ref="modelDetails" @change="reload" />

@@ -33,8 +33,12 @@ def item(filename, row, factory_model, brand_model):
     }
 
 
-def confirmed(row):
-    preview_fields = {"warnings", "errors", "attachments", "review_fields", "planned_batch_count"}
+def confirmed(row, *, all_brands=False):
+    preview_fields = {
+        "warnings", "errors", "attachments", "review_fields", "planned_batch_count", "brand_name", "brand_source",
+    }
+    if not all_brands:
+        preview_fields.add("brand_id")
     return {key: value for key, value in row.items() if key not in preview_fields}
 
 
@@ -167,7 +171,8 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             second["C4"] = "charmast"
             second["C5"] = "V101"
             mixed = await preview()
-            assert not mixed.get("brand_id") and all("多个品牌" in r["errors"][0] for r in mixed["items"])
+            assert not mixed.get("brand_id") and all(not row["errors"] for row in mixed["items"])
+            assert [row["brand_id"] for row in mixed["items"]] == [brand["id"], other["id"]]
             second["C4"] = "veger"
             second["C5"] = None
             second["C6"] = "0077"
@@ -241,6 +246,154 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             new_uk, = new_content["content"]["custom_sections"]
             assert [item["value"] for item in new_uk["fields"]] == ["UK updated", "London", "uk@example.org"]
             assert (await response_data(await client.get(f"{models}/{model_id}/draft/content"))) == saved
+
+    run(check())
+
+
+def test_import_applies_fallback_per_worksheet_and_commits_multiple_brands(database_dsn):
+    workbook = product_workbook("红色")
+    blank_brand = workbook.copy_worksheet(workbook.active)
+    blank_brand["C2"], blank_brand["C3"] = None, "M-02"
+    missing_brand = product_workbook("蓝色/黑色")
+    missing_brand.active.delete_rows(2)
+    files = [
+        ("files", ("mixed.xlsx", workbook_bytes(workbook))),
+        ("files", ("no-brand.xlsx", workbook_bytes(missing_brand))),
+    ]
+    path = "/api/v1/models/import"
+
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            explicit = await brand_row(client, "charmast")
+            fallback = await brand_row(client, "veger")
+            missing = await response_data(await client.post(f"{path}-preview", files=files))
+            assert not missing["items"][0]["errors"]
+            assert all(row["errors"] for row in missing["items"][1:])
+
+            selection = {"fallback_brand_id": fallback["id"]}
+            preview = await response_data(await client.post(f"{path}-preview", files=files, data=selection))
+            assert not preview.get("brand_id") and not preview["files"]
+            assert [(row["filename"], row["sheet"]) for row in preview["items"]] == [
+                ("mixed.xlsx", workbook.active.title), ("mixed.xlsx", blank_brand.title),
+                ("no-brand.xlsx", missing_brand.active.title),
+            ]
+            assert [(row["brand_id"], row["brand_name"], row["brand_source"]) for row in preview["items"]] == [
+                (explicit["id"], explicit["internal_name"], "workbook"),
+                (fallback["id"], fallback["internal_name"], "fallback"),
+                (fallback["id"], fallback["internal_name"], "fallback"),
+            ]
+            assert all(not row["errors"] for row in preview["items"])
+            assert preview["items"][0]["brand_hint"].casefold() == "charmast"
+            assert all(not row.get("brand_hint") for row in preview["items"][1:])
+            selection["items"] = [confirmed(row, all_brands=True) for row in preview["items"]]
+
+            headers = {"Idempotency-Key": uuid4().hex}
+            imported = await response_data(await client.post(path, json=selection, headers=headers), 201)
+            assert imported["total"] == 3
+            assert await response_data(await client.post(path, json=selection, headers=headers), 201) == imported
+            assert [(row["brand_id"], row["brand_model"], len(row["batch_ids"])) for row in imported["items"]] == [
+                (explicit["id"], "M-01", 1), (fallback["id"], "M-02", 1), (fallback["id"], "M-01", 2),
+            ]
+            assert len({row["model_id"] for row in imported["items"]}) == 3
+            for brand, expected_models, expected_batches in [(explicit, 1, 1), (fallback, 2, 3)]:
+                assert (await response_data(await client.get(f"{BRANDS}/{brand['id']}/models")))["total"] == expected_models
+                assert (await response_data(await client.get(f"{BRANDS}/{brand['id']}/batches")))["total"] == expected_batches
+
+    run(check())
+
+
+def test_import_respects_explicit_brand_errors_and_uses_only_active_fallback(database_dsn):
+    path = "/api/v1/models/import"
+
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            explicit = await brand_row(client, "charmast")
+            fallback = await brand_row(client, "veger")
+            with psycopg.connect(database_dsn) as connection:
+                connection.execute(
+                    "UPDATE public.brand_workspaces SET internal_name = 'Duplicate Alias' WHERE code IN ('coowisty', 'orfeika')",
+                )
+            workbook = product_workbook(None)
+            for name, brand in (("空白", None), ("错误", "UNKNOWN_BRAND"), ("歧义", "Duplicate Alias")):
+                sheet = workbook.copy_worksheet(workbook.active)
+                sheet.title, sheet["C2"], sheet["C3"] = name, brand, name + "-SKU"
+            files = {"files": ("brands.xlsx", workbook_bytes(workbook))}
+            invalid = await client.post(f"{path}-preview", files=files, data={"fallback_brand_id": "invalid"})
+            assert invalid.status_code == 422
+
+            preview = await response_data(await client.post(
+                f"{path}-preview", files=files, data={"fallback_brand_id": fallback["id"]},
+            ))
+            named, blank, unknown, ambiguous = preview["items"]
+            assert named["brand_id"] == explicit["id"] and not named["errors"]
+            assert blank["brand_id"] == fallback["id"] and not blank["errors"]
+            assert not unknown.get("brand_id") and any("UNKNOWN_BRAND" in error for error in unknown["errors"])
+            assert not ambiguous.get("brand_id") and any("多个品牌" in error for error in ambiguous["errors"])
+
+            with psycopg.connect(database_dsn) as connection:
+                connection.execute("UPDATE public.brand_workspaces SET status = 'archived' WHERE id = %s", (fallback["id"],))
+            rejected = await client.post(
+                path, json={"fallback_brand_id": fallback["id"], "items": [confirmed(blank, all_brands=True)]},
+                headers={"Idempotency-Key": uuid4().hex},
+            )
+            assert rejected.status_code == 409 and rejected.json()["code"] == "MODEL_IMPORT_INVALID"
+            for invalid_id in (fallback["id"], str(uuid4())):
+                preview = await response_data(await client.post(
+                    f"{path}-preview", files=files, data={"fallback_brand_id": invalid_id},
+                ))
+                named, blank, *_ = preview["items"]
+                assert named["brand_id"] == explicit["id"] and not named["errors"]
+                assert not blank.get("brand_id") and blank["errors"]
+            result = await response_data(await client.post(
+                path, json={"fallback_brand_id": fallback["id"], "items": [confirmed(named, all_brands=True)]},
+                headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            assert result["items"][0]["brand_id"] == explicit["id"]
+
+    run(check())
+
+
+def test_multibrand_import_rechecks_assignment_and_rolls_back_all_writes(database_dsn, monkeypatch):
+    path = "/api/v1/models/import"
+
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brands = [await brand_row(client, code) for code in ("charmast", "veger")]
+            workbook = product_workbook("白色")
+            second = workbook.copy_worksheet(workbook.active)
+            second["C2"] = None
+            selection = {"fallback_brand_id": brands[1]["id"]}
+            preview = await response_data(await client.post(
+                f"{path}-preview", files={"files": ("both.xlsx", workbook_bytes(workbook))}, data=selection,
+            ))
+            selection["items"] = [confirmed(row, all_brands=True) for row in preview["items"]]
+            headers = {"Idempotency-Key": uuid4().hex}
+            stale = {**selection, "fallback_brand_id": brands[0]["id"]}
+            rejected = await client.post(path, json=stale, headers=headers)
+            assert rejected.status_code == 409 and rejected.json()["code"] == "MODEL_IMPORT_INVALID"
+            issue, = rejected.json()["details"]["items"]
+            assert issue["sheet"] == second.title
+
+            inserted = []
+            insert_entry = model_import_routes.insert_entry
+
+            async def insert_with_failure(connection, entry, brand_id, *args, **kwargs):
+                if entry == model_import_routes.MODEL:
+                    if inserted:
+                        raise ApiError(409, "MODEL_IMPORT_INVALID", "第二个品牌保存失败")
+                    inserted.append(brand_id)
+                return await insert_entry(connection, entry, brand_id, *args, **kwargs)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(model_import_routes, "insert_entry", insert_with_failure)
+                failed = await client.post(path, json=selection, headers=headers)
+            assert failed.status_code == 409 and len(inserted) == 1
+            for brand in brands:
+                for endpoint in ("models", "batches"):
+                    assert (await response_data(await client.get(f"{BRANDS}/{brand['id']}/{endpoint}")))["total"] == 0
+
+            imported = await response_data(await client.post(path, json=selection, headers=headers), 201)
+            assert imported["total"] == 2
 
     run(check())
 

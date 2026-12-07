@@ -95,9 +95,13 @@ def match_field(key: str, aliases: dict[str, tuple[str, ...]]) -> str | None:
     return next((field for field, options in aliases.items() if key in options), None)
 
 
-def required_import_errors(item: dict, cells: dict[str, str] | None = None) -> list[str]:
+def required_import_errors(
+    item: dict, cells: dict[str, str] | None = None, *, require_brand: bool = True,
+) -> list[str]:
     errors = []
     for key, label in REQUIRED_FIELDS.items():
+        if key == "brand_hint" and not require_brand:
+            continue
         value = item.get(key)
         if isinstance(value, str) and value.strip():
             continue
@@ -291,7 +295,7 @@ class ModelDraft:
         elif previous["value"] != value:
             self.preserve(label, value, coordinate, "与同一工作表中的另一处填写值不同")
 
-    def export(self, filename: str) -> dict:
+    def export(self, filename: str, *, require_brand: bool) -> dict:
         if len(self.pending) > 40:
             raise WorkbookImportError(f"工作表「{self.sheet}」的待核对字段过多，请分开整理。")
         content = {"sections": self.sections}
@@ -329,7 +333,7 @@ class ModelDraft:
             "model_cell": self.model_cell,
             **({"brand_hint": self.brand_hint} if self.brand_hint else {}),
         }
-        self.errors.extend(required_import_errors(item, self.cells))
+        self.errors.extend(required_import_errors(item, self.cells, require_brand=require_brand))
         return item
 
 
@@ -433,7 +437,7 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
         draft.preserve(label, value, coordinate, "暂无确定的系统字段")
 
 
-def parse_sheet(sheet, filename: str) -> dict | None:
+def parse_sheet(sheet, filename: str, *, require_brand: bool = True) -> dict | None:
     if sheet.sheet_state != "visible":
         return None
     rows = sheet.iter_rows(min_col=1, max_col=3, max_row=MAX_SHEET_ROWS)
@@ -493,10 +497,10 @@ def parse_sheet(sheet, filename: str) -> dict | None:
                 import_value(draft, section_group, label, value, coordinate)
     for identity in batch_identity:
         draft.set_batch(*identity)
-    return draft.export(filename) if used or draft.model_cell else None
+    return draft.export(filename, require_brand=require_brand) if used or draft.model_cell else None
 
 
-def parse_model_workbook(data: bytes, filename: str) -> list[dict]:
+def parse_model_workbook(data: bytes, filename: str, *, require_brand: bool = True) -> list[dict]:
     if not filename.casefold().endswith(".xlsx"):
         raise WorkbookImportError("请选择 .xlsx 格式的 Excel 文件。")
     try:
@@ -505,7 +509,10 @@ def parse_model_workbook(data: bytes, filename: str) -> list[dict]:
         try:
             if len(workbook.worksheets) > MAX_SHEETS:
                 raise WorkbookImportError("Excel 工作表数量超过限制。")
-            candidates = [candidate for sheet in workbook.worksheets if (candidate := parse_sheet(sheet, filename))]
+            candidates = [
+                candidate for sheet in workbook.worksheets
+                if (candidate := parse_sheet(sheet, filename, require_brand=require_brand))
+            ]
         finally:
             workbook.close()
     except WorkbookImportError:

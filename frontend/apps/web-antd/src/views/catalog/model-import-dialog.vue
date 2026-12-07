@@ -23,6 +23,7 @@ import {
   Button,
   message,
   Modal,
+  Select,
   Spin,
   Tag,
   UploadDragger,
@@ -48,11 +49,14 @@ import {
 import ModelImportDetails from './model-import-details.vue';
 import ModelImportReview from './model-import-review.vue';
 
-const emit = defineEmits<{ imported: [brandId: string] }>();
+defineProps<{ brandOptions: { label: string; value: string }[] }>();
+
+const emit = defineEmits<{ imported: [brandId?: string] }>();
 const templateName = '欧盟电池法信息导入模板-空白版.xlsx';
 const templateUrl = `${import.meta.env.BASE_URL}templates/${templateName}`;
 const opened = ref(false);
 const files = shallowRef<File[]>([]);
+const fallbackBrandId = ref<string>();
 const preview = shallowRef<ModelImportPreview>();
 const reviewPanel = ref<HTMLElement>();
 const conflicts = shallowRef<ImportProblem[]>([]);
@@ -64,7 +68,7 @@ const failure = ref('');
 const retry = ref(0);
 const { idempotencyKey, reset } = useCatalogEditor();
 const prepared = computed(
-  () => preview.value && prepareImport(preview.value),
+  () => preview.value && prepareImport(preview.value, fallbackBrandId.value),
 );
 const localProblems = computed(() => {
   const problems: ImportProblem[] = [];
@@ -93,6 +97,7 @@ const { data: layout } = useCatalogLoad(
 function close() {
   opened.value = false;
   files.value = [];
+  fallbackBrandId.value = undefined;
   showProblems.value = false;
   reset();
 }
@@ -117,8 +122,8 @@ function removeFile(index: number) {
 }
 
 watch(
-  [files, retry],
-  ([current], _, onCleanup) => {
+  [files, fallbackBrandId, retry],
+  ([current, selectedBrandId], _, onCleanup) => {
     preview.value = undefined;
     conflicts.value = [];
     failure.value = '';
@@ -136,13 +141,17 @@ watch(
     checking.value = true;
     const timer = setTimeout(async () => {
       try {
-        const result = await modelImportApi.preview(current, request.signal);
+        const result = await modelImportApi.preview(
+          current,
+          request.signal,
+          selectedBrandId,
+        );
         if (request.signal.aborted) return;
         preview.value = result;
         if (problems.value.length) showProblems.value = true;
         else if (!result.items.length)
           failure.value = $t('model-import.noModels');
-        else if (!result.brand_id)
+        else if (!prepared.value?.batch)
           failure.value = $t('model-import.unresolvedBrand');
         else {
           await nextTick();
@@ -174,11 +183,7 @@ async function submit() {
   saving.value = true;
   failure.value = '';
   try {
-    const result = await modelImportApi.save(
-      batch.brand,
-      batch.items,
-      idempotencyKey(batch),
-    );
+    const result = await modelImportApi.save(batch, idempotencyKey(batch));
     const batches = result.items.reduce(
       (sum, item) => sum + item.batch_ids.length,
       0,
@@ -191,8 +196,12 @@ async function submit() {
         batches,
       }),
     );
+    const importedBrands = new Set(result.items.map((item) => item.brand_id));
     close();
-    emit('imported', batch.brand);
+    emit(
+      'imported',
+      importedBrands.size === 1 ? result.items[0]?.brand_id : undefined,
+    );
   } catch (reason) {
     const issues = modelImportConflicts(reason);
     if (issues?.length) {
@@ -247,6 +256,27 @@ defineExpose({ open });
           </h3>
           <p class="mb-0 mt-1 text-sm text-muted-foreground">
             {{ $t('model-import.intro') }}
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <label for="model-import-fallback-brand" class="text-sm font-medium">
+            {{ $t('model-import.defaultBrand') }}
+          </label>
+          <Select
+            id="model-import-fallback-brand"
+            v-model:value="fallbackBrandId"
+            class="w-40"
+            aria-describedby="model-import-fallback-brand-help"
+            :disabled="saving"
+            :options="brandOptions"
+            :placeholder="$t('model-import.selectDefaultBrand')"
+            allow-clear
+          />
+          <p
+            id="model-import-fallback-brand-help"
+            class="m-0 min-w-48 flex-1 text-sm text-muted-foreground"
+          >
+            {{ $t('model-import.defaultBrandHelp') }}
           </p>
         </div>
         <UploadDragger
@@ -359,12 +389,25 @@ defineExpose({ open });
                       v-if="row.factory_model"
                       class="font-normal text-muted-foreground"
                       >{{ $t('catalog.factoryModel') }}
-                      {{ row.factory_model }}</span>
+                      {{ row.factory_model }}</span
+                    >
                   </div>
                   <div class="break-all text-xs text-muted-foreground">
                     {{ row.filename }} / {{ row.sheet }}
                   </div>
                   <div class="flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                    <span v-if="row.brand_name" class="wrap-anywhere">
+                      <span class="me-1 text-muted-foreground">{{
+                        $t('catalog.brand')
+                      }}</span>
+                      {{ row.brand_name }}
+                      <Tag
+                        v-if="row.brand_source === 'fallback'"
+                        class="ms-1 me-0"
+                      >
+                        {{ $t('model-import.defaultBrand') }}
+                      </Tag>
+                    </span>
                     <span class="wrap-anywhere">
                       <span class="me-1 text-muted-foreground">{{
                         $t('catalog.batchCode')

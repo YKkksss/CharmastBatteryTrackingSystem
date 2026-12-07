@@ -1,9 +1,10 @@
 from collections import Counter, defaultdict
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
+from functools import partial
 from hashlib import sha256
 from pathlib import PureWindowsPath
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypeVar
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request
@@ -86,6 +87,19 @@ class ModelImportSelection(EntryInput):
         return self
 
 
+class AssignedModelImportItem(ModelImportItem):
+    brand_id: UUID
+    template_revision_id: None = Field(default=None, exclude=True)
+
+
+class GlobalModelImportSelection(EntryInput):
+    fallback_brand_id: UUID | None = None
+    items: Annotated[list[AssignedModelImportItem], Field(min_length=1, max_length=MAX_ITEMS)]
+
+
+Selection = TypeVar("Selection", ModelImportSelection, GlobalModelImportSelection)
+
+
 async def bounded_body(request: Request, limit: int, message: str) -> AsyncGenerator[bytes, None]:
     length = 0
     async for chunk in request.stream():
@@ -95,7 +109,7 @@ async def bounded_body(request: Request, limit: int, message: str) -> AsyncGener
         yield chunk
 
 
-async def read_selection(request: Request) -> ModelImportSelection:
+async def read_selection(request: Request, schema: type[Selection]) -> Selection:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
         raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "型号导入确认需要 JSON 格式。")
@@ -103,7 +117,7 @@ async def read_selection(request: Request) -> ModelImportSelection:
     async for chunk in bounded_body(request, MAX_SELECTION_BYTES, "型号资料超过 12 MiB，请分批导入。"):
         data.extend(chunk)
     try:
-        return ModelImportSelection.model_validate_json(data)
+        return schema.model_validate_json(data)
     except ValidationError:
         raise ApiError(422, "VALIDATION_FAILED", "请核对预检后的型号资料并重新选择要导入的行。") from None
 
@@ -112,7 +126,21 @@ def parsed_item(row: dict) -> ModelImportItem:
     return ModelImportItem.model_validate({key: value for key, value in row.items() if key in ModelImportItem.model_fields})
 
 
-async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImportItem], list[dict], UUID | None]:
+def form_uuid(form, field_name: str, label: str) -> UUID | None:
+    values = form.getlist(field_name)
+    if not values:
+        return None
+    try:
+        if len(values) != 1 or not isinstance(values[0], str):
+            raise ValueError
+        return UUID(values[0])
+    except ValueError:
+        raise ApiError(422, "VALIDATION_FAILED", f"所选{label}标识无效。") from None
+
+
+async def read_workbooks(
+    request: Request, *, global_import: bool,
+) -> tuple[list[dict], list[ModelImportItem], list[dict], UUID | None]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "multipart/form-data":
         raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "请上传 .xlsx 文件。")
@@ -129,16 +157,12 @@ async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImport
     errors: list[dict] = []
     seen: set[str] = set()
     try:
-        template_fields = form.getlist("template_id")
-        template_id = None
-        if template_fields:
-            try:
-                if len(template_fields) != 1 or not isinstance(template_fields[0], str):
-                    raise ValueError
-                template_id = UUID(template_fields[0])
-            except ValueError:
-                raise ApiError(422, "VALIDATION_FAILED", "所选产品资料模板标识无效。") from None
-        files = [(name, file) for name, file in form.multi_items() if name != "template_id"]
+        if global_import and "template_id" in form:
+            raise ApiError(422, "VALIDATION_FAILED", "使用产品资料模板前请选择品牌。")
+        option = "fallback_brand_id" if global_import else "template_id"
+        selected_id = form_uuid(form, option, "默认品牌" if global_import else "产品资料模板")
+        files = [(name, file) for name, file in form.multi_items() if name != option]
+        parse = partial(parse_model_workbook, require_brand=False) if global_import else parse_model_workbook
         if not files or any(name != "files" or not isinstance(file, UploadFile) for name, file in files):
             raise ApiError(422, "INVALID_MODEL_IMPORT_FILES", "请在 files 字段上传 Excel 文件。")
         if sum(file.size or 0 for _, file in files) > MAX_UPLOAD_BYTES:
@@ -158,7 +182,7 @@ async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImport
                     data = await file.read(MAX_FILE_BYTES + 1)
                     if len(data) > MAX_FILE_BYTES:
                         raise ValueError("单份文件超过 10 MiB，请分批导入。")
-                    parsed = await run_in_threadpool(parse_model_workbook, data, filename)
+                    parsed = await run_in_threadpool(parse, data, filename)
                     if len(rows) + len(parsed) > MAX_ITEMS:
                         raise ApiError(413, "MODEL_IMPORT_LIMIT_EXCEEDED", f"本次最多预检 {MAX_ITEMS} 个型号，请分批导入。")
                     file_items = [parsed_item(row) for row in parsed]
@@ -168,52 +192,52 @@ async def read_workbooks(request: Request) -> tuple[list[dict], list[ModelImport
                     errors.append({"filename": filename, "error": "表内资料或来源信息超出可解析范围。"})
                 except ValueError as exc:
                     errors.append({"filename": filename, "error": str(exc)})
-        return rows, items, errors, template_id
+        return rows, items, errors, selected_id
     finally:
         await form.close()
 
 
-async def active_brand_names(connection) -> dict[str, set[UUID]]:
+@dataclass
+class ImportBrands:
+    names: dict[str, set[UUID]] = field(default_factory=dict)
+    labels: dict[UUID, str] = field(default_factory=dict)
+
+
+async def active_import_brands(connection) -> ImportBrands:
     result = await connection.execute(f"""
         SELECT b.id, b.code, b.internal_name, r.source_data #>> '{{theme,public_brand_name}}',
                draft.source_data #>> '{{theme,public_brand_name}}'
         {BRAND_RELATIONS}
         WHERE b.status = 'active' AND b.deleted_at IS NULL
     """)
-    names: dict[str, set[UUID]] = {}
-    for brand_id, *aliases in await result.fetchall():
-        for alias in aliases:
+    brands = ImportBrands()
+    for brand_id, code, name, *aliases in await result.fetchall():
+        brands.labels[brand_id] = name
+        for alias in (code, name, *aliases):
             if alias:
-                names.setdefault(key_text(alias), set()).add(brand_id)
-    return names
+                brands.names.setdefault(key_text(alias), set()).add(brand_id)
+    return brands
 
 
-def resolve_import_brand(rows: list[dict], names: dict[str, set[UUID]]) -> UUID | None:
-    matches = set()
-    unresolved = False
-    for row in rows:
-        errors = row.setdefault("errors", [])
-        hint = row.get("brand_hint")
-        key = row.get("brand_cell") or "品牌"
-        ids = names.get(key_text(hint), set()) if hint else set()
+def resolve_import_brand(
+    brands: ImportBrands, hint: str | None, fallback_id: UUID | None, *, cell: str = "品牌",
+) -> tuple[UUID | None, Literal["workbook", "fallback"] | None, str | None]:
+    if hint and hint.strip():
+        ids = brands.names.get(key_text(hint), set())
         if len(ids) == 1:
-            matches.update(ids)
-            continue
-        unresolved = True
-        if not hint:
-            continue
+            return next(iter(ids)), "workbook", None
         if not ids:
-            errors.append(f"{key}「{hint}」未匹配到启用的品牌，请核对品牌名称或代码。")
-        else:
-            errors.append(f"{key}「{hint}」匹配多个品牌，请在表格中填写准确的品牌代码后重新上传。")
-    if len(matches) > 1:
-        for row in rows:
-            row["errors"].append("同次导入包含多个品牌，请按品牌分开导入。")
-    return next(iter(matches)) if len(matches) == 1 and not unresolved else None
+            return None, None, f"{cell}「{hint}」未匹配到启用的品牌，请核对品牌名称或代码。"
+        return None, None, f"{cell}「{hint}」匹配多个品牌，请在表格中填写准确的品牌代码后重新上传。"
+    if fallback_id is None:
+        return None, None, f"{cell} 请填写品牌或选择默认品牌。"
+    if fallback_id not in brands.labels:
+        return None, None, f"{cell} 未填写品牌，所选默认品牌已停用或不存在，请重新选择。"
+    return fallback_id, "fallback", None
 
 
-def import_identity_errors(item: ModelImportItem) -> list[str]:
-    errors = required_import_errors(item.model_dump())
+def import_identity_errors(item: ModelImportItem, *, require_brand: bool = True) -> list[str]:
+    errors = required_import_errors(item.model_dump(), require_brand=require_brand)
     if item.batch_number:
         try:
             IDENTITY_TEXT.validate_python(item.batch_number)
@@ -336,17 +360,18 @@ class ValidImport:
 async def validate_items(
     connection, brand_id: UUID | None, items: list[ModelImportItem], template_id: UUID | None = None,
     *, preview: list[dict] | None = None, names: dict[str, set[UUID]] | None = None,
+    require_brand: bool = True, source_counts: Counter | None = None,
 ) -> tuple[list[dict], list[ValidImport]]:
     counts = Counter(key_text(item.brand_model) for item in items if item.brand_model)
-    sources = Counter((item.filename, item.sheet, item.row) for item in items)
+    sources = source_counts if source_counts is not None else Counter((item.filename, item.sheet, item.row) for item in items)
     catalog = await read_import_catalog(connection, brand_id, items)
     if names is None and any(item.brand_hint for item in items):
-        names = await active_brand_names(connection)
+        names = (await active_import_brands(connection)).names
     findings: list[dict] = []
     valid: list[ValidImport] = []
     for index, item in enumerate(items):
         source = preview[index] if preview is not None else {}
-        errors = list(source.get("errors", [])) if preview is not None else import_identity_errors(item)
+        errors = list(source.get("errors", [])) if preview is not None else import_identity_errors(item, require_brand=require_brand)
         model_cell = source.get("model_cell") or f"C{item.row}"
         if brand_id and item.brand_hint and brand_id not in (names or {}).get(key_text(item.brand_hint), set()):
             errors.append(f"{source.get('brand_cell') or '品牌'}「{item.brand_hint}」与所选品牌不一致，请核对表内品牌或重新选择。")
@@ -398,6 +423,32 @@ async def validate_items(
     return findings, valid
 
 
+async def validate_import_groups(
+    connection, items: list[ModelImportItem], brand_ids: list[UUID | None], brands: ImportBrands,
+    *, preview: list[dict] | None = None,
+) -> tuple[list[dict], dict[int, ValidImport]]:
+    groups: dict[UUID, list[int]] = defaultdict(list)
+    findings = []
+    validated = {}
+    for index, (item, brand_id) in enumerate(zip(items, brand_ids, strict=True)):
+        errors = list(preview[index].get("errors", [])) if preview is not None else []
+        findings.append({**item.source(), "errors": errors})
+        if brand_id is not None:
+            groups[brand_id].append(index)
+    source_counts = Counter((item.filename, item.sheet, item.row) for item in items)
+    for brand_id, indexes in groups.items():
+        group_findings, group_validated = await validate_items(
+            connection, brand_id, [items[index] for index in indexes],
+            preview=[preview[index] for index in indexes] if preview is not None else None,
+            names=brands.names, require_brand=False, source_counts=source_counts,
+        )
+        for index, finding in zip(indexes, group_findings, strict=True):
+            findings[index] = finding
+        if len(group_validated) == len(indexes):
+            validated.update(zip(indexes, group_validated, strict=True))
+    return findings, validated
+
+
 async def selected_import_template(connection, brand_id: UUID, body: ModelImportSelection) -> dict | None:
     revision_id = body.items[0].template_revision_id
     if revision_id is None:
@@ -419,29 +470,39 @@ async def post_model_import_preview(request: Request, brand_id: UUID, _session: 
 
 
 async def preview_workbooks(request: Request, brand_id: UUID | None):
-    rows, items, files, template_id = await read_workbooks(request)
+    rows, items, files, selected_id = await read_workbooks(request, global_import=brand_id is None)
+    data = {"files": files}
     async with brand_connection(request) as connection:
-        data = {"files": files}
-        names = await active_brand_names(connection)
+        brands = await active_import_brands(connection)
         if brand_id is None:
-            if template_id is not None:
-                raise ApiError(422, "VALIDATION_FAILED", "使用产品资料模板前请选择品牌。")
-            brand_id = resolve_import_brand(rows, names)
-        if brand_id is not None:
+            brand_ids = []
+            for row in rows:
+                resolved, source, error = resolve_import_brand(
+                    brands, row.get("brand_hint"), selected_id, cell=row.get("brand_cell") or "品牌",
+                )
+                brand_ids.append(resolved)
+                if error:
+                    row.setdefault("errors", []).append(error)
+                else:
+                    row.update(brand_id=resolved, brand_name=brands.labels[resolved], brand_source=source)
+            findings, _ = await validate_import_groups(connection, items, brand_ids, brands, preview=rows)
+            if len(set(brand_ids)) == 1 and not files and all(not row["errors"] for row in findings):
+                data["brand_id"] = brand_ids[0]
+        else:
             await read_brand_status(connection, brand_id, write=True)
             data["brand_id"] = brand_id
-        if template_id is not None:
-            template = await read_product_template_source(connection, brand_id, template_id=template_id)
-            if template is None:
-                raise resource_not_found()
-            attachments = await list_revision_refs(connection, brand_id, template["id"])
-            rows = [
-                row if row.get("errors") else {**apply_import_template(row, template), "attachments": attachments}
-                for row in rows
-            ]
-            items = [parsed_item(row) for row in rows]
-            data["template"] = {"id": template_id, "name": template["template_name"], "version": template["revision_no"]}
-        findings, _ = await validate_items(connection, brand_id, items, template_id, preview=rows, names=names)
+            if selected_id is not None:
+                template = await read_product_template_source(connection, brand_id, template_id=selected_id)
+                if template is None:
+                    raise resource_not_found()
+                attachments = await list_revision_refs(connection, brand_id, template["id"])
+                rows = [
+                    row if row.get("errors") else {**apply_import_template(row, template), "attachments": attachments}
+                    for row in rows
+                ]
+                items = [parsed_item(row) for row in rows]
+                data["template"] = {"id": selected_id, "name": template["template_name"], "version": template["revision_no"]}
+            findings, _ = await validate_items(connection, brand_id, items, selected_id, preview=rows, names=brands.names)
     for row, issue, item in zip(rows, findings, items, strict=True):
         row.pop("brand_cell", None)
         row.pop("model_cell", None)
@@ -453,7 +514,7 @@ async def preview_workbooks(request: Request, brand_id: UUID | None):
 
 @router.post(f"{PATH}-validate")
 async def post_model_import_validate(request: Request, brand_id: UUID, _session: Staff):
-    body = await read_selection(request)
+    body = await read_selection(request, ModelImportSelection)
     async with brand_connection(request) as connection:
         await read_brand_status(connection, brand_id, write=True)
         template = await selected_import_template(connection, brand_id, body)
@@ -491,19 +552,109 @@ async def create_import_variants_and_batches(
     return batch_ids
 
 
+async def save_import_item(
+    connection, brand_id: UUID, item: ModelImportItem, validated: ValidImport, session: StaffSession,
+    request_id: str, template: dict | None = None,
+) -> dict:
+    model, draft = validated.model, validated.draft
+    snapshot = None
+    if template is not None:
+        snapshot = {**template, "source_data": apply_form(template["source_data"], draft), "source_locale": draft.locale}
+    provenance = {**item.source(), "batch_number": item.batch_number, "manufacture_month": item.manufacture_month}
+    model_id = item.existing_model_id
+    if model_id is None:
+        model_id = await insert_entry(
+            connection, MODEL, brand_id, None, model, session.user_id, template_snapshot=snapshot,
+            import_batch=None if item.planned_batch_count else (item.batch_number, item.manufacture_month),
+        )
+        row = await model_content_row(connection, brand_id, model_id, locked=True)
+        revision_id = row["id"]
+        if snapshot is None:
+            revision_id, _ = await append_content(connection, brand_id, row, draft, session.user_id, adopted=True)
+        await write_brand_audit(
+            connection, request_id, session, brand_id, action="model_create",
+            object_kind=MODEL.table, object_id=model_id,
+            changes={"after": model.model_dump(), "import_source": provenance, "draft_revision_id": revision_id,
+                     **({"template_revision_id": template["id"]} if template else {})},
+        )
+    batch_ids = await create_import_variants_and_batches(
+        connection, brand_id, model_id, item, session, request_id,
+        validated, snapshot if item.existing_model_id else None,
+    )
+    return {**provenance, "model_id": model_id, "factory_model": model.factory_model,
+            "brand_model": model.brand_model, "batch_ids": batch_ids, "reused_model": item.existing_model_id is not None}
+
+
+def require_valid_import(findings: list[dict]) -> None:
+    if blocked := [item for item in findings if item["errors"]]:
+        raise ApiError(409, "MODEL_IMPORT_INVALID", "所选型号有待修正的资料，请修正后重新导入。", details={"items": blocked})
+
+
+def import_replay(existing: tuple | None, digest: bytes) -> dict | None:
+    if existing is None:
+        return None
+    stored_digest, stored_response = existing
+    if stored_digest != digest:
+        raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此请求标识已用于另一笔操作。")
+    return stored_response
+
+
+@router.post("/models/import", status_code=201)
+async def post_global_model_import(request: Request, session: Staff):
+    key = require_idempotency_key(request, "型号 Excel 导入")
+    request_key = "model-import-global:" + sha256(key.encode()).hexdigest()
+    body = await read_selection(request, GlobalModelImportSelection)
+    digest = sha256(b"model-import-global\0" + body.model_dump_json().encode()).digest()
+    proposed_ids = sorted({item.brand_id for item in body.items})
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_actor(connection, session)
+        await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
+            f"catalog-create:{session.user_id}:{request_key}",
+        ))
+        existing = await connection.execute("""
+            SELECT request_hash, response_data FROM public.catalog_create_requests
+            WHERE actor_id = %s AND request_key = %s
+        """, (session.user_id, request_key))
+        if (replay := import_replay(await existing.fetchone(), digest)) is not None:
+            return success(request, replay, status_code=201)
+
+        await connection.execute("""
+            SELECT id FROM public.brand_workspaces WHERE id = ANY(%s) ORDER BY id FOR UPDATE
+        """, (proposed_ids,))
+        brands = await active_import_brands(connection)
+        resolved_ids = []
+        brand_errors = []
+        for item in body.items:
+            brand_id, _, error = resolve_import_brand(brands, item.brand_hint, body.fallback_brand_id)
+            if brand_id is not None and brand_id != item.brand_id:
+                error = "品牌与预检查结果不一致，请重新预检查。"
+            resolved_ids.append(None if error else brand_id)
+            brand_errors.append(error)
+        findings, validated = await validate_import_groups(connection, body.items, resolved_ids, brands)
+        for finding, error in zip(findings, brand_errors, strict=True):
+            if error:
+                finding["errors"].append(error)
+        require_valid_import(findings)
+
+        created = []
+        for index, item in enumerate(body.items):
+            record = await save_import_item(connection, item.brand_id, item, validated[index], session, request.state.request_id)
+            created.append({**record, "brand_id": item.brand_id})
+        response = {"items": created, "total": len(created)}
+        await store_catalog_create_request(connection, session.user_id, proposed_ids[0], request_key, digest, response)
+    return success(request, response, status_code=201)
+
+
 @router.post(PATH, status_code=201)
 async def post_model_import(request: Request, brand_id: UUID, session: Staff):
     key = require_idempotency_key(request, "型号 Excel 导入")
-    body = await read_selection(request)
+    body = await read_selection(request, ModelImportSelection)
     digest = sha256(b"model-import\0" + body.model_dump_json().encode()).digest()
     async with brand_connection(request) as connection, connection.transaction():
         await lock_actor(connection, session)
         existing = await lock_catalog_create_request(connection, session.user_id, brand_id, key)
-        if existing is not None:
-            stored_digest, stored_response = existing
-            if stored_digest != digest:
-                raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此请求标识已用于另一笔操作。")
-            return success(request, stored_response, status_code=201)
+        if (replay := import_replay(existing, digest)) is not None:
+            return success(request, replay, status_code=201)
 
         locked = await connection.execute("""
             SELECT status FROM public.brand_workspaces WHERE id = %s AND deleted_at IS NULL FOR UPDATE
@@ -515,38 +666,11 @@ async def post_model_import(request: Request, brand_id: UUID, session: Staff):
             raise ApiError(409, "STATE_CONFLICT", "已归档的品牌资料只读。")
         template = await selected_import_template(connection, brand_id, body)
         findings, valid = await validate_items(connection, brand_id, body.items, template["product_template_id"] if template else None)
-        if blocked := [item for item in findings if item["errors"]]:
-            raise ApiError(409, "MODEL_IMPORT_INVALID", "所选型号有待修正的资料，请修正后重新导入。", details={"items": blocked})
-
-        created = []
-        for item, validated in zip(body.items, valid, strict=True):
-            model, draft = validated.model, validated.draft
-            snapshot = None
-            if template is not None:
-                snapshot = {**template, "source_data": apply_form(template["source_data"], draft), "source_locale": draft.locale}
-            provenance = {**item.source(), "batch_number": item.batch_number, "manufacture_month": item.manufacture_month}
-            model_id = item.existing_model_id
-            if model_id is None:
-                model_id = await insert_entry(
-                    connection, MODEL, brand_id, None, model, session.user_id, template_snapshot=snapshot,
-                    import_batch=None if item.planned_batch_count else (item.batch_number, item.manufacture_month),
-                )
-                row = await model_content_row(connection, brand_id, model_id, locked=True)
-                revision_id = row["id"]
-                if snapshot is None:
-                    revision_id, _ = await append_content(connection, brand_id, row, draft, session.user_id, adopted=True)
-                await write_brand_audit(
-                    connection, request.state.request_id, session, brand_id, action="model_create",
-                    object_kind=MODEL.table, object_id=model_id,
-                    changes={"after": model.model_dump(), "import_source": provenance, "draft_revision_id": revision_id,
-                             **({"template_revision_id": template["id"]} if template else {})},
-                )
-            batch_ids = await create_import_variants_and_batches(
-                connection, brand_id, model_id, item, session, request.state.request_id,
-                validated, snapshot if item.existing_model_id else None,
-            )
-            created.append({**provenance, "model_id": model_id, "factory_model": model.factory_model,
-                            "brand_model": model.brand_model, "batch_ids": batch_ids, "reused_model": item.existing_model_id is not None})
+        require_valid_import(findings)
+        created = [
+            await save_import_item(connection, brand_id, item, validated, session, request.state.request_id, template)
+            for item, validated in zip(body.items, valid, strict=True)
+        ]
         response = {"items": created, "total": len(created)}
         await store_catalog_create_request(connection, session.user_id, brand_id, key, digest, response)
     return success(request, response, status_code=201)
