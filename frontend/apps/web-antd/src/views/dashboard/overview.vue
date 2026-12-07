@@ -589,11 +589,11 @@ function reload() {
   color: #b91c1c;
 }
 
-:global(.dark) .dashboard-count[data-status='effective'] {
+.dark .dashboard-count[data-status='effective'] {
   color: #6ee7b7;
 }
 
-:global(.dark) .dashboard-count[data-status='failed'] {
+.dark .dashboard-count[data-status='failed'] {
   color: #fca5a5;
 }
 
