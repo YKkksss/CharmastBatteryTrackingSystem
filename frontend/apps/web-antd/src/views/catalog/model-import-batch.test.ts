@@ -89,6 +89,9 @@ describe('型号 Excel 整批导入', () => {
     const input = preview();
     const row = input.items[0]!;
     row.existing_model_id = 'model-1';
+    row.batch_number = '';
+    row.manufacture_month = '';
+    row.planned_batch_count = 0;
     row.color_matches = row.color_names.map((name, i) => ({
       name,
       variant_id: i === 1 ? 'variant-1' : null,
@@ -100,9 +103,13 @@ describe('型号 Excel 整批导入', () => {
       { name: '蓝', reused: false },
     ]);
     expect(item).toMatchObject({
+      batch_number: '',
+      color_names: ['黑', '白', '蓝'],
       existing_model_id: 'model-1',
       color_matches: row.color_matches,
+      manufacture_month: '',
     });
+    expect(item).not.toHaveProperty('planned_batch_count');
     expect(item).not.toHaveProperty('warnings');
     expect(item).not.toHaveProperty('errors');
   });

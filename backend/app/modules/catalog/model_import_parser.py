@@ -63,11 +63,7 @@ BATCH_FIELDS = {
     "manufacture_month": ("生产日期", "制造日期", "制造年月", "生产年月", "date of manufacture", "manufacture month"),
     "color_names": ("本批次生产颜色", "batch colors", "batch colours", "production colors", "production colours"),
 }
-REQUIRED_BASIC_FIELDS = {"battery_category": "电池类别", "product_name": "商品名称", "manufacture_location": "产地"}
-REQUIRED_FIELDS = {
-    "brand_hint": "品牌", "brand_model": "品牌型号（内部型号）", **REQUIRED_BASIC_FIELDS,
-}
-BATCH_REQUIRED_FIELDS = {"batch_number": "批次/序列号", "manufacture_month": "生产日期"}
+REQUIRED_FIELDS = {"brand_hint": "品牌", "brand_model": "品牌型号（内部型号）"}
 QR_LINKS = ("qr 码数据载体链接", "二维码链接", "qr url")
 REVIEW_FIELDS = {
     "cell": ("电芯型号及供应商", "cell model & supplier", "cell model and supplier"),
@@ -101,12 +97,8 @@ def match_field(key: str, aliases: dict[str, tuple[str, ...]]) -> str | None:
 
 def required_import_errors(item: dict, cells: dict[str, str] | None = None) -> list[str]:
     errors = []
-    required = REQUIRED_FIELDS | BATCH_REQUIRED_FIELDS if item.get("color_names") else REQUIRED_FIELDS
-    for key in dict.fromkeys([*(cells or {}), *required]):
-        if key not in required:
-            continue
-        label = required[key]
-        value = item.get("basic_info", {}).get(key) if key in REQUIRED_BASIC_FIELDS else item.get(key)
+    for key, label in REQUIRED_FIELDS.items():
+        value = item.get(key)
         if isinstance(value, str) and value.strip():
             continue
         coordinate = (cells or {}).get(key)
@@ -281,10 +273,7 @@ class ModelDraft:
         else:
             self.basic_info[key] = value
             return
-        if key in REQUIRED_BASIC_FIELDS:
-            self.errors.append(f"{coordinate}「{label}」{reason}，请核对。")
-        else:
-            self.preserve(label, original, coordinate, reason)
+        self.preserve(label, original, coordinate, reason)
 
     def set_field(self, section: str, key: str, label: str, value: str, coordinate: str) -> None:
         fields = self.sections.setdefault(section, {}).setdefault("fields", {})
@@ -485,10 +474,8 @@ def parse_sheet(sheet, filename: str) -> dict | None:
         elif key in BRAND and not draft.brand_hint:
             draft.brand_cell = coordinate
             draft.cells["brand_hint"] = coordinate
-        elif field_name := batch_key or match_field(key, BASIC_FIELDS):
-            draft.cells[field_name] = coordinate
-            if field_name == "manufacture_month" and isinstance(columns[2].value, datetime):
-                value = columns[2].value.date().isoformat()
+        elif batch_key == "manufacture_month" and isinstance(columns[2].value, datetime):
+            value = columns[2].value.date().isoformat()
         invalid = [cell.coordinate for cell in columns if cell.data_type in {"e", "f"}]
         if invalid:
             draft.errors.append(f"{'、'.join(invalid)}「{label}」含公式或错误值，请用实际值补录。")

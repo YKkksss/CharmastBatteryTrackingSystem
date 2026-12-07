@@ -38,6 +38,7 @@ export interface ModelImportIssue extends ModelImportSource {
 export interface ModelImportPreviewRow extends ModelImportInput {
   attachments?: BatchAttachment[];
   errors: string[];
+  planned_batch_count?: number;
   review_fields?: { cell: string; label: string; value: string }[];
   warnings: string[];
 }

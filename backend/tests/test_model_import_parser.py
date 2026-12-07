@@ -187,7 +187,7 @@ def test_colors_are_cleaned_and_deduplicated_by_normalized_name(label):
 
 
 @pytest.mark.parametrize("missing", [("C7",), ("C9",), ("C7", "C9")])
-def test_batch_identity_is_required_only_when_colors_are_filled(missing):
+def test_batch_identity_remains_optional_when_colors_are_filled(missing):
     workbook = product_sheet()
     for cell in missing:
         workbook.active[cell] = None
@@ -195,7 +195,7 @@ def test_batch_identity_is_required_only_when_colors_are_filled(missing):
     assert row["errors"] == []
     workbook.active["C10"] = "蓝色"
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
-    assert [error.split()[0] for error in row["errors"]] == list(missing)
+    assert not row["errors"] and row["color_names"] == ["蓝色"]
 
 
 def test_review_fields_keep_the_six_recognized_values_in_sheet_order():
@@ -224,14 +224,15 @@ def test_required_excel_values_follow_field_names_and_cells():
     for number in [2, 3, 5, 6, 7, 8, 9]:
         sheet[f"C{number}"] = None
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
-    assert [message.split()[0] for message in row["errors"]] == ["C2", "C3", "C5", "C6", "C8"]
+    assert [message.split()[0] for message in row["errors"]] == ["C2", "C3"]
     sheet["C10"] = "黑色"
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
-    assert len(row["errors"]) == 7
-    assert {message.split()[0] for message in row["errors"]} == {"C2", "C3", "C5", "C6", "C7", "C8", "C9"}
-    sheet.delete_rows(9)
+    assert [message.split()[0] for message in row["errors"]] == ["C2", "C3"]
+    sheet["C2"] = "VEGER"
+    sheet["C3"] = "PB123"
+    sheet["C10"] = None
     row, = parse_model_workbook(workbook_bytes(workbook), "产品.xlsx")
-    assert "请填写生产日期。" in row["errors"]
+    assert not row["errors"] and not row["basic_info"] and not row["color_names"]
 
 
 @pytest.mark.parametrize("value", ["2026/2", "2026.02.28", "2026年2月", "2026年2月5日", 202602, datetime(2026, 2, 28, 10, 15)])

@@ -34,7 +34,8 @@ def item(filename, row, factory_model, brand_model):
 
 
 def confirmed(row):
-    return {key: value for key, value in row.items() if key not in {"warnings", "errors", "attachments", "review_fields"}}
+    preview_fields = {"warnings", "errors", "attachments", "review_fields", "planned_batch_count"}
+    return {key: value for key, value in row.items() if key not in preview_fields}
 
 
 def product_workbook(colors, *, batch="007-A", month="2026-12", name="Power bank", factory="F-1"):
@@ -67,17 +68,17 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
             minimal = item("battery.xlsx", 5, "", "M1")
             minimal.pop("factory_model")
             minimal.pop("color_names")
-            minimal["basic_info"].pop("rated_capacity")
+            minimal["basic_info"] = {}
             minimal["content"] = {}
             valid = [minimal]
             for index, missing in enumerate([("batch_number",), ("manufacture_month",), ("batch_number", "manufacture_month")]):
                 record = {key: value for key, value in minimal.items() if key not in missing}
                 record.update(sheet=f"仅型号{index}", brand_model=f"SKU-{index}")
                 valid.append(record)
+                valid.append({**record, "sheet": f"带颜色{index}", "brand_model": f"Color-{index}", "color_names": ["红色"]})
             invalid = []
             for index, (field, value) in enumerate([
-                ("brand_hint", ""), ("brand_model", ""), ("battery_category", ""), ("product_name", ""),
-                ("manufacture_location", ""), ("batch_number", ""), ("manufacture_month", ""),
+                ("brand_hint", ""), ("brand_model", ""),
                 ("manufacture_month", "2026-13"), ("batch_number", "A\nB"), ("color_names", ["红", "红"]),
                 ("color_names", ["黑/白"]), ("color_names", ["白", ""]), ("color_names", ["黑、白"]),
             ], start=1):
@@ -85,8 +86,7 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
                 record.update(sheet=f"产品{index}", brand_model=f"M-{index}")
                 if field in {"batch_number", "manufacture_month"}:
                     record["color_names"] = ["红色"]
-                target = record["basic_info"] if field in record["basic_info"] else record
-                target[field] = value
+                record[field] = value
                 invalid.append(record)
             selection = {"items": [*valid, *invalid]}
             validation = await response_data(await client.post(f"{path}/import-validate", json=selection))
@@ -104,6 +104,8 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
                 saved = await response_data(await client.get(f"{path}/{created['model_id']}"))
                 assert saved["import_batch_code"] == record.get("batch_number")
                 assert saved["import_manufacture_month"] == record.get("manufacture_month")
+                assert saved["color_names"] == record.get("color_names", [])
+            assert (await response_data(await client.get(f"{BRANDS}/{brand['id']}/batches")))["total"] == 0
 
     run(check())
 
@@ -113,8 +115,8 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
     workbook = load_workbook(templates / "欧盟电池法信息导入模板-空白版.xlsx")
     sheet = workbook.active
     assert len(workbook.worksheets) == 1 and all(cell.value is None for cell in sheet["C"][3:])
-    assert [cell.row for cell in sheet["E"] if cell.value == "必填"] == [4, 5, 7, 8, 10]
-    assert [cell.row for cell in sheet["E"] if cell.value == "有颜色时必填"] == [9, 11]
+    assert [cell.row for cell in sheet["E"] if cell.value == "必填"] == [4, 5]
+    assert all(sheet[f"E{row}"].value == "选填" for row in range(6, sheet.max_row + 1) if sheet[f"B{row}"].value)
     assert "黑色/白色/蓝色" in sheet["D12"].value and sheet["E37"].value == "选填"
     assert (templates / "欧盟电池法信息导入模板-空白版.xlsx").read_bytes() == (
         Path(__file__).resolve().parents[2] / "example/欧盟电池法信息导入模板-空白版.xlsx"
@@ -145,6 +147,7 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             assert not row["errors"] and len(row["warnings"]) == 1
             assert [(field["cell"], field["value"]) for field in row["review_fields"]] == [("C31", "Hg 0%")]
             assert row["color_names"] == ["黑", "白", "蓝"]
+            assert row["planned_batch_count"] == 3
             assert row["batch_number"] == "001aB" and row["manufacture_month"] == "2026-12"
             assert row["factory_model"] == "" and row["brand_model"] == "V100"
             mismatch = await preview(f"{other_models}/import-preview")
@@ -179,6 +182,7 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
             second["C12"] = None
             valid = await preview()
             assert all(not entry["errors"] for entry in valid["items"])
+            assert [entry["planned_batch_count"] for entry in valid["items"]] == [3, 0]
             assert any("C16" in note for note in valid["items"][1]["warnings"])
             items = [confirmed(entry) for entry in valid["items"]]
             key = {"Idempotency-Key": uuid4().hex}
@@ -381,11 +385,12 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             assert not row["content"]["custom_sections"]
             assert row["warnings"] and row["template_revision_id"] == template["revision_id"]
             sheet["C4"] = None
-            missing = await response_data(await client.post(
+            optional = await response_data(await client.post(
                 f"{models}/import-preview", data=preview_input["data"], files={"files": ("missing.xlsx", workbook_bytes(workbook))},
             ))
-            missing_row, = missing["items"]
-            assert "C4" in " ".join(missing_row["errors"]) and not missing_row["basic_info"].get("product_name")
+            optional_row, = optional["items"]
+            assert not optional_row["errors"]
+            assert optional_row["basic_info"].get("product_name") == source["basic_info"].get("product_name")
 
             edited = deepcopy(source)
             edited["basic_info"]["rated_capacity"] = "9500 mAh"
@@ -602,6 +607,16 @@ def test_import_reuses_colors_and_applies_new_content_only_to_new_batch_drafts(d
                 assert saved["batch"]["batch_code"] == "008-B" and saved["batch"]["published_state"] == "unpublished"
                 assert saved["basic_info"]["product_name"] == "New product"
                 assert saved["content"]["sections"]["manufacturer"]["fields"]["name"]["value"] == "New product factory"
+            colors_only = await preview_product(client, models, "黑色/紫色", month=None)
+            assert not colors_only["errors"] and colors_only["planned_batch_count"] == 0
+            color_result = await save(colors_only)
+            assert color_result["reused_model"] and color_result["model_id"] == model_id and not color_result["batch_ids"]
+            after_color_import = await variants()
+            assert after_color_import["黑色"] == after["黑色"] and after_color_import["紫色"]["batch_count"] == 0
+            updated_draft = await response_data(await client.get(f"{model_path}/draft/content"))
+            for key in ("revision_id", "basic_info", "content"):
+                assert updated_draft[key] == unchanged[key]
+            assert (await response_data(await client.get(batches)))["total"] == 5
             with psycopg.connect(database_dsn) as connection:
                 assert connection.execute(
                     "SELECT count(*) FROM public.batch_routes WHERE brand_id = %s", (brand["id"],),
