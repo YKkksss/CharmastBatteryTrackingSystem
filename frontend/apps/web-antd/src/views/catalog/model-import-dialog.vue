@@ -8,6 +8,7 @@ import type { ModelImportPreview } from '#/api/core/model-import';
 import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 
 import {
+  BookOpenText,
   Check,
   Download,
   Eye,
@@ -221,81 +222,118 @@ defineExpose({ open });
 <template>
   <Modal
     :open="opened"
-    :title="$t('model-import.title')"
-    width="min(740px, calc(100vw - 32px))"
-    :body-style="{ maxHeight: '70dvh', overflowY: 'auto' }"
+    width="min(920px, calc(100vw - 32px))"
+    :body-style="{
+      maxHeight: 'min(76dvh, calc(100dvh - 144px))',
+      overflowY: 'auto',
+    }"
     :closable="!saving"
     :keyboard="!saving"
     :mask-closable="!saving"
     centered
     @cancel="dismiss"
   >
-    <div class="grid gap-5 py-3">
+    <template #title>
+      <span class="block text-lg leading-7 font-semibold">{{
+        $t('model-import.title')
+      }}</span>
+    </template>
+    <div class="grid gap-6 py-4 sm:gap-8 sm:py-5">
       <section
-        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/40 p-4"
+        class="grid gap-4 rounded-xl border border-border bg-muted/35 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-6 sm:px-6 sm:py-5"
       >
-        <div class="min-w-48 flex-1">
-          <h3 class="m-0 text-sm font-semibold">
-            {{ $t('model-import.sample') }}
-          </h3>
-          <p class="mb-0 mt-1 text-sm text-muted-foreground">
-            {{ $t('model-import.sampleHelp') }}
-          </p>
+        <div class="flex min-w-0 items-start gap-3 sm:gap-4">
+          <div
+            class="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary sm:size-11"
+          >
+            <BookOpenText aria-hidden="true" class="size-5" />
+          </div>
+          <div class="min-w-0">
+            <h3 class="m-0 text-base leading-6 font-semibold">
+              {{ $t('model-import.sample') }}
+            </h3>
+            <p class="mb-0 mt-1.5 text-sm leading-6 text-muted-foreground">
+              {{ $t('model-import.sampleHelp') }}
+            </p>
+          </div>
         </div>
-        <Button :href="templateUrl" :download="templateName">
+        <Button
+          class="w-full sm:w-auto"
+          :href="templateUrl"
+          :download="templateName"
+        >
           <template #icon>
             <Download aria-hidden="true" class="size-4" />
           </template>
           {{ $t('model-import.download') }}
         </Button>
       </section>
-      <section class="grid min-w-0 gap-4">
+      <section class="grid min-w-0 gap-5 sm:gap-6">
         <div>
-          <h3 class="m-0 text-sm font-semibold">
+          <h3 class="m-0 text-base leading-6 font-semibold">
             {{ $t('model-import.uploadTitle') }}
           </h3>
-          <p class="mb-0 mt-1 text-sm text-muted-foreground">
+          <p
+            class="mb-0 mt-2 max-w-3xl text-sm leading-6 text-muted-foreground"
+          >
             {{ $t('model-import.intro') }}
           </p>
         </div>
-        <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <label for="model-import-fallback-brand" class="text-sm font-medium">
-            {{ $t('model-import.defaultBrand') }}
-          </label>
-          <Select
-            id="model-import-fallback-brand"
-            v-model:value="fallbackBrandId"
-            class="w-40"
-            aria-describedby="model-import-fallback-brand-help"
-            :disabled="saving"
-            :options="brandOptions"
-            :placeholder="$t('model-import.selectDefaultBrand')"
-            allow-clear
-          />
-          <p
-            id="model-import-fallback-brand-help"
-            class="m-0 min-w-48 flex-1 text-sm text-muted-foreground"
-          >
-            {{ $t('model-import.defaultBrandHelp') }}
-          </p>
-        </div>
-        <UploadDragger
-          :before-upload="selectFile"
-          :disabled="saving"
-          :file-list="[]"
-          :show-upload-list="false"
-          multiple
+        <div
+          class="model-import-fields grid gap-4 md:grid-cols-[minmax(0,0.85fr)_minmax(0,1.35fr)] md:gap-5"
         >
-          <div class="flex flex-col items-center gap-2 px-4 py-2">
-            <Inbox aria-hidden="true" class="size-8 text-primary" />
-            <span class="font-medium">{{
-              $t('model-import.chooseFiles')
-            }}</span>
-            <span class="text-xs text-muted-foreground">{{
-              $t('model-import.limits')
-            }}</span>
+          <div
+            class="grid min-w-0 content-center gap-2 rounded-xl border border-border p-4 sm:gap-3 sm:p-5"
+          >
+            <label
+              for="model-import-fallback-brand"
+              class="text-sm font-medium"
+            >
+              {{ $t('model-import.defaultBrand') }}
+            </label>
+            <Select
+              id="model-import-fallback-brand"
+              v-model:value="fallbackBrandId"
+              class="w-full"
+              aria-describedby="model-import-fallback-brand-help"
+              :disabled="saving"
+              :options="brandOptions"
+              :placeholder="$t('model-import.selectDefaultBrand')"
+              allow-clear
+            />
+            <p
+              id="model-import-fallback-brand-help"
+              class="m-0 text-sm leading-6 text-muted-foreground"
+            >
+              {{ $t('model-import.defaultBrandHelp') }}
+            </p>
           </div>
-        </UploadDragger>
+          <UploadDragger
+            :before-upload="selectFile"
+            :disabled="saving"
+            :file-list="[]"
+            :show-upload-list="false"
+            multiple
+          >
+            <div
+              class="flex min-h-36 flex-col items-center justify-center gap-2.5 p-4 sm:min-h-40 sm:gap-3 sm:p-5"
+            >
+              <div
+                class="grid size-10 place-items-center rounded-lg bg-primary/10 text-primary"
+              >
+                <Inbox aria-hidden="true" class="size-6" />
+              </div>
+              <div class="grid gap-1.5 text-center">
+                <span class="text-sm leading-6 font-medium">{{
+                  $t('model-import.chooseFiles')
+                }}</span>
+                <span class="text-xs leading-5 text-muted-foreground">{{
+                  $t('model-import.limits')
+                }}</span>
+              </div>
+            </div>
+          </UploadDragger>
+        </div>
         <ul
           v-if="files.length"
           class="m-0 grid max-h-32 list-none gap-1 overflow-y-auto p-0"
@@ -462,7 +500,9 @@ defineExpose({ open });
       </section>
     </div>
     <template #footer>
-      <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+      <div
+        class="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4"
+      >
         <Button :disabled="saving" @click="dismiss">
           <template #icon>
             <X aria-hidden="true" class="size-4" />
@@ -529,3 +569,15 @@ defineExpose({ open });
     </template>
   </Modal>
 </template>
+
+<style scoped>
+.model-import-fields :deep(.ant-upload-drag) {
+  height: 100%;
+  border-radius: 0.75rem;
+}
+
+.model-import-fields :deep(.ant-upload-btn) {
+  height: 100%;
+  padding: 0;
+}
+</style>
