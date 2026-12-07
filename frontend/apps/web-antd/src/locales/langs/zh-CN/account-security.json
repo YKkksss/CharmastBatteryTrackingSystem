@@ -7,7 +7,7 @@
   "currentPasswordTooLong": "当前密码最多 1024 个字符。",
   "newPassword": "新密码",
   "passwordMustDiffer": "新密码须与当前密码不同。",
-  "passwordRule": "新密码须包含 12 至 1024 个字符。",
+  "passwordRule": "新密码须包含 12–30 个字符。",
   "savePassword": "保存密码",
   "sessionNotice": "保存后，所有设备上的登录都会退出，请使用新密码重新登录。"
 }

@@ -11,14 +11,16 @@ import psycopg
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from pydantic import ValidationError
 
 from app.config import read_settings
 from app.main import create_app
 from app.migrate import migrate
 from app.modules.auth.bootstrap import bootstrap_administrator
+from app.modules.auth.member_routes import ChangePasswordBody, CreateMemberBody, ResetPasswordBody
 from app.modules.auth.permissions import ALL_OPERATIONS
-from app.modules.auth.routes import PREAUTH_COOKIE, SESSION_COOKIE
-from app.modules.auth.security import cookie_digest, csrf_token, verify_csrf
+from app.modules.auth.routes import LoginBody, PREAUTH_COOKIE, SESSION_COOKIE
+from app.modules.auth.security import cookie_digest, csrf_token, hash_password, password_digest, verify_csrf, verify_password
 
 
 TEST_DATABASE = "postgresql://test:local@127.0.0.1/test"
@@ -60,8 +62,36 @@ def test_csrf_is_bound_to_session_purpose_origin_and_expiry():
     assert not verify_csrf(token, sample, "preauth", ORIGIN, 80, 60)
 
 
+@pytest.mark.parametrize("length", [11, 12, 30, 31])
+def test_new_password_length_limits(length):
+    password = "🔑" * length
+    inputs = (
+        (CreateMemberBody, {"username": USERNAME, "password": password}),
+        (ResetPasswordBody, {"password": password}),
+        (ChangePasswordBody, {"current_password": "a" * 40, "new_password": password}),
+    )
+    if 12 <= length <= 30:
+        for schema, fields in inputs:
+            schema.model_validate(fields)
+        assert verify_password(password, hash_password(password))
+    else:
+        for schema, fields in inputs:
+            with pytest.raises(ValidationError):
+                schema.model_validate(fields)
+        with pytest.raises(ValueError, match="12 至 30"):
+            hash_password(password)
+
+
+def test_previously_set_long_password_can_still_be_verified():
+    password = "旧" * 40
+    salt = bytes(16)
+    saved = f"scrypt-v1${salt.hex()}${password_digest(password, salt).hex()}"
+    assert LoginBody(username=USERNAME, password=password).password == password
+    assert verify_password(password, saved)
+
+
 def test_database_rejects_changes_to_audit_history(database_dsn):
-    bootstrap_administrator(database_dsn, USERNAME, "审计保护", "t-" + uuid4().hex)
+    bootstrap_administrator(database_dsn, USERNAME, "审计保护", "t-" + uuid4().hex[:24])
     with psycopg.connect(database_dsn) as connection:
         for statement in (
             "UPDATE public.audit_events SET action = 'changed'",
@@ -143,10 +173,10 @@ def test_session_returns_safe_error_when_database_is_unavailable():
 
 
 def test_bootstrap_refuses_duplicate_and_records_audit(database_dsn):
-    password = "t-" + uuid4().hex
+    password = "t-" + uuid4().hex[:24]
     user_id = bootstrap_administrator(database_dsn, f"  {USERNAME.upper()} ", "员工", password)
     with pytest.raises(ValueError, match="员工账号已存在"):
-        bootstrap_administrator(database_dsn, USERNAME, "其他名称", "t-" + uuid4().hex)
+        bootstrap_administrator(database_dsn, USERNAME, "其他名称", "t-" + uuid4().hex[:24])
     with pytest.raises(ValueError, match="用户名须为"):
         bootstrap_administrator(database_dsn, "admin@example.test", "其他名称", password)
     with psycopg.connect(database_dsn) as connection:
@@ -159,7 +189,7 @@ def test_bootstrap_refuses_duplicate_and_records_audit(database_dsn):
 
 
 def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
-    password = "t-" + uuid4().hex
+    password = "t-" + uuid4().hex[:24]
     user_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", password)
     user = {"id": str(user_id), "username": USERNAME, "display_name": "测试管理员", "role": "admin", "status": "active"}
     settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn, port=5715)
@@ -238,10 +268,10 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
 
 
 def test_admin_creates_members_and_editor_can_only_change_own_password(database_dsn):
-    admin_password = "t-" + uuid4().hex
-    editor_password = "t-" + uuid4().hex
-    replacement_password = "t-" + uuid4().hex
-    reset_password = "t-" + uuid4().hex
+    admin_password = "t-" + uuid4().hex[:24]
+    editor_password = "t-" + uuid4().hex[:24]
+    replacement_password = "t-" + uuid4().hex[:24]
+    reset_password = "t-" + uuid4().hex[:24]
     admin_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", admin_password)
     settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn)
     app = create_app(settings)
@@ -287,7 +317,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             })
             assert (last_admin.status_code, last_admin.json()["code"]) == (409, "LAST_ADMIN_REQUIRED")
             next_admin = await admin.post(users_path, headers=admin_headers, json={
-                "username": "admin.02", "password": "t-" + uuid4().hex, "role": "admin",
+                "username": "admin.02", "password": "t-" + uuid4().hex[:24], "role": "admin",
             })
             assert next_admin.status_code == 201 and next_admin.json()["data"]["role"] == "admin"
             members = await admin.get(users_path, params={"q": "EDITOR", "role": "editor", "status": "active", "page_size": 10})
@@ -309,7 +339,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             }, json={"factory_model": "TEST-STAFF-DRAFT", "brand_model": "专员测试型号"})
             assert draft_model.status_code == 201
             assert (await editor.post(users_path, headers=editor_headers, json={
-                "username": "editor-raises-role", "password": "t-" + uuid4().hex, "role": "admin",
+                "username": "editor-raises-role", "password": "t-" + uuid4().hex[:24], "role": "admin",
             })).status_code == 403
             assert (await editor.post("/api/v1/brands", headers=editor_headers, json={})).status_code == 403
             publish_path = f"/api/v1/brands/{uuid4()}/batches/{uuid4()}/confirm-publish"
@@ -393,7 +423,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
 
 
 def test_local_backends_on_different_ports_keep_independent_sessions(database_dsn):
-    password = "t-" + uuid4().hex
+    password = "t-" + uuid4().hex[:24]
     bootstrap_administrator(database_dsn, USERNAME, "测试管理员", password)
     settings = replace(read_settings({
         "DATABASE_URL": TEST_DATABASE, "PBDMPS_ALLOW_INSECURE_LOCAL_AUTH": "1",

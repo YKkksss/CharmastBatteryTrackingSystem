@@ -54,7 +54,7 @@ async function submit() {
     return;
   }
   const size = [...fields.next].length;
-  if (size < 12 || size > 1024 || !fields.next.trim()) {
+  if (size < 12 || size > 30 || !fields.next.trim()) {
     error.value = $t('account-security.passwordRule');
     return;
   }

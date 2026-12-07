@@ -133,7 +133,7 @@ async function save() {
   const length = Array.from(password.value).length;
   if (
     updatingPassword &&
-    (length < 12 || length > 1024 || !password.value.trim())
+    (length < 12 || length > 30 || !password.value.trim())
   ) {
     error.value = $t('members.passwordLength');
     return;

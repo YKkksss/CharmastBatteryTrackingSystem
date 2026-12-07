@@ -7,6 +7,8 @@ import secrets
 COOKIE_TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 USERNAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]{2,63}", re.ASCII | re.IGNORECASE)
 PASSWORD_HASH = re.compile(r"scrypt-v1\$([0-9a-f]{32})\$([0-9a-f]{64})")
+NEW_PASSWORD_MIN_LENGTH = 12
+NEW_PASSWORD_MAX_LENGTH = 30
 
 
 def normalize_username(value: str) -> str:
@@ -21,8 +23,8 @@ def password_digest(password: str, salt: bytes) -> bytes:
 
 
 def hash_password(password: str) -> str:
-    if not 12 <= len(password) <= 1024 or not password.strip():
-        raise ValueError("密码须包含 12 至 1024 个字符。")
+    if not NEW_PASSWORD_MIN_LENGTH <= len(password) <= NEW_PASSWORD_MAX_LENGTH or not password.strip():
+        raise ValueError(f"密码须包含 {NEW_PASSWORD_MIN_LENGTH} 至 {NEW_PASSWORD_MAX_LENGTH} 个字符。")
     salt = secrets.token_bytes(16)
     return f"scrypt-v1${salt.hex()}${password_digest(password, salt).hex()}"
 

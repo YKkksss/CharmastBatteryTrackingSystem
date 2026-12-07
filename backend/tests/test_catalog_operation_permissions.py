@@ -39,8 +39,8 @@ async def login(client, name, password):
 
 @asynccontextmanager
 async def catalog_users(dsn, settings=None):
-    admin_password = "local-" + uuid4().hex
-    editor_password = "local-" + uuid4().hex
+    admin_password = "local-" + uuid4().hex[:24]
+    editor_password = "local-" + uuid4().hex[:24]
     bootstrap_administrator(dsn, "catalog-admin", "目录管理员", admin_password)
     app = create_app(replace(settings or read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn))
     transport = httpx.ASGITransport(app=app)

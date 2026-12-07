@@ -67,7 +67,7 @@ async function submit() {
     return;
   }
   const passwordLength = Array.from(form.password).length;
-  if (passwordLength < 12 || passwordLength > 1024 || !form.password.trim()) {
+  if (passwordLength < 12 || passwordLength > 30 || !form.password.trim()) {
     error.value = $t('members.passwordLength');
     return;
   }

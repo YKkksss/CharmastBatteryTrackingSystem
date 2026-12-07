@@ -77,7 +77,7 @@ def test_svg_logo_rejects_unsafe_or_oversized_input(source):
 
 @asynccontextmanager
 async def brand_client(dsn, *, settings=None):
-    password = "local-" + uuid4().hex
+    password = "local-" + uuid4().hex[:24]
     user_id = bootstrap_administrator(dsn, "brand-admin", "品牌管理员", password)
     settings = replace(settings or read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn)
     app = create_app(settings)

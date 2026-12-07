@@ -16,7 +16,9 @@ from app.modules.auth.routes import (
     LoginBody, auth_connection, auth_context, auth_cookie_names, clear_cookie, password_slots, require_staff,
     validate_password_text,
 )
-from app.modules.auth.security import cookie_digest, hash_password, verify_password
+from app.modules.auth.security import (
+    NEW_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH, cookie_digest, hash_password, verify_password,
+)
 from app.responses import success
 
 
@@ -32,7 +34,9 @@ def validate_new_password(value: str) -> str:
     return validate_password_text(value)
 
 
-NewPassword = Annotated[str, Field(min_length=12, max_length=1024), AfterValidator(validate_new_password)]
+NewPassword = Annotated[
+    str, Field(min_length=NEW_PASSWORD_MIN_LENGTH, max_length=NEW_PASSWORD_MAX_LENGTH), AfterValidator(validate_new_password),
+]
 CurrentPassword = Annotated[str, Field(min_length=1, max_length=1024), AfterValidator(validate_password_text)]
 
 
