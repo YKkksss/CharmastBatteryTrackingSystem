@@ -1,0 +1,53 @@
+services:
+  api:
+    environment:
+      HOST: 127.0.0.1
+      PBDMPS_ALLOW_INSECURE_LOCAL_AUTH: "1"
+    ports: !override
+      - "127.0.0.1:${STAFF_PORT:-8090}:8081"
+    tmpfs: !override
+      - /tmp:size=128m,mode=1777,noexec,nosuid,nodev
+
+  staff:
+    image: nginx:stable-alpine
+    profiles: [app]
+    restart: unless-stopped
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    user: "101:101"
+    entrypoint: ["nginx"]
+    command: ["-g", "daemon off;"]
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    configs:
+      - source: staff-nginx
+        target: /etc/nginx/nginx.conf
+    volumes:
+      - type: bind
+        source: ../frontend/apps/web-antd/dist
+        target: /srv/staff
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:size=16m,mode=1777,noexec,nosuid,nodev
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8081/health/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+
+configs:
+  staff-nginx:
+    file: ./nginx/staff.conf
