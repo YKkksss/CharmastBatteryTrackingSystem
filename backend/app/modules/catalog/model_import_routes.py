@@ -118,7 +118,7 @@ class GlobalModelImportSelection(ModelImportOptions):
     items: Annotated[list[AssignedModelImportItem], Field(min_length=1, max_length=MAX_ITEMS)]
 
 
-Selection = TypeVar("Selection", ModelImportSelection, GlobalModelImportSelection)
+Selection = TypeVar("Selection", bound=EntryInput)
 
 
 async def bounded_body(request: Request, limit: int, message: str) -> AsyncGenerator[bytes, None]:
@@ -160,7 +160,7 @@ def form_uuid(form, field_name: str, label: str) -> UUID | None:
 
 
 async def read_workbooks(
-    request: Request, *, global_import: bool,
+    request: Request, *, global_import: bool, quick_import: bool = False,
 ) -> tuple[list[dict], list[ModelImportItem], list[dict], UUID | None, bool | None]:
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "multipart/form-data":
@@ -188,10 +188,14 @@ async def read_workbooks(
         selected_id = None if generate_qr is False and not global_import else form_uuid(
             form, option, "默认品牌" if global_import else "产品资料模板",
         )
+        if quick_import and (modes or selected_id is not None):
+            raise ApiError(422, "VALIDATION_FAILED", "请在 Excel 中逐条填写品牌和是否生成二维码。")
         files = [(name, file) for name, file in form.multi_items() if name not in {option, "generate_qr"}]
         options = {"require_brand": False} if global_import else {}
         if generate_qr is not None:
             options["generate_qr"] = generate_qr
+        if quick_import:
+            options["quick_import"] = True
         parse = partial(parse_model_workbook, **options)
         if not files or any(name != "files" or not isinstance(file, UploadFile) for name, file in files):
             raise ApiError(422, "INVALID_MODEL_IMPORT_FILES", "请在 files 字段上传 Excel 文件。")
@@ -215,7 +219,7 @@ async def read_workbooks(
                     parsed = await run_in_threadpool(parse, data, filename)
                     if len(rows) + len(parsed) > MAX_ITEMS:
                         raise ApiError(413, "MODEL_IMPORT_LIMIT_EXCEEDED", f"本次最多预检 {MAX_ITEMS} 个型号，请分批导入。")
-                    file_items = [parsed_item(row) for row in parsed]
+                    file_items = [] if quick_import else [parsed_item(row) for row in parsed]
                     rows.extend(parsed)
                     items.extend(file_items)
                 except ValidationError:
@@ -327,12 +331,13 @@ class ImportCatalog:
 
 
 async def read_import_catalog(
-    connection, brand_id: UUID | None, items: list[ModelImportItem], *, include_batches: bool,
+    connection, brand_id: UUID | None, model_names: Iterable[str], *, include_batches: bool,
+    items: Iterable[ModelImportItem] = (),
 ) -> ImportCatalog:
     catalog = ImportCatalog()
-    if brand_id is None or not items:
+    requested = {key_text(name) for name in model_names}
+    if brand_id is None or not requested:
         return catalog
-    requested = {key_text(item.brand_model) for item in items}
     result = await connection.execute("""
         SELECT id, brand_model, factory_model, status FROM public.product_models WHERE brand_id = %s AND deleted_at IS NULL
     """, (brand_id,))
@@ -426,7 +431,9 @@ async def validate_items(
 ) -> tuple[list[dict], list[ValidImport]]:
     counts = Counter(key_text(item.brand_model) for item in items if item.brand_model)
     sources = source_counts if source_counts is not None else Counter((item.filename, item.sheet, item.row) for item in items)
-    catalog = await read_import_catalog(connection, brand_id, items, include_batches=generate_qr is None)
+    catalog = await read_import_catalog(
+        connection, brand_id, (item.brand_model for item in items), include_batches=generate_qr is None, items=items,
+    )
     domain = await read_qr_domain(connection, brand_id) if generate_qr and brand_id is not None else None
     if names is None and any(item.brand_hint for item in items):
         names = (await active_import_brands(connection)).names
@@ -673,6 +680,32 @@ async def save_import_item(
             "brand_model": model.brand_model, "batch_ids": batch_ids, "reused_model": item.existing_model_id is not None}
 
 
+async def save_import_model(
+    connection, brand_id: UUID, model_id: UUID | None, model: ModelCreate, source: dict, session: StaffSession,
+    request_id: str, key: str, *, page: ContentEdit | None = None, template: dict | None = None,
+) -> dict:
+    record = {**source, "reused_model": model_id is not None, "batch_ids": []}
+    if model_id is None:
+        model_id = await insert_entry(connection, MODEL, brand_id, None, model, session.user_id)
+        await write_brand_audit(
+            connection, request_id, session, brand_id, action="model_create", object_kind=MODEL.table,
+            object_id=model_id, changes={"after": model.model_dump(), "import_source": source},
+        )
+    record.update(model_id=model_id, brand_model=model.brand_model, factory_model=model.factory_model)
+    if page is not None:
+        qr_key = sha256(f"model-import-qr:{key}".encode()).hexdigest()
+        qr, new = await create_qr(
+            connection, brand_id, {"id": model_id}, session.user_id, qr_key, imported_page=page, template=template,
+        )
+        if new:
+            await write_brand_audit(
+                connection, request_id, session, brand_id, action="model_qr_create", object_kind="model_qr_codes",
+                object_id=qr["id"], changes={"url": qr["url"], "import_source": source},
+            )
+        record.update(qr_id=qr["id"], qr_url=qr["url"], qr_token=qr["token"])
+    return record
+
+
 async def save_import_rows(
     connection, rows: Iterable[tuple[ModelImportItem, ValidImport]], session: StaffSession,
     request_id: str, key: str, generate_qr: bool | None,
@@ -688,29 +721,13 @@ async def save_import_rows(
         else:
             model_key = (brand_id, key_text(item.brand_model))
             model_id = validated.existing_model_id or model_ids.get(model_key)
-            record = {**item.source(), "reused_model": model_id is not None, "batch_ids": []}
-            if model_id is None:
-                model = validated.model
-                model_id = await insert_entry(connection, MODEL, brand_id, None, model, session.user_id)
-                model_ids[model_key] = model_id
-                await write_brand_audit(
-                    connection, request_id, session, brand_id, action="model_create", object_kind=MODEL.table,
-                    object_id=model_id, changes={"after": model.model_dump(), "import_source": item.source()},
-                )
-            record.update(model_id=model_id, brand_model=item.brand_model, factory_model=item.factory_model)
-            if generate_qr:
-                qr_key = sha256(f"model-import-qr:{scoped_brand or 'global'}:{key}:{index}".encode()).hexdigest()
-                qr, new = await create_qr(
-                    connection, brand_id, {"id": model_id}, session.user_id, qr_key,
-                    imported_page=validated.draft, template=template,
-                )
-                if new:
-                    await write_brand_audit(
-                        connection, request_id, session, brand_id, action="model_qr_create", object_kind="model_qr_codes",
-                        object_id=qr["id"], changes={"url": qr["url"], "import_source": item.source()},
-                    )
-                record.update(qr_id=qr["id"], qr_url=qr["url"], qr_token=qr["token"])
-                created_qrs += 1
+            record = await save_import_model(
+                connection, brand_id, model_id, validated.model, item.source(), session, request_id,
+                f"{scoped_brand or 'global'}:{key}:{index}",
+                page=validated.draft if generate_qr else None, template=template,
+            )
+            model_ids[model_key] = record["model_id"]
+            created_qrs += int(generate_qr)
         if scoped_brand is None:
             record["brand_id"] = brand_id
         created.append(record)

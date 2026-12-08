@@ -3,6 +3,7 @@
   "approveReview": "审批通过",
   "bulkExport": "批量导出二维码",
   "create": "新建二维码",
+  "createdAt": "创建时间",
   "deleteConfirm": "删除后，此二维码的固定地址停止访问。",
   "download": "下载 {format}",
   "edit": "编辑",

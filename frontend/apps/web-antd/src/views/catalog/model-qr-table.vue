@@ -21,7 +21,7 @@ import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
 import { useCatalogEditor } from './catalog-editor-state';
-import { useCatalogLoad } from './catalog-state';
+import { displayTime, useCatalogLoad } from './catalog-state';
 import ModelQrEditor from './model-qr-editor.vue';
 import ModelQrPreview from './model-qr-preview.vue';
 import { useModelQrExport } from './use-model-qr-export';
@@ -67,6 +67,7 @@ const columns = computed<TableColumnsType<ModelQr>>(() => [
   { title: $t('model-qr.qr'), key: 'qr', width: 82 },
   { title: $t('model-qr.address'), key: 'url' },
   { title: $t('model-qr.pageStatus'), key: 'status', width: 112 },
+  { title: $t('model-qr.createdAt'), key: 'created_at', width: 178 },
   { title: $t('model-qr.pageActions'), key: 'action', width: 205 },
 ]);
 const colors: Record<ModelQr['status'], string> = {
@@ -180,7 +181,7 @@ function paginate(current: number, size: number) {
       :loading="loading"
       :pagination="false"
       :row-selection="canExport ? rowSelection : undefined"
-      :scroll="{ x: 730 }"
+      :scroll="{ x: 900 }"
       row-key="id"
       size="middle"
       table-layout="fixed"
@@ -220,6 +221,9 @@ function paginate(current: number, size: number) {
             )
           }}
         </Tag>
+        <time v-else-if="column.key === 'created_at'" :datetime="record.created_at">
+          {{ displayTime(record.created_at) }}
+        </time>
         <div
           v-else-if="column.key === 'action'"
           class="flex flex-wrap items-center gap-2"
