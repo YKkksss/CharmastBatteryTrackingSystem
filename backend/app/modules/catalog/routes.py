@@ -29,7 +29,7 @@ router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
 BrandAdmin = Annotated[StaffSession, Depends(require_brand_admin)]
 BrandDraftEditor = Annotated[StaffSession, Depends(require_permission("brand.draft.edit"))]
 BrandSelectors = Depends(require_page(
-    "page.brands", "page.models", "page.batches", "page.templates", "page.links", "page.files", "page.audit",
+    "page.brands", "page.models", "page.batches", "page.reviews", "page.templates", "page.links", "page.files", "page.audit",
 ))
 BRAND_OPTION_FIELDS = ("id", "code", "internal_name", "status", "public_name", "primary_domain")
 

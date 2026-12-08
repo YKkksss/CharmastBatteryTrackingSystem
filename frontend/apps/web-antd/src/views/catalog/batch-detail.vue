@@ -30,6 +30,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
+import { batchReviewApi } from '#/api/core/batch-reviews';
 import { catalogApi } from '#/api/core/catalog';
 import { getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
@@ -40,13 +41,14 @@ import BatchAttachments from './batch-attachments.vue';
 import BatchDeleteDialog from './batch-delete-dialog.vue';
 import BatchEditor from './batch-editor.vue';
 import BatchLegacyRoutes from './batch-legacy-routes.vue';
+import BatchPublicationHistory from './batch-publication-history.vue';
+import BatchReviewStatusTag from './batch-review-status.vue';
 import {
   describeDraftSource,
   draftStates,
   publicationStates,
 } from './catalog-choices';
 import CatalogPage from './catalog-page.vue';
-import ContentEditorDrawer from './content-editor-drawer.vue';
 import {
   basicFields,
   batchListBackLocation,
@@ -55,6 +57,7 @@ import {
   useCatalogBrand,
   useCatalogLoad,
 } from './catalog-state';
+import ContentEditorDrawer from './content-editor-drawer.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -72,7 +75,7 @@ const assignError = ref('');
 let assignController: AbortController | undefined;
 let assignSequence = 0;
 const id = computed(() => paramText(route.params.batchId));
-const key = computed(() =>
+const batchTarget = computed(() =>
   brand.value && id.value ? ([brand.value.id, id.value] as const) : undefined,
 );
 const {
@@ -80,9 +83,16 @@ const {
   error,
   loading,
   reload,
-} = useCatalogLoad(key, ([brandId, batchId], signal) =>
+} = useCatalogLoad(batchTarget, ([brandId, batchId], signal) =>
   catalogApi.batch(brandId, batchId, signal),
 );
+const latestReview = useCatalogLoad(batchTarget, ([brandId, batchId], signal) =>
+  batchReviewApi.latest(brandId, batchId, signal),
+);
+function refreshBatch() {
+  reload();
+  latestReview.reload();
+}
 const canEdit = computed(
   () =>
     brand.value?.status === 'active' &&
@@ -137,7 +147,7 @@ const canViewLegacyRoutes = computed(
   () => isAdmin.value && Boolean(batch.value?.route),
 );
 
-watch(key, () => {
+watch(batchTarget, () => {
   showDeletion.value = false;
   assignSequence += 1;
   assignController?.abort();
@@ -255,6 +265,13 @@ function finishDeletion() {
       </RouterLink>
     </template>
     <template #actions>
+      <BatchPublicationHistory
+        v-if="brand && batch"
+        :key="`${brand.id}:${batch.id}`"
+        :brand-id="brand.id"
+        :batch-id="batch.id"
+        @changed="refreshBatch"
+      />
       <RouterLink
         v-if="isAdmin && brand && batch && allowsPage('page.links')"
         v-slot="{ navigate }"
@@ -310,7 +327,7 @@ function finishDeletion() {
     </template>
     <Alert v-if="error" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload"
+        <Button size="small" @click="refreshBatch"
           ><template #icon
             ><RotateCw aria-hidden="true" class="size-4" /></template
           >{{ $t('catalog.reload') }}</Button
@@ -372,6 +389,27 @@ function finishDeletion() {
               <Tag :color="publication?.color">{{
                 publication?.label ?? '—'
               }}</Tag>
+            </DescriptionsItem>
+            <DescriptionsItem
+              v-if="latestReview.data.value"
+              :label="$t('reviews.latestReview')"
+            >
+              <BatchReviewStatusTag :review="latestReview.data.value" />
+              <RouterLink
+                v-if="allowsPage('page.reviews')"
+                :to="{
+                  name: 'BatchReview',
+                  params: { reviewId: latestReview.data.value.id },
+                }"
+                class="text-primary hover:underline"
+                >{{ $t('reviews.detail') }}</RouterLink
+              >
+              <p
+                v-if="latestReview.data.value.decision_reason"
+                class="mb-0 mt-2 whitespace-pre-wrap break-words text-muted-foreground"
+              >
+                {{ latestReview.data.value.decision_reason }}
+              </p>
             </DescriptionsItem>
             <DescriptionsItem :label="$t('catalog.draftVersion')">
               <ReadonlyValue
@@ -457,7 +495,7 @@ function finishDeletion() {
           :batch-id="batch.id"
           :editable="canEdit && allows('batch.attachments.edit')"
           :version="batch.draft_version"
-          @saved="reload"
+          @saved="refreshBatch"
         />
       </div>
       <Card :title="$t('catalog.batchStatus')" size="small">
@@ -548,10 +586,10 @@ function finishDeletion() {
         :key="batch.id"
         ref="editor"
         :brand="brand"
-        @saved="reload"
+        @saved="refreshBatch"
       />
     </div>
-    <ContentEditorDrawer ref="contentEditor" @saved="reload" />
+    <ContentEditorDrawer ref="contentEditor" @saved="refreshBatch" />
     <BatchLegacyRoutes
       v-if="canViewLegacyRoutes && brand && batch"
       :key="`${brand.id}:${batch.id}`"

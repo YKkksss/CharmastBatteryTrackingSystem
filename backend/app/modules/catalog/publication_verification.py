@@ -4,10 +4,12 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from http.client import HTTPException, HTTPSConnection
 from pathlib import Path
+from secrets import token_hex
+from shutil import rmtree
 from time import monotonic
 
 from app.modules.catalog.publication_store import (
-    PublicationError, ReleaseRoute, attachment_name, release_layout,
+    PublicationError, ReleaseRoute, attachment_name, point_to_release, release_layout,
 )
 
 
@@ -28,7 +30,7 @@ class OnlineVerificationError(PublicationError):
 
 def verify_response(
     route: ReleaseRoute, path: str, resource: dict, media_type: str, size: int, expected_hash: str,
-    *, port: int, tls: ssl.SSLContext, deadline: float,
+    *, port: int, tls: ssl.SSLContext, deadline: float, probe_token: str | None = None,
 ) -> None:
     def timeout() -> float:
         remaining = deadline - monotonic()
@@ -42,10 +44,13 @@ def verify_response(
         connection.connect()
         transport = connection.sock
         transport.settimeout(timeout())
-        connection.request("GET", path, headers={
+        request_headers = {
             "Host": route.host, "Accept-Encoding": "identity", "Cache-Control": "no-cache",
             "User-Agent": "pbdmps-publication-verifier", "Connection": "close",
-        })
+        }
+        if probe_token is not None:
+            request_headers["X-Pbdmps-Release-Verify"] = probe_token
+        connection.request("GET", path, headers=request_headers)
         transport.settimeout(timeout())
         with connection.getresponse() as response:
             if response.status != 200:
@@ -85,7 +90,7 @@ def verify_response(
 
 def verify_release(
     route: ReleaseRoute, release: Path, approved: dict, manifest_hash: str,
-    *, port: int = 443, ca_file: Path | None = None,
+    *, port: int = 443, ca_file: Path | None = None, probe_token: str | None = None,
 ) -> dict:
     try:
         tls = ssl.create_default_context(cafile=str(ca_file) if ca_file else None)
@@ -96,9 +101,10 @@ def verify_release(
     if sha256(manifest_bytes).hexdigest() != manifest_hash:
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
     manifest = json.loads(manifest_bytes)
+    probe = {"probe_token": probe_token} if probe_token is not None else {}
 
     def verify(path: str, resource: dict, media_type: str, size: int, digest: str) -> None:
-        verify_response(route, path, resource, media_type, size, digest, port=port, tls=tls, deadline=deadline)
+        verify_response(route, path, resource, media_type, size, digest, port=port, tls=tls, deadline=deadline, **probe)
 
     pages = {route.path: "index.html"}
     for locale in approved["required_languages"]:
@@ -123,3 +129,17 @@ def verify_release(
         "languages": approved["required_languages"],
         "file_count": len(approved["attachments"]) + int(bool(logo_hash)),
     }
+
+
+def verify_candidate_release(
+    root: Path, route: ReleaseRoute, release: Path, approved: dict, manifest_hash: str,
+    *, port: int = 443, ca_file: Path | None = None,
+) -> dict:
+    token = token_hex(32)
+    stage = root / "verification" / token
+    stage.mkdir(parents=True, mode=0o755)
+    try:
+        point_to_release(stage, route, release)
+        return verify_release(route, release, approved, manifest_hash, port=port, ca_file=ca_file, probe_token=token)
+    finally:
+        rmtree(stage)

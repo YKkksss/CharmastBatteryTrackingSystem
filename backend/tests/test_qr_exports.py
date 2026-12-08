@@ -121,7 +121,7 @@ def test_qr_image_validation_reads_both_formats():
 def test_batch_qr_export_pins_verified_publication_and_controls_download(database_dsn, tmp_path, monkeypatch, test_only):
     samples = []
     verify_port = 4443 if test_only else 443
-    settings = replace(config(tmp_path), publication_verify_port=verify_port,
+    settings = replace(config(tmp_path), publication_verify_port=verify_port, publication_review_required=False,
                        emergency_publication_languages={"charmast": ("en",)})
 
     def verify_online(row, pin, **options):

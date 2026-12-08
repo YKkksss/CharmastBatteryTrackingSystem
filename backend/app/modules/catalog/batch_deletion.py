@@ -8,6 +8,7 @@ from pydantic import Field, StringConstraints, field_validator
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import lock_brand_admin, match_version, validate_display_text, write_brand_audit
+from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.catalog.entry_repository import read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput
 
@@ -72,6 +73,7 @@ async def delete_test_batch(
     connection, brand_id: UUID, batch_id: UUID, body: DeleteTestBatch, expected: int,
     key: str, session: StaffSession, request_id: str,
 ) -> ApiError | None:
+    await ensure_batch_review_editable(connection, brand_id, batch_id)
     await lock_brand_admin(connection, session)
     await read_brand_status(connection, brand_id, write=True)
     async with connection.cursor(row_factory=dict_row) as cursor:

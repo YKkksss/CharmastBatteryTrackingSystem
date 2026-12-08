@@ -8,8 +8,10 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.config import PUBLICATION_LOCALES
+from app.modules.catalog.batch_review_lock import batch_review_lock_key
 from app.modules.catalog.publication_store import (
     PublicationError, ReleaseRoute, activate_release, current_release, ensure_object, point_to_release, prepare_release,
+    prepare_restored_release,
 )
 from app.modules.catalog.publication_verification import OnlineVerificationError, verify_release
 from app.modules.files.storage import FORMATS
@@ -23,7 +25,11 @@ def read_candidate(connection, confirmation_id: UUID, *, locked: bool = False) -
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(f"""
             SELECT c.id, c.brand_id, c.batch_id, c.draft_revision_id, c.brand_revision_id, c.confirmed_by,
+                   c.rollback_source_id, c.rollback_expected_generation, c.route_id,
                    c.review_data, c.publication_job_id, r.host, r.exact_path,
+                   EXISTS (SELECT 1 FROM public.batch_reviews br
+                           WHERE br.brand_id = c.brand_id AND br.batch_id = c.batch_id
+                             AND br.confirmation_id = c.id) AS formal_review,
                    (b.status = 'active' AND b.usage_class = 'production' AND w.status = 'active'
                     AND m.status = 'active' AND v.status = 'active'
                     AND d.state = 'verified' AND d.tls_expires_at > CURRENT_TIMESTAMP
@@ -130,12 +136,21 @@ def record_activation(connection, candidate: dict, receipt: dict, verification: 
     connection.execute("""
         UPDATE public.batch_routes SET ever_served = true WHERE brand_id = %s AND batch_id = %s AND id = %s
     """, (*scope, row[0]))
+    connection.execute("""
+        INSERT INTO public.batch_publication_versions
+            (brand_id, batch_id, confirmation_id, generation, manifest_sha256, activated_at, verified_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (brand_id, batch_id, confirmation_id) DO NOTHING
+    """, (*scope, current_id, receipt["generation"], receipt["manifest_sha256"],
+          receipt["activated_at"], verification["checked_at"]))
     if not already_active:
-        publication_audit(connection, row[1], "batch_publication_activate", "success", {
+        audit = {
             **receipt,
             "before": {"confirmation_id": receipt["previous_confirmation_id"], "generation": receipt["generation"] - 1},
             "after": {"confirmation_id": receipt["confirmation_id"], "generation": receipt["generation"]},
-        })
+        }
+        if source := candidate["rollback_source_id"]:
+            audit["rollback_source_id"] = str(source)
+        publication_audit(connection, row[1], "batch_publication_activate", "success", audit)
     publication_audit(connection, row[1], "batch_publication_verify", "success", {**receipt, **verification})
     return {"status": "verified", "confirmation_id": str(current_id), "generation": receipt["generation"],
             "verification": verification}
@@ -179,8 +194,34 @@ def reconcile(connection, candidate: dict, root: Path, route: ReleaseRoute) -> t
 
 def recover_interrupted_publication(connection, confirmation_id: UUID, root: Path) -> None:
     with connection.transaction():
+        candidate = read_candidate(connection, confirmation_id)
+        connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
+            batch_review_lock_key(candidate["brand_id"], candidate["batch_id"]),
+        ))
         candidate = read_candidate(connection, confirmation_id, locked=True)
         reconcile(connection, candidate, root, ReleaseRoute(candidate["host"], candidate["exact_path"]))
+
+
+def prepare_candidate_release(connection, root: Path, route: ReleaseRoute, candidate: dict, approved: dict,
+                              objects: dict) -> tuple[Path, str]:
+    scope = (candidate["brand_id"], candidate["batch_id"])
+    if source := candidate["rollback_source_id"]:
+        version = connection.execute("""
+            SELECT v.manifest_sha256 FROM public.batch_publication_versions v
+            JOIN public.emergency_publication_confirmations c
+                ON c.brand_id = v.brand_id AND c.batch_id = v.batch_id AND c.id = v.confirmation_id
+            WHERE v.brand_id = %s AND v.batch_id = %s AND v.confirmation_id = %s AND c.route_id = %s
+        """, (*scope, source, candidate["route_id"])).fetchone()
+        if version is None:
+            raise PublicationError("PUBLICATION_ROLLBACK_SOURCE_INVALID")
+        return prepare_restored_release(root, route, candidate["id"], source, version[0], approved, objects)
+
+    logo = connection.execute("""
+        SELECT l.data FROM public.content_revisions r
+        JOIN public.brand_logo_files l ON l.brand_id = r.brand_id AND l.id = r.logo_file_id
+        WHERE r.brand_id = %s AND r.id = %s
+    """, (candidate["brand_id"], candidate["brand_revision_id"])).fetchone()
+    return prepare_release(root, route, candidate["id"], approved, objects, logo[0] if logo else None)
 
 
 def build_publication(
@@ -200,15 +241,20 @@ def build_publication(
         slot: ensure_object(publication_root, file_root / info["storage_key"], info)
         for slot, info in sources.items()
     }
-    logo = connection.execute("""
-        SELECT l.data FROM public.content_revisions r
-        JOIN public.brand_logo_files l ON l.brand_id = r.brand_id AND l.id = r.logo_file_id
-        WHERE r.brand_id = %s AND r.id = %s
-    """, (candidate["brand_id"], candidate["brand_revision_id"])).fetchone()
-    release, manifest_sha256 = prepare_release(
-        publication_root, route, confirmation_id, approved, objects, logo[0] if logo else None,
-    )
+    release, manifest_sha256 = prepare_candidate_release(connection, publication_root, route, candidate, approved, objects)
+    if candidate["formal_review"] or candidate["rollback_source_id"]:
+        from app.modules.catalog.publication_verification import verify_candidate_release
 
+        try:
+            verify_candidate_release(publication_root, route, release, approved, manifest_sha256,
+                                     port=verify_port, ca_file=verify_ca_file)
+        except OnlineVerificationError as error:
+            error.result["fallback"] = "previous" if current_release(publication_root, route) else "unpublished"
+            raise
+
+    connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
+        batch_review_lock_key(candidate["brand_id"], candidate["batch_id"]),
+    ))
     locked = read_candidate(connection, confirmation_id, locked=True)
     head, previous_release = reconcile(connection, locked, publication_root, route)
     latest = connection.execute("""
@@ -222,6 +268,9 @@ def build_publication(
     already_active = head is not None and head["confirmation_id"] == confirmation_id
     if already_active and head["verified_at"] is not None:
         return {"status": "verified", "confirmation_id": str(confirmation_id), "generation": head["generation"]}
+    expected = locked["rollback_expected_generation"]
+    if expected is not None and not already_active and (head is None or head["generation"] != expected):
+        raise PublicationError("PUBLICATION_GENERATION_CONFLICT")
     receipt = read_receipt(release) if already_active else {
         "confirmation_id": str(confirmation_id),
         "previous_confirmation_id": str(head["confirmation_id"]) if head else None,

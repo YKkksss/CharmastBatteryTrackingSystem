@@ -8,6 +8,7 @@ from pydantic import Field, StrictBool, StringConstraints, field_validator, mode
 
 from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions
+from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.entry_content import append_entry_revision, entry_draft
@@ -152,10 +153,11 @@ async def save_batch_attachments(
     connection, brand_id: UUID, batch_id: UUID, body: BatchAttachmentsWrite,
     expected: int, session: StaffSession, request_id: str,
 ) -> dict:
+    await ensure_batch_review_editable(connection, brand_id, batch_id)
     await lock_permissions(connection, session, "batch.attachments.edit")
     await read_brand_status(connection, brand_id, write=True)
     batch = await fetch_entry(connection, BATCH, brand_id, batch_id, locked=True)
-    if batch["status"] != "active" or batch["draft_state"] != "draft":
+    if batch["status"] != "active" or batch["draft_state"] not in {"draft", "returned"}:
         raise ApiError(409, "STATE_CONFLICT", "当前批次的附件草稿只读。")
     row = await draft_for_attachments(connection, brand_id, batch_id, locked=True)
     match_version(expected, row["draft_version"])

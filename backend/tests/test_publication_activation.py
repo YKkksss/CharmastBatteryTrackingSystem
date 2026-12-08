@@ -33,7 +33,8 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
     root.mkdir(exist_ok=True)
     assert not any(root.iterdir())
     source = tmp_path / "files"
-    settings = replace(config(source), emergency_publication_languages={"charmast": ("en",), "veger": ("en",)})
+    settings = replace(config(source), publication_review_required=False,
+                       emergency_publication_languages={"charmast": ("en",), "veger": ("en",)})
     tls_port = environ.get("PBDMPS_TEST_PUBLIC_HTTPS_PORT")
     tls_ca = Path(environ["PBDMPS_TEST_PUBLIC_CA"]) if tls_port else None
     handler = partial(publication_worker.build_publication, file_root=source, publication_root=root,

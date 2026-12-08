@@ -237,6 +237,72 @@ def prepare_release(
     return release, manifest_hash
 
 
+def prepare_restored_release(
+    root: Path, route: ReleaseRoute, confirmation_id: UUID, source_id: UUID, source_hash: str,
+    approved: dict, objects: dict[str, Path],
+) -> tuple[Path, str]:
+    folder = route.releases(root)
+    source = folder / source_id.hex
+    release = folder / confirmation_id.hex
+    try:
+        stored = (source / "manifest.json").read_bytes()
+        manifest = json.loads(stored)
+        if (sha256(stored).hexdigest() != source_hash or manifest["confirmation_id"] != str(source_id)
+                or (manifest["host"], manifest["path"]) != (route.host, route.path)
+                or "index.html" not in manifest["pages"]
+                or any(re.fullmatch(r"(?:index|[a-z]{2}(?:-[A-Z]{2})?)\.html", name) is None
+                       for name in manifest["pages"])):
+            raise ValueError
+        layout = release_layout(source)
+        files = {
+            attachment_name(item, objects[item["slot_key"]], layout): objects[item["slot_key"]]
+            for item in approved["attachments"]
+        }
+        if manifest["files"] != {name: blob.name for name, blob in files.items()}:
+            raise ValueError
+        pages = {name: (source / name).read_bytes() for name in manifest["pages"]}
+        if any(sha256(page).hexdigest() != manifest["pages"][name] for name, page in pages.items()):
+            raise ValueError
+        logo_hash = manifest["logo_sha256"]
+        logo_name = f"logo-{logo_hash}.png"
+        if logo_hash is not None and re.fullmatch(r"[a-f0-9]{64}", logo_hash) is None:
+            raise ValueError
+        logo_bytes = (source / "files" / logo_name).read_bytes() if logo_hash else None
+        if logo_bytes is not None and sha256(logo_bytes).hexdigest() != logo_hash:
+            raise ValueError
+    except (OSError, AttributeError, ValueError, TypeError, KeyError) as error:
+        raise PublicationError("PUBLICATION_ROLLBACK_SOURCE_INVALID") from error
+
+    restored_manifest = {**manifest, "confirmation_id": str(confirmation_id)}
+    if not release.exists():
+        scratch = Path(tempfile.mkdtemp(prefix=".restore-", dir=folder))
+        try:
+            scratch.chmod(0o755)
+            public_files = scratch / "files"
+            public_files.mkdir()
+            for name, blob in files.items():
+                (public_files / name).symlink_to(os.path.relpath(blob, public_files))
+            if logo_bytes is not None:
+                write_bytes(public_files / logo_name, logo_bytes)
+            for name, page in pages.items():
+                write_bytes(scratch / name, page)
+            write_bytes(scratch / "manifest.json", encoded_json(restored_manifest))
+            sync_directory(public_files)
+            sync_directory(scratch)
+            scratch.rename(release)
+            fsync_parents(folder, root)
+        finally:
+            if scratch.exists():
+                shutil.rmtree(scratch)
+    manifest_hash = check_manifest(release, restored_manifest, approved["locale"])
+    if any(not (file := release / "files" / name).is_symlink() or file.resolve() != blob.resolve()
+           for name, blob in files.items()):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    if logo_bytes is not None and not matches_file(release / "files" / logo_name, len(logo_bytes), logo_hash):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    return release, manifest_hash
+
+
 def current_release(root: Path, route: ReleaseRoute) -> Path | None:
     active = route.active(root)
     if not active.is_symlink():

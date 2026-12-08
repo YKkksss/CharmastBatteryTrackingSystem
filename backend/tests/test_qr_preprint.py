@@ -72,7 +72,7 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
     online_checks = []
     verify_port = 4443 if test_only else 443
     settings = config(tmp_path, publication_verify_port=verify_port,
-                      emergency_publication_languages={"charmast": ("en",)})
+                      publication_review_required=False, emergency_publication_languages={"charmast": ("en",)})
 
     def verify_online(row, pin, **options):
         online_checks.append(pin["url"])

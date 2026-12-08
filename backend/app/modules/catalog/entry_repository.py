@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions
+from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_not_found, match_version, write_brand_audit
 from app.modules.catalog.entry_content import (
@@ -89,6 +90,15 @@ BATCH_PUBLICATION_RELATIONS = """
         ORDER BY c.confirmed_at DESC, c.id DESC LIMIT 1
     ) latest_job ON true
 """
+BATCH_DRAFT_STATE = """
+    CASE (SELECT review.status FROM public.batch_reviews review
+          WHERE review.brand_id = e.brand_id AND review.batch_id = e.id
+          ORDER BY review.submitted_at DESC, review.id DESC LIMIT 1)
+        WHEN 'pending' THEN 'pending_review'
+        WHEN 'returned' THEN 'returned'
+        ELSE 'draft'
+    END
+"""
 
 BATCH = Entry(
     "batch", "production_batches", "batch", f"""
@@ -98,7 +108,7 @@ BATCH = Entry(
     s.id AS content_subject_id, s.draft_version,
     CASE WHEN link.id IS NOT NULL THEN jsonb_build_object(
         'id', link.id, 'url', 'https://' || link.host || link.exact_path, 'state', link.state
-    ) END AS route, {BATCH_PUBLICATION_STATE} AS published_state, 'draft'::text AS draft_state,
+    ) END AS route, {BATCH_PUBLICATION_STATE} AS published_state, {BATCH_DRAFT_STATE} AS draft_state,
     CASE WHEN inherited.id IS NOT NULL THEN jsonb_build_object(
         'kind', CASE WHEN revision.variant_source_revision_id IS NOT NULL THEN 'variant_default'
                      WHEN revision.model_source_revision_id IS NOT NULL THEN 'model_default'
@@ -378,8 +388,9 @@ async def add_batch_filters(
     if query.publication_job_state is not None:
         conditions.append(f"({BATCH_PUBLICATION_JOB_STATE}) = %s")
         params.append(query.publication_job_state)
-    if query.draft_state not in {None, "draft"}:
-        conditions.append("false")
+    if query.draft_state is not None:
+        conditions.append(f"({BATCH_DRAFT_STATE}) = %s")
+        params.append(query.draft_state)
 
 
 async def dashboard_summary(connection) -> dict:
@@ -582,6 +593,8 @@ async def update_catalog_entry(
     parent_id: UUID | None = None,
 ) -> dict:
     permissions = [f"{entry.name}.edit"]
+    if entry is BATCH:
+        await ensure_batch_review_editable(connection, brand_id, entry_id)
     if isinstance(body, BatchPatch) and body.basic_info is not None:
         permissions.append("batch.content.edit")
     await lock_permissions(connection, session, *permissions)

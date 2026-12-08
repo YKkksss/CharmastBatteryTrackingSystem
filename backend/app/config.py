@@ -43,6 +43,7 @@ class Settings:
     publication_root: Path = DEFAULT_PUBLICATION_ROOT
     publication_verify_port: int = 443
     publication_verify_ca_file: Path | None = None
+    publication_review_required: bool = True
 
 
 def database_address(value: str, key: str) -> str:
@@ -155,6 +156,9 @@ def read_settings(env: Mapping[str, str]) -> Settings:
     local_auth = env.get("PBDMPS_ALLOW_INSECURE_LOCAL_AUTH", "0").strip().lower()
     if local_auth not in {"0", "1", "false", "true"}:
         raise ConfigurationError("PBDMPS_ALLOW_INSECURE_LOCAL_AUTH 只接受 0、1、false 或 true。")
+    review_required = env.get("PBDMPS_PUBLICATION_REVIEW_REQUIRED", "1").strip().lower()
+    if review_required not in {"0", "1", "false", "true"}:
+        raise ConfigurationError("PBDMPS_PUBLICATION_REVIEW_REQUIRED 只接受 0、1、false 或 true。")
     max_file_bytes = read_byte_limit(env, "PBDMPS_MAX_FILE_BYTES", DEFAULT_MAX_FILE_BYTES)
     file_capacity_bytes = read_byte_limit(env, "PBDMPS_FILE_CAPACITY_BYTES", DEFAULT_FILE_CAPACITY_BYTES)
     if max_file_bytes > file_capacity_bytes:
@@ -177,6 +181,7 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         if env.get("PBDMPS_PUBLICATION_ROOT") else DEFAULT_PUBLICATION_ROOT,
         publication_verify_port=int(verify_port),
         publication_verify_ca_file=Path(verify_ca).resolve() if verify_ca else None,
+        publication_review_required=review_required in {"1", "true"},
     )
 
 

@@ -7,6 +7,7 @@ const staffPageCodes = [
   'page.brands',
   'page.models',
   'page.batches',
+  'page.reviews',
   'page.templates',
   'page.links',
   'page.files',

@@ -6,6 +6,7 @@ from pydantic import Field, StringConstraints, model_validator
 
 from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions, require_page
+from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_attachments, list_revision_refs, resolve_refs
@@ -188,6 +189,7 @@ async def get_batch_content(request: Request, brand_id: UUID, batch_id: UUID):
 async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, body: ContentEdit, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
+        await ensure_batch_review_editable(connection, brand_id, batch_id)
         await lock_permissions(connection, session, "batch.content.edit")
         await read_brand_status(connection, brand_id, write=True)
         batch = await fetch_entry(connection, BATCH, brand_id, batch_id, locked=True)

@@ -10,11 +10,11 @@ import {
   ref,
   watch,
 } from 'vue';
-import { useRoute } from 'vue-router';
-
-import { useUserStore } from '@vben/stores';
+import { useRoute, useRouter } from 'vue-router';
 
 import { ArrowLeft, Play, RotateCw, SquareCheckBig, X } from '@vben/icons';
+import { useUserStore } from '@vben/stores';
+
 import {
   Alert,
   Button,
@@ -32,6 +32,7 @@ import {
 } from 'ant-design-vue';
 
 import { publicationApi } from '#/api/core/batch-publication';
+import { batchReviewApi } from '#/api/core/batch-reviews';
 import { brandLogoUrl } from '#/api/core/brands';
 import { fileContentUrl } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
@@ -40,6 +41,7 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
+import BatchReviewStatusTag from './batch-review-status.vue';
 import CatalogPage from './catalog-page.vue';
 import {
   displayTime,
@@ -49,6 +51,7 @@ import {
 } from './catalog-state';
 
 const route = useRoute();
+const router = useRouter();
 const user = useUserStore();
 const workspace = useCatalogBrand('CatalogBatches');
 const { brand, brandError, brandLoading, brandOptions } = workspace;
@@ -66,6 +69,19 @@ const {
 );
 const isAdmin = computed(
   () => user.userInfo?.roles?.includes('admin') === true,
+);
+const { allows, allowsPage } = useStaffPermissions();
+const formalReview = computed(() => preview.value?.review_required === true);
+const latestReview = useCatalogLoad(
+  computed(() => (formalReview.value ? target.value : undefined)),
+  ([brandId, batchId], signal) =>
+    batchReviewApi.latest(brandId, batchId, signal),
+);
+const reviewPending = computed(
+  () => latestReview.data.value?.status === 'pending',
+);
+const showConfirmation = computed(() =>
+  formalReview.value ? allows('batch.review.submit') : isAdmin.value,
 );
 const dialog = ref(false);
 const reviewing = ref(false);
@@ -86,12 +102,13 @@ const dismissConfirmation = useDialogDismiss({
   },
 });
 let request: AbortController | undefined;
-let pendingKey: { key: string; payload: string } | undefined;
+let pendingKey: undefined | { key: string; payload: string };
 const job = computed(() => preview.value?.publication?.job);
 const activeRelease = computed(() => preview.value?.publication?.active);
 const canRetry = computed(
   () =>
     isAdmin.value &&
+    !(formalReview.value && job.value?.kind === 'emergency') &&
     (job.value?.state === 'failed' ||
       job.value?.state === 'waiting' ||
       job.value?.state === 'activated'),
@@ -126,20 +143,23 @@ const failureDetails = computed(() => {
 });
 const readyForConfirmation = computed(
   () =>
-    isAdmin.value &&
+    showConfirmation.value &&
     !loading.value &&
     !retrying.value &&
     !error.value &&
     Boolean(preview.value) &&
     !preview.value?.blockers.length &&
-    !preview.value?.confirmation?.matches_preview,
+    !preview.value?.confirmation?.matches_preview &&
+    (!formalReview.value ||
+      (!latestReview.loading.value &&
+        !latestReview.error.value &&
+        !reviewPending.value)),
 );
 const backLink = computed(() => ({
   name: 'CatalogBatch',
   params: { brandKey: brand.value?.code, batchId: id.value },
   query: route.query,
 }));
-const { allowsPage } = useStaffPermissions();
 const logoUrl = computed(() => {
   const file = preview.value?.brand_theme.logo_file_id;
   return brand.value && file ? brandLogoUrl(brand.value.id, file) : undefined;
@@ -220,6 +240,11 @@ function openConfirmation() {
   dialog.value = true;
 }
 
+function refresh() {
+  reload();
+  if (formalReview.value) latestReview.reload();
+}
+
 async function confirm() {
   const current = preview.value;
   const scope = target.value;
@@ -227,7 +252,7 @@ async function confirm() {
   if (
     !scope ||
     !current ||
-    !note ||
+    (!formalReview.value && !note) ||
     !attested.value ||
     reviewing.value ||
     !readyForConfirmation.value
@@ -241,6 +266,29 @@ async function confirm() {
   reviewing.value = true;
   dialogError.value = '';
   try {
+    if (formalReview.value) {
+      const review = await batchReviewApi.submit(
+        ...scope,
+        current,
+        pendingKey.key,
+        ticket.signal,
+      );
+      if (ticket.signal.aborted) return;
+      latestReview.data.value = review;
+      dialog.value = false;
+      attested.value = false;
+      failure.value = '';
+      pendingKey = undefined;
+      message.success($t('reviews.submitted'));
+      refresh();
+      if (allowsPage('page.reviews')) {
+        void router.push({
+          name: 'BatchReview',
+          params: { reviewId: review.id },
+        });
+      }
+      return;
+    }
     const result = await publicationApi.confirm(
       ...scope,
       current,
@@ -265,7 +313,7 @@ async function confirm() {
     if ([409, 412].includes(getHttpStatus(problem) ?? 0)) {
       failure.value = explanation;
       dialog.value = false;
-      reload();
+      refresh();
     } else {
       dialogError.value = explanation;
     }
@@ -337,20 +385,20 @@ async function retryBuild() {
       </RouterLink>
     </template>
     <template #actions>
-      <Button :loading="loading" @click="reload"
+      <Button :loading="loading" @click="refresh"
         ><template #icon
           ><RotateCw aria-hidden="true" class="size-4" /></template
         >{{ $t('catalog.reload') }}</Button
       >
       <Button
-        v-if="isAdmin && preview"
+        v-if="showConfirmation && preview"
         type="primary"
         :disabled="!readyForConfirmation"
         @click="openConfirmation"
         ><template #icon
           ><SquareCheckBig aria-hidden="true" class="size-4"
         /></template>
-        {{ $t('publication.confirm') }}
+        {{ $t(formalReview ? 'reviews.apply' : 'publication.confirm') }}
       </Button>
     </template>
     <div class="grid gap-4">
@@ -363,6 +411,12 @@ async function retryBuild() {
         @close="failure = ''"
       />
       <Alert v-if="error" :message="error" show-icon type="error" />
+      <Alert
+        v-if="latestReview.error.value"
+        :message="latestReview.error.value"
+        show-icon
+        type="error"
+      />
       <Skeleton v-else-if="loading && !preview" active />
       <div
         v-else-if="preview"
@@ -507,7 +561,7 @@ async function retryBuild() {
                   <div class="min-w-0 break-all">
                     <p class="font-medium">{{ item.display_name }}</p>
                     <p class="text-xs text-muted-foreground">
-                      {{ item.version_label || 'V' + item.version_no }}
+                      {{ item.version_label || `V${item.version_no}` }}
                     </p>
                     <p
                       v-if="item.description"
@@ -603,6 +657,32 @@ async function retryBuild() {
             </div>
           </Card>
           <Card
+            v-if="latestReview.data.value"
+            :title="$t('reviews.latestReview')"
+            size="small"
+          >
+            <div class="grid gap-2">
+              <div>
+                <BatchReviewStatusTag :review="latestReview.data.value" />
+              </div>
+              <p
+                v-if="latestReview.data.value.decision_reason"
+                class="m-0 whitespace-pre-wrap break-words text-sm text-muted-foreground"
+              >
+                {{ latestReview.data.value.decision_reason }}
+              </p>
+              <RouterLink
+                v-if="allowsPage('page.reviews')"
+                :to="{
+                  name: 'BatchReview',
+                  params: { reviewId: latestReview.data.value.id },
+                }"
+                class="text-primary hover:underline"
+                >{{ $t('reviews.detail') }}</RouterLink
+              >
+            </div>
+          </Card>
+          <Card
             v-if="preview.confirmation"
             :title="$t('publication.buildProgress')"
             size="small"
@@ -692,7 +772,7 @@ async function retryBuild() {
     </div>
     <Modal
       :open="dialog"
-      :title="$t('publication.confirm')"
+      :title="$t(formalReview ? 'reviews.apply' : 'publication.confirm')"
       width="min(620px, calc(100vw - 32px))"
       :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
       :closable="!reviewing"
@@ -703,9 +783,14 @@ async function retryBuild() {
         disabled: reviewing,
         icon: h(X, { class: 'size-4' }),
       }"
-      :ok-text="$t('publication.confirmAction')"
+      :ok-text="
+        $t(formalReview ? 'reviews.apply' : 'publication.confirmAction')
+      "
       :ok-button-props="{
-        disabled: !readyForConfirmation || !attested || !reason.trim(),
+        disabled:
+          !readyForConfirmation ||
+          !attested ||
+          (!formalReview && !reason.trim()),
         icon: h(SquareCheckBig, { class: 'size-4' }),
       }"
       :confirm-loading="reviewing"
@@ -737,11 +822,16 @@ async function retryBuild() {
           </p>
         </div>
         <Alert
-          :message="$t('publication.awaitingBuild')"
+          :message="
+            $t(
+              formalReview ? 'reviews.submitHint' : 'publication.awaitingBuild',
+            )
+          "
           show-icon
           type="info"
         />
         <FormItem
+          v-if="!formalReview"
           :label="$t('publication.reason')"
           html-for="publication-reason"
           class="!mb-0"
@@ -755,7 +845,11 @@ async function retryBuild() {
           />
         </FormItem>
         <Checkbox v-model:checked="attested">{{
-          $t('publication.materialsAttested')
+          $t(
+            formalReview
+              ? 'reviews.submitAttested'
+              : 'publication.materialsAttested',
+          )
         }}</Checkbox>
         <Alert
           v-if="dialogError"

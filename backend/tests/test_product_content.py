@@ -349,7 +349,7 @@ def test_model_scan_content_saves_identity_and_draft_atomically(database_dsn):
 
 def test_product_template_versions_and_batch_editor_share_the_public_renderer(database_dsn, tmp_path):
     async def check():
-        settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)})
+        settings = replace(config(tmp_path), publication_review_required=False, emergency_publication_languages={"charmast": ("en",)})
         async with brand_client(database_dsn, settings=settings) as (client, _):
             layout = await response_data(await client.get("/api/v1/catalog/content-layout"))
             assert len(layout["sections"]) == 13

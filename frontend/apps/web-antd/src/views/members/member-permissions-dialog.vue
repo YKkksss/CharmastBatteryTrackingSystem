@@ -14,10 +14,10 @@ import {
   Alert,
   Button,
   Checkbox,
+  message,
   Skeleton,
   TabPane,
   Tabs,
-  message,
 } from 'ant-design-vue';
 
 import {
@@ -55,6 +55,7 @@ const pageTitleKeys: Record<string, string> = {
   'page.models': 'catalog.modelsMenu',
   'page.templates': 'content-editor.templateList',
   'page.tutorial': 'tutorial.title',
+  'page.reviews': 'reviews.title',
   'page.workspace': 'page.dashboard.workspace',
 };
 const pages = computed(() =>

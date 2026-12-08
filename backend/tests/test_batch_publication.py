@@ -60,7 +60,7 @@ def test_launch_language_configuration_is_explicit_and_uses_supported_locales():
 
 def test_publish_confirmation_binds_reviewed_revision_and_replays_without_activating(database_dsn, tmp_path):
     async def check():
-        settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)})
+        settings = replace(config(tmp_path), publication_review_required=False, emergency_publication_languages={"charmast": ("en",)})
         async with brand_client(database_dsn, settings=settings) as (client, actor):
             brand = await brand_row(client, "charmast")
             _, _, variant = await sample(client, f"{BRANDS}/{brand['id']}")
@@ -130,7 +130,7 @@ def test_publish_confirmation_binds_reviewed_revision_and_replays_without_activa
 
 def test_preflight_reports_missing_language_and_unavailable_visible_files(database_dsn, tmp_path):
     async def check():
-        settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en", "de")})
+        settings = replace(config(tmp_path), publication_review_required=False, emergency_publication_languages={"charmast": ("en", "de")})
         async with brand_client(database_dsn, settings=settings) as (client, _):
             brand = await brand_row(client, "charmast")
             _, _, variant = await sample(client, f"{BRANDS}/{brand['id']}")

@@ -106,7 +106,7 @@ def test_import_checks_each_model_color_and_batch_write_before_mutation(database
 
 
 def test_qr_editor_is_limited_to_issued_routes_and_worker_rechecks_grant(database_dsn, tmp_path, monkeypatch):
-    settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)})
+    settings = replace(config(tmp_path), publication_review_required=False, emergency_publication_languages={"charmast": ("en",)})
     monkeypatch.setattr(qr_tasks, "verify_online", lambda *args, **kwargs: None)
 
     def work():

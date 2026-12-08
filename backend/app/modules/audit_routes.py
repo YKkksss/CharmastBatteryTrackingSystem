@@ -27,6 +27,7 @@ BUSINESS_ACTIONS = [
     "model_create", "model_update", "model_copy", "model_delete", "model_default_basics_update",
     "model_content_update", "variant_create", "variant_update", "variant_delete", "batch_create", "batch_update",
     "batch_delete_test", "batch_attachment_update",
+    "batch_review_submit", "batch_review_approve", "batch_review_return", "batch_publication_rollback_request",
     "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register", "file_create", "file_reuse",
     "batch_publication_confirm", "batch_publication_activate", "batch_publication_retry", "batch_publication_verify",
     "batch_qr_export", "batch_qr_download",

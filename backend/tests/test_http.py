@@ -23,6 +23,8 @@ ENV = {"DATABASE_URL": "postgresql://app:dummy@127.0.0.1/dev", "CORS_ORIGINS": O
 def test_settings_preserve_listener_and_connection_contract():
     config = read_settings(ENV)
     assert (config.host, config.port, config.direct_url) == ("127.0.0.1", 3000, ENV["DATABASE_URL"])
+    assert config.publication_review_required
+    assert not read_settings({**ENV, "PBDMPS_PUBLICATION_REVIEW_REQUIRED": "0"}).publication_review_required
     assert "dummy" not in repr(config)
     for port in ("1", "65535"):
         assert read_settings({**ENV, "PORT": port}).port == int(port)
@@ -42,6 +44,7 @@ def test_settings_preserve_listener_and_connection_contract():
     {"DATABASE_URL": "postgresql://app:private-sentinel@localhost/db?invalid_option=private-sentinel"},
     {"DIRECT_URL": "postgresql://app:private-sentinel@localhost/"},
     {"PORT": "0"}, {"PORT": "65536"}, {"PORT": "3000.5"},
+    {"PBDMPS_PUBLICATION_REVIEW_REQUIRED": "unknown"},
     {"HOST": "a/b"}, {"CORS_ORIGINS": "*"},
     {"CORS_ORIGINS": "https://name:private-sentinel@example.org"},
     {"CORS_ORIGINS": "https://example.org?token=private-sentinel"},

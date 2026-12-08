@@ -16,6 +16,7 @@ from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.batch_attachments import draft_for_attachments
 from app.modules.catalog.batch_links import route_target
+from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import lock_brand_admin, match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_fields
@@ -213,6 +214,9 @@ async def confirm_publication(
     connection, brand_id: UUID, batch_id: UUID, body: ConfirmPublication, version: int, key: str,
     session: StaffSession, request_id: str, settings: Settings,
 ) -> tuple[dict, bool]:
+    if settings.publication_review_required:
+        raise ApiError(409, "PUBLICATION_REVIEW_REQUIRED", "请先提交审核，批准后系统会自动发布。")
+    await ensure_batch_review_editable(connection, brand_id, batch_id)
     await lock_brand_admin(connection, session)
     await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
         f"emergency-publication:{brand_id}:{batch_id}:{session.user_id}:{key}",
@@ -242,31 +246,42 @@ async def confirm_publication(
     review_data = {
         name: value for name, value in preview.items() if name not in {"confirmation", "blockers", "publication"}
     }
+    record = await persist_publication_confirmation(
+        connection, brand_id, batch_id, review_data, body.preview_digest, body.reason, session,
+        request_id, key, request_hash,
+    )
+    return record, True
+
+
+async def persist_publication_confirmation(
+    connection, brand_id: UUID, batch_id: UUID, reviewed_data: dict, preview_digest: str, reason: str,
+    session: StaffSession, request_id: str, key: str, request_hash: bytes,
+) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             INSERT INTO public.emergency_publication_confirmations (
                 brand_id, batch_id, subject_id, draft_revision_id, brand_revision_id, route_id, draft_version,
-                preview_digest, review_data, reason, confirmed_by, request_key, request_hash
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                preview_digest, review_data, reason, confirmed_by, request_key, request_hash, confirmed_at
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, clock_timestamp())
             ON CONFLICT DO NOTHING
             RETURNING id, draft_version, confirmed_at
         """, (
-            brand_id, batch_id, preview["subject_id"], preview["draft_revision_id"], preview["brand_revision_id"],
-            preview["route_id"], version, body.preview_digest, Jsonb(jsonable_encoder(review_data)),
-            body.reason, session.user_id, key, request_hash,
+            brand_id, batch_id, reviewed_data["subject_id"], reviewed_data["draft_revision_id"], reviewed_data["brand_revision_id"],
+            reviewed_data["route_id"], reviewed_data["draft_version"], preview_digest, Jsonb(jsonable_encoder(reviewed_data)),
+            reason, session.user_id, key, request_hash,
         ))
         record = await cursor.fetchone()
     if record is None:
-        existing = await confirmation_row(connection, brand_id, batch_id, digest_key=body.preview_digest)
+        existing = await confirmation_row(connection, brand_id, batch_id, digest_key=preview_digest)
         raise ApiError(409, "PUBLICATION_ALREADY_CONFIRMED", "该版本已经确认发布。", details={
             "confirmation": confirmation_view(existing) if existing else None,
         })
     job_id = await enqueue_publication(connection, record["id"])
     await write_brand_audit(
         connection, request_id, session, brand_id, action="batch_publication_confirm", object_kind="production_batches",
-        object_id=batch_id, reason=body.reason, changes={
-            "confirmation_id": record["id"], "draft_revision_id": preview["draft_revision_id"], "job_id": job_id,
-            "public_url": preview["public_url"], "required_languages": preview["required_languages"],
+        object_id=batch_id, reason=reason, changes={
+            "confirmation_id": record["id"], "draft_revision_id": reviewed_data["draft_revision_id"], "job_id": job_id,
+            "public_url": reviewed_data["public_url"], "required_languages": reviewed_data["required_languages"],
         },
     )
-    return confirmation_view(record), True
+    return confirmation_view(record)

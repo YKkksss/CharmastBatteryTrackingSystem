@@ -13,7 +13,7 @@ ENTRY_FIELDS = frozenset({
     "color_names", "import_batch_code", "import_manufacture_month", "manufacture_month", "batch_code", "usage_class",
     "owner_id", "model_id", "variant_id", "status", "display_name", "category_id", "file_version_id",
     "original_filename", "original_file_name", "version_label", "media_type", "size_bytes", "byte_size", "sha256", "format",
-    "confirmation_id", "generation",
+    "confirmation_id", "generation", "review_status",
     "slot_key", "role", "visible", "sort_order", "basic_info", "value", "label", "kind", "version", "locale",
     *BASIC_FIELDS,
 })
@@ -22,6 +22,7 @@ BUSINESS_METADATA = frozenset({
     "count", "delivery", "draft_revision_id", "error", "file_version_id", "host", "job_id", "manufacture_month",
     "path", "purpose", "reused_blob", "route_id", "source_model_id", "source_row", "test_only", "variant_count",
     "bulk_run_id", "revision_id", "before_revision_id", "published_revision_id", "publication_id", "snapshot_id",
+    "review_id", "rollback_source_id", "target_generation",
 })
 SECURITY_METADATA = frozenset({"method", "route", "missing_permissions", "missing_pages"})
 RUN_FIELDS = frozenset({

@@ -37,6 +37,9 @@ async def publication_progress(connection, brand_id: UUID, batch_id: UUID) -> di
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT c.id AS confirmation_id, j.id AS job_id, j.state, j.last_error,
+                   CASE WHEN c.rollback_source_id IS NOT NULL THEN 'rollback'
+                        WHEN EXISTS (SELECT 1 FROM public.batch_reviews br WHERE br.confirmation_id = c.id) THEN 'review'
+                        ELSE 'emergency' END AS kind,
                    j.result->>'status' AS result_status, j.result->'verification' AS verification
             FROM public.emergency_publication_confirmations c
             LEFT JOIN public.background_jobs j ON j.id = c.publication_job_id
