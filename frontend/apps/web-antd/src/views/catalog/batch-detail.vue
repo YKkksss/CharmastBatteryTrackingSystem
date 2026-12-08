@@ -328,7 +328,10 @@ function finishDeletion() {
                 { key: 'brand', value: brand.internal_name },
                 { key: 'factoryModel', value: batch.factory_model },
                 { key: 'brandModel', value: batch.brand_model },
-                { key: 'color', value: batch.color_name },
+                {
+                  key: 'color',
+                  value: batch.color_names?.join(' / ') || batch.color_name,
+                },
                 { key: 'batchMonth', value: batch.manufacture_month },
                 { key: 'batchCode', value: batch.batch_code },
                 {

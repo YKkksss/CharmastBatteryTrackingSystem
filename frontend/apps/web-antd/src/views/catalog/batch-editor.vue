@@ -38,7 +38,8 @@ import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
-import { modelOptions, ownerOptions, variantOptions } from './catalog-choices';
+import BatchColorSelection from './batch-color-selection.vue';
+import { modelOptions, ownerOptions } from './catalog-choices';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
 import { useCatalogLoad } from './catalog-state';
@@ -64,17 +65,19 @@ const fields = reactive<{
   brandId: string;
   manufactureMonth: string | undefined;
   modelId: string | undefined;
+  newColors: string[];
   ownerId: string | undefined;
   usage: BatchUsage | undefined;
-  variantId: string | undefined;
+  variantIds: string[];
 }>({
   batchCode: '',
   brandId: '',
   manufactureMonth: undefined,
   modelId: undefined,
+  newColors: [],
   ownerId: undefined,
   usage: undefined,
-  variantId: undefined,
+  variantIds: [],
 });
 const opened = ref(false);
 const reading = ref(false);
@@ -93,7 +96,12 @@ const { data: model } = useCatalogLoad(
   ([id, model], signal) => catalogApi.model(id, model, signal),
 );
 const defaultsKey = computed(() =>
-  modelKey.value ? ([...modelKey.value, fields.variantId] as const) : undefined,
+  modelKey.value
+    ? ([
+        ...modelKey.value,
+        fields.variantIds.length === 1 ? fields.variantIds[0] : undefined,
+      ] as const)
+    : undefined,
 );
 const {
   data: defaultsResult,
@@ -109,7 +117,7 @@ const selectedDefaults = computed(() => {
   const result = defaultsResult.value;
   return result &&
     result.modelId === fields.modelId &&
-    result.variantId === fields.variantId
+    result.variantId === defaultsKey.value?.[2]
     ? result.defaults
     : undefined;
 });
@@ -125,6 +133,18 @@ const modelChoice = computed(() =>
     ? { label: editing.value.brand_model, value: editing.value.model_id }
     : undefined,
 );
+const initialColors = computed(() => {
+  const batch = editing.value;
+  if (batch) {
+    const ids =
+      batch.variant_ids ?? (batch.variant_id ? [batch.variant_id] : []);
+    const names =
+      batch.color_names ?? (batch.color_name ? [batch.color_name] : []);
+    return ids.map((id, index) => ({ label: names[index] ?? id, value: id }));
+  }
+  const variant = sourceModel.value?.variant;
+  return variant ? [{ label: variant.color_name, value: variant.id }] : [];
+});
 const ownerChoice = computed(() => {
   if (editing.value) {
     const owner = editing.value.owner;
@@ -187,7 +207,8 @@ function fill(batch?: CatalogBatch) {
     ? (batch.owner_id ?? undefined)
     : userStore.userInfo?.userId;
   fields.usage = batch?.usage_class ?? 'production';
-  fields.variantId = batch?.variant_id ?? sourceModel.value?.variant?.id;
+  fields.variantIds = initialColors.value.map((item) => item.value);
+  fields.newColors = [];
   initialFields = fieldsSnapshot();
 }
 
@@ -245,11 +266,8 @@ function changeBrand(value: unknown) {
 function changeModel(value?: string) {
   if (fields.modelId === value) return;
   fields.modelId = value;
-  changeVariant();
-}
-
-function changeVariant(value?: string) {
-  fields.variantId = value;
+  fields.variantIds = [];
+  fields.newColors = [];
   error.value = '';
   sourceChanged.value = false;
   reloaded.value = false;
@@ -271,13 +289,15 @@ async function reload() {
     if (request.signal.aborted) return;
     const edits = {
       batchCode:
-        !batch.qr_identity_locked && fields.batchCode !== previous.batch_code
+        !batch.qr_identity_locked &&
+        fields.batchCode !== (previous.batch_code ?? '')
           ? fields.batchCode
-          : batch.batch_code,
+          : (batch.batch_code ?? ''),
       manufactureMonth:
-        fields.manufactureMonth !== previous.manufacture_month
+        fields.manufactureMonth !== (previous.manufacture_month ?? undefined)
           ? fields.manufactureMonth
-          : batch.manufacture_month,
+          : (batch.manufacture_month ?? undefined),
+      newColors: [...fields.newColors],
       ownerId:
         (fields.ownerId ?? null) !== previous.owner_id
           ? fields.ownerId
@@ -286,6 +306,11 @@ async function reload() {
         fields.usage !== previous.usage_class
           ? fields.usage
           : batch.usage_class,
+      variantIds:
+        JSON.stringify(fields.variantIds) !==
+        JSON.stringify(initialColors.value.map((item) => item.value))
+          ? [...fields.variantIds]
+          : (batch.variant_ids ?? (batch.variant_id ? [batch.variant_id] : [])),
     };
     fill(batch);
     Object.assign(fields, edits);
@@ -305,7 +330,8 @@ async function save(editContent = false) {
   const brandId = fields.brandId;
   const modelId = fields.modelId;
   const month = fields.manufactureMonth;
-  const variantId = fields.variantId;
+  const variantId =
+    fields.variantIds.length === 1 ? fields.variantIds[0] : undefined;
   const usage = fields.usage;
   const permittedBrand =
     sourceModel.value?.brand.id === brandId ||
@@ -319,9 +345,7 @@ async function save(editContent = false) {
   if (
     !modelId ||
     !usage ||
-    !month ||
-    !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) ||
-    !fields.batchCode ||
+    (month && !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month)) ||
     fields.batchCode !== fields.batchCode.trim() ||
     /[\p{Cc}\p{Cf}]/u.test(fields.batchCode)
   ) {
@@ -329,10 +353,12 @@ async function save(editContent = false) {
     return;
   }
   const identity = {
-    batch_code: fields.batchCode,
-    manufacture_month: month,
+    batch_code: fields.batchCode || null,
+    manufacture_month: month || null,
+    new_color_names: fields.newColors,
     owner_id: fields.ownerId ?? null,
     usage_class: usage,
+    variant_ids: fields.variantIds,
   };
   const onSaved = (saved: CatalogBatch) => {
     modalApi.close();
@@ -503,31 +529,14 @@ defineExpose({ open, openForModel });
               $t(editing ? 'catalog.actualColor' : 'catalog.batchColorOptional')
             "
           >
-            <ReadonlyValue
-              v-if="sourceModel?.variant || editing"
-              :label="$t('catalog.actualColor')"
-              :value="sourceModel?.variant?.color_name ?? editing?.color_name"
-            />
-            <CatalogPicker
-              v-else
-              :disabled="!fields.modelId"
-              :label="$t('catalog.actualColor')"
-              :load="
-                (q, signal) =>
-                  variantOptions(
-                    fields.brandId,
-                    fields.modelId ?? '',
-                    q,
-                    signal,
-                  )
-              "
-              :scope="
-                opened && fields.modelId
-                  ? `${fields.brandId}:${fields.modelId}`
-                  : ''
-              "
-              :value="fields.variantId"
-              @update:value="changeVariant"
+            <BatchColorSelection
+              v-if="opened"
+              v-model:added="fields.newColors"
+              v-model:selected="fields.variantIds"
+              :brand-id="fields.brandId"
+              :disabled="saving"
+              :initial="initialColors"
+              :model-id="fields.modelId"
             />
           </FormItem>
         </div>
@@ -538,11 +547,7 @@ defineExpose({ open, openForModel });
         size="small"
       >
         <div class="dialog-form-fields sm:grid-cols-2">
-          <FormItem
-            html-for="batch-month"
-            :label="$t('catalog.batchMonth')"
-            required
-          >
+          <FormItem html-for="batch-month" :label="$t('catalog.batchMonth')">
             <DatePicker
               id="batch-month"
               v-model:value="fields.manufactureMonth"
@@ -563,7 +568,6 @@ defineExpose({ open, openForModel });
             "
             html-for="batch-code"
             :label="$t('catalog.batchCode')"
-            required
           >
             <Input
               id="batch-code"

@@ -11,11 +11,11 @@ from app.modules.catalog.brand_support import (
     brand_connection, require_brand_admin, require_idempotency_key, require_version, version_response,
 )
 from app.modules.catalog.entry_repository import (
-    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, dashboard_summary, fetch_entry, list_batches, list_entries,
+    BATCH, MODEL, VARIANT, Entry, create_catalog_entry, create_model_batches, dashboard_summary, fetch_entry, list_batches, list_entries,
     list_models, list_owners, read_batch_defaults, read_model_defaults, update_catalog_entry, update_model_defaults,
 )
 from app.modules.catalog.entry_schemas import (
-    BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelDefaultsPatch, ModelPatch, NamedQuery, PageQuery,
+    BatchCreate, BatchPatch, BatchQuery, ModelBatchCreate, ModelCreate, ModelDefaultsPatch, ModelPatch, NamedQuery, PageQuery,
     VariantCreate, VariantPatch,
 )
 from app.modules.catalog.model_copy import duplicate_model
@@ -210,6 +210,14 @@ async def get_catalog_batches(request: Request, query: Annotated[BatchQuery, Que
 @router.post(BATCHES, status_code=201)
 async def post_batch(request: Request, brand_id: UUID, body: BatchCreate, session: Staff):
     return await add_entry(request, BATCH, brand_id, body, session)
+
+
+@router.post(f"{MODEL_DETAIL}/batches", status_code=201)
+async def post_model_batches(request: Request, brand_id: UUID, model_id: UUID, body: ModelBatchCreate, session: Staff):
+    key = require_idempotency_key(request, "批量建档")
+    async with brand_connection(request) as connection, connection.transaction():
+        result = await create_model_batches(connection, brand_id, model_id, body, session, request.state.request_id, key)
+    return success(request, result, status_code=201)
 
 
 @router.get(BATCH_DETAIL)

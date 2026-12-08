@@ -211,6 +211,62 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
     run(check())
 
 
+def test_model_batches_allow_blank_details_and_save_multicolor_rows_atomically(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            first, second = (await client.get(BRANDS)).json()["data"]["items"][:2]
+            brand_path = f"{BRANDS}/{first['id']}"
+            model_path, model, existing_color = await sample(client, brand_path)
+            _, _, foreign_color = await sample(client, f"{BRANDS}/{second['id']}")
+            batch_path = f"{model_path}/batches"
+            payload = {"batches": [
+                {"usage_class": "test", "variant_ids": [existing_color["id"]], "new_color_names": ["白色"]},
+                {"usage_class": "test"},
+                {"usage_class": "test", "batch_code": "0007", "manufacture_month": "2026-02",
+                 "new_color_names": ["白色"]},
+            ]}
+            headers = {"Idempotency-Key": uuid4().hex}
+            result = await client.post(batch_path, json=payload, headers=headers)
+            assert result.status_code == 201, result.text
+            items = result.json()["data"]["items"]
+            assert len({row["id"] for row in items}) == 3
+            first_batch, blank_batch, recorded_batch = items
+            assert first_batch["batch_code"] is None and first_batch["manufacture_month"] is None
+            assert set(first_batch["color_names"]) == {"深灰", "白色"}
+            assert blank_batch["batch_code"] is None and blank_batch["variant_ids"] == []
+            assert recorded_batch["batch_code"] == "0007" and recorded_batch["manufacture_month"] == "2026-02"
+            assert (await client.post(batch_path, json=payload, headers=headers)).json()["data"]["items"] == items
+
+            model_colors = (await client.get(f"{model_path}/variants")).json()["data"]["items"]
+            white, = [row for row in model_colors if row["color_name"] == "白色"]
+            assert white["batch_count"] == 2
+            by_white = await client.get(f"{brand_path}/batches", params={"variant_id": white["id"]})
+            assert {row["id"] for row in by_white.json()["data"]["items"]} == {first_batch["id"], recorded_batch["id"]}
+            same_model = await client.get(f"{brand_path}/batches", params={"model_id": model["id"]})
+            assert same_model.json()["data"]["total"] == 3
+
+            rejected = await client.post(batch_path, headers={"Idempotency-Key": uuid4().hex}, json={"batches": [
+                {"usage_class": "test", "batch_code": "0010", "new_color_names": ["本次不保存"]},
+                {"usage_class": "test", "batch_code": "0007"},
+            ]})
+            assert rejected.status_code == 409 and rejected.json()["details"]["row"] == 2
+            invalid_color = await client.post(batch_path, headers={"Idempotency-Key": uuid4().hex}, json={"batches": [
+                {"usage_class": "test", "variant_ids": [foreign_color["id"]]},
+            ]})
+            assert invalid_color.status_code == 404 and invalid_color.json()["details"]["row"] == 1
+            assert (await client.get(f"{brand_path}/batches")).json()["data"]["total"] == 3
+            assert (await client.get(f"{model_path}/variants")).json()["data"]["total"] == 2
+
+            update = await client.patch(f"{brand_path}/batches/{recorded_batch['id']}", headers={"If-Match": '"1"'},
+                                        json={"batch_code": None, "manufacture_month": None, "variant_ids": []})
+            assert update.status_code == 200, update.text
+            updated = update.json()["data"]
+            assert updated["batch_code"] is None and updated["manufacture_month"] is None
+            assert updated["variant_ids"] == [] and updated["color_names"] == []
+
+    run(check())
+
+
 def test_catalog_create_idempotency_duplicate_and_version_conflict(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, user_id):

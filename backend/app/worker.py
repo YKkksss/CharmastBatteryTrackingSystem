@@ -16,6 +16,9 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.config import get_settings
+from app.modules.catalog.model_qr_publication import (
+    MODEL_QR_PUBLISH, MODEL_QR_WITHDRAW, model_qr_audit, publish_model_qr, recover_model_qr, withdraw_model_qr,
+)
 from app.modules.catalog.publication_store import PublicationError
 from app.modules.catalog.publication_verification import OnlineVerificationError
 from app.modules.catalog.publication_worker import (
@@ -87,6 +90,18 @@ def acquire_worker(connection: psycopg.Connection, publication_root: Path | None
                         UPDATE public.background_jobs SET state = 'failed', last_error = %s, finished_at = now()
                         WHERE id = %s
                     """, (getattr(error, "code", "PUBLICATION_POINTER_RECOVERY_FAILED"), job_id))
+            qr_jobs = connection.execute("""
+                SELECT (payload->>'qr_id')::uuid, id FROM public.background_jobs
+                WHERE state = 'running' AND kind IN (%s, %s)
+            """, (MODEL_QR_PUBLISH, MODEL_QR_WITHDRAW)).fetchall()
+            for qr_id, job_id in qr_jobs:
+                try:
+                    recover_model_qr(connection, qr_id, publication_root)
+                except (PublicationError, OSError) as error:
+                    connection.execute("""
+                        UPDATE public.background_jobs SET state = 'failed', last_error = %s, finished_at = now()
+                        WHERE id = %s
+                    """, (getattr(error, "code", "PUBLICATION_POINTER_RECOVERY_FAILED"), job_id))
         connection.execute("""
             UPDATE public.background_jobs
             SET state = CASE WHEN attempts >= max_attempts THEN 'failed' ELSE 'queued' END,
@@ -131,8 +146,11 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
                 UPDATE public.background_jobs SET state = 'failed', last_error = %s, result = %s, finished_at = now()
                 WHERE id = %s
             """, (error.code, Jsonb({"verification": error.result}), job_id))
-            publication_audit(connection, job_id, "batch_publication_verify", "failure",
-                              {**error.result, "code": error.code})
+            changes = {**error.result, "code": error.code}
+            if kind == MODEL_QR_PUBLISH:
+                model_qr_audit(connection, job_id, UUID(payload["qr_id"]), "model_qr_publish", "failure", changes)
+            else:
+                publication_audit(connection, job_id, "batch_publication_verify", "failure", changes)
     except QrExportFailure as error:
         with connection.transaction():
             connection.execute("""
@@ -165,6 +183,9 @@ def serve(
     if file_root is not None and publication_root is not None:
         handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root,
                                             verify_port=verify_port, verify_ca_file=verify_ca_file)
+        handlers[MODEL_QR_PUBLISH] = partial(publish_model_qr, file_root=file_root, publication_root=publication_root,
+                                             verify_port=verify_port, verify_ca_file=verify_ca_file)
+        handlers[MODEL_QR_WITHDRAW] = partial(withdraw_model_qr, publication_root=publication_root)
         handlers[QR_JOB] = partial(build_qr_export, root=file_root, publication_root=publication_root,
                                    verify_port=verify_port, verify_ca_file=verify_ca_file)
     next_cleanup = 0.0

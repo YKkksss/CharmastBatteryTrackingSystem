@@ -52,6 +52,30 @@ class ReleaseRoute:
         storage = self.storage_parts()
         return root.joinpath("releases", self.host, *(storage[1:] if storage[0] == "battery-info" else storage))
 
+    def page_path(self, locale: str | None = None) -> str:
+        return f"{self.path}?lang={locale}" if locale else self.path
+
+    def file_path(self, name: str) -> str:
+        return f"{self.path}/files/{name}"
+
+
+@dataclass(frozen=True)
+class ModelQrReleaseRoute(ReleaseRoute):
+    token: str
+
+    def storage_parts(self) -> tuple[str, ...]:
+        match = re.fullmatch(r"/battery-info/(m-[a-f0-9]{32})", self.path)
+        if match is None or re.fullmatch(r"[a-f0-9]{32}", self.token) is None or canonical_public_host(self.host) != self.host:
+            raise PublicationError("PUBLICATION_ROUTE_INVALID")
+        return "model-qr", match[1], self.token
+
+    def page_path(self, locale: str | None = None) -> str:
+        query = f"?qr={self.token}"
+        return f"{self.path}{query}&lang={locale}" if locale else f"{self.path}{query}"
+
+    def file_path(self, name: str) -> str:
+        return f"{self.path}/qr-files/{name}?qr={self.token}"
+
 
 def release_chunks(segment: str) -> tuple[str, ...]:
     parts = tuple(
@@ -206,20 +230,18 @@ def prepare_release(
     folder.mkdir(parents=True, exist_ok=True)
     release = folder / confirmation_id.hex
     layout = release_layout(release)
-    assets = {}
-    for item in approved["attachments"]:
-        slot = item["slot_key"]
-        name = attachment_name(item, objects[slot], layout)
-        assets[slot] = f"{route.path}/files/{name}"
+    names = {item["slot_key"]: attachment_name(item, objects[item["slot_key"]], layout)
+             for item in approved["attachments"]}
     if logo:
-        assets["logo"] = f"{route.path}/files/logo-{sha256(logo).hexdigest()}.png"
+        names["logo"] = f"logo-{sha256(logo).hexdigest()}.png"
+    assets = {slot: route.file_path(name) for slot, name in names.items()}
     locale = approved["locale"]
     page = render_page(approved, assets, host=route.host)
     page_hash = sha256(page).hexdigest()
     pages = {"index.html": page_hash, f"{locale}.html": page_hash}
     manifest = {
         "layout_version": layout, "confirmation_id": str(confirmation_id), "host": route.host, "path": route.path,
-        "pages": pages, "files": {Path(assets[slot]).name: blob.name for slot, blob in objects.items()},
+        "pages": pages, "files": {names[slot]: blob.name for slot, blob in objects.items()},
         "logo_sha256": sha256(logo).hexdigest() if logo else None,
     }
     encoded = encoded_json(manifest)
@@ -230,10 +252,10 @@ def prepare_release(
             public_files = scratch / "files"
             public_files.mkdir()
             for slot, blob in objects.items():
-                destination = public_files / Path(assets[slot]).name
+                destination = public_files / names[slot]
                 destination.symlink_to(os.path.relpath(blob, public_files))
             if logo:
-                write_bytes(public_files / Path(assets["logo"]).name, logo)
+                write_bytes(public_files / names["logo"], logo)
             for filename in pages:
                 write_bytes(scratch / filename, page)
             write_bytes(scratch / "manifest.json", encoded)
@@ -246,10 +268,10 @@ def prepare_release(
                 shutil.rmtree(scratch)
     manifest_hash = check_manifest(release, manifest, locale)
     for slot, blob in objects.items():
-        stored = release / "files" / Path(assets[slot]).name
+        stored = release / "files" / names[slot]
         if not stored.is_symlink() or stored.resolve() != blob.resolve():
             raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
-    if logo and not matches_file(release / "files" / Path(assets["logo"]).name, len(logo), manifest["logo_sha256"]):
+    if logo and not matches_file(release / "files" / names["logo"], len(logo), manifest["logo_sha256"]):
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
     return release, manifest_hash
 
@@ -272,8 +294,9 @@ def current_release(root: Path, route: ReleaseRoute) -> Path | None:
 def point_to_release(root: Path, route: ReleaseRoute, release: Path | None) -> None:
     active = route.active(root)
     if release is None:
-        active.unlink(missing_ok=True)
-        sync_directory(active.parent)
+        if active.parent.exists():
+            active.unlink(missing_ok=True)
+            sync_directory(active.parent)
         return
     active.parent.mkdir(parents=True, exist_ok=True)
     fsync_parents(active.parent, root)

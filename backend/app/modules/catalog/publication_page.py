@@ -300,7 +300,7 @@ def display_month(value: str, locale: str) -> str:
     return value
 
 
-def language_control(locale: str, labels: PageLabels, draft: bool) -> str:
+def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str = "") -> str:
     current = escape(LANGUAGE_NAMES.get(locale, locale))
     if draft:
         return f'<span class="language"><span class="sr-only">{labels.language} </span>{current}</span>'
@@ -309,7 +309,8 @@ def language_control(locale: str, labels: PageLabels, draft: bool) -> str:
         name = LANGUAGE_NAMES[code]
         label = name if name == english else f"{name} · {english}"
         marker = ' aria-current="true"' if code == locale else ""
-        options.append(f'<li data-locale="{code}"><a href="?lang={code}"{marker}>'
+        query = f"?qr={qr_token}&lang={code}" if qr_token else f"?lang={code}"
+        options.append(f'<li data-locale="{code}"><a href="{escape(query)}"{marker}>'
                        f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></a></li>')
     return f"""<button type="button" class="language" popovertarget="languages" aria-label="{labels.language} {current}">{current}</button>
 <aside class="language-drawer" popover id="languages" aria-labelledby="language-heading">
@@ -416,7 +417,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <body id="top" class="brand-page" data-brand="{brand_code}">
 <a class="skip" href="{fragment_base}#content">{labels.skip}</a>
 <header class="page-header"><div class="wrap header-content"><div class="brand">{mark}</div>
-<div class="header-tools">{website_link}{language_control(locale, labels, static_language)}</div>
+<div class="header-tools">{website_link}{language_control(locale, labels, static_language, approved.get("qr_token") or "")}</div>
 </div></header>
 {language_notice}
 <main id="content">

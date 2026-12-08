@@ -15,7 +15,7 @@ from app.modules.catalog.entry_content import (
     BASIC_FIELDS, adopted_source, basic_info_view, create_entry_subject, entry_draft,
     model_defaults_view, read_product_template_source, save_basic_info, save_entry_basics, source_view,
 )
-from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelPatch, NamedQuery, PageQuery, VariantCreate, VariantPatch
+from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, BatchQuery, ModelBatchCreate, ModelCreate, ModelPatch, NamedQuery, PageQuery, VariantCreate, VariantPatch
 from app.modules.catalog.identity import new_route_slug, parse_manufacture_month
 
 
@@ -59,8 +59,9 @@ VARIANT = Entry(
     "variant", "model_variants", "variant_default", f"""
     {COMMON_COLUMNS}, e.model_id, e.color_key, e.color_name, e.route_slug,
     s.id AS default_subject_id,
-    (SELECT count(*) FROM public.production_batches b
-     WHERE b.brand_id = e.brand_id AND b.variant_id = e.id AND b.status <> 'deleted_test') AS batch_count
+    (SELECT count(*) FROM public.production_batch_colors bc
+     JOIN public.production_batches b ON b.brand_id = bc.brand_id AND b.id = bc.batch_id
+     WHERE bc.brand_id = e.brand_id AND bc.variant_id = e.id AND b.status <> 'deleted_test') AS batch_count
     """, """
     FROM public.model_variants e
     JOIN public.brand_workspaces brand ON brand.id = e.brand_id
@@ -93,7 +94,10 @@ BATCH_PUBLICATION_RELATIONS = """
 
 BATCH = Entry(
     "batch", "production_batches", "batch", f"""
-    {COMMON_COLUMNS}, e.model_id, v.color_name, e.variant_id, e.legacy_model_duplicate, m.factory_model, m.brand_model,
+    {COMMON_COLUMNS}, e.model_id, array_to_string(colors.color_names, '、') AS color_name,
+    e.variant_id, e.legacy_model_duplicate, m.factory_model, m.brand_model,
+    COALESCE(colors.variant_ids, ARRAY[]::uuid[]) AS variant_ids,
+    COALESCE(colors.color_names, ARRAY[]::text[]) AS color_names,
     e.batch_code, to_char(e.manufacture_month, 'YYYY-MM') AS manufacture_month, e.usage_class, e.owner_id,
     EXISTS (SELECT 1 FROM public.issued_qr_identities issued
             WHERE issued.brand_id = e.brand_id AND issued.batch_id = e.id) AS qr_identity_locked,
@@ -127,7 +131,13 @@ BATCH = Entry(
     JOIN public.brand_workspaces brand ON brand.id = e.brand_id
     JOIN public.app_users updater ON updater.id = e.updated_by
     JOIN public.product_models m ON m.brand_id = e.brand_id AND m.id = e.model_id
-    LEFT JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
+    LEFT JOIN LATERAL (
+        SELECT array_agg(selected.id ORDER BY selected.color_name, selected.id) AS variant_ids,
+               array_agg(selected.color_name ORDER BY selected.color_name, selected.id) AS color_names
+        FROM public.production_batch_colors bc
+        JOIN public.model_variants selected ON selected.brand_id = bc.brand_id AND selected.id = bc.variant_id
+        WHERE bc.brand_id = e.brand_id AND bc.batch_id = e.id
+    ) colors ON true
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.batch_id = e.id
     JOIN public.content_revisions revision
       ON revision.brand_id = s.brand_id AND revision.subject_id = s.id AND revision.id = s.draft_revision_id
@@ -139,7 +149,7 @@ BATCH = Entry(
     LEFT JOIN public.app_users owner ON owner.id = e.owner_id
     LEFT JOIN public.batch_routes link ON link.brand_id = e.brand_id AND link.batch_id = e.id AND link.kind = 'primary'
     {BATCH_PUBLICATION_RELATIONS}
-    """, ("e.batch_code", "m.brand_model", "m.factory_model", "v.color_name"),
+    """, ("e.batch_code", "m.brand_model", "m.factory_model", "array_to_string(colors.color_names, ' ')"),
 )
 
 
@@ -376,7 +386,8 @@ async def add_batch_filters(
 
     filters = (
         ("e.model_id = %s", query.model_id),
-        ("e.variant_id = %s", query.variant_id),
+        ("""EXISTS (SELECT 1 FROM public.production_batch_colors bc
+                    WHERE bc.brand_id = e.brand_id AND bc.batch_id = e.id AND bc.variant_id = %s)""", query.variant_id),
         ("e.owner_id = %s", query.owner_id),
         ("e.usage_class = %s", query.usage_class),
         ("e.manufacture_month >= %s", parse_manufacture_month(query.month_from) if query.month_from else None),
@@ -510,7 +521,8 @@ async def insert_entry(
         await check_parent(connection, MODEL, brand_id, model_id, write=True)
         await check_owner(connection, body.owner_id)
         values.update(
-            model_id=model_id, variant_id=variant_id, manufacture_month=parse_manufacture_month(body.manufacture_month),
+            model_id=model_id, variant_id=variant_id,
+            manufacture_month=parse_manufacture_month(body.manufacture_month) if body.manufacture_month else None,
             batch_code=body.batch_code, normalized_batch_code=body.batch_code, usage_class=body.usage_class,
             owner_id=body.owner_id, created_by=actor,
         )
@@ -529,6 +541,55 @@ async def insert_entry(
         connection, brand_id, entry.subject_kind, entry_id, actor, source, basic_info,
     )
     return entry_id
+
+
+async def resolve_batch_colors(
+    connection, brand_id: UUID, model_id: UUID, selected: list[UUID], new_names: list[str],
+    session: StaffSession, request_id: str,
+) -> list[UUID]:
+    colors = dict.fromkeys(selected)
+    for variant_id in colors:
+        _, variant_model_id = await check_parent(connection, VARIANT, brand_id, variant_id, write=True)
+        if variant_model_id != model_id:
+            raise rejected_filter("variant_ids", "颜色不属于当前型号。")
+    if new_names:
+        await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (
+            f"batch-colors:{brand_id}:{model_id}",
+        ))
+    for name in dict.fromkeys(new_names):
+        result = await connection.execute("""
+            SELECT id FROM public.model_variants
+            WHERE brand_id = %s AND model_id = %s AND color_name = %s AND status = 'active'
+            ORDER BY created_at, id LIMIT 1 FOR SHARE
+        """, (brand_id, model_id, name))
+        existing = await result.fetchone()
+        if existing is not None:
+            colors[existing[0]] = None
+            continue
+        color = VariantCreate(color_name=name)
+        variant_id = await insert_entry(connection, VARIANT, brand_id, model_id, color, session.user_id)
+        colors[variant_id] = None
+        await write_brand_audit(
+            connection, request_id, session, brand_id, action="variant_create",
+            object_kind=VARIANT.table, object_id=variant_id, changes={"after": color.model_dump()},
+        )
+    if len(colors) > 100:
+        raise rejected_filter("variant_ids", "每条批次最多关联 100 种颜色。")
+    return list(colors)
+
+
+async def replace_batch_colors(
+    connection, brand_id: UUID, model_id: UUID, batch_id: UUID, variant_ids: list[UUID],
+) -> None:
+    await connection.execute("""
+        DELETE FROM public.production_batch_colors
+        WHERE brand_id = %s AND batch_id = %s AND NOT (variant_id = ANY(%s::uuid[]))
+    """, (brand_id, batch_id, variant_ids))
+    await connection.execute("""
+        INSERT INTO public.production_batch_colors (brand_id, model_id, batch_id, variant_id)
+        SELECT %s, %s, %s, variant_id FROM unnest(%s::uuid[]) AS colors(variant_id)
+        ON CONFLICT DO NOTHING
+    """, (brand_id, model_id, batch_id, variant_ids))
 
 
 def catalog_request_hash(entry: Entry, parent_id: UUID | None, body_json: str) -> bytes:
@@ -589,6 +650,13 @@ async def create_catalog_entry(
                 connection, request_id, session, brand_id, action="variant_create",
                 object_kind=VARIANT.table, object_id=variant_id, changes={"after": color.model_dump()},
             )
+    if isinstance(body, BatchCreate) and (body.variant_ids or body.new_color_names):
+        current = await fetch_entry(connection, BATCH, brand_id, entry_id)
+        variant_ids = await resolve_batch_colors(
+            connection, brand_id, current["model_id"], [*current["variant_ids"], *body.variant_ids],
+            body.new_color_names, session, request_id,
+        )
+        await replace_batch_colors(connection, brand_id, current["model_id"], entry_id, variant_ids)
     created = await fetch_entry(connection, entry, brand_id, entry_id, parent_id)
     await store_catalog_create_request(connection, session.user_id, brand_id, request_key, request_hash, created)
     await write_brand_audit(
@@ -596,6 +664,46 @@ async def create_catalog_entry(
         object_kind=entry.table, object_id=entry_id, changes={"after": body.model_dump()},
     )
     return created
+
+
+async def create_model_batches(
+    connection, brand_id: UUID, model_id: UUID, body: ModelBatchCreate, session: StaffSession,
+    request_id: str, request_key: str,
+) -> dict:
+    await lock_actor(connection, session)
+    request_hash = sha256(f"model-batches:{model_id}:{body.model_dump_json()}".encode("utf-8")).digest()
+    existing = await lock_catalog_create_request(connection, session.user_id, brand_id, request_key)
+    if existing is not None:
+        stored_hash, stored_response = existing
+        if stored_hash != request_hash:
+            raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔建档请求。")
+        return stored_response
+
+    await read_brand_status(connection, brand_id, write=True)
+    await check_parent(connection, MODEL, brand_id, model_id, write=True)
+    items = []
+    for index, row in enumerate(body.batches, start=1):
+        try:
+            batch = BatchCreate(model_id=model_id, **row.model_dump())
+            batch_id = await insert_entry(connection, BATCH, brand_id, model_id, batch, session.user_id)
+            if row.variant_ids or row.new_color_names:
+                variant_ids = await resolve_batch_colors(
+                    connection, brand_id, model_id, row.variant_ids, row.new_color_names, session, request_id,
+                )
+                await replace_batch_colors(connection, brand_id, model_id, batch_id, variant_ids)
+            await write_brand_audit(
+                connection, request_id, session, brand_id, action="batch_create",
+                object_kind=BATCH.table, object_id=batch_id, changes={"after": batch.model_dump()},
+            )
+            items.append(await fetch_entry(connection, BATCH, brand_id, batch_id))
+        except ApiError as exc:
+            raise ApiError(
+                exc.status_code, exc.code, f"第 {index} 条批次：{exc.message}",
+                details={**(exc.details or {}), "row": index}, headers=exc.headers,
+            ) from exc
+    response = {"items": items}
+    await store_catalog_create_request(connection, session.user_id, brand_id, request_key, request_hash, response)
+    return response
 
 
 async def update_catalog_entry(
@@ -612,7 +720,7 @@ async def update_catalog_entry(
     if current["status"] != "active" or (body.status is not None and body.status != current["status"]):
         raise ApiError(409, "STATE_CONFLICT", "当前状态不能修改，此阶段仅支持在用记录的资料维护。")
 
-    updates = body.model_dump(exclude_unset=True, exclude={"status", "basic_info"})
+    updates = body.model_dump(exclude_unset=True, exclude={"status", "basic_info", "variant_ids", "new_color_names"})
     changes = {field: value for field, value in updates.items() if value != current[field]}
     identity_field = "brand_model" if entry is MODEL else "batch_code"
     if current.get("qr_identity_locked") and identity_field in changes:
@@ -621,10 +729,18 @@ async def update_catalog_entry(
     if entry is BATCH:
         if "owner_id" in changes:
             await check_owner(connection, changes["owner_id"])
-        if "manufacture_month" in changes:
+        if changes.get("manufacture_month"):
             changes["manufacture_month"] = parse_manufacture_month(changes["manufacture_month"])
         if "batch_code" in changes:
             changes["normalized_batch_code"] = changes["batch_code"]
+        if "variant_ids" in body.model_fields_set or body.new_color_names:
+            selected = body.variant_ids if "variant_ids" in body.model_fields_set else current["variant_ids"]
+            variant_ids = await resolve_batch_colors(
+                connection, brand_id, current["model_id"], selected, body.new_color_names, session, request_id,
+            )
+            if set(variant_ids) != set(current["variant_ids"]):
+                await replace_batch_colors(connection, brand_id, current["model_id"], entry_id, variant_ids)
+                audit_changes["variant_ids"] = variant_ids
         if body.basic_info is not None:
             values = body.basic_info.values_for_draft()
             if await save_basic_info(connection, brand_id, entry_id, session.user_id, values):

@@ -99,6 +99,8 @@ async def reserve_batch_link(
 
     if target["legacy_model_duplicate"]:
         raise ApiError(409, "MODEL_BATCH_DUPLICATE", "该型号和批号已有对应批次，请使用原批次的二维码。")
+    if not target["batch_code"]:
+        raise ApiError(409, "BATCH_CODE_REQUIRED", "批次旧版链接需要实际批号。")
     if any(target[key] != "active" for key in ("brand_status", "model_status", "batch_status")):
         raise ApiError(409, "STATE_CONFLICT", "只有启用品牌和型号下的有效批次可以分配固定链接。")
 

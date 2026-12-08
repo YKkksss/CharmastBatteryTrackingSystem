@@ -1,0 +1,17 @@
+{
+  "address": "Permanent address",
+  "create": "Create QR code",
+  "deleteConfirm": "The permanent address will stop serving this QR page.",
+  "download": "Download {format}",
+  "hasChanges": "Unpublished changes",
+  "link": "Open public page",
+  "publish": "Confirm publication",
+  "publishConfirm": "Publish the saved QR page?",
+  "status": {
+    "draft": "Draft",
+    "failed": "Publication failed",
+    "published": "Published",
+    "publishing": "Publishing"
+  },
+  "title": "QR code management"
+}

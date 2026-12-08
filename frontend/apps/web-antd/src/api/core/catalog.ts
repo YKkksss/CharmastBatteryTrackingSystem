@@ -95,14 +95,15 @@ export interface CatalogModelDefaults {
 
 export interface CatalogBatch extends CatalogRecord {
   basic_info: BatchBasicInfo;
-  batch_code: string;
+  batch_code: null | string;
   brand_model: string;
   color_name: null | string;
+  color_names?: string[];
   content_subject_id: string;
   draft_state: 'draft' | 'pending_review' | 'returned';
   draft_version: number;
   factory_model: string;
-  manufacture_month: string;
+  manufacture_month: null | string;
   model_id: string;
   owner: CatalogOwner | null;
   owner_id: null | string;
@@ -117,6 +118,7 @@ export interface CatalogBatch extends CatalogRecord {
   source: CatalogDraftSource | null;
   usage_class: BatchUsage;
   variant_id: null | string;
+  variant_ids?: string[];
 }
 
 export interface CatalogBatchRoute {
@@ -167,10 +169,12 @@ export interface ModelWrite {
 
 export interface BatchWrite {
   basic_info?: BatchBasicInfo;
-  batch_code: string;
-  manufacture_month: string;
+  batch_code?: null | string;
+  manufacture_month?: null | string;
+  new_color_names?: string[];
   owner_id: null | string;
   usage_class: BatchUsage;
+  variant_ids?: string[];
 }
 
 export interface BatchCreate extends Omit<BatchWrite, 'basic_info'> {
@@ -363,6 +367,18 @@ export const catalogApi = {
   },
   createBatch(brand: string, data: BatchCreate, key: string) {
     return create<CatalogBatch>(batchesPath(brand), data, key);
+  },
+  createModelBatches(
+    brand: string,
+    model: string,
+    batches: BatchWrite[],
+    key: string,
+  ) {
+    return create<{ items: CatalogBatch[] }>(
+      `${modelPath(brand, model)}/batches`,
+      { batches },
+      key,
+    );
   },
   updateBatch(brand: string, batch: CatalogBatch, data: BatchWrite) {
     return update<CatalogBatch>(

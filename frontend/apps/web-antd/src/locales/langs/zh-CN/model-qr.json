@@ -1,0 +1,17 @@
+{
+  "address": "固定地址",
+  "create": "新建二维码",
+  "deleteConfirm": "删除后，此二维码的固定地址停止访问。",
+  "download": "下载 {format}",
+  "hasChanges": "修改待发布",
+  "link": "打开公开页",
+  "publish": "确认发布",
+  "publishConfirm": "发布当前保存的扫码页资料？",
+  "status": {
+    "draft": "草稿",
+    "failed": "发布失败",
+    "published": "已发布",
+    "publishing": "发布中"
+  },
+  "title": "二维码管理"
+}

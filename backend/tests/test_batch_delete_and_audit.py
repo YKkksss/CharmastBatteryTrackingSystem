@@ -108,8 +108,22 @@ def test_delete_confirmation_refresh_and_address_retention(database_dsn):
             assert all_batches.status_code == 200, all_batches.text
             data = all_batches.json()["data"]
             assert data["total"] == 1 and data["items"][0]["id"] == fresh_batch["id"]
-            duplicate = await client.put(f"{brand_path}/batches/{fresh_batch['id']}/route", json={})
+            reverted_name = await client.patch(
+                model_path, json={"brand_model": model.json()["data"]["brand_model"]},
+                headers={"If-Match": changed.headers["etag"]},
+            )
+            assert reverted_name.status_code == 200, reverted_name.text
+            fresh_route = f"{brand_path}/batches/{fresh_batch['id']}/route"
+            duplicate = await client.put(fresh_route, json={})
             assert (duplicate.status_code, duplicate.json()["code"]) == (409, "BATCH_ROUTE_CONFLICT")
+            restored_name = await client.patch(
+                model_path, json={"brand_model": latest["batch"]["brand_model"]},
+                headers={"If-Match": reverted_name.headers["etag"]},
+            )
+            assert restored_name.status_code == 200, restored_name.text
+            reserved = await client.put(fresh_route, json={})
+            assert reserved.status_code == 201, reserved.text
+            assert reserved.json()["data"]["canonical_url"] != route["canonical_url"]
 
             events = await audit_page(client, object_id=batch["id"], action="batch_delete_test", outcome="success")
             assert events["total"] == 1
