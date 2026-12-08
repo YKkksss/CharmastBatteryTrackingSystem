@@ -78,6 +78,10 @@ def test_formal_review_freezes_material_blocks_self_review_and_decides_once(data
             batch_row = await editor.get(path)
             blocked = await editor.patch(path, headers={"If-Match": batch_row.headers["ETag"]}, json={"batch_code": "CANNOT-CHANGE"})
             assert (blocked.status_code, blocked.json()["code"]) == (409, "BATCH_REVIEW_PENDING"), blocked.text
+            blocked_colors = await editor.patch(
+                path, headers={"If-Match": batch_row.headers["ETag"]}, json={"variant_ids": []},
+            )
+            assert (blocked_colors.status_code, blocked_colors.json()["code"]) == (409, "BATCH_REVIEW_PENDING")
             assert (await decide(editor, identifier, decision="approve")).status_code == 403
             assert (await creator.get(f"{REVIEWS}/{identifier}")).json()["data"]["decision_blocker"] == "self_review"
             assert (await decide(creator, identifier, decision="approve")).status_code == 403

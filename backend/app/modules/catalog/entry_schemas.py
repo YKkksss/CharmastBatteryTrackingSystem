@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
@@ -41,11 +41,13 @@ class EntryInput(BaseModel):
 
 
 class EntryPatch(EntryInput):
+    nullable_fields: ClassVar[frozenset[str]] = frozenset({"owner_id"})
+
     @model_validator(mode="after")
     def require_values(self):
         if not self.model_fields_set:
             raise ValueError("请提供至少一个要修改的字段。")
-        if any(getattr(self, field) is None for field in self.model_fields_set - {"owner_id"}):
+        if any(getattr(self, field) is None for field in self.model_fields_set - self.nullable_fields):
             raise ValueError("提交的字段不能为空。")
         return self
 
@@ -104,22 +106,48 @@ class VariantPatch(EntryPatch):
 
 
 class BatchCreate(EntryInput):
-    variant_id: UUID
-    batch_code: EntryText
-    manufacture_month: MonthText
+    variant_id: UUID | None = None
+    batch_code: EntryText | None = None
+    manufacture_month: MonthText | None = None
     usage_class: UsageClass
     owner_id: UUID | None = None
     basic_info: BasicInfo | None = None
     expected_source_revision_id: UUID | None = None
+    model_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    variant_ids: list[UUID] = Field(default_factory=list, max_length=100, exclude_if=lambda value: not value)
+    new_color_names: list[EntryText] = Field(default_factory=list, max_length=100, exclude_if=lambda value: not value)
+
+    @model_validator(mode="after")
+    def require_model(self):
+        if self.model_id is None and self.variant_id is None:
+            raise ValueError("请选择品牌型号。")
+        return self
 
 
 class BatchPatch(EntryPatch):
+    nullable_fields = EntryPatch.nullable_fields | {"batch_code", "manufacture_month"}
+
     batch_code: EntryText | None = None
     manufacture_month: MonthText | None = None
     usage_class: UsageClass | None = None
     owner_id: UUID | None = None
     status: EntryStatus | None = None
     basic_info: BasicInfo | None = None
+    variant_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    new_color_names: list[EntryText] = Field(default_factory=list, max_length=100)
+
+
+class ModelBatchCreateRow(EntryInput):
+    batch_code: EntryText | None = None
+    manufacture_month: MonthText | None = None
+    usage_class: UsageClass
+    owner_id: UUID | None = None
+    variant_ids: list[UUID] = Field(default_factory=list, max_length=100)
+    new_color_names: list[EntryText] = Field(default_factory=list, max_length=100)
+
+
+class ModelBatchCreate(EntryInput):
+    batches: list[ModelBatchCreateRow] = Field(min_length=1, max_length=100)
 
 
 class PaginationQuery(EntryInput):

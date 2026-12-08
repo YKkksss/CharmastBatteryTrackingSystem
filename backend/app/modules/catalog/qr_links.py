@@ -62,6 +62,8 @@ def safety_block(
     row: dict, *, isolation: bool, purpose: str = "publication", issued_only: bool = False,
 ) -> str | None:
     if purpose == "preprint":
+        if not row["batch_code"]:
+            return "route_required"
         if row["blocked_reason"] in {"test_batch", "inactive", "route_withdrawn"}:
             return row["blocked_reason"]
         if row["preprint_host"] is None or not production_host(row["preprint_host"]):
@@ -117,9 +119,10 @@ def add_link_previews(items: list[dict], *, allow_preprint: bool = True) -> None
 
 
 def preprint_identity(row: dict) -> dict:
+    month = row["manufacture_month"]
     return {
         "brand_name": row["brand_name"], "model": row["product_label"], "color": row["color_label"],
-        "manufacture_month": row["manufacture_month"].isoformat()[:7], "batch_code": row["batch_code"],
+        "manufacture_month": month.isoformat()[:7] if month else None, "batch_code": row["batch_code"],
         "usage_class": row["usage_class"],
     }
 

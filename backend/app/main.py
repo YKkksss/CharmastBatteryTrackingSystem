@@ -28,6 +28,7 @@ from app.modules.catalog.batch_publication_routes import router as batch_publica
 from app.modules.catalog.batch_review_routes import router as batch_review_router
 from app.modules.catalog.bulk_routes import router as bulk_router
 from app.modules.catalog.content_routes import router as content_router
+from app.modules.catalog.model_qr_routes import router as model_qr_router
 from app.modules.catalog.qr_routes import router as qr_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.model_import_routes import router as model_import_router
@@ -139,6 +140,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(entry_router)
     app.include_router(model_import_router)
     app.include_router(content_router)
+    app.include_router(model_qr_router)
     app.include_router(batch_link_router)
     app.include_router(batch_publication_router)
     app.include_router(batch_review_router)

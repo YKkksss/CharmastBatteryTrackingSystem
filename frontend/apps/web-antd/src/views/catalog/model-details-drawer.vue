@@ -3,19 +3,11 @@ import type { TableColumnsType } from 'ant-design-vue';
 
 import type { CatalogBatch, CatalogVariant } from '#/api/core/catalog';
 
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, ref, shallowRef, useTemplateRef } from 'vue';
 import { useRouter } from 'vue-router';
 
 import { useVbenDrawer } from '@vben/common-ui';
-import {
-  Download,
-  Eye,
-  List,
-  Plus,
-  RotateCw,
-  Search,
-  SquarePen,
-} from '@vben/icons';
+import { Eye, List, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
 
 import {
   Alert,
@@ -31,7 +23,6 @@ import {
 
 import { getBrandOptionApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
-import { contentApi } from '#/api/core/product-content';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
@@ -39,10 +30,10 @@ import { $t } from '#/locales';
 
 import BatchEditor from './batch-editor.vue';
 import CatalogPagination from './catalog-pagination.vue';
-import { useCatalogEditor } from './catalog-editor-state';
-import CatalogPicker from './catalog-picker.vue';
-import ContentEditorDrawer from './content-editor-drawer.vue';
 import IdentityEditor from './identity-editor.vue';
+import ModelBatchTable from './model-batch-table.vue';
+import ModelBatchesDialog from './model-batches-dialog.vue';
+import ModelQrTable from './model-qr-table.vue';
 import { useCatalogLoad, useTableSearch } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
@@ -50,10 +41,13 @@ const router = useRouter();
 const { allows, allowsPage } = useStaffPermissions();
 const variantEditor = useTemplateRef('variantEditor');
 const batchEditor = useTemplateRef('batchEditor');
-const scanEditor = useTemplateRef('scanEditor');
+const batchTable = useTemplateRef('batchTable');
+const batchesDialog = useTemplateRef('batchesDialog');
+const modelEditor = useTemplateRef('modelEditor');
 const selection = shallowRef<readonly [brandId: string, modelId: string]>();
-const createdBatch = shallowRef<CatalogBatch>();
-const activeTab = ref('colors');
+const savedBatch = shallowRef<CatalogBatch>();
+const newBatchCount = ref(0);
+const activeTab = ref('qr');
 const page = ref(1);
 const pageSize = ref(20);
 const term = ref('');
@@ -61,33 +55,20 @@ const search = ref('');
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(filter);
 let trigger: HTMLElement | undefined;
 
-const closeGuard = {
-  isDirty: () => bindingChanged.value || scanEditor.value?.changed === true,
-  isBusy: () => binding.saving.value || scanEditor.value?.busy === true,
-};
-const dismiss = useDialogDismiss({ ...closeGuard, close: closeDetails });
-const showRelatedBatches = useDialogDismiss({
-  ...closeGuard,
-  close: openBatches,
-});
-const showCreatedBatch = useDialogDismiss({
-  ...closeGuard,
-  close: () => openCreatedBatch(),
-});
-const editCreatedBatch = useDialogDismiss({
-  ...closeGuard,
-  close: () => openCreatedBatch(true),
+const dismiss = useDialogDismiss({
+  close: closeDetails,
+  isBusy: () => false,
+  isDirty: () => false,
 });
 
 const [Drawer, drawerApi] = useVbenDrawer({
-  onBeforeClose: () => !closeGuard.isBusy(),
   onCancel: dismiss,
   onClickOutside: dismiss,
   onClosed() {
     scheduleSearch.cancel();
-    scanEditor.value?.clear();
     selection.value = undefined;
-    createdBatch.value = undefined;
+    savedBatch.value = undefined;
+    newBatchCount.value = 0;
     if (trigger?.isConnected && trigger.getClientRects().length) {
       trigger.focus({ preventScroll: true });
     }
@@ -109,49 +90,10 @@ const {
 });
 const brand = computed(() => details.value?.brand);
 const model = computed(() => details.value?.model);
-const selectedTemplate = ref<string>();
-const binding = useCatalogEditor();
-const existingTemplate = computed(() => {
-  const item = model.value;
-  return item?.product_template_id
-    ? {
-        label: item.product_template_name ?? item.product_template_id,
-        value: item.product_template_id,
-      }
-    : undefined;
-});
-watch(model, (current, previous) => {
-  if (current) scanEditor.value?.updateModel(current);
-  if (
-    current?.id !== previous?.id ||
-    current?.product_template_id !== previous?.product_template_id
-  ) {
-    selectedTemplate.value = current?.product_template_id ?? undefined;
-  }
-  if (current?.version !== previous?.version || current?.id !== previous?.id)
-    binding.reset();
-});
-const writable = computed(
+const canEdit = computed(
   () => brand.value?.status === 'active' && model.value?.status === 'active',
 );
-const canBind = computed(() => writable.value && allows('template.bind'));
-const bindingChanged = computed(
-  () =>
-    (selectedTemplate.value ?? null) !==
-    (model.value?.product_template_id ?? null),
-);
-watch(scanEditor, (editor) => {
-  const current = details.value;
-  if (!editor || !current) return;
-  editor.open({
-    mode: 'model',
-    id: current.model.id,
-    brandCode: current.brand.code,
-    brandId: current.brand.id,
-    brandName: current.brand.internal_name,
-    readonly: !writable.value,
-  });
-});
+const canCreateBatch = computed(() => canEdit.value && allows('batch.create'));
 const tableKey = computed(() =>
   selection.value
     ? ([selection.value, term.value, page.value, pageSize.value] as const)
@@ -182,8 +124,9 @@ const columns = computed<TableColumnsType<CatalogVariant>>(() => [
 function open(brandId: string, modelId: string, opener?: HTMLElement) {
   trigger = opener;
   selection.value = [brandId, modelId];
-  createdBatch.value = undefined;
-  activeTab.value = 'colors';
+  savedBatch.value = undefined;
+  newBatchCount.value = 0;
+  activeTab.value = 'qr';
   page.value = 1;
   pageSize.value = 20;
   term.value = '';
@@ -225,40 +168,6 @@ function onModelSaved() {
   emit('change');
 }
 
-function onScanPageSaved() {
-  selectedTemplate.value = model.value?.product_template_id ?? undefined;
-  onModelSaved();
-}
-
-async function saveTemplateBinding() {
-  const current = details.value;
-  const editor = scanEditor.value;
-  if (!current || !editor || !canBind.value || closeGuard.isBusy()) return;
-  if (editor.changed && !(await editor.confirmDiscard())) return;
-  await binding.persist(
-    () =>
-      contentApi.bind(
-        current.brand.id,
-        current.model,
-        selectedTemplate.value ?? null,
-      ),
-    (saved) => {
-      details.value = { ...current, model: saved };
-      void editor.reload(true);
-      emit('change');
-    },
-  );
-}
-
-async function reloadTemplateSource() {
-  const editor = scanEditor.value;
-  if (!editor || closeGuard.isBusy()) return;
-  if (editor.changed && !(await editor.confirmDiscard())) return;
-  selectedTemplate.value = model.value?.product_template_id ?? undefined;
-  reloadDetails();
-  void editor.reload(true);
-}
-
 function onVariantSaved() {
   reloadVariants();
   onModelSaved();
@@ -266,32 +175,37 @@ function onVariantSaved() {
 
 function editVariant(id: string) {
   const variant = variants.value?.items.find((item) => item.id === id);
-  if (variant && writable.value && allows('variant.edit'))
+  if (variant && canEdit.value && allows('variant.edit'))
     variantEditor.value?.open(variant);
 }
 
-function createBatch(id: string) {
-  const current = details.value;
-  const variant = variants.value?.items.find((item) => item.id === id);
-  if (!current || !writable.value || !variant || !allows('batch.create'))
-    return;
-  batchEditor.value?.openForVariant(current.brand, current.model, variant);
+function createBatch() {
+  if (canCreateBatch.value) batchesDialog.value?.open();
 }
 
-function onBatchSaved(batch: CatalogBatch, editContent: boolean) {
-  createdBatch.value = batch;
+function onBatchesSaved(batches: CatalogBatch[]) {
+  savedBatch.value = batches[0];
+  newBatchCount.value = batches.length;
+  activeTab.value = 'batches';
+  batchTable.value?.reload();
   reloadVariants();
-  if (editContent) editCreatedBatch();
+  onModelSaved();
 }
 
-async function openCreatedBatch(editContent = false) {
+function onBatchSaved() {
+  savedBatch.value = undefined;
+  newBatchCount.value = 0;
+  batchTable.value?.reload();
+  reloadVariants();
+  onModelSaved();
+}
+
+async function openBatch(batchId: string) {
   const current = details.value;
-  const batch = createdBatch.value;
-  if (!current || !batch) return;
+  if (!current || !allowsPage('page.batches')) return;
   const failure = await router.push({
     name: 'CatalogBatch',
-    params: { brandKey: current.brand.code, batchId: batch.id },
-    query: editContent ? { edit: 'scan' } : undefined,
+    params: { brandKey: current.brand.code, batchId },
   });
   if (!failure) {
     trigger = undefined;
@@ -304,8 +218,7 @@ defineExpose({ open });
 
 <template>
   <Drawer
-    class="max-w-full"
-    :class="activeTab === 'scan' ? 'w-[1570px]' : 'w-[960px]'"
+    class="w-[960px] max-w-full"
     placement="right"
     close-icon-placement="right"
     open-auto-focus
@@ -341,8 +254,15 @@ defineExpose({ open });
           <span class="text-sm text-muted-foreground">{{
             $t('catalog.variantsCount', { count: model.variant_count })
           }}</span>
-          <Tag :color="writable ? 'blue' : undefined" class="!m-0">
-            {{ $t(writable ? 'catalog.active' : 'catalog.archivedReadonly') }}
+          <Button
+            v-if="canEdit && allows('model.edit')"
+            @click="modelEditor?.open(model)"
+          >
+            <template #icon><SquarePen class="size-4" /></template>
+            {{ $t('catalog.editModel') }}
+          </Button>
+          <Tag :color="canEdit ? 'blue' : undefined" class="!m-0">
+            {{ $t(canEdit ? 'catalog.active' : 'catalog.archivedReadonly') }}
           </Tag>
         </div>
       </section>
@@ -351,6 +271,55 @@ defineExpose({ open });
         :destroy-inactive-tab-pane="false"
         class="mt-3"
       >
+        <TabPane key="qr" :tab="$t('model-qr.title')">
+          <ModelQrTable
+            :key="model.id"
+            :brand-code="brand.code"
+            :brand-id="brand.id"
+            :brand-name="brand.internal_name"
+            :can-edit="canEdit"
+            :model-id="model.id"
+            :model-name="model.brand_model"
+          />
+        </TabPane>
+        <TabPane
+          v-if="allowsPage('page.batches')"
+          key="batches"
+          :tab="$t('catalog.batchManagement')"
+        >
+          <Alert
+            v-if="newBatchCount"
+            class="mb-3"
+            :message="$t('catalog.batchCountSaved', { count: newBatchCount })"
+            show-icon
+            type="success"
+          >
+            <template v-if="newBatchCount === 1 && savedBatch" #description>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="min-w-0 break-words">{{
+                  savedBatch.batch_code || '—'
+                }}</span>
+                <Button size="small" @click="openBatch(savedBatch.id)">
+                  <template #icon
+                    ><Eye aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('catalog.batchDetail') }}
+                </Button>
+              </div>
+            </template>
+          </Alert>
+          <ModelBatchTable
+            :key="model.id"
+            ref="batchTable"
+            :brand-id="brand.id"
+            :model-id="model.id"
+            :can-create="canCreateBatch"
+            :can-edit="canEdit && allows('batch.edit')"
+            @create="createBatch()"
+            @edit="batchEditor?.open($event)"
+            @view="openBatch"
+          />
+        </TabPane>
         <TabPane key="colors" :tab="$t('catalog.colorList')">
           <section
             class="overflow-hidden rounded-lg border border-border bg-card"
@@ -383,7 +352,7 @@ defineExpose({ open });
                 >
               </form>
               <Button
-                v-if="writable && allows('variant.create')"
+                v-if="canEdit && allows('variant.create')"
                 type="primary"
                 @click="variantEditor?.open()"
               >
@@ -391,30 +360,6 @@ defineExpose({ open });
                 {{ $t('catalog.addColor') }}
               </Button>
             </header>
-            <div v-if="createdBatch" class="px-3 pb-3">
-              <Alert
-                :message="$t('catalog.batchSaved')"
-                show-icon
-                type="success"
-              >
-                <template #description>
-                  <div
-                    class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
-                  >
-                    <span class="min-w-0 break-words">
-                      {{ createdBatch.color_name }} ·
-                      {{ createdBatch.batch_code }}
-                    </span>
-                    <Button size="small" @click="showCreatedBatch">
-                      <template #icon>
-                        <Eye aria-hidden="true" class="size-4" />
-                      </template>
-                      {{ $t('catalog.batchDetail') }}
-                    </Button>
-                  </div>
-                </template>
-              </Alert>
-            </div>
             <Alert
               v-if="variantsError"
               class="m-3"
@@ -473,22 +418,11 @@ defineExpose({ open });
                 <div
                   v-else-if="
                     column.key === 'action' &&
-                    writable &&
+                    canEdit &&
                     record.status === 'active'
                   "
                   class="flex flex-wrap items-center gap-x-2 gap-y-1"
                 >
-                  <Button
-                    v-if="allows('batch.create')"
-                    type="link"
-                    size="small"
-                    @click="createBatch(record.id)"
-                  >
-                    <template #icon>
-                      <Plus aria-hidden="true" class="size-4" />
-                    </template>
-                    {{ $t('catalog.createBatch') }}
-                  </Button>
                   <Button
                     v-if="allows('variant.edit')"
                     type="link"
@@ -512,89 +446,6 @@ defineExpose({ open });
             />
           </section>
         </TabPane>
-        <TabPane key="scan" :tab="$t('content-editor.scanPage')">
-          <div :inert="binding.saving.value">
-            <ContentEditorDrawer
-              :key="model.id"
-              ref="scanEditor"
-              embedded
-              @saved="onScanPageSaved"
-            >
-              <template #model-source="{ hasSavedContent }">
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <span class="font-medium">
-                    {{
-                      $t(
-                        hasSavedContent
-                          ? 'content-editor.modelContentSource'
-                          : 'content-editor.modelInitialSource',
-                      )
-                    }}
-                  </span>
-                  <span v-if="hasSavedContent" class="text-muted-foreground">
-                    {{ $t('content-editor.savedModelContent') }}
-                  </span>
-                  <template v-else>
-                    <CatalogPicker
-                      v-model:value="selectedTemplate"
-                      class="w-60 max-w-full"
-                      :initial="existingTemplate"
-                      :disabled="
-                        !canBind || closeGuard.isBusy() || binding.stale.value
-                      "
-                      :label="$t('content-editor.chooseTemplate')"
-                      :load="
-                        (q, signal) =>
-                          contentApi.templateOptions(brand!.id, q, signal)
-                      "
-                      :scope="brand.id"
-                    />
-                    <Button
-                      v-if="canBind"
-                      :loading="binding.saving.value"
-                      :disabled="
-                        closeGuard.isBusy() ||
-                        binding.stale.value ||
-                        !bindingChanged
-                      "
-                      @click="saveTemplateBinding"
-                    >
-                      <template #icon>
-                        <component
-                          :is="selectedTemplate ? Download : RotateCw"
-                          aria-hidden="true"
-                          class="size-4"
-                        />
-                      </template>
-                      {{
-                        $t(
-                          selectedTemplate || !existingTemplate
-                            ? 'content-editor.applyTemplate'
-                            : 'content-editor.clearTemplate',
-                        )
-                      }}
-                    </Button>
-                  </template>
-                </div>
-                <Alert
-                  v-if="binding.error.value"
-                  :message="binding.error.value"
-                  show-icon
-                  type="warning"
-                >
-                  <template v-if="binding.stale.value" #action>
-                    <Button size="small" @click="reloadTemplateSource">
-                      <template #icon>
-                        <RotateCw aria-hidden="true" class="size-4" />
-                      </template>
-                      {{ $t('catalog.reload') }}
-                    </Button>
-                  </template>
-                </Alert>
-              </template>
-            </ContentEditorDrawer>
-          </div>
-        </TabPane>
       </Tabs>
       <IdentityEditor
         :key="`color-${model.id}`"
@@ -603,13 +454,19 @@ defineExpose({ open });
         :model="model"
         @saved="onVariantSaved"
       />
-      <BatchEditor ref="batchEditor" @saved="onBatchSaved" />
+      <IdentityEditor ref="modelEditor" :brand="brand" @saved="onModelSaved" />
+      <ModelBatchesDialog
+        :key="model.id"
+        ref="batchesDialog"
+        :brand-id="brand.id"
+        :model-id="model.id"
+        :model-name="model.brand_model"
+        @saved="onBatchesSaved"
+      />
+      <BatchEditor ref="batchEditor" :brand="brand" @saved="onBatchSaved" />
     </template>
     <template #prepend-footer>
-      <Button
-        v-if="model && allowsPage('page.batches')"
-        :disabled="closeGuard.isBusy()"
-        @click="showRelatedBatches"
+      <Button v-if="model && allowsPage('page.batches')" @click="openBatches"
         ><template #icon><List aria-hidden="true" class="size-4" /></template
         >{{ $t('catalog.relatedBatches') }}</Button
       >

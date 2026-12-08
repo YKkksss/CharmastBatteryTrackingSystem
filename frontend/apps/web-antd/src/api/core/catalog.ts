@@ -104,14 +104,15 @@ export interface CatalogModelDefaults {
 
 export interface CatalogBatch extends CatalogRecord {
   basic_info: BatchBasicInfo;
-  batch_code: string;
+  batch_code: null | string;
   brand_model: string;
-  color_name: string;
+  color_name: null | string;
+  color_names?: string[];
   content_subject_id: string;
   draft_state: 'draft' | 'pending_review' | 'returned';
   draft_version: number;
   factory_model: string;
-  manufacture_month: string;
+  manufacture_month: null | string;
   model_id: string;
   owner: CatalogOwner | null;
   owner_id: null | string;
@@ -124,7 +125,8 @@ export interface CatalogBatch extends CatalogRecord {
   route: null | { id: string; state: BatchRouteState; url: string };
   source: CatalogDraftSource | null;
   usage_class: BatchUsage;
-  variant_id: string;
+  variant_id: null | string;
+  variant_ids?: string[];
 }
 
 export interface CatalogBatchRoute {
@@ -175,16 +177,19 @@ export interface ModelWrite {
 
 export interface BatchWrite {
   basic_info?: BatchBasicInfo;
-  batch_code: string;
-  manufacture_month: string;
+  batch_code?: null | string;
+  manufacture_month?: null | string;
+  new_color_names?: string[];
   owner_id: null | string;
   usage_class: BatchUsage;
+  variant_ids?: string[];
 }
 
 export interface BatchCreate extends Omit<BatchWrite, 'basic_info'> {
   basic_info?: BatchBasicInfoOverrides;
   expected_source_revision_id?: null | string;
-  variant_id: string;
+  model_id?: string;
+  variant_id?: null | string;
 }
 
 function list<T>(path: string, params: CatalogQuery, signal?: AbortSignal) {
@@ -235,7 +240,10 @@ export const catalogApi = {
     return list<CatalogModelOption>(modelOptionsPath(brand), params, signal);
   },
   modelOption(brand: string, model: string, signal?: AbortSignal) {
-    return get<CatalogModelOption>(`${modelOptionsPath(brand)}/${model}`, signal);
+    return get<CatalogModelOption>(
+      `${modelOptionsPath(brand)}/${model}`,
+      signal,
+    );
   },
   copyModel(brand: string, model: string, key: string) {
     return create<CatalogModel>(`${modelPath(brand, model)}/copy`, {}, key);
@@ -392,16 +400,28 @@ export const catalogApi = {
   batchDefaults(
     brand: string,
     model: string,
-    variant: string,
+    variant: string | undefined,
     signal?: AbortSignal,
   ) {
-    return get<CatalogBatchDefaults>(
-      `${variantsPath(brand, model)}/${variant}/batch-defaults`,
-      signal,
-    );
+    const source = variant
+      ? `${variantsPath(brand, model)}/${variant}`
+      : modelPath(brand, model);
+    return get<CatalogBatchDefaults>(`${source}/batch-defaults`, signal);
   },
   createBatch(brand: string, data: BatchCreate, key: string) {
     return create<CatalogBatch>(batchesPath(brand), data, key);
+  },
+  createModelBatches(
+    brand: string,
+    model: string,
+    batches: BatchWrite[],
+    key: string,
+  ) {
+    return create<{ items: CatalogBatch[] }>(
+      `${modelPath(brand, model)}/batches`,
+      { batches },
+      key,
+    );
   },
   updateBatch(brand: string, batch: CatalogBatch, data: BatchWrite) {
     return update<CatalogBatch>(

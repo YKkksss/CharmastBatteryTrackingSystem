@@ -59,6 +59,7 @@ import {
 } from 'ant-design-vue';
 
 import { getBrandOptionApi } from '#/api/core/brands';
+import { modelQrApi } from '#/api/core/model-qr';
 import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -84,7 +85,11 @@ interface TargetBrand {
 }
 
 type Target = TargetBrand &
-  ({ id: string; mode: 'batch' | 'model' } | { id?: string; mode: 'template' });
+  (
+    | { id: string; mode: 'batch' | 'model' }
+    | { id: string; mode: 'qr'; modelId: string; modelName: string }
+    | { id?: string; mode: 'template' }
+  );
 
 const props = defineProps<{ embedded?: boolean }>();
 const emit = defineEmits<{ saved: [] }>();
@@ -129,14 +134,31 @@ onScopeDispose(closeSectionConfirmation);
 const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const resources = useCatalogLoad(target, async (record, signal) => {
-  const getDraft = {
-    batch: contentApi.batch,
-    model: contentApi.model,
-    template: contentApi.template,
-  }[record.mode];
+  const getDraft = () => {
+    if (record.mode === 'qr') {
+      return modelQrApi
+        .content(record.brandId, record.modelId, record.id, signal)
+        .then((draft) => ({ draft, mode: 'qr' as const }));
+    }
+    if (record.id) {
+      const { brandId, id } = record;
+      const mode = record.mode;
+      if (mode === 'batch')
+        return contentApi
+          .batch(brandId, id, signal)
+          .then((draft) => ({ draft, mode }));
+      if (mode === 'model')
+        return contentApi
+          .model(brandId, id, signal)
+          .then((draft) => ({ draft, mode }));
+      return contentApi
+        .template(brandId, id, signal)
+        .then((draft) => ({ draft, mode }));
+    }
+  };
   const [layout, loaded, profile] = await Promise.all([
     contentApi.layout(signal),
-    record.id ? getDraft(record.brandId, record.id, signal) : undefined,
+    getDraft(),
     record.mode === 'model'
       ? getBrandOptionApi(record.brandId, signal)
       : undefined,
@@ -250,9 +272,9 @@ const editorIdentity = computed((): Record<string, string> | undefined => {
   const record = batch.value;
   if (!record) return undefined;
   return {
-    batch_code: record.batch_code,
-    color: record.color_name,
-    manufacture_month: record.manufacture_month,
+    batch_code: record.batch_code ?? '',
+    color: record.color_names?.join(' / ') || record.color_name || '',
+    manufacture_month: record.manufacture_month ?? '',
     brand_name: target.value?.brandName ?? '',
     factory_model: record.factory_model,
     model: record.brand_model,
@@ -389,19 +411,20 @@ function completeContent(
 watch(resources.data, (value) => {
   if (!value || !target.value) return;
   const loaded = value.loaded;
-  version.value = loaded?.version ?? 0;
-  batch.value = loaded && 'batch' in loaded ? loaded.batch : undefined;
-  if (loaded && 'model' in loaded) {
-    loadModelContent(loaded);
+  const draft = loaded?.draft;
+  version.value = draft?.version ?? 0;
+  batch.value = loaded?.mode === 'batch' ? loaded.draft.batch : undefined;
+  if (loaded?.mode === 'model') {
+    loadModelContent(loaded.draft);
   }
-  template.value = loaded && 'name' in loaded ? loaded : undefined;
+  template.value = loaded?.mode === 'template' ? loaded.draft : undefined;
   templateName.value = template.value?.name ?? '';
   templateDescription.value = template.value?.description ?? '';
   form.value = {
-    attachments: loaded?.attachments ?? [],
-    basic_info: loaded?.basic_info ?? {},
-    content: completeContent(value.layout, loaded?.content),
-    locale: loaded?.locale ?? 'en',
+    attachments: draft?.attachments ?? [],
+    basic_info: draft?.basic_info ?? {},
+    content: completeContent(value.layout, draft?.content),
+    locale: draft?.locale ?? 'en',
   };
   if (!nav.value.some((item) => item.key === selectedSection.value)) {
     selectedSection.value = form.value.content.order[0] ?? 'summary';
@@ -420,24 +443,35 @@ watch(
     previewError.value = '';
     const timer = setTimeout(async () => {
       try {
-        const result = await (record.mode === 'model'
-          ? contentApi.previewModel(
-              record.brandId,
-              record.id,
-              {
-                ...input,
-                ...(previewModelIdentity.value
-                  ? { model_identity: previewModelIdentity.value }
-                  : {}),
-              },
-              controller.signal,
-            )
-          : contentApi.preview(
-              record.brandId,
-              record.mode === 'batch' ? record.id : undefined,
-              input,
-              controller.signal,
-            ));
+        let result: { html: string };
+        if (record.mode === 'qr') {
+          result = await modelQrApi.preview(
+            record.brandId,
+            record.modelId,
+            record.id,
+            input,
+            controller.signal,
+          );
+        } else if (record.mode === 'model') {
+          result = await contentApi.previewModel(
+            record.brandId,
+            record.id,
+            {
+              ...input,
+              ...(previewModelIdentity.value
+                ? { model_identity: previewModelIdentity.value }
+                : {}),
+            },
+            controller.signal,
+          );
+        } else {
+          result = await contentApi.preview(
+            record.brandId,
+            record.mode === 'batch' ? record.id : undefined,
+            input,
+            controller.signal,
+          );
+        }
         if (!controller.signal.aborted) {
           scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
           html.value = result.html;
@@ -659,7 +693,16 @@ async function save() {
   }
   await persist(
     async () => {
-      if (record.mode === 'batch') {
+      if (record.mode === 'qr') {
+        const result = await modelQrApi.save(
+          record.brandId,
+          record.modelId,
+          record.id,
+          version.value,
+          input,
+        );
+        version.value = result.version;
+      } else if (record.mode === 'batch') {
         const result = await contentApi.saveBatch(
           record.brandId,
           record.id,
@@ -753,7 +796,7 @@ defineExpose({
             showConfirmButton: !editorDisabled && !!form,
             submitting: saving,
             title: $t(
-              target?.mode === 'batch'
+              target?.mode === 'batch' || target?.mode === 'qr'
                 ? 'content-editor.batchEdit'
                 : template
                   ? 'content-editor.editTemplate'
@@ -791,6 +834,7 @@ defineExpose({
                 >{{ batch.batch_code }} · {{ batch.manufacture_month }}</Tag
               ></template
             >
+            <span v-else-if="target.mode === 'qr'">{{ target.modelName }}</span>
             <span v-else-if="model">{{ model.brand_model }}</span>
             <Tag v-if="version">{{
               $t('content-editor.sourceVersion', { version })

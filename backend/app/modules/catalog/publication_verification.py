@@ -106,11 +106,11 @@ def verify_release(
     def verify(path: str, resource: dict, media_type: str, size: int, digest: str) -> None:
         verify_response(route, path, resource, media_type, size, digest, port=port, tls=tls, deadline=deadline, **probe)
 
-    pages = {route.path: "index.html"}
+    pages = {route.page_path(): "index.html"}
     for locale in approved["required_languages"]:
         name = f"{locale}.html"
         if name in manifest["pages"]:
-            pages[f"{route.path}?lang={locale}"] = name
+            pages[route.page_path(locale)] = name
     for path, name in pages.items():
         resource = {"kind": "language", "language": name.removesuffix(".html")} if name != "index.html" else {"kind": "page"}
         verify(path, resource, "text/html", (release / name).stat().st_size, manifest["pages"][name])
@@ -118,11 +118,11 @@ def verify_release(
     layout = release_layout(release)
     for item in approved["attachments"]:
         name = attachment_name(item, Path(item["sha256"]), layout)
-        verify(f"{route.path}/files/{name}", {"kind": "attachment", "slot_key": item["slot_key"]},
+        verify(route.file_path(name), {"kind": "attachment", "slot_key": item["slot_key"]},
                item["media_type"], item["byte_size"], item["sha256"])
     if logo_hash := manifest["logo_sha256"]:
         name = f"logo-{logo_hash}.png"
-        verify(f"{route.path}/files/{name}", {"kind": "logo"}, "image/png",
+        verify(route.file_path(name), {"kind": "logo"}, "image/png",
                (release / "files" / name).stat().st_size, logo_hash)
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),

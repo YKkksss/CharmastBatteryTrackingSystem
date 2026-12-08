@@ -18,13 +18,14 @@ PLANNED_DOMAIN_ORDER = "(state = 'verified' AND active_for_new_routes) DESC, cre
 
 
 async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bool = False) -> dict:
-    lock = "FOR UPDATE OF e FOR SHARE OF b, v, m" if locked else ""
+    lock = "FOR UPDATE OF e FOR SHARE OF b, m" if locked else ""
+    color_lock = "FOR SHARE" if locked else ""
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT e.brand_id, e.id AS batch_id, v.model_id, v.id AS variant_id,
+            SELECT e.brand_id, e.id AS batch_id, e.model_id, e.variant_id,
                    v.route_slug AS color_slug, e.route_slug AS batch_slug,
                    m.brand_model AS product_label, v.color_name AS color_label, e.batch_code, e.usage_class,
-                   e.lock_version + v.lock_version + m.lock_version AS identity_version,
+                   e.lock_version + COALESCE(v.lock_version, 0) + m.lock_version AS identity_version,
                    e.status AS batch_status, v.status AS variant_status,
                    m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route,
                    h.confirmation_id AS publication_id,
@@ -36,8 +37,11 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
                    ) AS legacy_urls
             FROM public.production_batches e
             JOIN public.brand_workspaces b ON b.id = e.brand_id
-            JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
-            JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+            JOIN public.product_models m ON m.brand_id = e.brand_id AND m.id = e.model_id
+            LEFT JOIN LATERAL (
+                SELECT route_slug, color_name, lock_version, status FROM public.model_variants
+                WHERE brand_id = e.brand_id AND id = e.variant_id {color_lock}
+            ) v ON true
             LEFT JOIN public.batch_routes r ON r.brand_id = e.brand_id AND r.batch_id = e.id AND r.kind = 'primary'
             LEFT JOIN public.batch_publication_heads h ON h.brand_id = e.brand_id AND h.batch_id = e.id
             WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test' AND b.deleted_at IS NULL
@@ -95,6 +99,8 @@ async def reserve_batch_link(
             raise ApiError(409, "PREPRINT_DOMAIN_CHANGED", "该批次的固定地址已分配，请重新核对印刷域名。")
         return await read_batch_link(connection, brand_id, batch_id), False
 
+    if not target["batch_code"] or target["variant_id"] is None:
+        raise ApiError(409, "BATCH_CODE_REQUIRED", "批次旧版链接需要实际批号和原颜色。")
     if any(target[key] != "active" for key in ("brand_status", "model_status", "variant_status", "batch_status")):
         raise ApiError(409, "STATE_CONFLICT", "只有启用品牌、型号和颜色下的有效批次可以分配固定链接。")
 
