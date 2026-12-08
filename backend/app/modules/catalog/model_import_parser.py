@@ -437,7 +437,9 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
         draft.preserve(label, value, coordinate, "暂无确定的系统字段")
 
 
-def parse_sheet(sheet, filename: str, *, require_brand: bool = True) -> dict | None:
+def parse_sheet(
+    sheet, filename: str, *, require_brand: bool = True, generate_qr: bool | None = None,
+) -> dict | None:
     if sheet.sheet_state != "visible":
         return None
     rows = sheet.iter_rows(min_col=1, max_col=3, max_row=MAX_SHEET_ROWS)
@@ -472,6 +474,10 @@ def parse_sheet(sheet, filename: str, *, require_brand: bool = True) -> dict | N
         coordinate = f"C{number}"
         key = field_key(label)
         batch_key = match_field(key, BATCH_FIELDS)
+        if generate_qr is False and key not in BRAND_MODEL + BRAND:
+            continue
+        if generate_qr is not None and batch_key:
+            continue
         if key in BRAND_MODEL:
             draft.model_cell = coordinate
             draft.cells["brand_model"] = coordinate
@@ -500,7 +506,9 @@ def parse_sheet(sheet, filename: str, *, require_brand: bool = True) -> dict | N
     return draft.export(filename, require_brand=require_brand) if used or draft.model_cell else None
 
 
-def parse_model_workbook(data: bytes, filename: str, *, require_brand: bool = True) -> list[dict]:
+def parse_model_workbook(
+    data: bytes, filename: str, *, require_brand: bool = True, generate_qr: bool | None = None,
+) -> list[dict]:
     if not filename.casefold().endswith(".xlsx"):
         raise WorkbookImportError("请选择 .xlsx 格式的 Excel 文件。")
     try:
@@ -511,7 +519,7 @@ def parse_model_workbook(data: bytes, filename: str, *, require_brand: bool = Tr
                 raise WorkbookImportError("Excel 工作表数量超过限制。")
             candidates = [
                 candidate for sheet in workbook.worksheets
-                if (candidate := parse_sheet(sheet, filename, require_brand=require_brand))
+                if (candidate := parse_sheet(sheet, filename, require_brand=require_brand, generate_qr=generate_qr))
             ]
         finally:
             workbook.close()

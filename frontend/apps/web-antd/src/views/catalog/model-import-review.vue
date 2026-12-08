@@ -3,66 +3,19 @@ import type { ModelImportPreviewRow } from '#/api/core/model-import';
 
 import { computed } from 'vue';
 
-import { Tag } from 'ant-design-vue';
-
 import { $t } from '#/locales';
 
 import { reviewImportRow } from './model-import-batch';
 
-const props = defineProps<{ ready: boolean; row: ModelImportPreviewRow }>();
+const props = defineProps<{ row: ModelImportPreviewRow }>();
 const review = computed(() => reviewImportRow(props.row));
 </script>
 
 <template>
-  <div class="grid min-w-0 gap-3 px-4 pb-4 text-sm">
-    <p
-      v-if="ready && row.existing_model_id && row.planned_batch_count"
-      class="m-0 text-muted-foreground"
-    >
-      {{ $t('model-import.reuseHelp') }}
-    </p>
-    <div v-if="ready || review.colors.length" class="grid gap-2">
-      <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span v-if="review.colors.length">{{
-          $t('model-import.colorsDetected', { count: review.colors.length })
-        }}</span>
-        <template v-if="ready && row.planned_batch_count !== undefined">
-          <span v-if="row.planned_batch_count" class="text-primary">
-            {{
-              $t('model-import.plannedBatches', {
-                count: row.planned_batch_count,
-              })
-            }}
-          </span>
-          <span v-else class="text-muted-foreground">
-            {{ $t('model-import.noBatchDrafts') }}
-          </span>
-        </template>
-      </div>
-      <div v-if="review.colors.length" class="flex flex-wrap gap-2">
-        <Tag
-          v-for="color in review.colors"
-          :key="color.name"
-          class="m-0 max-w-full whitespace-normal wrap-anywhere"
-          :color="
-            color.reused === undefined
-              ? undefined
-              : color.reused
-                ? 'blue'
-                : 'green'
-          "
-        >
-          {{ color.name
-          }}<span v-if="color.reused !== undefined">{{
-            $t(
-              color.reused
-                ? 'model-import.reuseColor'
-                : 'model-import.newColor',
-            )
-          }}</span>
-        </Tag>
-      </div>
-    </div>
+  <div
+    v-if="row.errors.length || row.warnings.length || review.fields?.length"
+    class="grid min-w-0 gap-3 px-4 pb-4 text-sm"
+  >
     <div
       v-if="row.errors.length || row.warnings.length"
       class="grid min-w-0 gap-1.5 text-xs"
@@ -100,7 +53,8 @@ const review = computed(() => reviewImportRow(props.row));
             class="mb-1 text-xs"
             :class="{ 'text-muted-foreground': !field.invalid }"
           >
-            <span class="me-1.5 font-medium">{{ field.cell }}</span>{{ field.label }}
+            <span class="me-1.5 font-medium">{{ field.cell }}</span
+            >{{ field.label }}
           </dt>
           <dd class="m-0 whitespace-pre-wrap">{{ field.value }}</dd>
         </div>

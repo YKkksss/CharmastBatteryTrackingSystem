@@ -10,7 +10,7 @@ from app.modules.catalog.brand_profiles import load_profile
 from app.modules.catalog.entry_repository import add_search, page_result, resource_not_found
 from app.modules.catalog.identity import production_host
 from app.modules.catalog.product_content import apply_form, file_section, form_from_document, visible_files
-from app.modules.catalog.product_templates import model_content_row, model_content_source
+from app.modules.catalog.product_templates import ContentEdit, model_content_row, model_content_source
 
 
 QR_PUBLIC_FIELDS = """
@@ -73,7 +73,20 @@ async def qr_list(connection, query, brand_id: UUID | None = None, model_id: UUI
     return {**page, "items": [qr_view(row) for row in page["items"]]}
 
 
-async def create_qr(connection, brand_id: UUID, model: dict, user_id: UUID, key: str) -> tuple[dict, bool]:
+async def read_qr_domain(connection, brand_id: UUID, *, locked: bool = False) -> tuple | None:
+    lock = " FOR SHARE" if locked else ""
+    result = await connection.execute(f"""
+        SELECT id, host FROM public.brand_domains
+        WHERE brand_id = %s AND state IN ('pending', 'verified')
+        ORDER BY active_for_new_routes DESC, created_at, id LIMIT 1{lock}
+    """, (brand_id,))
+    return await result.fetchone()
+
+
+async def create_qr(
+    connection, brand_id: UUID, model: dict, user_id: UUID, key: str, *,
+    imported_page: ContentEdit | None = None, template: dict | None = None,
+) -> tuple[dict, bool]:
     model_id = UUID(str(model["id"]))
     result = await connection.execute("""
         SELECT id, deleted_at FROM public.model_qr_codes
@@ -83,22 +96,30 @@ async def create_qr(connection, brand_id: UUID, model: dict, user_id: UUID, key:
         if old[1] is not None:
             raise ApiError(409, "MODEL_QR_DELETED", "该请求对应的二维码已删除，请重新新建。")
         return await one_qr(connection, brand_id, model_id, old[0]), False
-    result = await connection.execute("""
-        SELECT id, host FROM public.brand_domains
-        WHERE brand_id = %s AND state IN ('pending', 'verified')
-        ORDER BY active_for_new_routes DESC, created_at, id LIMIT 1 FOR SHARE
-    """, (brand_id,))
-    domain = await result.fetchone()
+    domain = await read_qr_domain(connection, brand_id, locked=True)
     if domain is None or not production_host(domain[1]):
         raise ApiError(409, "PUBLIC_DOMAIN_REQUIRED", "请先为品牌登记正式扫码子域名。")
     domain_id, host = domain
-    source = await model_content_row(connection, brand_id, model_id)
-    source, kind = await model_content_source(connection, brand_id, model, source)
-    if kind == "model" and not any(source["source_data"].get(key) for key in ("blocks", "fields", "attachments", "product_content")):
+    if imported_page is None:
+        source = await model_content_row(connection, brand_id, model_id)
+        source, kind = await model_content_source(connection, brand_id, model, source)
+        if kind == "model" and not any(source["source_data"].get(key) for key in ("blocks", "fields", "attachments", "product_content")):
+            brand = await load_profile(connection, brand_id)
+            source = {**brand, "id": brand["revision_id"]}
+    elif template is not None:
+        source = template
+    else:
         brand = await load_profile(connection, brand_id)
         source = {**brand, "id": brand["revision_id"]}
+    page = source["source_data"]
+    locale = source["source_locale"]
+    if imported_page is not None and (
+        imported_page.basic_info.values_for_draft() or imported_page.content.sections or imported_page.content.custom_sections
+    ):
+        page = apply_form(page, imported_page)
+        locale = imported_page.locale
     attachments = await list_revision_refs(connection, brand_id, source["id"])
-    document = {**source["source_data"], "attachments": jsonable_encoder(attachments)}
+    document = {**page, "attachments": jsonable_encoder(attachments)}
     token = uuid4().hex
     path = f"/battery-info/m-{model_id.hex}"
     url = f"https://{host}{path}?qr={token}"
@@ -110,7 +131,7 @@ async def create_qr(connection, brand_id: UUID, model: dict, user_id: UUID, key:
     await connection.execute("""
         INSERT INTO public.model_qr_pages (qr_id, source_data, source_locale, updated_by)
         VALUES (%s, %s, %s, %s)
-    """, (qr_id, Jsonb(document), source["source_locale"], user_id))
+    """, (qr_id, Jsonb(document), locale, user_id))
     return await one_qr(connection, brand_id, model_id, qr_id), True
 
 

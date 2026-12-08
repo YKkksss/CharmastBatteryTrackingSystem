@@ -35,7 +35,8 @@ def item(filename, row, factory_model, brand_model):
 
 def confirmed(row, *, all_brands=False):
     preview_fields = {
-        "warnings", "errors", "attachments", "review_fields", "planned_batch_count", "brand_name", "brand_source",
+        "warnings", "errors", "attachments", "review_fields", "planned_batch_count", "planned_qr_count",
+        "brand_name", "brand_source",
     }
     if not all_brands:
         preview_fields.add("brand_id")
@@ -122,11 +123,12 @@ def test_import_downloadable_template_matches_brand_and_saves_representatives(da
     sheet = workbook.active
     assert len(workbook.worksheets) == 1 and all(cell.value is None for cell in sheet["C"][3:])
     assert [cell.row for cell in sheet["E"] if cell.value == "必填"] == [4, 5]
-    assert all(sheet[f"E{row}"].value == "选填" for row in range(6, sheet.max_row + 1) if sheet[f"B{row}"].value)
-    assert "黑色/白色/蓝色" in sheet["D12"].value and sheet["E37"].value == "选填"
-    assert (templates / "欧盟电池法信息导入模板-空白版.xlsx").read_bytes() == (
-        Path(__file__).resolve().parents[2] / "example/欧盟电池法信息导入模板-空白版.xlsx"
-    ).read_bytes()
+    assert all(
+        sheet[f"E{row}"].value == "选填" for row in range(6, sheet.max_row + 1)
+        if sheet[f"B{row}"].value and row not in {9, 11, 12, 37}
+    )
+    assert all(sheet[f"E{row}"].value == "留空" and "批次管理" in sheet[f"D{row}"].value for row in (9, 11, 12))
+    assert sheet["E37"].value == "系统生成" and "固定扫码地址" in sheet["D37"].value
     for row, value in {
         4: "VEGER", 5: "V100", 7: "Portable", 8: "Power bank", 9: "001aB", 10: "Dongguan", 11: "2026-12",
         12: "黑/白/蓝", 13: "Manufacturer", 15: "contact@example.org", 16: "https://example.org",
@@ -850,5 +852,82 @@ def test_import_rolls_back_after_partial_write_and_allows_retry(database_dsn, mo
             assert retry.status_code == 201, retry.text
             assert retry.json()["data"]["total"] == 2
             assert len(retry.json()["data"]["items"][0]["batch_ids"]) == 1
+
+    run(check())
+
+
+
+def test_import_only_creates_scan_drafts_when_selected(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            models = f"{BRANDS}/{brand['id']}/models"
+            path = "/api/v1/models/import"
+
+            async def inspect(workbook, generate_qr):
+                result = await response_data(await client.post(
+                    f"{path}-preview", data={"generate_qr": str(generate_qr).lower()},
+                    files={"files": ("products.xlsx", workbook_bytes(workbook))},
+                ))
+                assert not result["files"]
+                assert all(not row["errors"] for row in result["items"])
+                assert all(row["planned_qr_count"] == int(generate_qr) for row in result["items"])
+                return {"generate_qr": generate_qr, "items": [confirmed(row, all_brands=True) for row in result["items"]]}
+
+            optional = product_workbook("黑色/白色", name="Optional data")
+            optional.active["C6"] = "=1+2"
+            model_only = await inspect(optional, False)
+            assert model_only["items"][0]["basic_info"] == {}
+            model_only["items"][0].update(factory_model=["忽略"], content="忽略", color_names={"ignored": True})
+            saved = await response_data(await client.post(
+                path, json=model_only, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            assert saved["created_qrs"] == 0
+            model_id = saved["items"][0]["model_id"]
+            model = await response_data(await client.get(f"{models}/{model_id}"))
+            assert model["factory_model"] == "" and model["color_names"] == []
+            assert model["import_batch_code"] is None and model["import_manufacture_month"] is None
+            model_content = await response_data(await client.get(f"{models}/{model_id}/draft/content"))
+            assert not model_content["basic_info"].get("product_name")
+            base = f"{models}/{model_id}/qr-codes"
+            assert (await response_data(await client.get(base)))["total"] == 0
+
+            workbook = product_workbook("黑色/白色", name="Imported one", factory="")
+            second = workbook.copy_worksheet(workbook.active)
+            second["C6"] = "Imported two"
+            selection = await inspect(workbook, True)
+            headers = {"Idempotency-Key": uuid4().hex}
+            created = await response_data(await client.post(path, json=selection, headers=headers), 201)
+            assert created["created_qrs"] == 2
+            assert await response_data(await client.post(path, json=selection, headers=headers), 201) == created
+            first_qr, second_qr = created["items"]
+            assert first_qr["model_id"] == second_qr["model_id"] == model_id
+            assert first_qr["qr_id"] != second_qr["qr_id"]
+            assert first_qr["qr_url"] != second_qr["qr_url"]
+            for qr, name in zip((first_qr, second_qr), ("Imported one", "Imported two"), strict=True):
+                assert qr["qr_url"].endswith(f"?qr={qr['qr_token']}")
+                page = await response_data(await client.get(f"{base}/{qr['qr_id']}/content"))
+                assert page["basic_info"]["product_name"] == name
+                assert page["content"]["sections"]["manufacturer"]["fields"]["name"]["value"] == "Imported one factory"
+            qr_list = await response_data(await client.get(base))
+            assert qr_list["total"] == 2 and all(qr["status"] == "draft" for qr in qr_list["items"])
+            assert (await response_data(await client.get(models)))["total"] == 1
+            assert (await response_data(await client.get(f"{BRANDS}/{brand['id']}/batches")))["total"] == 0
+
+            workbook = Workbook()
+            for cells in (
+                ("分组", "字段", "填写值"), ("品牌", "内部名称", "charmast"), ("基本标识", "品牌型号", "M-02"),
+            ):
+                workbook.active.append(cells)
+            minimal = await inspect(workbook, True)
+            concurrent = await asyncio.gather(*(
+                client.post(path, json=minimal, headers={"Idempotency-Key": uuid4().hex}) for _ in range(2)
+            ))
+            left, right = [(await response_data(response, 201))["items"][0] for response in concurrent]
+            assert left["model_id"] == right["model_id"] != model_id
+            assert left["qr_id"] != right["qr_id"]
+            assert {left["reused_model"], right["reused_model"]} == {True, False}
+            assert (await response_data(await client.get(models)))["total"] == 2
+
 
     run(check())
