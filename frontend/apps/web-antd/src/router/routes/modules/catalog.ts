@@ -35,6 +35,7 @@ const routes: RouteRecordRaw[] = [
     component: batchList,
     meta: {
       fullPathKey: false,
+      hideInMenu: true,
       icon: 'lucide:layers-3',
       order: 21,
       title: $t('catalog.batches'),
