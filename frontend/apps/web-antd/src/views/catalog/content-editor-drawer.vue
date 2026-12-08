@@ -188,10 +188,13 @@ const modelIdentityChange = computed(() => {
   const initial = initialModelIdentity.value;
   const names = modelNames.value;
   if (!names || !initial) return undefined;
-  const brandModel = names.brand_model.trim();
+  const locked = model.value?.qr_identity_locked ?? false;
+  const brandModel = locked
+    ? (model.value?.brand_model ?? initial.brand_model)
+    : names.brand_model.trim();
   const factoryModel = names.factory_model.trim();
   if (
-    brandModel === initial.brand_model &&
+    (locked || brandModel === initial.brand_model) &&
     factoryModel === initial.factory_model
   )
     return undefined;

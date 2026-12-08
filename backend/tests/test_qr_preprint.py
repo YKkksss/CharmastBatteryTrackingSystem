@@ -212,6 +212,67 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
     run(check())
 
 
+
+def test_preprint_locks_brand_model_and_batch_code(database_dsn, tmp_path):
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+            brand = await brand_row(client, "charmast")
+            prefix = f"{BRANDS}/{brand['id']}"
+            model_path, model, variant = await sample(client, prefix)
+            batch = await create(
+                client, f"{prefix}/batches", model_id=model["id"], batch_code="0007/AB",
+                manufacture_month="2026-12", usage_class="production",
+            )
+            batch_path = f"{prefix}/batches/{batch['id']}"
+            other_batch, other_path = await publication_batch(client, brand, variant, "0008")
+            assert model["qr_identity_locked"] is False
+            assert batch["qr_identity_locked"] is False
+
+            host = brand["planned_domain"]
+            job = await accepted_export(client, preprint_request([batch["id"]], host, "single"))
+            queued = await client.get(batch_path)
+            assert queued.json()["data"]["qr_identity_locked"] is False
+            process_export(database_dsn, tmp_path)
+            progress = await client.get(f"{EXPORTS}/{job}")
+            assert progress.json()["data"]["state"] == "succeeded", progress.text
+
+            route = (await client.get(f"{batch_path}/route")).json()["data"]
+            assert route["qr_url"] == canonical_url(database_dsn, host, batch["id"]) + "?source=qr"
+            for path, values in (
+                (model_path, {"brand_model": "新型号"}),
+                (batch_path, {"batch_code": "0009"}),
+            ):
+                current = await client.get(path)
+                assert current.json()["data"]["qr_identity_locked"] is True
+                rejected = await client.patch(path, headers={"If-Match": current.headers["etag"]}, json=values)
+                assert (rejected.status_code, rejected.json()["code"]) == (409, "QR_IDENTITY_LOCKED")
+
+            model_content = await client.get(f"{model_path}/draft/content")
+            assert model_content.json()["data"]["model"]["qr_identity_locked"] is True
+            model_response = await client.get(model_path)
+            model_edit = await client.patch(model_path, headers={"If-Match": model_response.headers["etag"]},
+                                            json={"factory_model": "F-REVISED"})
+            assert model_edit.status_code == 200, model_edit.text
+            assert model_edit.json()["data"]["factory_model"] == "F-REVISED"
+
+            batch_response = await client.get(batch_path)
+            batch_edit = await client.patch(batch_path, headers={"If-Match": batch_response.headers["etag"]},
+                                            json={"basic_info": {"rated_voltage": "4.2 V"}})
+            assert batch_edit.status_code == 200, batch_edit.text
+            assert batch_edit.json()["data"]["basic_info"]["rated_voltage"] == "4.2 V"
+            assert (await client.get(f"{batch_path}/route")).json()["data"]["qr_url"] == route["qr_url"]
+
+            other = await client.get(other_path)
+            assert other.json()["data"]["qr_identity_locked"] is False
+            other_edit = await client.patch(other_path, headers={"If-Match": other.headers["etag"]},
+                                            json={"batch_code": "0008B"})
+            assert other_edit.status_code == 200, other_edit.text
+            assert other_edit.json()["data"]["id"] == other_batch["id"]
+            assert other_edit.json()["data"]["batch_code"] == "0008B"
+
+    run(check())
+
+
 def test_preprint_rejects_staff_and_unconfirmed_domains_without_reserving_routes(database_dsn, tmp_path):
     async def check():
         settings = config(tmp_path)

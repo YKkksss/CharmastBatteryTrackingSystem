@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 
 from fastapi.encoders import jsonable_encoder
 from psycopg import sql
-from psycopg.errors import UniqueViolation
+from psycopg.errors import ForeignKeyViolation, UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -37,6 +37,8 @@ COMMON_COLUMNS = """
 MODEL = Entry(
     "model", "product_models", "model_default", f"""
     {COMMON_COLUMNS}, e.model_key, e.factory_model, e.brand_model,
+    EXISTS (SELECT 1 FROM public.issued_qr_identities issued
+            WHERE issued.brand_id = e.brand_id AND issued.model_id = e.id) AS qr_identity_locked,
     e.import_batch_code, to_char(e.import_manufacture_month, 'YYYY-MM') AS import_manufacture_month,
     brand.code AS brand_code, brand.internal_name AS brand_name,
     e.product_template_id, p.name AS product_template_name,
@@ -93,6 +95,8 @@ BATCH = Entry(
     "batch", "production_batches", "batch", f"""
     {COMMON_COLUMNS}, e.model_id, v.color_name, e.variant_id, e.legacy_model_duplicate, m.factory_model, m.brand_model,
     e.batch_code, to_char(e.manufacture_month, 'YYYY-MM') AS manufacture_month, e.usage_class, e.owner_id,
+    EXISTS (SELECT 1 FROM public.issued_qr_identities issued
+            WHERE issued.brand_id = e.brand_id AND issued.batch_id = e.id) AS qr_identity_locked,
     CASE WHEN owner.id IS NOT NULL THEN jsonb_build_object('id', owner.id, 'display_name', owner.display_name) END AS owner,
     s.id AS content_subject_id, s.draft_version,
     CASE WHEN link.id IS NOT NULL THEN jsonb_build_object(
@@ -437,6 +441,12 @@ def creation_conflict(entry: Entry) -> ApiError:
     return ApiError(409, "COLOR_KEY_CONFLICT", "这个型号已使用该颜色标识。")
 
 
+def qr_identity_locked(entry: Entry) -> ApiError:
+    if entry is MODEL:
+        return ApiError(409, "QR_IDENTITY_LOCKED", "该型号已有批次生成二维码，品牌型号已锁定。")
+    return ApiError(409, "QR_IDENTITY_LOCKED", "该批次已生成二维码，实际批号已锁定。")
+
+
 async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
     color_key = values.get("color_key")
     if entry is VARIANT:
@@ -604,6 +614,9 @@ async def update_catalog_entry(
 
     updates = body.model_dump(exclude_unset=True, exclude={"status", "basic_info"})
     changes = {field: value for field, value in updates.items() if value != current[field]}
+    identity_field = "brand_model" if entry is MODEL else "batch_code"
+    if current.get("qr_identity_locked") and identity_field in changes:
+        raise qr_identity_locked(entry)
     audit_changes = dict(changes)
     if entry is BATCH:
         if "owner_id" in changes:
@@ -630,6 +643,10 @@ async def update_catalog_entry(
     """).format(sql.Identifier(entry.table), assignments)
     try:
         await connection.execute(statement, [*changes.values(), brand_id, entry_id])
+    except ForeignKeyViolation as error:
+        if error.diag.constraint_name in {"product_models_qr_identity_locked", "production_batches_qr_identity_locked"}:
+            raise qr_identity_locked(entry) from None
+        raise
     except UniqueViolation as error:
         if error.diag.constraint_name == "production_batches_identity_idx":
             raise creation_conflict(BATCH) from None

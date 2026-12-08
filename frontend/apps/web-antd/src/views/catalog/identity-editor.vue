@@ -63,6 +63,10 @@ const fields = reactive<{
 });
 const reading = ref(false);
 const choosingBrand = computed(() => !props.model && !editing.value);
+const modelNameLocked = computed(() => {
+  const item = editing.value;
+  return item && 'model_key' in item ? item.qr_identity_locked : false;
+});
 const title = computed(() =>
   $t(
     props.model
@@ -352,6 +356,9 @@ defineExpose({ open });
             />
           </FormItem>
           <FormItem
+            :extra="
+              modelNameLocked ? $t('catalog.brandModelLocked') : undefined
+            "
             html-for="identity-name"
             :label="$t(model ? 'catalog.colorName' : 'catalog.brandModel')"
             required
@@ -360,6 +367,7 @@ defineExpose({ open });
               id="identity-name"
               v-model:value="fields.name"
               :maxlength="120"
+              :readonly="modelNameLocked"
             />
           </FormItem>
           <FormItem

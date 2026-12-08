@@ -394,6 +394,7 @@ defineExpose({ open });
             :can-edit="canEdit"
             @create="createBatch()"
             @edit="batchEditor?.open($event)"
+            @qr-generated="reloadDetails"
             @view="viewBatch"
           />
         </TabPane>

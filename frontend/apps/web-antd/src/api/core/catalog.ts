@@ -37,6 +37,7 @@ export interface CatalogModel extends CatalogRecord {
   model_key: string;
   product_template_id?: null | string;
   product_template_name?: null | string;
+  qr_identity_locked: boolean;
   variant_count: number;
 }
 
@@ -111,6 +112,7 @@ export interface CatalogBatch extends CatalogRecord {
     | 'publishing'
     | 'unpublished'
     | 'withdrawn';
+  qr_identity_locked: boolean;
   route: null | { id: string; state: BatchRouteState; url: string };
   source: CatalogDraftSource | null;
   usage_class: BatchUsage;

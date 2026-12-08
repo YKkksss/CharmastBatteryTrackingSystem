@@ -44,6 +44,11 @@ function changeVisibility(key: string, visible: boolean) {
       <FormItem
         v-for="field in fields"
         :key="field.key"
+        :extra="
+          field.key === 'brand_model' && model.qr_identity_locked
+            ? $t('catalog.brandModelLocked')
+            : undefined
+        "
         :html-for="`${inputId}-${field.key}`"
         :label="$t(field.label)"
         :required="field.key === 'brand_model'"
@@ -57,7 +62,12 @@ function changeVisibility(key: string, visible: boolean) {
               ? $t('catalog.optionalInput')
               : undefined
           "
-          :value="names[field.key]"
+          :readonly="field.key === 'brand_model' && model.qr_identity_locked"
+          :value="
+            field.key === 'brand_model' && model.qr_identity_locked
+              ? model.brand_model
+              : names[field.key]
+          "
           @update:value="names = { ...names, [field.key]: $event }"
         />
         <Checkbox

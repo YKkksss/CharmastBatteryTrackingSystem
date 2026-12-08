@@ -29,6 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   create: [];
   edit: [batch: CatalogBatch];
+  qrGenerated: [];
   view: [batchId: string];
 }>();
 const userStore = useUserStore();
@@ -75,6 +76,11 @@ function paginate(current: number, size: number) {
 
 function showQr(row: BatchLink) {
   qrDialog.value?.open(row.batch_id, row.preview_png ?? undefined);
+}
+
+function refreshAfterQr() {
+  reload();
+  emit('qrGenerated');
 }
 
 async function editBatch(batchId: string) {
@@ -139,7 +145,7 @@ defineExpose({ reload });
           v-if="canExportQr"
           :brand-id="brandId"
           :model-id="modelId"
-          @generated="reload"
+          @generated="refreshAfterQr"
         />
         <Button v-if="canEdit" type="primary" @click="emit('create')">
           <template #icon><Plus aria-hidden="true" class="size-4" /></template>
@@ -271,7 +277,11 @@ defineExpose({ reload });
       :total="data.total"
       @change="paginate"
     />
-    <BatchQrDialog v-if="canExportQr" ref="qrDialog" @generated="reload" />
+    <BatchQrDialog
+      v-if="canExportQr"
+      ref="qrDialog"
+      @generated="refreshAfterQr"
+    />
   </section>
 </template>
 

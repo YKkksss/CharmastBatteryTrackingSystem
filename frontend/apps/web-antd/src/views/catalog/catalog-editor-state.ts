@@ -4,7 +4,7 @@ import { ref } from 'vue';
 
 import { message } from 'ant-design-vue';
 
-import { getApiMessage, getHttpStatus } from '#/api/request';
+import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { $t } from '#/locales';
 
 import { basicFields } from './catalog-state';
@@ -61,10 +61,19 @@ export function useCatalogEditor() {
     try {
       result = await commit();
     } catch (reason) {
-      stale.value = getHttpStatus(reason) === 412;
-      error.value = stale.value
+      const identityLocked = getApiErrorCode(reason) === 'QR_IDENTITY_LOCKED';
+      const versionChanged = getHttpStatus(reason) === 412;
+      stale.value = versionChanged || identityLocked;
+      error.value = versionChanged
         ? $t('catalog.stale')
-        : getApiMessage(reason, $t('catalog.saveFailed'));
+        : getApiMessage(
+            reason,
+            $t(
+              identityLocked
+                ? 'catalog.qrIdentityLocked'
+                : 'catalog.saveFailed',
+            ),
+          );
       return;
     } finally {
       saving.value = false;

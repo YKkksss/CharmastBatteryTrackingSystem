@@ -271,7 +271,7 @@ async function reload() {
     if (request.signal.aborted) return;
     const edits = {
       batchCode:
-        fields.batchCode !== previous.batch_code
+        !batch.qr_identity_locked && fields.batchCode !== previous.batch_code
           ? fields.batchCode
           : batch.batch_code,
       manufactureMonth:
@@ -554,7 +554,13 @@ defineExpose({ open, openForModel });
             />
           </FormItem>
           <FormItem
-            :extra="$t('catalog.batchCodeRule')"
+            :extra="
+              $t(
+                editing?.qr_identity_locked
+                  ? 'catalog.batchCodeLocked'
+                  : 'catalog.batchCodeRule',
+              )
+            "
             html-for="batch-code"
             :label="$t('catalog.batchCode')"
             required
@@ -563,6 +569,7 @@ defineExpose({ open, openForModel });
               id="batch-code"
               v-model:value="fields.batchCode"
               :maxlength="120"
+              :readonly="editing?.qr_identity_locked"
             />
           </FormItem>
           <FormItem :label="$t('catalog.batchOwner')">
