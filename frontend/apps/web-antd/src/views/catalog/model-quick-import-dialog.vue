@@ -6,6 +6,7 @@ import type {
   ModelQuickImportPreview,
   ModelQuickImportResult,
   ModelQuickImportResultRow,
+  ModelQuickImportSource,
 } from '#/api/core/model-quick-import';
 
 import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
@@ -61,10 +62,12 @@ const selection = computed(() => {
   if (!preview.value || invalid.value) return items;
   for (const row of preview.value.items) {
     if (!row.brand_id) continue;
+    const source =
+      row.row === undefined ? { column: row.column } : { row: row.row };
     items.push({
+      ...source,
       filename: row.filename,
       sheet: row.sheet,
-      column: row.column,
       brand_hint: row.brand_hint,
       brand_id: row.brand_id,
       brand_model: row.brand_model,
@@ -169,12 +172,10 @@ async function submit() {
   }
 }
 
-function sourceLabel({
-  column,
-  filename,
-  sheet,
-}: Pick<ModelQuickImportResultRow, 'column' | 'filename' | 'sheet'>) {
-  return $t('model-quick-import.source', { column, filename, sheet });
+function sourceLabel({ column, filename, row, sheet }: ModelQuickImportSource) {
+  return row === undefined
+    ? $t('model-quick-import.sourceColumn', { column, filename, sheet })
+    : $t('model-quick-import.sourceRow', { filename, row, sheet });
 }
 
 function previewQr(row: ModelQuickImportResultRow) {

@@ -509,39 +509,63 @@ def parse_sheet(
 
 
 
+QUICK_IMPORT_HEADERS = ("品牌", "品牌型号", "是否生成二维码")
+
+
+def quick_import_cells(source: dict) -> tuple[str, str, str]:
+    if (row := source.get("row")) is not None:
+        return f"A{row}", f"B{row}", f"C{row}"
+    column = source["column"]
+    return f"{column}1", f"{column}2", f"{column}3"
+
+
+def parse_quick_model_item(cells, filename: str, sheet: str, source: dict) -> dict | None:
+    values = [cell_text(cell) if cell is not None else "" for cell in cells]
+    invalid = [cell.coordinate for cell in cells if getattr(cell, "data_type", None) in {"e", "f"}]
+    if not any(values) and not invalid:
+        return None
+    brand, model, choice = values
+    brand_cell, model_cell, choice_cell = quick_import_cells(source)
+    errors = [f"{coordinate} 含公式或错误值，请填写实际值。" for coordinate in invalid]
+    if not brand and brand_cell not in invalid:
+        errors.append(f"{brand_cell} 请填写品牌。")
+    if not model and model_cell not in invalid:
+        errors.append(f"{model_cell} 请填写品牌型号。")
+    if choice not in {"是", "否"} and choice_cell not in invalid:
+        errors.append(f"{choice_cell} 请选择「是」或「否」。")
+    return {
+        "filename": filename, "sheet": sheet, **source, "brand_hint": brand,
+        "brand_model": model, "generate_qr": choice == "是", "errors": errors,
+    }
+
+
 def parse_quick_model_sheet(sheet, filename: str) -> list[dict]:
     if sheet.sheet_state != "visible":
         return []
     sheet.reset_dimensions()
-    rows = tuple(sheet.iter_rows(min_row=1, max_row=3))
-    columns = iter(zip_longest(*rows))
-    header = next(columns, None)
-    if header is None:
-        return []
-    titles = tuple(cell_text(cell) if cell is not None else "" for cell in header)
-    if titles != ("品牌", "品牌型号", "是否生成二维码"):
-        raise WorkbookImportError(f"工作表「{sheet.title}」的 A1 至 A3 应依次为「品牌」「品牌型号」「是否生成二维码」。")
+    header = next(sheet.iter_rows(min_row=1, max_row=1, max_col=3), ())
+    if tuple(map(cell_text, header)) == QUICK_IMPORT_HEADERS:
+        entries = (
+            (cells, {"row": row})
+            for row, cells in enumerate(sheet.iter_rows(min_row=2, max_row=MAX_SHEET_ROWS, max_col=3), start=2)
+        )
+    else:
+        rows = tuple(sheet.iter_rows(min_row=1, max_row=3))
+        columns = iter(zip_longest(*rows))
+        header = next(columns, None)
+        if header is None:
+            return []
+        titles = tuple(cell_text(cell) if cell is not None else "" for cell in header)
+        if titles != QUICK_IMPORT_HEADERS:
+            raise WorkbookImportError(
+                f"工作表「{sheet.title}」的 A1 至 C1 应依次为「品牌」「品牌型号」「是否生成二维码」。"
+            )
+        entries = ((cells, {"column": get_column_letter(index)}) for index, cells in enumerate(columns, start=2))
+    return [
+        item for cells, source in entries
+        if (item := parse_quick_model_item(cells, filename, sheet.title, source)) is not None
+    ]
 
-    items = []
-    for index, cells in enumerate(columns, start=2):
-        values = [cell_text(cell) if cell is not None else "" for cell in cells]
-        invalid = [cell.coordinate for cell in cells if getattr(cell, "data_type", None) in {"e", "f"}]
-        if not any(values) and not invalid:
-            continue
-        brand, model, choice = values
-        column = get_column_letter(index)
-        errors = [f"{coordinate} 含公式或错误值，请填写实际值。" for coordinate in invalid]
-        if not brand:
-            errors.append(f"{column}1 请填写品牌。")
-        if not model:
-            errors.append(f"{column}2 请填写品牌型号。")
-        if choice not in {"是", "否"}:
-            errors.append(f"{column}3 请选择「是」或「否」。")
-        items.append({
-            "filename": filename, "sheet": sheet.title, "column": column, "brand_hint": brand,
-            "brand_model": model, "generate_qr": choice == "是", "errors": errors,
-        })
-    return items
 
 def parse_model_workbook(
     data: bytes, filename: str, *, require_brand: bool = True, generate_qr: bool | None = None,
@@ -571,6 +595,6 @@ def parse_model_workbook(
         raise WorkbookImportError("Excel 文件无法读取，请使用正常的 .xlsx 工作簿。") from exc
     if not candidates:
         if quick_import:
-            raise WorkbookImportError("快速建档模板中没有填写资料的产品列。")
+            raise WorkbookImportError("快速建档模板中没有填写资料的型号。")
         raise WorkbookImportError("没有找到填写了资料的产品工作表。前三列应为「分组」「字段」「填写值」。")
     return candidates

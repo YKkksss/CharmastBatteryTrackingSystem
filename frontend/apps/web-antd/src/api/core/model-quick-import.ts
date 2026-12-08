@@ -1,29 +1,32 @@
 import { requestClient } from '#/api/request';
 
-interface ModelQuickImportSource {
-  column: string;
+export type ModelQuickImportSource = (
+  | { column: string; row?: never }
+  | { column?: never; row: number }
+) & {
   filename: string;
   sheet: string;
-}
+};
 
-export interface ModelQuickImportItem extends ModelQuickImportSource {
+interface ModelQuickImportFields {
   brand_hint: string;
   brand_id: string;
   brand_model: string;
   generate_qr: boolean;
 }
 
-export interface ModelQuickImportPreviewRow extends Omit<
-  ModelQuickImportItem,
-  'brand_id'
-> {
-  brand_id?: null | string;
-  brand_name?: null | string;
-  errors: string[];
-  existing_model_id?: null | string;
-  planned_qr_count: number;
-  skipped_duplicate: boolean;
-}
+export type ModelQuickImportItem = ModelQuickImportFields &
+  ModelQuickImportSource;
+
+export type ModelQuickImportPreviewRow = ModelQuickImportSource &
+  Omit<ModelQuickImportFields, 'brand_id'> & {
+    brand_id?: null | string;
+    brand_name?: null | string;
+    errors: string[];
+    existing_model_id?: null | string;
+    planned_qr_count: number;
+    skipped_duplicate: boolean;
+  };
 
 export interface ModelQuickImportPreview {
   files: { error?: null | string; filename: string }[];
@@ -32,7 +35,7 @@ export interface ModelQuickImportPreview {
   skipped_duplicates: number;
 }
 
-export interface ModelQuickImportResultRow extends ModelQuickImportSource {
+export type ModelQuickImportResultRow = ModelQuickImportSource & {
   brand_id: string;
   brand_model: string;
   model_id: string;
@@ -40,7 +43,7 @@ export interface ModelQuickImportResultRow extends ModelQuickImportSource {
   qr_token?: null | string;
   qr_url?: null | string;
   reused_model: boolean;
-}
+};
 
 export interface ModelQuickImportResult {
   created_qrs: number;
@@ -76,5 +79,5 @@ export const modelQuickImportApi = {
 };
 
 export function modelQuickImportRowKey(row: ModelQuickImportSource) {
-  return JSON.stringify([row.filename, row.sheet, row.column]);
+  return JSON.stringify([row.filename, row.sheet, row.row ?? row.column]);
 }

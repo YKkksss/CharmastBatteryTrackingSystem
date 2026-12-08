@@ -2,9 +2,10 @@ import asyncio
 from pathlib import Path
 from uuid import uuid4
 
-from openpyxl import load_workbook
+import pytest
+from openpyxl import Workbook, load_workbook
 
-from app.modules.catalog.model_import_parser import parse_model_workbook
+from app.modules.catalog.model_import_parser import WorkbookImportError, parse_model_workbook
 from test_batch_links import brand_row
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create
@@ -19,8 +20,8 @@ TEMPLATE = Path(__file__).resolve().parents[2] / "frontend/apps/web-antd/public/
 
 def titled_workbook(records):
     workbook = load_workbook(TEMPLATE)
-    for column, record in enumerate(records, start=2):
-        for row, value in enumerate(record, start=1):
+    for row, record in enumerate(records, start=2):
+        for column, value in enumerate(record, start=1):
             workbook.active.cell(row, column, value)
     return workbook
 
@@ -32,21 +33,47 @@ async def preview(client, workbook):
 
 
 def selection(*rows):
-    keys = ("filename", "sheet", "column", "brand_hint", "brand_model", "brand_id", "generate_qr")
-    return {"items": [{key: row[key] for key in keys} for row in rows]}
+    keys = ("filename", "sheet", "brand_hint", "brand_model", "brand_id", "generate_qr", "row", "column")
+    return {"items": [{key: row[key] for key in keys if key in row} for row in rows]}
 
 
-def test_quick_template_reads_formatted_columns_and_reports_invalid_values():
-    workbook = titled_workbook([("charmast", "00012", "是"), ("veger", "002", "错误")])
-    for row, value in enumerate(("charmast", "003", "否"), start=1):
-        workbook.active[f"GS{row}"] = value
-    workbook.active["B4"] = "=1+2"
+def test_quick_template_reads_nonempty_rows_and_reports_invalid_coordinates():
+    workbook = titled_workbook([
+        ("charmast", "00012", "是"), ("veger", "002", "错误"),
+        (None, "003", "否"), ("veger", None, "否"),
+    ])
+    for column, value in enumerate(("charmast", "004", "否"), start=1):
+        workbook.active.cell(201, column, value)
+    workbook.active["D6"] = "=1+2"
+    workbook.active["E6"] = "说明"
+    workbook.active["D5000"] = "远处说明"
     rows = parse_model_workbook(workbook_bytes(workbook), "快速建档.xlsx", quick_import=True)
-    assert [(row["column"], row["brand_model"], row["generate_qr"]) for row in rows] == [
-        ("B", "00012", True), ("C", "002", False), ("GS", "003", False),
+    assert [(row["row"], row["brand_model"], row["generate_qr"]) for row in rows] == [
+        (2, "00012", True), (3, "002", False), (4, "003", False), (5, "", False), (201, "004", False),
     ]
-    assert rows[0]["errors"] == rows[2]["errors"] == []
-    assert rows[1]["errors"] == ["C3 请选择「是」或「否」。"]
+    assert [row["errors"] for row in rows] == [
+        [], ["C3 请选择「是」或「否」。"], ["A4 请填写品牌。"], ["B5 请填写品牌型号。"], [],
+    ]
+
+    workbook.active["A2001"] = "charmast"
+    with pytest.raises(WorkbookImportError, match="Excel 前三列的资料行数不能超过 2000 行"):
+        parse_model_workbook(workbook_bytes(workbook), "快速建档.xlsx", quick_import=True)
+
+
+def test_quick_template_accepts_legacy_column_format():
+    workbook = Workbook()
+    for row in (
+        ("品牌", "charmast", "veger"),
+        ("品牌型号", "00012", "002"),
+        ("是否生成二维码", "是", "错误"),
+        ("说明", "=1+2", "忽略"),
+    ):
+        workbook.active.append(row)
+    rows = parse_model_workbook(workbook_bytes(workbook), "旧快速建档.xlsx", quick_import=True)
+    assert [(row["column"], row["brand_model"], row["generate_qr"]) for row in rows] == [
+        ("B", "00012", True), ("C", "002", False),
+    ]
+    assert [row["errors"] for row in rows] == [[], ["C3 请选择「是」或「否」。"]]
 
 
 def test_quick_import_resolves_brands_skips_duplicates_and_preserves_qr_drafts(database_dsn):
@@ -73,12 +100,14 @@ def test_quick_import_resolves_brands_skips_duplicates_and_preserves_qr_drafts(d
             assert duplicate["skipped_duplicate"] and first["existing_model_id"] == existing["id"]
             assert first["brand_id"] == charmast["id"] and alternate["brand_id"] == veger["id"]
             assert (await response_data(await client.get(base)))["total"] == 1
+            assert [row["row"] for row in results["items"]] == [2, 3, 4, 5]
             payload = selection(first, duplicate, alternate, fresh)
             key = {"Idempotency-Key": uuid4().hex}
             confirmed = await response_data(await client.post(IMPORT, json=payload, headers=key), 201)
             assert confirmed["total"] == 3 and confirmed["created_qrs"] == confirmed["skipped_duplicates"] == 1
             assert await response_data(await client.post(IMPORT, json=payload, headers=key), 201) == confirmed
             existing_row, alternate_row, fresh_row = confirmed["items"]
+            assert [row["row"] for row in confirmed["items"]] == [2, 4, 5]
             assert existing_row["reused_model"] and existing_row["model_id"] == existing["id"]
             assert existing_row["qr_url"] != old["url"]
             assert {"qr_id", "qr_url", "qr_token"}.isdisjoint(alternate_row)
@@ -103,6 +132,24 @@ def test_quick_import_resolves_brands_skips_duplicates_and_preserves_qr_drafts(d
             ), 201)
             assert written["total"] == 1 and written["skipped_duplicates"] == 1 and written["created_qrs"] == 0
             assert written["items"][0]["brand_model"] == "00012"
+
+            unknown = await preview(client, titled_workbook([("未知品牌", "006", "是")]))
+            unknown_errors = unknown["items"][0]["errors"]
+            assert len(unknown_errors) == 1 and unknown_errors[0].startswith("A2「")
+            legacy_workbook = Workbook()
+            for row in (("品牌", "charmast"), ("品牌型号", "007"), ("是否生成二维码", "否")):
+                legacy_workbook.active.append(row)
+            legacy = await preview(client, legacy_workbook)
+            legacy_item, = legacy["items"]
+            assert legacy_item["column"] == "B" and "row" not in legacy_item
+            legacy_selection = selection(legacy_item)
+            invalid_location = {"items": [{**legacy_selection["items"][0], "row": 2}]}
+            blocked = await client.post(IMPORT, json=invalid_location, headers={"Idempotency-Key": uuid4().hex})
+            assert blocked.status_code == 422
+            legacy_result = await response_data(await client.post(
+                IMPORT, json=legacy_selection, headers={"Idempotency-Key": uuid4().hex},
+            ), 201)
+            assert legacy_result["items"][0]["column"] == "B"
 
             concurrent = await preview(client, titled_workbook([("charmast", "003", "是")]))
             payload = selection(*concurrent["items"])
