@@ -42,16 +42,19 @@ import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
 import ContentEditorDrawer from './content-editor-drawer.vue';
 import IdentityEditor from './identity-editor.vue';
+import ModelBatchTable from './model-batch-table.vue';
 import { useCatalogLoad, useTableSearch } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
 const router = useRouter();
 const variantEditor = useTemplateRef('variantEditor');
 const batchEditor = useTemplateRef('batchEditor');
+const batchTable = useTemplateRef('batchTable');
 const scanEditor = useTemplateRef('scanEditor');
 const selection = shallowRef<readonly [brandId: string, modelId: string]>();
 const createdBatch = shallowRef<CatalogBatch>();
-const activeTab = ref('colors');
+const selectedBatchId = ref('');
+const activeTab = ref('batches');
 const page = ref(1);
 const pageSize = ref(20);
 const term = ref('');
@@ -75,6 +78,10 @@ const showCreatedBatch = useDialogDismiss({
 const editCreatedBatch = useDialogDismiss({
   ...closeGuard,
   close: () => openCreatedBatch(true),
+});
+const showBatch = useDialogDismiss({
+  ...closeGuard,
+  close: () => openBatch(selectedBatchId.value),
 });
 
 const [Drawer, drawerApi] = useVbenDrawer({
@@ -180,7 +187,7 @@ function open(brandId: string, modelId: string, opener?: HTMLElement) {
   trigger = opener;
   selection.value = [brandId, modelId];
   createdBatch.value = undefined;
-  activeTab.value = 'colors';
+  activeTab.value = 'batches';
   page.value = 1;
   pageSize.value = 20;
   term.value = '';
@@ -266,26 +273,37 @@ function editVariant(id: string) {
   if (variant) variantEditor.value?.open(variant);
 }
 
-function createBatch(id: string) {
+function createBatch(variantId?: string) {
   const current = details.value;
-  const variant = variants.value?.items.find((item) => item.id === id);
-  if (!current || !canEdit.value || !variant) return;
-  batchEditor.value?.openForVariant(current.brand, current.model, variant);
+  const variant = variants.value?.items.find((item) => item.id === variantId);
+  if (!current || !canEdit.value || (variantId && !variant)) return;
+  batchEditor.value?.openForModel(current.brand, current.model, variant);
 }
 
 function onBatchSaved(batch: CatalogBatch, editContent: boolean) {
   createdBatch.value = batch;
+  activeTab.value = 'batches';
+  batchTable.value?.reload();
   reloadVariants();
   if (editContent) editCreatedBatch();
 }
 
+function viewBatch(batchId: string) {
+  selectedBatchId.value = batchId;
+  showBatch();
+}
+
 async function openCreatedBatch(editContent = false) {
-  const current = details.value;
   const batch = createdBatch.value;
-  if (!current || !batch) return;
+  if (batch) await openBatch(batch.id, editContent);
+}
+
+async function openBatch(batchId: string, editContent = false) {
+  const current = details.value;
+  if (!current) return;
   const failure = await router.push({
     name: 'CatalogBatch',
-    params: { brandKey: current.brand.code, batchId: batch.id },
+    params: { brandKey: current.brand.code, batchId },
     query: editContent ? { edit: 'scan' } : undefined,
   });
   if (!failure) {
@@ -346,6 +364,39 @@ defineExpose({ open });
         :destroy-inactive-tab-pane="false"
         class="mt-3"
       >
+        <TabPane key="batches" :tab="$t('catalog.batchManagement')">
+          <Alert
+            v-if="createdBatch"
+            class="mb-3"
+            :message="$t('catalog.batchSaved')"
+            show-icon
+            type="success"
+          >
+            <template #description>
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="min-w-0 break-words">{{
+                  createdBatch.batch_code
+                }}</span>
+                <Button size="small" @click="showCreatedBatch">
+                  <template #icon
+                    ><Eye aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('catalog.batchDetail') }}
+                </Button>
+              </div>
+            </template>
+          </Alert>
+          <ModelBatchTable
+            :key="model.id"
+            ref="batchTable"
+            :brand-id="brand.id"
+            :model-id="model.id"
+            :can-edit="canEdit"
+            @create="createBatch()"
+            @edit="batchEditor?.open($event)"
+            @view="viewBatch"
+          />
+        </TabPane>
         <TabPane key="colors" :tab="$t('catalog.colorList')">
           <section
             class="overflow-hidden rounded-lg border border-border bg-card"
@@ -386,30 +437,6 @@ defineExpose({ open });
                 {{ $t('catalog.addColor') }}
               </Button>
             </header>
-            <div v-if="createdBatch" class="px-3 pb-3">
-              <Alert
-                :message="$t('catalog.batchSaved')"
-                show-icon
-                type="success"
-              >
-                <template #description>
-                  <div
-                    class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2"
-                  >
-                    <span class="min-w-0 break-words">
-                      {{ createdBatch.color_name }} ·
-                      {{ createdBatch.batch_code }}
-                    </span>
-                    <Button size="small" @click="showCreatedBatch">
-                      <template #icon>
-                        <Eye aria-hidden="true" class="size-4" />
-                      </template>
-                      {{ $t('catalog.batchDetail') }}
-                    </Button>
-                  </div>
-                </template>
-              </Alert>
-            </div>
             <Alert
               v-if="variantsError"
               class="m-3"
@@ -596,7 +623,7 @@ defineExpose({ open });
         :model="model"
         @saved="onVariantSaved"
       />
-      <BatchEditor ref="batchEditor" @saved="onBatchSaved" />
+      <BatchEditor ref="batchEditor" :brand="brand" @saved="onBatchSaved" />
     </template>
     <template #prepend-footer>
       <Button

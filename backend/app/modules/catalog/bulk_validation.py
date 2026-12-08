@@ -10,7 +10,6 @@ from pydantic import ValidationError
 from app.modules.catalog.bulk_schemas import BULK_SCHEMA_VERSION, BulkRowFields
 from app.modules.catalog.entry_content import adopted_source
 from app.modules.catalog.entry_schemas import BatchCreate
-from app.modules.catalog.identity import candidate_duplicate_key
 
 
 FIELD_MESSAGES = {
@@ -58,7 +57,7 @@ class CheckedRow:
             "payload": self.payload,
             "model_id": str(self.model_id),
             "model_version": self.model_version,
-            "variant_id": str(self.variant_id),
+            "variant_id": str(self.variant_id) if self.variant_id is not None else None,
             "variant_version": self.variant_version,
             "source_revision_id": str(self.source_revision_id),
             "existing_batch_id": str(self.existing_batch_id),
@@ -73,18 +72,35 @@ def visible_batch_code(value) -> str | None:
     return "".join(character for character in value[:120] if category(character) not in {"Cc", "Cs"})
 
 
-async def resolve_variant(connection, brand_id: UUID, fields: BulkRowFields, *, locked: bool):
-    selection = "v.id = %s" if fields.variant_id else "m.model_key = %s AND v.color_key = %s"
-    identifiers = (fields.variant_id,) if fields.variant_id else (fields.model_key, fields.color_key)
-    lock = "FOR SHARE OF v, m" if locked else ""
+async def resolve_model_and_color(connection, brand_id: UUID, fields: BulkRowFields, *, locked: bool):
+    if fields.variant_id is not None:
+        lock = "FOR SHARE OF v, m" if locked else ""
+        result = await connection.execute(f"""
+            SELECT m.id, m.model_key, m.brand_model, m.status, m.lock_version,
+                   v.id, v.color_key, v.color_name, v.status, v.lock_version
+            FROM public.model_variants AS v
+            JOIN public.product_models AS m ON m.brand_id = v.brand_id AND m.id = v.model_id
+            WHERE v.brand_id = %s AND v.id = %s AND m.deleted_at IS NULL
+            {lock}
+        """, (brand_id, fields.variant_id))
+        return await result.fetchone()
+
+    selection = "m.id = %s" if fields.model_id is not None else "m.model_key = %s"
+    identifier = fields.model_id if fields.model_id is not None else fields.model_key
+    model_lock = "FOR SHARE OF m" if locked else ""
+    color_lock = "FOR SHARE" if locked else ""
     result = await connection.execute(f"""
         SELECT m.id, m.model_key, m.brand_model, m.status, m.lock_version,
                v.id, v.color_key, v.color_name, v.status, v.lock_version
-        FROM public.model_variants AS v
-        JOIN public.product_models AS m ON m.brand_id = v.brand_id AND m.id = v.model_id
-        WHERE v.brand_id = %s AND {selection}
-        {lock}
-    """, (brand_id, *identifiers))
+        FROM public.product_models AS m
+        LEFT JOIN LATERAL (
+            SELECT id, color_key, color_name, status, lock_version FROM public.model_variants
+            WHERE brand_id = m.brand_id AND model_id = m.id AND color_key = %s
+            {color_lock}
+        ) AS v ON TRUE
+        WHERE m.brand_id = %s AND {selection} AND m.deleted_at IS NULL
+        {model_lock}
+    """, (fields.color_key, brand_id, identifier))
     return await result.fetchone()
 
 
@@ -104,14 +120,17 @@ async def validate_row(connection, brand_id: UUID, raw: dict, *, locked: bool) -
         return row
 
     row.payload = fields.model_dump(mode="json", exclude_none=True)
-    if fields.variant_id is None and (fields.model_key is None or fields.color_key is None):
-        row.record_issue("variant_id", "VARIANT_REQUIRED", "请选择型号颜色，或提供型号及颜色标识。")
+    if fields.variant_id is None and fields.model_id is None and fields.model_key is None:
+        row.record_issue("model_id", "MODEL_REQUIRED", "请选择型号或提供型号标识。")
         return row
 
-    related = await resolve_variant(connection, brand_id, fields, locked=locked)
+    related = await resolve_model_and_color(connection, brand_id, fields, locked=locked)
     if related is None:
-        issue_field = "variant_id" if fields.variant_id else "color_key"
-        row.record_issue(issue_field, "VARIANT_NOT_FOUND", "当前品牌下没有对应的型号颜色。")
+        if fields.variant_id is not None:
+            row.record_issue("variant_id", "VARIANT_NOT_FOUND", "当前品牌下没有对应的型号颜色。")
+        else:
+            issue_field = "model_id" if fields.model_id is not None else "model_key"
+            row.record_issue(issue_field, "MODEL_NOT_FOUND", "当前品牌下没有对应的型号。")
         return row
 
     model_id, model_key, model_name, model_status, model_version, variant_id, color_key, color_name, variant_status, variant_version = related
@@ -121,9 +140,11 @@ async def validate_row(connection, brand_id: UUID, raw: dict, *, locked: bool) -
         row.record_issue("model_id", "MODEL_MISMATCH", "所选颜色不属于指定的型号。")
     if fields.model_key not in {None, model_key}:
         row.record_issue("model_key", "MODEL_MISMATCH", "所选颜色不属于指定的型号标识。")
-    if fields.color_key not in {None, color_key}:
+    if fields.color_key is not None and variant_id is None:
+        row.record_issue("color_key", "VARIANT_NOT_FOUND", "该型号下没有对应的颜色。")
+    elif fields.color_key not in {None, color_key}:
         row.record_issue("color_key", "VARIANT_MISMATCH", "所选颜色和颜色标识不匹配。")
-    if model_status != "active" or variant_status != "active":
+    if model_status != "active" or (variant_id is not None and variant_status != "active"):
         row.record_issue("variant_id", "VARIANT_NOT_ACTIVE", "已归档的型号或颜色不能建立新批次。")
     if fields.owner_id is not None:
         lock = "FOR SHARE" if locked else ""
@@ -135,17 +156,17 @@ async def validate_row(connection, brand_id: UUID, raw: dict, *, locked: bool) -
     if row.issues:
         return row
 
-    identity = candidate_duplicate_key(brand_id, variant_id, fields.manufacture_month, fields.batch_code)
+    identity = (brand_id, model_id, fields.batch_code)
     row.identity = identity
     existing = await connection.execute("""
         SELECT id FROM public.production_batches
-        WHERE brand_id = %s AND variant_id = %s AND manufacture_month = %s
-          AND normalized_batch_code = %s AND status <> 'deleted_test'
+        WHERE brand_id = %s AND model_id = %s AND normalized_batch_code = %s AND status <> 'deleted_test'
+        ORDER BY id LIMIT 1
     """, identity)
     duplicate = await existing.fetchone()
     if duplicate is not None:
         row.existing_batch_id = duplicate[0]
-        row.record_issue("batch_code", "BATCH_DUPLICATE", "该型号颜色在这个制造月份已登记相同批号。", outcome="duplicate")
+        row.record_issue("batch_code", "BATCH_DUPLICATE", "该型号已登记相同批号。", outcome="duplicate")
         return row
 
     if locked:
@@ -157,7 +178,7 @@ async def validate_row(connection, brand_id: UUID, raw: dict, *, locked: bool) -
     source = await adopted_source(connection, brand_id, model_id, variant_id)
     row.source_revision_id = source["id"] if source else None
     row.create_body = BatchCreate(
-        variant_id=variant_id, manufacture_month=fields.manufacture_month, batch_code=fields.batch_code,
+        model_id=model_id, variant_id=variant_id, manufacture_month=fields.manufacture_month, batch_code=fields.batch_code,
         usage_class=fields.usage_class, owner_id=fields.owner_id, expected_source_revision_id=row.source_revision_id,
     )
     return row
@@ -181,7 +202,7 @@ async def check_rows(connection, brand_id: UUID, raw_rows: list[dict], *, locked
     for group in collisions.values():
         if len(group) > 1:
             for row in group:
-                row.record_issue("batch_code", "DUPLICATE_IN_FORM", "这次录入中有相同的型号颜色、制造月份和批号。", outcome="duplicate")
+                row.record_issue("batch_code", "DUPLICATE_IN_FORM", "这次录入中有相同的型号和批号。", outcome="duplicate")
 
     digest = calculate_digest({
         "brand_id": str(brand_id), "schema_version": BULK_SCHEMA_VERSION,

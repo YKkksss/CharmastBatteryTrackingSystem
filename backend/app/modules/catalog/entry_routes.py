@@ -186,6 +186,13 @@ async def get_batch_defaults(request: Request, brand_id: UUID, model_id: UUID, v
     return success(request, data)
 
 
+@router.get(f"{MODEL_DETAIL}/batch-defaults")
+async def get_model_batch_defaults(request: Request, brand_id: UUID, model_id: UUID):
+    async with brand_connection(request) as connection:
+        data = await read_batch_defaults(connection, brand_id, model_id)
+    return success(request, data)
+
+
 @router.get(BATCHES)
 async def get_batches(request: Request, brand_id: UUID, query: Annotated[BatchQuery, Query()]):
     async with brand_connection(request) as connection:

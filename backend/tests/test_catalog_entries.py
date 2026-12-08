@@ -126,8 +126,23 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
             }
             item = await create(client, batches, **body)
             same_month = await create(client, batches, **{**body, "batch_code": "0002-R a", "owner_id": None})
-            other_color = await create(client, batches, **{**body, "variant_id": pale["id"]})
-            across_month = await create(client, batches, **{**body, "manufacture_month": "2026-12"})
+            model_defaults = await client.get(f"{model_path}/batch-defaults")
+            assert model_defaults.status_code == 200, model_defaults.text
+            other_color = await create(client, batches, **{**body, "batch_code": "0001-R white", "variant_id": pale["id"]})
+            across_month = await create(client, batches, **{
+                **body, "batch_code": "0001-R dec", "manufacture_month": "2026-12",
+                "model_id": model["id"], "variant_id": None,
+                "expected_source_revision_id": (model_defaults.json()["data"]["source"] or {}).get("revision_id"),
+            })
+            assert across_month["model_id"] == model["id"]
+            assert across_month["variant_id"] is None and across_month["color_name"] is None
+            assert across_month["legacy_model_duplicate"] is False
+            for competing in ({"variant_id": pale["id"]}, {"manufacture_month": "2026-12"},
+                              {"model_id": model["id"], "variant_id": None}):
+                duplicate = await client.post(
+                    batches, json={**body, **competing}, headers={"Idempotency-Key": uuid4().hex},
+                )
+                assert duplicate.status_code == 409 and duplicate.json()["code"] == "BATCH_DUPLICATE"
             other = await create(client, f"{other_path}/batches", **{**body, "variant_id": other_variant["id"]})
             assert len({entry["content_subject_id"] for entry in (item, same_month, other_color, across_month, other)}) == 5
             assert item["batch_code"] == "0001-R a"
@@ -167,6 +182,10 @@ def test_catalog_brand_scope_filters_and_batch_draft_isolation(database_dsn):
             assert {row["id"] for row in filtered["items"]} == {item["id"], other_color["id"], other["id"]}
             model_color = (await client.get(all_batches, params={"model_id": model["id"], "variant_id": pale["id"]})).json()["data"]
             assert [row["id"] for row in model_color["items"]] == [other_color["id"]]
+            model_batches = (await client.get(all_batches, params={"model_id": model["id"]})).json()["data"]
+            assert {row["id"] for row in model_batches["items"]} == {
+                row["id"] for row in (item, same_month, other_color, across_month)
+            }
             assert (await client.get(all_batches, params={"model_id": model["id"], "variant_id": other_variant["id"]})).status_code == 422
 
             owners = (await client.get("/api/v1/catalog/owners", params={"q": "管理员"})).json()["data"]

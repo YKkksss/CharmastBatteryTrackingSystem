@@ -16,7 +16,7 @@ from app.modules.catalog.entry_content import (
     model_defaults_view, read_product_template_source, save_basic_info, save_entry_basics, source_view,
 )
 from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, BatchQuery, ModelCreate, ModelPatch, NamedQuery, PageQuery, VariantCreate, VariantPatch
-from app.modules.catalog.identity import candidate_duplicate_key, new_route_slug, parse_manufacture_month
+from app.modules.catalog.identity import new_route_slug, parse_manufacture_month
 
 
 @dataclass(frozen=True)
@@ -91,7 +91,7 @@ BATCH_PUBLICATION_RELATIONS = """
 
 BATCH = Entry(
     "batch", "production_batches", "batch", f"""
-    {COMMON_COLUMNS}, v.model_id, v.color_name, e.variant_id, m.factory_model, m.brand_model,
+    {COMMON_COLUMNS}, e.model_id, v.color_name, e.variant_id, e.legacy_model_duplicate, m.factory_model, m.brand_model,
     e.batch_code, to_char(e.manufacture_month, 'YYYY-MM') AS manufacture_month, e.usage_class, e.owner_id,
     CASE WHEN owner.id IS NOT NULL THEN jsonb_build_object('id', owner.id, 'display_name', owner.display_name) END AS owner,
     s.id AS content_subject_id, s.draft_version,
@@ -122,8 +122,8 @@ BATCH = Entry(
     FROM public.production_batches e
     JOIN public.brand_workspaces brand ON brand.id = e.brand_id
     JOIN public.app_users updater ON updater.id = e.updated_by
-    JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
-    JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+    JOIN public.product_models m ON m.brand_id = e.brand_id AND m.id = e.model_id
+    LEFT JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
     JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.batch_id = e.id
     JOIN public.content_revisions revision
       ON revision.brand_id = s.brand_id AND revision.subject_id = s.id AND revision.id = s.draft_revision_id
@@ -239,11 +239,14 @@ async def update_model_defaults(
     return after
 
 
-async def read_batch_defaults(connection, brand_id: UUID, model_id: UUID, variant_id: UUID) -> dict:
-    _, owner_model_id = await check_parent(connection, VARIANT, brand_id, variant_id)
-    if owner_model_id != model_id:
-        raise resource_not_found()
-    source = await adopted_source(connection, brand_id, owner_model_id, variant_id)
+async def read_batch_defaults(connection, brand_id: UUID, model_id: UUID, variant_id: UUID | None = None) -> dict:
+    await read_brand_status(connection, brand_id)
+    await check_parent(connection, MODEL, brand_id, model_id)
+    if variant_id is not None:
+        _, owner_model_id = await check_parent(connection, VARIANT, brand_id, variant_id)
+        if owner_model_id != model_id:
+            raise resource_not_found()
+    source = await adopted_source(connection, brand_id, model_id, variant_id)
     return {
         "basic_info": basic_info_view(source["source_data"]) if source else {},
         "source": source_view(source),
@@ -368,7 +371,7 @@ async def add_batch_filters(
             raise rejected_filter("variant_id", "颜色不属于所选型号。")
 
     filters = (
-        ("v.model_id = %s", query.model_id),
+        ("e.model_id = %s", query.model_id),
         ("e.variant_id = %s", query.variant_id),
         ("e.owner_id = %s", query.owner_id),
         ("e.usage_class = %s", query.usage_class),
@@ -428,28 +431,31 @@ async def list_owners(connection, query: PageQuery) -> dict:
 
 def creation_conflict(entry: Entry) -> ApiError:
     if entry is BATCH:
-        return ApiError(409, "BATCH_DUPLICATE", "这个型号颜色在该制造月份已登记相同批号。")
+        return ApiError(409, "BATCH_DUPLICATE", "该型号已登记相同的实际批号。")
     if entry is MODEL:
         return ApiError(409, "MODEL_KEY_CONFLICT", "这个品牌已使用该型号标识。")
     return ApiError(409, "COLOR_KEY_CONFLICT", "这个型号已使用该颜色标识。")
 
 
 async def insert_catalog_row(connection, entry: Entry, values: dict) -> UUID:
-    has_slug = entry is VARIANT or entry is BATCH
     color_key = values.get("color_key")
-    if has_slug:
+    if entry is VARIANT:
         values = {**values, "route_slug": None}
     statement = sql.SQL("INSERT INTO public.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING RETURNING id").format(
         sql.Identifier(entry.table), sql.SQL(", ").join(map(sql.Identifier, values)),
         sql.SQL(", ").join(sql.Placeholder() for _ in values),
     )
-    for _ in range(5 if has_slug else 1):
-        if has_slug:
+    for _ in range(5 if entry is VARIANT else 1):
+        if entry is VARIANT:
             slug = new_route_slug()
             values["route_slug"] = slug
-            if entry is VARIANT:
-                values["color_key"] = color_key or slug
-        result = await connection.execute(statement, list(values.values()))
+            values["color_key"] = color_key or slug
+        try:
+            result = await connection.execute(statement, list(values.values()))
+        except UniqueViolation as error:
+            if error.diag.constraint_name == "production_batches_identity_idx":
+                raise creation_conflict(BATCH) from None
+            raise
         if row := await result.fetchone():
             return row[0]
     raise creation_conflict(entry)
@@ -484,14 +490,19 @@ async def insert_entry(
         values.update(model_id=parent_id, color_name=body.color_name, color_key=body.color_key)
     else:
         source = template_snapshot
+        model_id = body.model_id
         variant_id = body.variant_id
-        _, model_id = await check_parent(connection, VARIANT, brand_id, variant_id, write=True)
+        if variant_id is not None:
+            _, variant_model_id = await check_parent(connection, VARIANT, brand_id, variant_id, write=True)
+            if model_id is not None and model_id != variant_model_id:
+                raise rejected_filter("variant_id", "颜色不属于所选型号。")
+            model_id = variant_model_id
         await check_parent(connection, MODEL, brand_id, model_id, write=True)
         await check_owner(connection, body.owner_id)
-        _, _, month, normalized = candidate_duplicate_key(brand_id, variant_id, body.manufacture_month, body.batch_code)
         values.update(
-            variant_id=variant_id, manufacture_month=month, batch_code=body.batch_code,
-            normalized_batch_code=normalized, usage_class=body.usage_class, owner_id=body.owner_id, created_by=actor,
+            model_id=model_id, variant_id=variant_id, manufacture_month=parse_manufacture_month(body.manufacture_month),
+            batch_code=body.batch_code, normalized_batch_code=body.batch_code, usage_class=body.usage_class,
+            owner_id=body.owner_id, created_by=actor,
         )
         if body.basic_info is not None:
             basic_info = body.basic_info.overrides_for_draft()

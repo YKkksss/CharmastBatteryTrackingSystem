@@ -1,6 +1,6 @@
 import asyncio
-import re
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from uuid import uuid4
 
 import psycopg
@@ -37,13 +37,12 @@ def route_path(brand_id, batch_id):
 
 def canonical_url(database_dsn, host, batch_id):
     with psycopg.connect(database_dsn) as connection:
-        color_slug, batch_slug = connection.execute("""
-            SELECT v.route_slug, b.route_slug FROM public.production_batches b
-            JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
+        brand_model, batch_code = connection.execute("""
+            SELECT m.brand_model, b.batch_code FROM public.production_batches b
+            JOIN public.product_models m ON m.brand_id = b.brand_id AND m.id = b.model_id
             WHERE b.id = %s
         """, (batch_id,)).fetchone()
-    assert all(re.fullmatch(r"[a-z0-9]{12}", value) for value in (color_slug, batch_slug))
-    return f"https://{host}/battery-info/{color_slug}/{batch_slug}"
+    return f"https://{host}/battery-info/{quote(brand_model, safe='')}/{quote(batch_code, safe='')}"
 
 
 def verify_existing_domain(database_dsn, brand_id):
@@ -221,7 +220,7 @@ def test_concurrent_reserve_returns_one_route_and_single_audit(database_dsn):
     run(check())
 
 
-def test_color_and_brand_routes_stay_separated(database_dsn):
+def test_model_batch_routes_reuse_model_segment_and_stay_separated_by_brand(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, _):
             first_brand = await brand_row(client, "charmast")
@@ -238,9 +237,14 @@ def test_color_and_brand_routes_stay_separated(database_dsn):
                 client, f"{first_path}/batches", variant_id=dark["id"],
                 batch_code="SAME-01", manufacture_month="2026-11", usage_class="test",
             )
-            light_batch = await create(
-                client, f"{first_path}/batches", variant_id=light["id"],
-                batch_code="SAME-01", manufacture_month="2026-11", usage_class="test",
+            conflict = await client.post(f"{first_path}/batches", headers={"Idempotency-Key": uuid4().hex}, json={
+                "model_id": first_model["id"], "variant_id": light["id"],
+                "batch_code": "SAME-01", "manufacture_month": "2026-12", "usage_class": "test",
+            })
+            assert (conflict.status_code, conflict.json()["code"]) == (409, "BATCH_DUPLICATE")
+            next_batch = await create(
+                client, f"{first_path}/batches", model_id=first_model["id"],
+                batch_code="NEXT-02", manufacture_month="2026-12", usage_class="test",
             )
             second_batch = await create(
                 client, f"{second_path}/batches", variant_id=second_variant["id"],
@@ -248,22 +252,23 @@ def test_color_and_brand_routes_stay_separated(database_dsn):
             )
 
             dark_response = await client.put(route_path(first_brand["id"], dark_batch["id"]), json={})
-            light_response = await client.put(route_path(first_brand["id"], light_batch["id"]), json={})
+            next_response = await client.put(route_path(first_brand["id"], next_batch["id"]), json={})
             second_response = await client.put(route_path(second_brand["id"], second_batch["id"]), json={})
-            assert dark_response.status_code == 201 and light_response.status_code == 201
+            assert dark_response.status_code == 201 and next_response.status_code == 201
             assert second_response.status_code == 201
-            dark_route, light_route, second_route = (
-                response.json()["data"] for response in (dark_response, light_response, second_response)
+            dark_route, next_route, second_route = (
+                response.json()["data"] for response in (dark_response, next_response, second_response)
             )
-            assert dark_route["color_label"] == "深灰" and light_route["color_label"] == "银灰"
+            assert dark_route["color_label"] == "深灰" and next_route["color_label"] is None
             assert dark_route["canonical_url"] == canonical_url(
                 database_dsn, first_domain_host, dark_batch["id"],
             )
-            assert light_route["canonical_url"] == canonical_url(
-                database_dsn, first_domain_host, light_batch["id"],
+            assert next_route["canonical_url"] == canonical_url(
+                database_dsn, first_domain_host, next_batch["id"],
             )
-            assert dark_route["canonical_url"] != light_route["canonical_url"]
-            assert dark_route["route_id"] != light_route["route_id"]
+            assert dark_route["canonical_url"] != next_route["canonical_url"]
+            assert dark_route["route_id"] != next_route["route_id"]
+            assert dark_route["canonical_url"].split("/")[-2] == next_route["canonical_url"].split("/")[-2]
             assert first_model["model_key"] == second_model["model_key"] == "X-series"
             assert first_model["factory_model"] == second_model["factory_model"] == "000X-A"
             assert second_route["canonical_url"] == canonical_url(
@@ -350,7 +355,7 @@ def test_rename_and_new_domain_preserve_reserved_address(database_dsn):
             new_route = new_reserved.json()["data"]
             expected_new_url = canonical_url(database_dsn, new_host, new_batch["id"])
             assert new_route["canonical_url"] == expected_new_url
-            assert new_route["canonical_url"].split("/")[-2] == original_url.split("/")[-2] == variant["route_slug"]
+            assert new_route["canonical_url"].split("/")[-2] == original_url.split("/")[-2]
             assert new_route["canonical_url"].split("/")[-1] != original_url.split("/")[-1]
             assert new_route["canonical_url"] != original_url
             new_detail, _ = await batch_detail(client, brand["id"], new_batch["id"])

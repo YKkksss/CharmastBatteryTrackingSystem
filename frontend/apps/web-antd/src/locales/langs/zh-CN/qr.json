@@ -4,6 +4,12 @@
   "modelColor": "型号 / 颜色",
   "batchQr": "二维码",
   "batchQrTitle": "批次二维码",
+  "generateBatch": "生成二维码",
+  "generateModelBatches": "一键生成并提交",
+  "exportModelBatches": "一键批量导出",
+  "loadingModelBatches": "正在检查此型号下的批次。",
+  "noModelBatchesToGenerate": "此型号暂无可提前生成二维码的批次。",
+  "noModelBatchesToExport": "此型号暂无已生成且可导出的二维码。",
   "close": "关闭",
   "targetUrl": "二维码地址",
   "readiness": "导出状态",
@@ -66,6 +72,7 @@
     "pending_publication": "线上待核验"
   },
   "block": {
+    "model_batch_duplicate": "该批号已有历史颜色批次，无法再分配新地址。",
     "test_batch": "测试批次",
     "inactive": "资料已停用",
     "route_required": "缺少固定链接",

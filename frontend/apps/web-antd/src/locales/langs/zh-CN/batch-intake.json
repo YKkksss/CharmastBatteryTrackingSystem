@@ -16,7 +16,7 @@
   "downloadTemplate": "下载基本 CSV 模板",
   "paste": "粘贴表格",
   "pasteAdd": "添加到录入表",
-  "pasteHint": "支持 Excel 复制的文本或 CSV 文本。按模板列顺序粘贴，用途填 production（正式）或 test（测试），负责人 ID 可留空。型号和颜色使用稳定的 model_key 和 color_key，也可以回表格选择。复制前请将实际批号列设置为文本，以保留前导零。",
+  "pasteHint": "支持 Excel 复制的文本或 CSV 文本。按模板列顺序粘贴，用途填 production（正式）或 test（测试）。填写型号的稳定标识 model_key，颜色标识 color_key 和负责人 ID 可留空。复制前请将实际批号列设置为文本，以保留前导零。",
   "pasteErrors": {
     "empty": "请粘贴至少一行批次数据。",
     "format": "粘贴格式有误。每行需按模板列顺序提供 5 至 6 列，包含分隔符的值请用双引号括起。",
@@ -30,7 +30,7 @@
   "row": "行号",
   "model": "品牌型号",
   "modelKey": "选择或输入型号键",
-  "colorKey": "选择或输入颜色键",
+  "colorKey": "选择或输入颜色标识（选填）",
   "loadingOptions": "正在加载选项…",
   "usage": "用途",
   "optional": "可选",

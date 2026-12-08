@@ -4,6 +4,12 @@
   "modelColor": "Model / Color",
   "batchQr": "QR code",
   "batchQrTitle": "Batch QR code",
+  "generateBatch": "Generate QR code",
+  "generateModelBatches": "Generate and submit all",
+  "exportModelBatches": "Export all generated codes",
+  "loadingModelBatches": "Checking batches for this model.",
+  "noModelBatchesToGenerate": "No batches under this model are eligible for advance QR generation.",
+  "noModelBatchesToExport": "There are no generated QR codes under this model available for export.",
   "close": "Close",
   "targetUrl": "QR target URL",
   "readiness": "Export eligibility",
@@ -66,6 +72,7 @@
     "pending_publication": "Online verification pending"
   },
   "block": {
+    "model_batch_duplicate": "This batch code already has a historical color batch. A new address cannot be assigned.",
     "test_batch": "Test batch",
     "inactive": "Inactive record",
     "route_required": "Permanent link missing",

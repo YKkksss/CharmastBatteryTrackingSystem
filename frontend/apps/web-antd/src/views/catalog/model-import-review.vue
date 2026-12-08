@@ -21,9 +21,9 @@ const review = computed(() => reviewImportRow(props.row));
     >
       {{ $t('model-import.reuseHelp') }}
     </p>
-    <div v-if="review.colors.length" class="grid gap-2">
+    <div v-if="ready || review.colors.length" class="grid gap-2">
       <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span>{{
+        <span v-if="review.colors.length">{{
           $t('model-import.colorsDetected', { count: review.colors.length })
         }}</span>
         <template v-if="ready && row.planned_batch_count !== undefined">
@@ -39,7 +39,7 @@ const review = computed(() => reviewImportRow(props.row));
           </span>
         </template>
       </div>
-      <div class="flex flex-wrap gap-2">
+      <div v-if="review.colors.length" class="flex flex-wrap gap-2">
         <Tag
           v-for="color in review.colors"
           :key="color.name"
@@ -63,9 +63,6 @@ const review = computed(() => reviewImportRow(props.row));
         </Tag>
       </div>
     </div>
-    <p v-else-if="!row.errors.length" class="m-0 text-muted-foreground">
-      {{ $t('model-import.noColors') }}
-    </p>
     <div
       v-if="row.errors.length || row.warnings.length"
       class="grid min-w-0 gap-1.5 text-xs"

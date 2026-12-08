@@ -16,7 +16,7 @@
   "downloadTemplate": "Download basic CSV template",
   "paste": "Paste rows",
   "pasteAdd": "Add rows",
-  "pasteHint": "Paste text copied from Excel or a CSV. Follow the template column order, use production or test for usage, and leave owner_id blank if unassigned. Enter stable model_key and color_key values or choose them in the table. Format the batch code column as text before copying to preserve leading zeros.",
+  "pasteHint": "Paste text copied from Excel or a CSV. Follow the template column order and use production or test for usage. Enter the stable model_key. The color_key and owner_id are optional. Format the batch code column as text before copying to preserve leading zeros.",
   "pasteErrors": {
     "empty": "Paste at least one batch row.",
     "format": "Use five or six columns in template order. Wrap values containing the delimiter in double quotes.",
@@ -30,7 +30,7 @@
   "row": "Row",
   "model": "Brand model",
   "modelKey": "Choose or enter model key",
-  "colorKey": "Choose or enter color key",
+  "colorKey": "Choose or enter a color key (optional)",
   "loadingOptions": "Loading options…",
   "usage": "Usage",
   "optional": "Optional",

@@ -54,10 +54,10 @@ const { error, idempotencyKey, persist, reset, saving, stale } =
   useCatalogEditor();
 const userStore = useUserStore();
 const editing = shallowRef<CatalogBatch>();
-const sourceVariant = shallowRef<{
+const sourceModel = shallowRef<{
   brand: BrandWorkspace;
   model: CatalogModel;
-  variant: CatalogVariant;
+  variant?: CatalogVariant;
 }>();
 const fields = reactive<{
   batchCode: string;
@@ -89,13 +89,11 @@ const modelKey = computed(() =>
     : undefined,
 );
 const { data: model } = useCatalogLoad(
-  computed(() => (sourceVariant.value ? undefined : modelKey.value)),
+  computed(() => (sourceModel.value ? undefined : modelKey.value)),
   ([id, model], signal) => catalogApi.model(id, model, signal),
 );
 const defaultsKey = computed(() =>
-  modelKey.value && fields.variantId
-    ? ([...modelKey.value, fields.variantId] as const)
-    : undefined,
+  modelKey.value ? ([...modelKey.value, fields.variantId] as const) : undefined,
 );
 const {
   data: defaultsResult,
@@ -127,11 +125,6 @@ const modelChoice = computed(() =>
     ? { label: editing.value.brand_model, value: editing.value.model_id }
     : undefined,
 );
-const variantChoice = computed(() =>
-  editing.value
-    ? { label: editing.value.color_name, value: editing.value.variant_id }
-    : undefined,
-);
 const ownerChoice = computed(() => {
   if (editing.value) {
     const owner = editing.value.owner;
@@ -153,7 +146,7 @@ const [Modal, modalApi] = useVbenModal({
     dismissOutside();
   },
   onClosed() {
-    sourceVariant.value = undefined;
+    sourceModel.value = undefined;
     fill();
     reset();
   },
@@ -181,44 +174,45 @@ function fieldsSnapshot() {
 function fill(batch?: CatalogBatch) {
   editing.value = batch;
   const imported =
-    !batch && sourceVariant.value?.variant.batch_count === 0
-      ? sourceVariant.value.model
+    !batch && sourceModel.value?.variant?.batch_count === 0
+      ? sourceModel.value.model
       : undefined;
   fields.batchCode = batch?.batch_code ?? imported?.import_batch_code ?? '';
   fields.brandId =
-    batch?.brand_id ?? sourceVariant.value?.brand.id ?? props.brand?.id ?? '';
+    batch?.brand_id ?? sourceModel.value?.brand.id ?? props.brand?.id ?? '';
   fields.manufactureMonth =
     batch?.manufacture_month ?? imported?.import_manufacture_month ?? undefined;
-  fields.modelId = batch?.model_id ?? sourceVariant.value?.model.id;
+  fields.modelId = batch?.model_id ?? sourceModel.value?.model.id;
   fields.ownerId = batch
     ? (batch.owner_id ?? undefined)
     : userStore.userInfo?.userId;
   fields.usage = batch?.usage_class ?? 'production';
-  fields.variantId = batch?.variant_id ?? sourceVariant.value?.variant.id;
+  fields.variantId = batch?.variant_id ?? sourceModel.value?.variant?.id;
   initialFields = fieldsSnapshot();
 }
 
 function open(batch?: CatalogBatch) {
-  sourceVariant.value = undefined;
+  sourceModel.value = undefined;
   openForm(batch);
 }
 
-function openForVariant(
+function openForModel(
   brand: BrandWorkspace,
   model: CatalogModel,
-  variant: CatalogVariant,
+  variant?: CatalogVariant,
 ) {
   if (
     brand.status !== 'active' ||
     model.status !== 'active' ||
-    variant.status !== 'active' ||
     model.brand_id !== brand.id ||
-    variant.brand_id !== brand.id ||
-    variant.model_id !== model.id
+    (variant &&
+      (variant.status !== 'active' ||
+        variant.brand_id !== brand.id ||
+        variant.model_id !== model.id))
   ) {
     return;
   }
-  sourceVariant.value = { brand, model, variant };
+  sourceModel.value = { brand, model, ...(variant && { variant }) };
   openForm();
 }
 
@@ -234,7 +228,7 @@ function openForm(batch?: CatalogBatch) {
 function changeBrand(value: unknown) {
   if (
     editing.value ||
-    sourceVariant.value ||
+    sourceModel.value ||
     typeof value !== 'string' ||
     value === fields.brandId ||
     !props.creationBrandOptions?.some(
@@ -309,11 +303,12 @@ async function save(editContent = false) {
   if (reading.value) return;
   const batch = editing.value;
   const brandId = fields.brandId;
+  const modelId = fields.modelId;
   const month = fields.manufactureMonth;
   const variantId = fields.variantId;
   const usage = fields.usage;
   const permittedBrand =
-    sourceVariant.value?.brand.id === brandId ||
+    sourceModel.value?.brand.id === brandId ||
     props.creationBrandOptions?.some(
       (option) => option.value === brandId && !option.disabled,
     );
@@ -322,7 +317,7 @@ async function save(editContent = false) {
     return;
   }
   if (
-    !variantId ||
+    !modelId ||
     !usage ||
     !month ||
     !/^\d{4}-(?:0[1-9]|1[0-2])$/.test(month) ||
@@ -365,7 +360,8 @@ async function save(editContent = false) {
   const input = {
     ...identity,
     expected_source_revision_id: defaults.source?.revision_id ?? null,
-    variant_id: variantId,
+    model_id: modelId,
+    variant_id: variantId ?? null,
   };
   await persist(async () => {
     try {
@@ -384,7 +380,7 @@ async function save(editContent = false) {
   }, onSaved);
 }
 
-defineExpose({ open, openForVariant });
+defineExpose({ open, openForModel });
 </script>
 
 <template>
@@ -453,16 +449,14 @@ defineExpose({ open, openForVariant });
       >
         <div class="dialog-form-fields sm:grid-cols-2">
           <FormItem
-            :html-for="editing || sourceVariant ? undefined : 'batch-brand'"
+            :html-for="editing || sourceModel ? undefined : 'batch-brand'"
             :label="$t('catalog.brand')"
             :required="!editing"
           >
             <ReadonlyValue
-              v-if="editing || sourceVariant"
+              v-if="editing || sourceModel"
               :label="$t('catalog.brand')"
-              :value="
-                sourceVariant?.brand.internal_name ?? brand?.internal_name
-              "
+              :value="sourceModel?.brand.internal_name ?? brand?.internal_name"
             />
             <Select
               v-else
@@ -475,9 +469,9 @@ defineExpose({ open, openForVariant });
           </FormItem>
           <FormItem :label="$t('catalog.brandModel')" required>
             <ReadonlyValue
-              v-if="sourceVariant"
+              v-if="sourceModel"
               :label="$t('catalog.brandModel')"
-              :value="sourceVariant.model.brand_model"
+              :value="sourceModel.model.brand_model"
             />
             <CatalogPicker
               v-else
@@ -498,22 +492,25 @@ defineExpose({ open, openForVariant });
               id="batch-factory"
               :value="
                 editing?.factory_model ??
-                sourceVariant?.model.factory_model ??
+                sourceModel?.model.factory_model ??
                 model?.factory_model
               "
               readonly
             />
           </FormItem>
-          <FormItem :label="$t('catalog.actualColor')" required>
+          <FormItem
+            :label="
+              $t(editing ? 'catalog.actualColor' : 'catalog.batchColorOptional')
+            "
+          >
             <ReadonlyValue
-              v-if="sourceVariant"
+              v-if="sourceModel?.variant || editing"
               :label="$t('catalog.actualColor')"
-              :value="sourceVariant.variant.color_name"
+              :value="sourceModel?.variant?.color_name ?? editing?.color_name"
             />
             <CatalogPicker
               v-else
-              :disabled="!fields.modelId || Boolean(editing)"
-              :initial="variantChoice"
+              :disabled="!fields.modelId"
               :label="$t('catalog.actualColor')"
               :load="
                 (q, signal) =>

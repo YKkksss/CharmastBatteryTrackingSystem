@@ -103,6 +103,7 @@ def test_bulk_precheck_reports_rows_and_leaves_batch_data_unchanged(database_dsn
             brands = await brand_paths(client)
             brand, brand_path = brands["charmast"]
             _, model, variant = await sample(client, brand_path)
+            other_color = await create(client, f"{brand_path}/models/{model['id']}/variants", color_name="另一颜色")
             _, _, other_variant = await sample(client, brands["veger"][1])
             different_model = await create(
                 client, f"{brand_path}/models", factory_model="另一工厂型号", brand_model="另一型号",
@@ -113,9 +114,9 @@ def test_bulk_precheck_reports_rows_and_leaves_batch_data_unchanged(database_dsn
                 batch_code="0001-existing", usage_class="test",
             )
             payload = intake_body(brand, [
-                intake_row(1, "0001-existing", variant_id=variant["id"]),
+                intake_row(1, "0001-existing", model_id=model["id"], manufacture_month="2027-01"),
                 intake_row(2, "0002-duplicate", variant_id=variant["id"]),
-                intake_row(3, "0002-duplicate", model_key=model["model_key"], color_key=variant["color_key"]),
+                intake_row(3, "0002-duplicate", model_key=model["model_key"], color_key=other_color["color_key"]),
                 intake_row(4, "0003-month", variant_id=variant["id"], manufacture_month="2026-13"),
                 intake_row(5, "0004-other", variant_id=other_variant["id"]),
                 intake_row(6, "0005-model", model_id=different_model["id"], variant_id=variant["id"]),
@@ -159,7 +160,7 @@ def test_bulk_intake_preserves_codes_and_replays_one_atomic_confirmation(databas
             expected_codes = {"0001 Z-a", "0002 Z-B"}
             body = intake_body(brand, [
                 intake_row(10, "0001 Z-a", model_id=model["id"], variant_id=variant["id"], owner_id=str(user)),
-                intake_row(20, "0002 Z-B", model_key=model["model_key"], color_key=variant["color_key"]),
+                intake_row(20, "0002 Z-B", model_key=model["model_key"]),
             ])
             key = uuid4().hex
             intake = await precheck(client, body, key)
@@ -199,6 +200,8 @@ def test_bulk_intake_preserves_codes_and_replays_one_atomic_confirmation(databas
                 assert batch["source"]["revision_id"] == defaults["adopted_revision_id"]
             first_entry = next(batch for batch in records if batch["batch_code"] == "0001 Z-a")
             assert first_entry["owner_id"] == str(user)
+            assert rows[20]["color_name"] is None
+            assert next(batch for batch in records if batch["batch_code"] == "0002 Z-B")["variant_id"] is None
             drafts, events = drafts_and_audited_ids(database_dsn, brand)
             assert set(drafts) == draft_ids and set(drafts.values()) == expected_codes
             assert sorted(events) == sorted(draft_ids)

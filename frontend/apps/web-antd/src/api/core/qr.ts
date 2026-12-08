@@ -1,4 +1,4 @@
-import type { CatalogPage } from '#/api/core/catalog';
+import type { BatchUsage, CatalogPage } from '#/api/core/catalog';
 
 import { requestClient } from '#/api/request';
 
@@ -11,7 +11,7 @@ export interface BatchLink {
   brand_id: string;
   brand_name: string;
   canonical_url: null | string;
-  color_label: string;
+  color_label: null | string;
   issued_at: null | string;
   manufacture_month: string;
   model_id: string;
@@ -23,7 +23,8 @@ export interface BatchLink {
   publication_id: null | string;
   qr_url: null | string;
   state: 'reserved' | 'serving' | 'tombstone' | 'unassigned';
-  variant_id: string;
+  usage_class: BatchUsage;
+  variant_id: null | string;
   verification_status: 'not_checked' | 'passed';
   verified_at: null | string;
 }

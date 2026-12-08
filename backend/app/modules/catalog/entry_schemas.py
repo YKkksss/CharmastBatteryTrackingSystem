@@ -104,13 +104,20 @@ class VariantPatch(EntryPatch):
 
 
 class BatchCreate(EntryInput):
-    variant_id: UUID
+    variant_id: UUID | None = None
     batch_code: EntryText
     manufacture_month: MonthText
     usage_class: UsageClass
     owner_id: UUID | None = None
     basic_info: BasicInfo | None = None
     expected_source_revision_id: UUID | None = None
+    model_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def require_model(self):
+        if self.model_id is None and self.variant_id is None:
+            raise ValueError("请选择品牌型号。")
+        return self
 
 
 class BatchPatch(EntryPatch):

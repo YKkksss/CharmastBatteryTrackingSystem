@@ -108,8 +108,8 @@ def test_delete_confirmation_refresh_and_address_retention(database_dsn):
             assert all_batches.status_code == 200, all_batches.text
             data = all_batches.json()["data"]
             assert data["total"] == 1 and data["items"][0]["id"] == fresh_batch["id"]
-            fresh_route, _ = await reserve_address(client, brand, fresh_batch)
-            assert fresh_route["canonical_url"] != route["canonical_url"]
+            duplicate = await client.put(f"{brand_path}/batches/{fresh_batch['id']}/route", json={})
+            assert (duplicate.status_code, duplicate.json()["code"]) == (409, "BATCH_ROUTE_CONFLICT")
 
             events = await audit_page(client, object_id=batch["id"], action="batch_delete_test", outcome="success")
             assert events["total"] == 1

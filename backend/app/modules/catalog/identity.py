@@ -4,13 +4,15 @@ from datetime import date
 from secrets import choice
 from string import ascii_lowercase, digits
 from unicodedata import category
+from urllib.parse import quote
 from uuid import UUID
 
 
 BRAND_CODE_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 MONTH_PATTERN = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 ROUTE_SLUG_LENGTH = 12
-ROUTE_SLUG_PATTERN = re.compile(r"[a-z0-9]{12}")
+BATCH_PATH_SEGMENT = r"(?:[A-Za-z0-9._~-]|%[A-F0-9]{2})+"
+BATCH_PUBLIC_PATH = re.compile(rf"/battery-info/({BATCH_PATH_SEGMENT})/({BATCH_PATH_SEGMENT})")
 HOST_LABEL_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 
@@ -25,7 +27,7 @@ class IdentityInputError(ValueError):
 class BatchIdentity:
     brand_id: UUID
     model_id: UUID
-    variant_id: UUID
+    variant_id: UUID | None
     batch_id: UUID
 
 
@@ -73,20 +75,6 @@ def parse_manufacture_month(value: str) -> date:
         raise IdentityInputError("manufacture_month", "YEAR_MONTH_REQUIRED") from None
 
 
-def candidate_duplicate_key(
-    brand_id: UUID,
-    variant_id: UUID,
-    manufacture_month: str,
-    batch_code: str,
-) -> tuple[UUID, UUID, date, str]:
-    return (
-        brand_id,
-        variant_id,
-        parse_manufacture_month(manufacture_month),
-        validate_identity_text("batch_code", batch_code),
-    )
-
-
 def canonical_public_host(host: str) -> str:
     if not isinstance(host, str) or not host.isascii():
         raise IdentityInputError("host", "INVALID_PUBLIC_HOST")
@@ -113,18 +101,25 @@ def production_host(host: str) -> bool:
     )
 
 
-def short_batch_path(color_slug: str, batch_slug: str) -> str:
-    if not ROUTE_SLUG_PATTERN.fullmatch(color_slug) or not ROUTE_SLUG_PATTERN.fullmatch(batch_slug):
-        raise IdentityInputError("route_slug", "INVALID_BATCH_ROUTE_SLUG")
-    return f"/battery-info/{color_slug}/{batch_slug}"
+def batch_url_path(brand_model: str, batch_code: str) -> str:
+    segments = []
+    for field, value in (("brand_model", brand_model), ("batch_code", batch_code)):
+        validate_identity_text(field, value)
+        if any(part in {".", ".."} for part in re.split(r"[/\\]", value)):
+            raise IdentityInputError(field, "INVALID_BATCH_ROUTE_IDENTITY")
+        segments.append(quote(value, safe=""))
+    path = "/battery-info/" + "/".join(segments)
+    if len(path) > 2048:
+        raise IdentityInputError("path", "BATCH_ROUTE_TOO_LONG")
+    return path
 
 
 def propose_batch_route(
-    identity: BatchIdentity, domain: BrandDomainBinding, color_slug: str, batch_slug: str,
+    identity: BatchIdentity, domain: BrandDomainBinding, brand_model: str, batch_code: str,
 ) -> BatchRouteAddress:
     if domain.brand_id != identity.brand_id:
         raise IdentityInputError("domain", "BRAND_DOMAIN_MISMATCH")
     if not domain.verified:
         raise IdentityInputError("domain", "PUBLIC_DOMAIN_NOT_VERIFIED")
     host = canonical_public_host(domain.host)
-    return BatchRouteAddress(host, short_batch_path(color_slug, batch_slug))
+    return BatchRouteAddress(host, batch_url_path(brand_model, batch_code))

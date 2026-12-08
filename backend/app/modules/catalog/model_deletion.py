@@ -28,9 +28,8 @@ async def delete_model(
 
         await cursor.execute("""
             SELECT count(*) AS batch_count, count(*) FILTER (WHERE b.usage_class = 'production') AS production_count
-            FROM public.model_variants v
-            JOIN public.production_batches b ON b.brand_id = v.brand_id AND b.variant_id = v.id
-            WHERE v.brand_id = %s AND v.model_id = %s AND b.status <> 'deleted_test'
+            FROM public.production_batches b
+            WHERE b.brand_id = %s AND b.model_id = %s AND b.status <> 'deleted_test'
         """, (brand_id, model_id))
         counts = await cursor.fetchone()
         if counts["batch_count"]:

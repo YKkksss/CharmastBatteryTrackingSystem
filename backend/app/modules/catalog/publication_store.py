@@ -8,11 +8,11 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from app.modules.catalog.identity import canonical_public_host
+from app.modules.catalog.identity import BATCH_PUBLIC_PATH, canonical_public_host
 from app.modules.catalog.publication_page import render_page
 
 
-ROUTE_PATTERN = re.compile(r"/battery-info/(?:[a-z0-9]{12}/[a-z0-9]{12}|m-[a-f0-9]{32}/b-[a-f0-9]{32})")
+RELEASE_COMPONENT_SIZE = 240
 MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
@@ -32,16 +32,33 @@ class ReleaseRoute:
     path: str
 
     def parts(self) -> tuple[str, str]:
-        if ROUTE_PATTERN.fullmatch(self.path) is None or canonical_public_host(self.host) != self.host:
+        match = BATCH_PUBLIC_PATH.fullmatch(self.path)
+        if match is None or canonical_public_host(self.host) != self.host or any(
+            segment in {".", ".."} for segment in match.groups()
+        ):
             raise PublicationError("PUBLICATION_ROUTE_INVALID")
-        _, color_segment, batch_segment = self.path.rsplit("/", 2)
-        return color_segment, batch_segment
+        return match[1], match[2]
+
+    def storage_parts(self) -> tuple[str, ...]:
+        model, batch = self.parts()
+        if max(len(model), len(batch)) <= RELEASE_COMPONENT_SIZE:
+            return "battery-info", model, batch
+        return "extended-battery-info", *release_chunks(model), "_", *release_chunks(batch), "_release"
 
     def active(self, root: Path) -> Path:
-        return root.joinpath("hosts", self.host, "battery-info", *self.parts())
+        return root.joinpath("hosts", self.host, *self.storage_parts())
 
     def releases(self, root: Path) -> Path:
-        return root.joinpath("releases", self.host, *self.parts())
+        storage = self.storage_parts()
+        return root.joinpath("releases", self.host, *(storage[1:] if storage[0] == "battery-info" else storage))
+
+
+def release_chunks(segment: str) -> tuple[str, ...]:
+    parts = tuple(
+        "p-" + segment[start:start + RELEASE_COMPONENT_SIZE]
+        for start in range(0, len(segment), RELEASE_COMPONENT_SIZE)
+    )
+    return (*parts[:-1], *("p-" for _ in range(6 - len(parts))), parts[-1])
 
 
 def encoded_json(data: dict) -> bytes:

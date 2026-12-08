@@ -1,5 +1,4 @@
 from dataclasses import replace
-from datetime import date
 from uuid import UUID
 
 import pytest
@@ -8,7 +7,6 @@ from app.modules.catalog.identity import (
     BatchIdentity,
     BrandDomainBinding,
     IdentityInputError,
-    candidate_duplicate_key,
     parse_manufacture_month,
     propose_batch_route,
     validate_brand_code,
@@ -28,7 +26,6 @@ BATCH_B = UUID("c6c311e8-5bfb-4805-b30c-49352a214ed3")
 BATCH_C = UUID("01b3905b-263b-4419-aac6-de00c528ae84")
 BATCH_RECREATED = UUID("dcdec50a-e76c-4989-a24a-ae77d6100a75")
 BLACK_SLUG = "k9x2m4q7d5tw"
-WHITE_SLUG = "p3t8n5w2r7xm"
 BATCH_SLUG = "a8c3f6h2w9kp"
 IDENTITY_A = BatchIdentity(BRAND_A, MODEL_A, BLACK_A, BATCH_A)
 DOMAIN_A = BrandDomainBinding(BRAND_A, "service.alpha.example", True)
@@ -44,21 +41,6 @@ def test_brand_codes_and_visible_identity_fields():
     assert error.value.code == "INVALID_BRAND_CODE"
 
 
-def test_provisional_duplicate_key_distinguishes_brand_color_month_and_batch_code():
-    original = candidate_duplicate_key(BRAND_A, BLACK_A, "2026-11", "0001-A")
-    assert original == (BRAND_A, BLACK_A, date(2026, 11, 1), "0001-A")
-    assert candidate_duplicate_key(BRAND_A, BLACK_A, "2026-11", "0001-A") == original
-    variants = [
-        candidate_duplicate_key(BRAND_B, BLACK_B, "2026-11", "0001-A"),
-        candidate_duplicate_key(BRAND_A, WHITE_A, "2026-11", "0001-A"),
-        candidate_duplicate_key(BRAND_A, BLACK_A, "2026-12", "0001-A"),
-        candidate_duplicate_key(BRAND_A, BLACK_A, "2026-11", "0002-A"),
-        candidate_duplicate_key(BRAND_A, BLACK_A, "2026-11", "0001-a"),
-        candidate_duplicate_key(BRAND_A, BLACK_A, "2026-11", "1-A"),
-    ]
-    assert len(set([original, *variants])) == 7
-
-
 @pytest.mark.parametrize("value", ["2026-1", "2026-00", "2026-13", "0000-11", "2026-11-01", " 2026-11", None])
 def test_invalid_manufacture_month_returns_specific_field_error(value):
     with pytest.raises(IdentityInputError) as error:
@@ -69,7 +51,7 @@ def test_invalid_manufacture_month_returns_specific_field_error(value):
 @pytest.mark.parametrize("value", ["", " 0001", "0001 ", "0001\nA", "0001\u200b", 1])
 def test_invalid_batch_code_is_rejected_without_rewriting_it(value):
     with pytest.raises(IdentityInputError) as error:
-        candidate_duplicate_key(BRAND_A, BLACK_A, "2026-11", value)
+        validate_identity_text("batch_code", value)
     assert error.value.field == "batch_code"
 
 
@@ -83,10 +65,10 @@ def test_address_for_same_persisted_identity_is_stable():
     assert propose_batch_route(IDENTITY_A, replace(DOMAIN_A, host="Service.Alpha.Example."), BLACK_SLUG, BATCH_SLUG) == route
 
 
-def test_color_batches_cross_brand_batches_and_recreated_batches_have_separate_addresses():
+def test_batch_addresses_use_the_brand_model_and_actual_batch():
     original = propose_batch_route(IDENTITY_A, DOMAIN_A, BLACK_SLUG, BATCH_SLUG)
     other_color = propose_batch_route(
-        replace(IDENTITY_A, variant_id=WHITE_A, batch_id=BATCH_B), DOMAIN_A, WHITE_SLUG, "b7d4g9k3m6xr",
+        replace(IDENTITY_A, variant_id=WHITE_A, batch_id=BATCH_B), DOMAIN_A, BLACK_SLUG, "批次 02/外销",
     )
     other_brand = propose_batch_route(
         BatchIdentity(BRAND_B, MODEL_B, BLACK_B, BATCH_C), DOMAIN_B, "u3nw9mpq8rs4", "h5r1w9v2k4m7",
@@ -97,6 +79,7 @@ def test_color_batches_cross_brand_batches_and_recreated_batches_have_separate_a
     assert original.host == other_color.host == recreated.host
     assert other_brand.host == DOMAIN_B.host
     assert len({route.url for route in [original, other_color, other_brand, recreated]}) == 4
+    assert other_color.path == f"/battery-info/{BLACK_SLUG}/%E6%89%B9%E6%AC%A1%2002%2F%E5%A4%96%E9%94%80"
 
 
 def test_route_rejects_unverified_or_foreign_domain():
@@ -126,9 +109,9 @@ def test_route_rejects_hosts_that_are_not_canonical_public_dns_names(host):
         propose_batch_route(IDENTITY_A, replace(DOMAIN_A, host=host), BLACK_SLUG, BATCH_SLUG)
 
 
-@pytest.mark.parametrize("slug", ["a" * 11, "a" * 13, "A" * 12, "a" * 11 + "/"])
-def test_route_rejects_invalid_short_codes(slug):
-    with pytest.raises(IdentityInputError, match="INVALID_BATCH_ROUTE_SLUG"):
-        propose_batch_route(IDENTITY_A, DOMAIN_A, BLACK_SLUG, slug)
-    with pytest.raises(IdentityInputError, match="INVALID_BATCH_ROUTE_SLUG"):
-        propose_batch_route(IDENTITY_A, DOMAIN_A, slug, BATCH_SLUG)
+@pytest.mark.parametrize("value", [".", "..", "A/../B", r"A\.\B"])
+def test_route_rejects_directory_navigation(value):
+    with pytest.raises(IdentityInputError, match="INVALID_BATCH_ROUTE_IDENTITY"):
+        propose_batch_route(IDENTITY_A, DOMAIN_A, value, BATCH_SLUG)
+    with pytest.raises(IdentityInputError, match="INVALID_BATCH_ROUTE_IDENTITY"):
+        propose_batch_route(IDENTITY_A, DOMAIN_A, BLACK_SLUG, value)

@@ -67,7 +67,8 @@ def assert_qr_workbook(archive, items):
             assert [cell.value for cell in cells[:5]] == [
                 item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
             ]
-            assert cells[2].data_type == "s"
+            if item["color"] is not None:
+                assert cells[2].data_type == "s"
             assert cells[3].data_type == "s" and cells[3].number_format == "@"
             assert cells[6].value == item["url"] and cells[6].hyperlink.target == item["url"]
             expected_status = "测试包\n码图通过" if item["test_only"] else "码图通过"
@@ -145,8 +146,8 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             other_color = await create(client, f"{prefix}/models/{model['id']}/variants", color_name="=1+2")
             verify_existing_domain(database_dsn, brand["id"])
             targets = []
-            for variant in (color, other_color):
-                batch, path = await publication_batch(client, brand, variant, "0001", basic={"rated_voltage": "3.7 V"})
+            for variant, code in ((color, "0001"), (other_color, "00010")):
+                batch, path = await publication_batch(client, brand, variant, code, basic={"rated_voltage": "3.7 V"})
                 fixed, _ = await reserve_address(client, brand, batch)
                 blocked = await client.post(EXPORTS, headers={"Idempotency-Key": uuid4().hex}, json={
                     "delivery": "single", "selection": {"batch_ids": [batch["id"]]},
@@ -219,7 +220,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                 for item, exact in zip(manifest, exact_items, strict=True):
                     assert item["batch_id"] == exact["batch_id"] and item["url"] == exact["url"]
                     assert item["color"] == ("'=1+2" if exact["color"] == "=1+2" else exact["color"])
-                    assert item["batch_code"] == "0001" and item["sample_status"] == "passed"
+                    assert item["batch_code"] in {"0001", "00010"} and item["sample_status"] == "passed"
                     assert item["qr_error_level"] == "H" and item["qr_quiet_zone"] == "4"
                     assert int(item["qr_modules"]) == int(item["qr_version"]) * 4 + 17
                     for kind in ("png", "svg"):

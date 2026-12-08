@@ -227,7 +227,7 @@ const editorIdentity = computed((): Record<string, string> | undefined => {
   if (!record) return undefined;
   return {
     batch_code: record.batch_code,
-    color: record.color_name,
+    color: record.color_name ?? '',
     manufacture_month: record.manufacture_month,
     brand_name: target.value?.brandName ?? '',
     factory_model: record.factory_model,
@@ -756,7 +756,11 @@ defineExpose({
           <div class="flex flex-wrap items-center gap-2">
             <strong>{{ target.brandName }}</strong>
             <template v-if="batch"
-              ><span>{{ batch.brand_model }} / {{ batch.color_name }}</span
+              ><span>{{
+                [batch.brand_model, batch.color_name]
+                  .filter(Boolean)
+                  .join(' / ')
+              }}</span
               ><Tag
                 >{{ batch.batch_code }} · {{ batch.manufacture_month }}</Tag
               ></template

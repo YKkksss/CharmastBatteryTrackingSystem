@@ -140,7 +140,6 @@ async def resolve_batch_address(connection, host: str, request_target: str) -> d
             return None
         dns_host = canonical_public_host(host)
         path, _, query = request_target.partition("?")
-        path_key = legacy_path_key(path)
     except ValueError:
         return None
 
@@ -149,11 +148,15 @@ async def resolve_batch_address(connection, host: str, request_target: str) -> d
             SELECT {DESTINATION_FIELDS} FROM public.batch_routes r
             JOIN public.brand_domains d ON d.brand_id = r.brand_id AND d.id = r.domain_id AND d.host = r.host
             WHERE d.host = %s AND r.exact_path = %s AND r.kind = 'primary'
-        """, (dns_host, path_key))
+        """, (dns_host, path.removesuffix("/")))
         primary = await cursor.fetchone()
         if primary:
             return {**primary, "matched_by": "primary"}
 
+        try:
+            path_key = legacy_path_key(path)
+        except ValueError:
+            return None
         await cursor.execute("""
             SELECT l.identity_keys FROM public.legacy_qr_routes l
             JOIN public.brand_domains d ON d.brand_id = l.brand_id AND d.id = l.domain_id AND d.host = l.host

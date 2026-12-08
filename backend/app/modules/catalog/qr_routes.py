@@ -29,11 +29,18 @@ RUN = "/bulk-runs/{run_id}"
 class LinkQuery(PaginationQuery):
     brand_id: UUID | None = None
     include_preview: bool = False
+    qr_action: Literal["generate", "export"] | None = None
     model_id: UUID | None = None
     variant_id: UUID | None = None
     q: SearchText = ""
     state: Literal["unassigned", "reserved", "serving", "tombstone"] | None = None
     verification_status: Literal["passed", "not_checked"] | None = None
+
+    @model_validator(mode="after")
+    def validate_qr_scope(self):
+        if self.qr_action and (self.brand_id is None or self.model_id is None):
+            raise ValueError("请指定品牌和型号。")
+        return self
 
 
 class QrSelection(EntryInput):

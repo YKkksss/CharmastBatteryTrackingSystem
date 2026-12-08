@@ -9,8 +9,10 @@ from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audi
 from app.modules.catalog.entry_repository import resource_not_found
 from app.modules.catalog.identity import (
     BatchIdentity, BatchRouteAddress, BrandDomainBinding, IdentityInputError, canonical_public_host,
-    production_host, propose_batch_route, short_batch_path,
+    batch_url_path, production_host, propose_batch_route,
 )
+
+from app.modules.catalog.qr_images import qr_fits
 
 
 ROUTE_COLUMNS = "id, domain_id, host, exact_path, issued_query, state, version, issued_at"
@@ -18,14 +20,14 @@ PLANNED_DOMAIN_ORDER = "(state = 'verified' AND active_for_new_routes) DESC, cre
 
 
 async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bool = False) -> dict:
-    lock = "FOR UPDATE OF e FOR SHARE OF b, v, m" if locked else ""
+    lock = "FOR UPDATE OF e FOR SHARE OF b, m" if locked else ""
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT e.brand_id, e.id AS batch_id, v.model_id, v.id AS variant_id,
-                   v.route_slug AS color_slug, e.route_slug AS batch_slug,
+            SELECT e.brand_id, e.id AS batch_id, e.model_id, e.variant_id,
+                   e.legacy_model_duplicate,
                    m.brand_model AS product_label, v.color_name AS color_label, e.batch_code, e.usage_class,
-                   e.lock_version + v.lock_version + m.lock_version AS identity_version,
-                   e.status AS batch_status, v.status AS variant_status,
+                   e.lock_version + COALESCE(v.lock_version, 0) + m.lock_version AS identity_version,
+                   e.status AS batch_status,
                    m.status AS model_status, b.status AS brand_status, row_to_json(r) AS current_route,
                    h.confirmation_id AS publication_id,
                    CASE WHEN r.qr_confirmation_id = h.confirmation_id THEN r.qr_verified_at END AS qr_verified_at,
@@ -36,11 +38,11 @@ async def route_target(connection, brand_id: UUID, batch_id: UUID, *, locked: bo
                    ) AS legacy_urls
             FROM public.production_batches e
             JOIN public.brand_workspaces b ON b.id = e.brand_id
-            JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
-            JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+            JOIN public.product_models m ON m.brand_id = e.brand_id AND m.id = e.model_id
+            LEFT JOIN public.model_variants v ON v.brand_id = e.brand_id AND v.id = e.variant_id
             LEFT JOIN public.batch_routes r ON r.brand_id = e.brand_id AND r.batch_id = e.id AND r.kind = 'primary'
             LEFT JOIN public.batch_publication_heads h ON h.brand_id = e.brand_id AND h.batch_id = e.id
-            WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test' AND b.deleted_at IS NULL
+            WHERE e.brand_id = %s AND e.id = %s AND e.status <> 'deleted_test' AND b.deleted_at IS NULL AND m.deleted_at IS NULL
             {lock}
         """, (brand_id, batch_id))
         target = await cursor.fetchone()
@@ -95,8 +97,10 @@ async def reserve_batch_link(
             raise ApiError(409, "PREPRINT_DOMAIN_CHANGED", "该批次的固定地址已分配，请重新核对印刷域名。")
         return await read_batch_link(connection, brand_id, batch_id), False
 
-    if any(target[key] != "active" for key in ("brand_status", "model_status", "variant_status", "batch_status")):
-        raise ApiError(409, "STATE_CONFLICT", "只有启用品牌、型号和颜色下的有效批次可以分配固定链接。")
+    if target["legacy_model_duplicate"]:
+        raise ApiError(409, "MODEL_BATCH_DUPLICATE", "该型号和批号已有对应批次，请使用原批次的二维码。")
+    if any(target[key] != "active" for key in ("brand_status", "model_status", "batch_status")):
+        raise ApiError(409, "STATE_CONFLICT", "只有启用品牌和型号下的有效批次可以分配固定链接。")
 
     if preprint_host is not None:
         if target["usage_class"] != "production" or not production_host(preprint_host):
@@ -122,13 +126,17 @@ async def reserve_batch_link(
     identity = BatchIdentity(brand_id, target["model_id"], target["variant_id"], batch_id)
     try:
         if preprint_host is not None:
-            address = BatchRouteAddress(canonical_public_host(domain[2]), short_batch_path(target["color_slug"], target["batch_slug"]))
+            address = BatchRouteAddress(canonical_public_host(domain[2]), batch_url_path(target["product_label"], target["batch_code"]))
         else:
             address = propose_batch_route(
-                identity, BrandDomainBinding(domain[1], domain[2], True), target["color_slug"], target["batch_slug"],
+                identity, BrandDomainBinding(domain[1], domain[2], True), target["product_label"], target["batch_code"],
             )
     except IdentityInputError as exc:
+        if exc.field in {"brand_model", "batch_code", "path"}:
+            raise ApiError(409, exc.code, "品牌型号或实际批号无法用于生成链接，请核对原值。") from exc
         raise ApiError(409, exc.code, "该品牌的正式域名暂时不能用于分配固定链接。") from exc
+    if not qr_fits(address.qr_url):
+        raise ApiError(409, "BATCH_ROUTE_TOO_LONG", "型号和批号生成的地址超过二维码容量，请核对后重试。")
 
     try:
         async with connection.cursor(row_factory=dict_row) as cursor:
@@ -144,7 +152,7 @@ async def reserve_batch_link(
             raise ApiError(409, "BATCH_ROUTE_CONFLICT", "该路径已经登记为其他批次的历史地址。") from exc
         raise
     if route is None:
-        raise ApiError(409, "BATCH_ROUTE_CONFLICT", "该域名路径已被占用，请联系管理员核对记录。")
+        raise ApiError(409, "BATCH_ROUTE_CONFLICT", "该域名下此型号和批号的地址已被占用，请联系管理员核对原批次。")
 
     await connection.execute("""
         UPDATE public.production_batches

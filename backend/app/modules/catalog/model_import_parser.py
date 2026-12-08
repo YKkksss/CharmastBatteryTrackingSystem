@@ -419,7 +419,7 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
     if key in QR_LINKS:
         draft.warnings.append(f"{coordinate}「{label}」不导入。正式链接由系统生成，历史链接请单独登记。")
     elif key in ("颜色", "colour", "color"):
-        draft.warnings.append(f"{coordinate}「{label}」不参与导入。需要自动建档时请填写「本批次生产颜色」。")
+        draft.warnings.append(f"{coordinate}「{label}」不参与导入。如需维护颜色，请填写「本批次生产颜色」。")
     elif key in AMBIGUOUS_MODEL:
         draft.row = int(coordinate.lstrip("C"))
         draft.errors.append(f"{coordinate}「{label}」请将字段名改为品牌型号或工厂型号，并分开填写。")

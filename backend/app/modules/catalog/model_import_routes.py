@@ -74,7 +74,7 @@ class ModelImportItem(EntryInput):
 
     @property
     def planned_batch_count(self) -> int:
-        return len(self.color_names) if self.batch_number and self.manufacture_month else 0
+        return int(bool(self.batch_number and self.manufacture_month))
 
 
 class ModelImportSelection(EntryInput):
@@ -268,12 +268,14 @@ class ImportCatalog:
             errors.append(f"{cell} 品牌型号「{item.brand_model}」匹配到多个型号，无法确定归属。")
         elif models:
             model_id, factory, status = models[0]
-            if not item.color_names:
-                errors.append(f"{cell} 此品牌已存在型号「{item.brand_model}」，如需追加批次请填写生产颜色。")
+            if not item.color_names and not item.planned_batch_count:
+                errors.append(f"{cell} 此品牌已存在型号「{item.brand_model}」，如需追加批次请填写实际批号和生产日期。")
             elif status != "active":
                 errors.append(f"{cell} 型号「{item.brand_model}」已归档，不能导入颜色或批次。")
             elif item.factory_model and key_text(item.factory_model) != key_text(factory):
                 errors.append(f"{cell} 工厂型号「{item.factory_model}」与已有记录「{factory or '未填写'}」不一致，请核对。")
+            if item.planned_batch_count and (model_id, item.batch_number) in self.batches:
+                errors.append(f"型号「{item.brand_model}」已存在批号「{item.batch_number}」，请勿重复导入。")
         matches = []
         for name in item.color_names:
             colors = self.colors.get((model_id, key_text(name)), [])
@@ -284,8 +286,6 @@ class ImportCatalog:
                 variant_id, status = colors[0]
                 if status != "active":
                     errors.append(f"颜色「{name}」已归档，不能继续导入。")
-                elif item.planned_batch_count and (variant_id, item.batch_number) in self.batches:
-                    errors.append(f"型号「{item.brand_model}」的颜色「{name}」已存在批号「{item.batch_number}」，请勿重复导入。")
             matches.append(ImportColorMatch(name=name, variant_id=variant_id))
         return model_id, matches
 
@@ -310,43 +310,31 @@ async def read_import_catalog(connection, brand_id: UUID | None, items: list[Mod
         SELECT id, model_id, color_name, status FROM public.model_variants
         WHERE brand_id = %s AND model_id = ANY(%s)
     """, (brand_id, model_ids))
-    variant_ids = []
     for variant_id, model_id, name, status in await result.fetchall():
         catalog.colors[model_id, key_text(name)].append((variant_id, status))
-        variant_ids.append(variant_id)
     batch_numbers = [item.batch_number for item in items if item.planned_batch_count and "\0" not in item.batch_number]
-    if variant_ids and batch_numbers:
+    if batch_numbers:
         result = await connection.execute("""
-            SELECT variant_id, batch_code FROM public.production_batches
-            WHERE brand_id = %s AND variant_id = ANY(%s) AND batch_code = ANY(%s) AND status <> 'deleted_test'
-        """, (brand_id, variant_ids, batch_numbers))
+            SELECT model_id, normalized_batch_code FROM public.production_batches
+            WHERE brand_id = %s AND model_id = ANY(%s)
+              AND normalized_batch_code = ANY(%s) AND status <> 'deleted_test'
+        """, (brand_id, model_ids, batch_numbers))
         catalog.batches.update(await result.fetchall())
     return catalog
 
 
-async def existing_batch_snapshots(
-    connection, brand_id: UUID, model_id: UUID, matches: list[ImportColorMatch], draft: ContentEdit, source: dict,
-) -> dict[UUID | None, dict]:
-    snapshots = {}
-    revisions = {}
+async def existing_batch_snapshot(
+    connection, brand_id: UUID, model_id: UUID, variant_id: UUID | None, draft: ContentEdit, source: dict,
+) -> dict:
     incoming = draft.model_dump(mode="json", exclude_none=True)
     warnings = source.setdefault("warnings", [])
-    for match in matches:
-        if match.variant_id in snapshots:
-            continue
-        base = await adopted_source(connection, brand_id, model_id, match.variant_id)
-        if base is None:
-            base = {"source_data": {}, "source_locale": draft.locale, "id": None}
-        if base["id"] in revisions:
-            snapshots[match.variant_id] = revisions[base["id"]]
-            continue
-        merged = apply_import_template(incoming, base)
-        warnings.extend(message for message in merged["warnings"] if message not in warnings)
-        form = ContentEdit(locale=merged["locale"], basic_info=merged["basic_info"], content=merged["content"], attachments=[])
-        revisions[base["id"]] = snapshots[match.variant_id] = {
-            **base, "source_data": apply_form(base["source_data"], form), "source_locale": form.locale,
-        }
-    return snapshots
+    base = await adopted_source(connection, brand_id, model_id, variant_id)
+    if base is None:
+        base = {"source_data": {}, "source_locale": draft.locale, "id": None}
+    merged = apply_import_template(incoming, base)
+    warnings.extend(message for message in merged["warnings"] if message not in warnings)
+    form = ContentEdit(locale=merged["locale"], basic_info=merged["basic_info"], content=merged["content"], attachments=[])
+    return {**base, "source_data": apply_form(base["source_data"], form), "source_locale": form.locale}
 
 
 @dataclass
@@ -354,7 +342,7 @@ class ValidImport:
     model: ModelCreate
     draft: ContentEdit
     matches: list[ImportColorMatch]
-    snapshots: dict[UUID | None, dict]
+    batch_snapshot: dict | None
 
 
 async def validate_items(
@@ -411,15 +399,16 @@ async def validate_items(
                 errors.append("基本信息含有超长或无效的字段，请核对源表。")
             if "content" in fields or not fields:
                 errors.append("扫码页资料含有超长或无效的字段，请核对源表。")
-        snapshots = {}
+        batch_snapshot = None
         if not errors and item.planned_batch_count and model_id is not None and template_id is None:
             try:
-                snapshots = await existing_batch_snapshots(connection, brand_id, model_id, matches, draft, source)
+                variant_id = matches[0].variant_id if len(matches) == 1 else None
+                batch_snapshot = await existing_batch_snapshot(connection, brand_id, model_id, variant_id, draft, source)
             except ValidationError:
                 errors.append("与已有资料合并后，扫码页字段格式或容量超出限制，请核对型号默认资料。")
         findings.append({**item.source(), "errors": list(dict.fromkeys(errors))})
         if not errors and model is not None and draft is not None:
-            valid.append(ValidImport(model, draft, matches, snapshots))
+            valid.append(ValidImport(model, draft, matches, batch_snapshot))
     return findings, valid
 
 
@@ -526,7 +515,7 @@ async def create_import_variants_and_batches(
     connection, brand_id: UUID, model_id: UUID, item: ModelImportItem, session: StaffSession, request_id: str,
     validated: ValidImport, snapshot: dict | None,
 ) -> list[UUID]:
-    batch_ids = []
+    variant_ids = []
     for match in validated.matches:
         variant_id = match.variant_id
         if variant_id is None:
@@ -536,20 +525,22 @@ async def create_import_variants_and_batches(
                 connection, request_id, session, brand_id, action="variant_create", object_kind=VARIANT.table,
                 object_id=variant_id, changes={"after": color.model_dump(), "import_source": item.source()},
             )
-        if not item.planned_batch_count:
-            continue
-        batch_source = validated.snapshots.get(match.variant_id, snapshot)
-        batch = BatchCreate(
-            variant_id=variant_id, batch_code=item.batch_number, manufacture_month=item.manufacture_month,
-            owner_id=session.user_id, usage_class="production",
-        )
-        batch_id = await insert_entry(connection, BATCH, brand_id, None, batch, session.user_id, template_snapshot=batch_source)
-        await write_brand_audit(
-            connection, request_id, session, brand_id, action="batch_create", object_kind=BATCH.table,
-            object_id=batch_id, changes={"after": batch.model_dump(), "import_source": item.source()},
-        )
-        batch_ids.append(batch_id)
-    return batch_ids
+        variant_ids.append(variant_id)
+    if not item.planned_batch_count:
+        return []
+    batch = BatchCreate(
+        model_id=model_id, variant_id=variant_ids[0] if len(variant_ids) == 1 else None,
+        batch_code=item.batch_number, manufacture_month=item.manufacture_month,
+        owner_id=session.user_id, usage_class="production",
+    )
+    batch_id = await insert_entry(
+        connection, BATCH, brand_id, None, batch, session.user_id, template_snapshot=validated.batch_snapshot or snapshot,
+    )
+    await write_brand_audit(
+        connection, request_id, session, brand_id, action="batch_create", object_kind=BATCH.table,
+        object_id=batch_id, changes={"after": batch.model_dump(), "import_source": item.source()},
+    )
+    return [batch_id]
 
 
 async def save_import_item(

@@ -22,7 +22,7 @@ from app.worker import run_one
 from test_batch_links import brand_row, canonical_url, verify_existing_domain
 from test_batch_publication import block_codes, publication_batch, read_preview, submit
 from test_brand_configuration import BRANDS, brand_client
-from test_catalog_entries import sample
+from test_catalog_entries import create, sample
 from test_file_library import config
 from test_qr_exports import EXPORTS, RUNS, assert_qr_workbook
 from test_staff_authentication import ORIGIN, database_dsn, run
@@ -84,16 +84,24 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
             brand = await brand_row(client, "charmast")
             host = brand["planned_domain"]
             assert brand["domain_state"] == "pending"
-            _, _, variant = await sample(client, f"{BRANDS}/{brand['id']}")
-            targets = [
-                await publication_batch(client, brand, variant, code, basic={"rated_voltage": "3.7 V"})
-                for code in ("0001", "0002")
-            ]
-            first, first_path = targets[0]
+            prefix = f"{BRANDS}/{brand['id']}"
+            _, model, variant = await sample(client, prefix)
+            first = await create(
+                client, f"{prefix}/batches", model_id=model["id"], batch_code="0001",
+                manufacture_month="2026-12", usage_class="production", basic_info={"rated_voltage": "3.7 V"},
+            )
+            first_path = f"{prefix}/batches/{first['id']}"
+            targets = [(first, first_path)]
+            targets.append(await publication_batch(client, brand, variant, "0002"))
             ids = [batch["id"] for batch, _ in targets]
             first_link_path = f"/api/v1/batch-links/{first['id']}"
             original = (await client.get(first_link_path)).json()["data"]["link"]
-            assert original["blocked_reason"] == "route_required"
+            assert original["blocked_reason"] == "route_required" and original["color_label"] is None
+            scoped = {"brand_id": brand["id"], "model_id": model["id"]}
+            link_url = "/api/v1/batch-links"
+            generates = (await client.get(link_url, params={**scoped, "qr_action": "generate"})).json()["data"]
+            assert {item["batch_id"] for item in generates["items"]} == set(ids)
+            assert (await client.get(link_url, params={**scoped, "qr_action": "export"})).json()["data"]["total"] == 0
             assert original["preprint_host"] == host and original["preprint_blocked_reason"] is None
             assert (await client.put(f"{first_path}/route", json={})).status_code == 409
 
@@ -119,6 +127,10 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
             progress = (await client.get(f"{EXPORTS}/{job}")).json()["data"]
             assert (progress["state"], progress["purpose"], progress["processed"]) == ("succeeded", "preprint", 2), progress
             assert progress["test_only"] is test_only
+            remaining = (await client.get(link_url, params={**scoped, "qr_action": "generate"})).json()["data"]
+            ready = (await client.get(link_url, params={**scoped, "qr_action": "export"})).json()["data"]
+            assert remaining["total"] == (2 if test_only else 0)
+            assert ready["total"] == (0 if test_only else 2)
             after_export = await client.get("/api/v1/batch-links", params=preview_filters)
             assert after_export.status_code == 200
             assert {item["batch_id"] for item in after_export.json()["data"]["items"]} == set(ids)
@@ -139,7 +151,7 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
                 manifest = json.loads(archive.read("verification.json"))
                 csv_items = list(csv.DictReader(StringIO(archive.read("manifest.csv").decode("utf-8-sig"))))
                 assert len(csv_items) == len(manifest) == 2
-                assert {item["batch_code"] for item in manifest} == {"0001", "0002"}
+                assert {item["batch_code"]: item["color"] for item in manifest} == {"0001": None, "0002": "深灰"}
                 code_files = set()
                 for item, csv_item in zip(manifest, csv_items, strict=True):
                     assert item["purpose"] == csv_item["purpose"] == "preprint"

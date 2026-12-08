@@ -19,21 +19,20 @@ PUBLICATION_JOB = "publication.activate"
 
 
 def read_candidate(connection, confirmation_id: UUID, *, locked: bool = False) -> dict:
-    locks = "FOR UPDATE OF b FOR SHARE OF r, d, m, v, w, u" if locked else ""
+    locks = "FOR UPDATE OF b FOR SHARE OF r, d, m, w, u" if locked else ""
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(f"""
             SELECT c.id, c.brand_id, c.batch_id, c.draft_revision_id, c.brand_revision_id, c.confirmed_by,
                    c.review_data, c.publication_job_id, r.host, r.exact_path,
                    (b.status = 'active' AND b.usage_class = 'production' AND w.status = 'active'
-                    AND m.status = 'active' AND v.status = 'active'
+                    AND m.status = 'active'
                     AND d.state = 'verified' AND d.tls_expires_at > CURRENT_TIMESTAMP
                     AND r.state IN ('reserved', 'serving')) AS route_allowed,
                    (u.role = 'admin' AND u.status = 'active') AS actor_allowed
             FROM public.emergency_publication_confirmations c
             JOIN public.production_batches b ON b.brand_id = c.brand_id AND b.id = c.batch_id
             JOIN public.brand_workspaces w ON w.id = c.brand_id
-            JOIN public.model_variants v ON v.brand_id = c.brand_id AND v.id = b.variant_id
-            JOIN public.product_models m ON m.brand_id = c.brand_id AND m.id = v.model_id
+            JOIN public.product_models m ON m.brand_id = c.brand_id AND m.id = b.model_id
             JOIN public.batch_routes r ON r.brand_id = c.brand_id AND r.batch_id = c.batch_id
                 AND r.id = c.route_id AND r.kind = 'primary'
             JOIN public.brand_domains d ON d.brand_id = r.brand_id AND d.id = r.domain_id

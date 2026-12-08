@@ -667,9 +667,9 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
           <template v-if="column.key === 'brand'">{{
             brandById.get(record.brand_id)?.internal_name ?? '—'
           }}</template>
-          <template v-else-if="column.key === 'model'"
-            >{{ record.brand_model }} / {{ record.color_name }}</template
-          >
+          <template v-else-if="column.key === 'model'">{{
+            [record.brand_model, record.color_name].filter(Boolean).join(' / ')
+          }}</template>
           <template v-else-if="column.key === 'owner'">{{
             record.owner?.display_name ?? $t('catalog.unassigned')
           }}</template>

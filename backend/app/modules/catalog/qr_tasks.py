@@ -97,10 +97,9 @@ def check_current(connection, payload: dict) -> list[dict]:
 def lock_selected(connection, batch_ids: list[str], *, preprint: bool) -> None:
     connection.execute("""
         SELECT b.id FROM public.production_batches b
-        JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
-        JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+        JOIN public.product_models m ON m.brand_id = b.brand_id AND m.id = b.model_id
         JOIN public.brand_workspaces w ON w.id = b.brand_id
-        WHERE b.id = ANY(%s::uuid[]) ORDER BY b.id FOR UPDATE OF b FOR SHARE OF v, m, w
+        WHERE b.id = ANY(%s::uuid[]) ORDER BY b.id FOR UPDATE OF b FOR SHARE OF m, w
     """, (batch_ids,)).fetchall()
     head_join = "" if preprint else (
         "JOIN public.batch_publication_heads h ON h.brand_id = r.brand_id AND h.batch_id = r.batch_id"
@@ -124,8 +123,8 @@ def sample_batch_ids(rows: list[dict]) -> set[UUID]:
     samples = set()
     for group in groups.values():
         samples.add(group[0]["batch_id"])
-        other = next((row for row in group[1:] if row["variant_id"] != group[0]["variant_id"]), None)
-        if other:
+        if others := group[1:]:
+            other = next((row for row in others if row["model_id"] != group[0]["model_id"]), others[0])
             samples.add(other["batch_id"])
     return samples
 

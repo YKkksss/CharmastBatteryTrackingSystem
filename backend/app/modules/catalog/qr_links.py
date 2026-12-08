@@ -24,8 +24,8 @@ LINKS = f"""
            COALESCE(r.state, 'unassigned') AS state,
            CASE
              WHEN b.usage_class <> 'production' THEN 'test_batch'
-             WHEN w.status <> 'active' OR b.status <> 'active' OR m.status <> 'active'
-               OR v.status <> 'active' THEN 'inactive'
+             WHEN w.status <> 'active' OR b.status <> 'active' OR m.status <> 'active' THEN 'inactive'
+             WHEN r.id IS NULL AND b.legacy_model_duplicate THEN 'model_batch_duplicate'
              WHEN r.id IS NULL THEN 'route_required'
              WHEN r.state = 'tombstone' THEN 'route_withdrawn'
              WHEN d.state IS DISTINCT FROM 'verified'
@@ -33,13 +33,12 @@ LINKS = f"""
              WHEN NOT r.ever_served OR h.verified_at IS NULL OR c.route_id IS DISTINCT FROM r.id
                OR c.review_data->>'public_url' IS DISTINCT FROM 'https://' || r.host || r.exact_path
                OR c.review_data->'identity'->>'model_id' IS DISTINCT FROM m.id::text
-               OR c.review_data->'identity'->>'variant_id' IS DISTINCT FROM v.id::text
                OR c.review_data->'identity'->>'usage_class' IS DISTINCT FROM 'production' THEN 'publication_unverified'
            END AS blocked_reason
     FROM public.production_batches b
     JOIN public.brand_workspaces w ON w.id = b.brand_id
-    JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
-    JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+    JOIN public.product_models m ON m.brand_id = b.brand_id AND m.id = b.model_id
+    LEFT JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
     LEFT JOIN public.batch_routes r ON r.brand_id = b.brand_id AND r.batch_id = b.id AND r.kind = 'primary'
     LEFT JOIN public.brand_domains d ON d.brand_id = r.brand_id AND d.id = r.domain_id AND d.host = r.host
     LEFT JOIN LATERAL (
@@ -50,13 +49,13 @@ LINKS = f"""
     LEFT JOIN public.batch_publication_heads h ON h.brand_id = b.brand_id AND h.batch_id = b.id
     LEFT JOIN public.emergency_publication_confirmations c
         ON c.brand_id = h.brand_id AND c.batch_id = h.batch_id AND c.id = h.confirmation_id
-    WHERE b.status <> 'deleted_test' AND w.deleted_at IS NULL
+    WHERE b.status <> 'deleted_test' AND w.deleted_at IS NULL AND m.deleted_at IS NULL
 """
 
 
 def safety_block(row: dict, *, isolation: bool, purpose: str = "publication") -> str | None:
     if purpose == "preprint":
-        if row["blocked_reason"] in {"test_batch", "inactive", "route_withdrawn"}:
+        if row["blocked_reason"] in {"test_batch", "inactive", "route_withdrawn", "model_batch_duplicate"}:
             return row["blocked_reason"]
         if row["preprint_host"] is None or not production_host(row["preprint_host"]):
             return "domain_unverified"
@@ -152,6 +151,23 @@ async def list_links(connection, query, *, isolation: bool) -> dict:
         match = "COALESCE(qr_confirmation_id = publication_id, false)"
         filters.append(match if query.verification_status == "passed" else f"NOT {match}")
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
+    if query.qr_action:
+        async with connection.cursor(row_factory=dict_row) as cursor:
+            await cursor.execute(f"""
+                SELECT * FROM ({LINKS}) AS available {where}
+                ORDER BY manufacture_month DESC, batch_code, batch_id
+            """, parameters)
+            candidates = [public_link(row, isolation=isolation) for row in await cursor.fetchall()]
+        if query.qr_action == "generate":
+            items = [item for item in candidates if item["preprint_blocked_reason"] is None
+                     and item["preprinted_at"] is None and item["verification_status"] != "passed"]
+        else:
+            items = [item for item in candidates if
+                     (item["blocked_reason"] is None and item["verification_status"] == "passed")
+                     or (item["preprint_blocked_reason"] is None and item["preprinted_at"] is not None)]
+        offset = (query.page - 1) * query.page_size
+        return {"items": items[offset:offset + query.page_size], "total": len(items),
+                "page": query.page, "page_size": query.page_size}
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
             WITH matched AS (SELECT * FROM ({LINKS}) AS available {where}),

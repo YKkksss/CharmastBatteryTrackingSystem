@@ -32,6 +32,29 @@ async def assert_model_delete_blocked(client, path):
     assert response.json()["code"] == "MODEL_DELETE_PROTECTED"
 
 
+def test_colorless_batch_belongs_to_model_for_deletion(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            brand_path = f"{BRANDS}/{brand['id']}"
+            model = await create(client, f"{brand_path}/models", brand_model="无颜色型号")
+            model_path = f"{brand_path}/models/{model['id']}"
+            batch = await create(
+                client, f"{brand_path}/batches", model_id=model["id"], batch_code="0009",
+                manufacture_month="2027-03", usage_class="test",
+            )
+            assert batch["variant_id"] is None and batch["color_name"] is None
+            await assert_model_delete_blocked(client, model_path)
+            batch_path = f"{brand_path}/batches/{batch['id']}"
+            preview, etag = await delete_preview(client, batch_path)
+            assert preview["eligible"] and preview["batch"]["color_name"] is None
+            removed = await remove_batch(client, batch_path, etag)
+            assert removed.status_code == 204, removed.text
+            assert (await remove_model(client, model_path)).status_code == 204
+
+    run(check())
+
+
 def test_model_soft_deletion_filters_catalog_and_allows_recreation(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, user_id):
@@ -132,8 +155,9 @@ def test_test_batch_must_be_removed_before_model_deletion(database_dsn):
             )
             _, new_model, new_variant = await sample(client, brand_path)
             new_batch = await make_batch(client, brand_path, new_variant, batch["batch_code"])
-            fresh_route, _ = await reserve_address(client, brand, new_batch)
-            assert new_model["id"] != model["id"] and fresh_route["qr_url"] != route["qr_url"]
+            duplicate = await client.put(f"{brand_path}/batches/{new_batch['id']}/route", json={})
+            assert new_model["id"] != model["id"]
+            assert (duplicate.status_code, duplicate.json()["code"]) == (409, "BATCH_ROUTE_CONFLICT")
 
     run(check())
 

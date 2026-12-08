@@ -96,7 +96,7 @@ export interface CatalogBatch extends CatalogRecord {
   basic_info: BatchBasicInfo;
   batch_code: string;
   brand_model: string;
-  color_name: string;
+  color_name: null | string;
   content_subject_id: string;
   draft_state: 'draft' | 'pending_review' | 'returned';
   draft_version: number;
@@ -114,16 +114,16 @@ export interface CatalogBatch extends CatalogRecord {
   route: null | { id: string; state: BatchRouteState; url: string };
   source: CatalogDraftSource | null;
   usage_class: BatchUsage;
-  variant_id: string;
+  variant_id: null | string;
 }
 
 export interface CatalogBatchRoute {
   brand_id: string;
   model_id: string;
-  variant_id: string;
+  variant_id: null | string;
   batch_id: string;
   product_label: string;
-  color_label: string;
+  color_label: null | string;
   batch_code: string;
   route_id: null | string;
   canonical_url: null | string;
@@ -174,7 +174,8 @@ export interface BatchWrite {
 export interface BatchCreate extends Omit<BatchWrite, 'basic_info'> {
   basic_info?: BatchBasicInfoOverrides;
   expected_source_revision_id?: null | string;
-  variant_id: string;
+  model_id?: string;
+  variant_id?: null | string;
 }
 
 function list<T>(path: string, params: CatalogQuery, signal?: AbortSignal) {
@@ -350,13 +351,13 @@ export const catalogApi = {
   batchDefaults(
     brand: string,
     model: string,
-    variant: string,
+    variant: string | undefined,
     signal?: AbortSignal,
   ) {
-    return get<CatalogBatchDefaults>(
-      `${variantsPath(brand, model)}/${variant}/batch-defaults`,
-      signal,
-    );
+    const source = variant
+      ? `${variantsPath(brand, model)}/${variant}`
+      : modelPath(brand, model);
+    return get<CatalogBatchDefaults>(`${source}/batch-defaults`, signal);
   },
   createBatch(brand: string, data: BatchCreate, key: string) {
     return create<CatalogBatch>(batchesPath(brand), data, key);

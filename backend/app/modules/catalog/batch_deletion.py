@@ -35,12 +35,15 @@ BLOCKED_MESSAGES = {
     "issued_qr": "该批次已签发二维码，必须保留二维码和公开地址归属。",
     "legacy_address": "该批次有已登记的历史二维码，必须保留原地址和批次归属。",
 }
-BATCH_VERSION = "b.lock_version + w.lock_version + v.lock_version + m.lock_version"
+BATCH_VERSION = "b.lock_version + w.lock_version + COALESCE(v.lock_version, 0) + m.lock_version"
 BATCH_CONTEXT = """
     FROM public.production_batches b
     JOIN public.brand_workspaces w ON w.id = b.brand_id
-    JOIN public.model_variants v ON v.brand_id = b.brand_id AND v.id = b.variant_id
-    JOIN public.product_models m ON m.brand_id = v.brand_id AND m.id = v.model_id
+    JOIN public.product_models m ON m.brand_id = b.brand_id AND m.id = b.model_id
+    LEFT JOIN LATERAL (
+        SELECT color_name, lock_version FROM public.model_variants
+        WHERE brand_id = b.brand_id AND id = b.variant_id {color_lock}
+    ) v ON true
 """
 
 
@@ -55,7 +58,7 @@ async def preview_test_batch_deletion(connection, brand_id: UUID, batch_id: UUID
                        'batch_code', b.batch_code, 'usage_class', b.usage_class,
                        'canonical_url', 'https://' || r.host || r.exact_path
                    ) AS batch
-            {BATCH_CONTEXT}
+            {BATCH_CONTEXT.format(color_lock="")}
             LEFT JOIN public.batch_routes r ON r.brand_id = b.brand_id AND r.batch_id = b.id AND r.kind = 'primary'
             CROSS JOIN LATERAL public.test_batch_delete_eligibility(b.brand_id, b.id, b.usage_class) d
             WHERE b.brand_id = %s AND b.id = %s AND b.status <> 'deleted_test' AND w.deleted_at IS NULL
@@ -77,8 +80,8 @@ async def delete_test_batch(
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
             SELECT b.status, b.usage_class, {BATCH_VERSION} AS version
-            {BATCH_CONTEXT}
-            WHERE b.brand_id = %s AND b.id = %s FOR UPDATE OF b FOR SHARE OF v, m
+            {BATCH_CONTEXT.format(color_lock="FOR SHARE")}
+            WHERE b.brand_id = %s AND b.id = %s FOR UPDATE OF b FOR SHARE OF m
         """, (brand_id, batch_id))
         batch = await cursor.fetchone()
         if batch is None:

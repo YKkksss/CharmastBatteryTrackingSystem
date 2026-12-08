@@ -13,6 +13,8 @@ import { $t } from '#/locales';
 import { displayTime, useCatalogLoad } from './catalog-state';
 
 const batchId = ref<string>();
+const issuedPreview = ref('');
+const emit = defineEmits<{ generated: [] }>();
 const requestedRun = ref<{ id: string; purpose: QrPurpose }>();
 const confirmingHost = ref('');
 const submitting = ref(false);
@@ -84,6 +86,9 @@ const preview = computed(() =>
     ? qrApi.preview(run.value.id)
     : '',
 );
+const imageSource = computed(
+  () => preview.value || (!previewFailed.value ? issuedPreview.value : ''),
+);
 const downloads = [
   { id: 'batch.png', label: 'qr.png' },
   { id: 'batch.svg', label: 'qr.svg' },
@@ -105,9 +110,18 @@ watch(
 );
 
 onDeactivated(reset);
+watch(run, (current) => {
+  if (
+    current?.id === requestedRun.value?.id &&
+    current?.state === 'succeeded'
+  ) {
+    emit('generated');
+  }
+});
 
 function reset() {
   batchId.value = undefined;
+  issuedPreview.value = '';
   requestedRun.value = undefined;
   submitError.value = '';
   previewFailed.value = false;
@@ -116,8 +130,9 @@ function reset() {
   submittedMode = '';
 }
 
-function open(id: string) {
+function open(id: string, image?: string) {
   reset();
+  issuedPreview.value = image ?? '';
   batchId.value = id;
 }
 
@@ -226,10 +241,16 @@ defineExpose({ open });
           </div>
           <div class="min-w-0">
             <dt class="text-xs text-muted-foreground">
-              {{ $t('qr.modelColor') }}
+              {{
+                $t(link.color_label ? 'qr.modelColor' : 'catalog.brandModel')
+              }}
             </dt>
             <dd class="m-0 mt-0.5 break-words">
-              {{ link.product_label }} / {{ link.color_label }}
+              {{
+                [link.product_label, link.color_label]
+                  .filter(Boolean)
+                  .join(' / ')
+              }}
             </dd>
           </div>
           <div class="min-w-0">
@@ -307,21 +328,22 @@ defineExpose({ open });
             $t(run?.state === 'queued' ? 'qr.job.queued' : 'qr.job.running')
           }}</span>
         </div>
-        <div
-          v-else-if="preview && run"
-          class="flex flex-col items-center gap-3"
-        >
+        <div v-else-if="imageSource" class="flex flex-col items-center gap-3">
           <img
-            :src="preview"
+            :src="imageSource"
             :alt="$t('qr.previewAlt')"
             class="block size-48 max-w-full rounded-md border border-border bg-white object-contain sm:size-52"
             @error="previewFailed = true"
           />
           <Tag color="success" class="m-0">{{
-            $t(preprintActive ? 'qr.preprint.verified' : 'qr.job.succeeded')
+            $t(
+              preprintActive || link.preprinted_at
+                ? 'qr.preprint.verified'
+                : 'qr.job.succeeded',
+            )
           }}</Tag>
           <span
-            v-if="run.expires_at"
+            v-if="run?.expires_at"
             class="text-center text-xs text-muted-foreground"
           >
             {{

@@ -3,7 +3,7 @@ import type { TableColumnsType, TableProps } from 'ant-design-vue';
 
 import type { BatchLink, QrDelivery, QrPurpose } from '#/api/core/qr';
 
-import { computed, onDeactivated, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, onDeactivated, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
@@ -144,6 +144,9 @@ const { data, error, loading, reload } = useCatalogLoad(
       signal,
     ),
 );
+onActivated(() => {
+  if (data.value) reload();
+});
 const columns = computed<TableColumnsType<BatchLink>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 98 },
   { title: $t('qr.modelColor'), key: 'identity', width: 140 },
@@ -470,7 +473,10 @@ async function submitExport() {
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'identity'">
             <div class="font-medium">{{ record.product_label }}</div>
-            <div class="text-xs text-muted-foreground">
+            <div
+              v-if="record.color_label"
+              class="text-xs text-muted-foreground"
+            >
               {{ record.color_label }}
             </div>
           </template>
@@ -666,10 +672,18 @@ async function submitExport() {
         class="max-h-64 space-y-2 overflow-y-auto rounded-md border border-border p-3"
       >
         <li v-for="row in exportRows" :key="row.batch_id" class="text-sm">
-          <span class="font-medium"
-            >{{ row.brand_name }} · {{ row.product_label }} ·
-            {{ row.color_label }} · {{ row.batch_code }}</span
-          >
+          <span class="font-medium">
+            {{
+              [
+                row.brand_name,
+                row.product_label,
+                row.color_label,
+                row.batch_code,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            }}
+          </span>
           <div class="break-all text-xs text-muted-foreground">
             {{
               exportPurpose === 'preprint'

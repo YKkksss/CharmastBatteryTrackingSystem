@@ -58,7 +58,10 @@ export const batchIntakeApi = {
         dataset: 'batches',
         format: 'form',
         mode: 'create_drafts',
-        rows,
+        rows: rows.map(({ color_key, ...row }) => ({
+          ...row,
+          color_key: color_key.trim() || undefined,
+        })),
         schema_version: 'v1',
       },
       { headers: { 'Idempotency-Key': key } },

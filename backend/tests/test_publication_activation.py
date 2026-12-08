@@ -199,7 +199,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                     wrong = public.get(route.path + "?brand=charmast", headers={"Host": other_route.host})
                     assert wrong.status_code == 404 and wrong.headers["cache-control"] == "no-store"
                     assert public.get("/objects/" + sha256(first_pdf).hexdigest(), headers={"Host": route.host}).status_code == 404
-                    reserved = f"/battery-info/{route.parts()[0]}/{uuid4().hex[:12]}"
+                    reserved = f"/battery-info/{uuid4().hex[:12]}/{uuid4().hex[:12]}"
                     reserved_static = root / "charmast" / reserved.lstrip("/")
                     reserved_static.mkdir(parents=True)
                     (reserved_static / "index.html").write_text("Inactive managed batch", encoding="utf-8")
@@ -317,9 +317,9 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             )
             model_path = f"{BRANDS}/{other_brand['id']}/models/{model['id']}"
             colour_routes = []
-            for label in ("Yellow", "Black"):
+            for label, code in (("Yellow", "0001"), ("Black", "0002")):
                 variant = await create(client, f"{model_path}/variants", color_name=label, color_key=label.lower())
-                batch, batch_path = await publication_batch(client, other_brand, variant, "0001", basic={
+                batch, batch_path = await publication_batch(client, other_brand, variant, code, basic={
                     "product_name": "Rechargeable lithium-ion battery pack", "battery_category": "Portable battery",
                     "rated_capacity": "5.0 Ah", "rated_voltage": "7.4 V", "nominal_energy": "37 Wh",
                 })
@@ -335,7 +335,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                 image_path = read_page(colour_route, f"<dt>Colour</dt><dd>{label}</dd>")
                 html = (current_release(root, colour_route) / "index.html").read_text(encoding="utf-8")
                 assert "<dt>Brand model</dt><dd>PB100</dd>" in html
-                assert "<dt>Batch number</dt><dd>0001</dd>" in html
+                assert f"<dt>Batch number</dt><dd>{code}</dd>" in html
                 assert f'download="{label} product photo.png"' in html
                 if origin := environ.get("PBDMPS_TEST_PUBLIC_ORIGIN"):
                     with httpx.Client(base_url=origin, trust_env=False) as public:
@@ -345,7 +345,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                         changed_host = public.get(image_path, headers={"Host": route.host})
                         assert changed_host.status_code == 404
             yellow, black = colour_routes
-            assert yellow.parts()[0] != black.parts()[0]
+            assert yellow.parts()[0] == black.parts()[0]
             assert yellow.parts()[1] != black.parts()[1]
 
     run(check())

@@ -26,6 +26,13 @@ def qr_symbol(url: str) -> segno.QRCode:
     except segno.DataOverflowError:
         return segno.make_qr(url, error=QR_ERROR_LEVEL, encoding="utf-8")
 
+def qr_fits(url: str) -> bool:
+    try:
+        qr_symbol(url)
+    except segno.DataOverflowError:
+        return False
+    return True
+
 
 def encode_qr(url: str) -> dict[str, bytes]:
     qr = qr_symbol(url)

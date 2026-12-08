@@ -154,7 +154,7 @@ async def collect_preview(
     required_languages = settings.emergency_publication_languages.get(profile["code"], ())
     locale = draft["source_locale"]
     blockers = []
-    if any(target[key] != "active" for key in ("brand_status", "model_status", "variant_status", "batch_status")):
+    if any(target[key] != "active" for key in ("brand_status", "model_status", "batch_status")):
         blockers.append({"code": "INACTIVE_BATCH"})
     if batch["usage_class"] != "production":
         blockers.append({"code": "TEST_BATCH"})
@@ -166,7 +166,7 @@ async def collect_preview(
         or not production_host(domain["host"])
     ):
         blockers.append({"code": "DOMAIN_NOT_VERIFIED"})
-    if not theme["public_name"] or not all(target[key] for key in ("product_label", "color_label", "batch_code")):
+    if not theme["public_name"] or not all(target[key] for key in ("product_label", "batch_code")):
         blockers.append({"code": "IDENTITY_REQUIRED"})
     if not basic_info:
         blockers.append({"code": "BASIC_INFO_REQUIRED"})

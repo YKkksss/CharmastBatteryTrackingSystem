@@ -80,6 +80,64 @@ class QueueDatabaseTest(unittest.TestCase):
             migrate(self.dsn)
         self.assertIsNone(self.connection.execute("SELECT to_regclass('public.pbdmps_migrations')").fetchone()[0])
 
+    def test_model_batch_identity_migration_preserves_old_routes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for migration in MIGRATIONS.glob("*.sql"):
+                if migration.name < "0027_":
+                    Path(directory, migration.name).write_bytes(migration.read_bytes())
+            migrate(self.dsn, Path(directory))
+
+        brand_id = self.connection.execute("SELECT id FROM public.brand_workspaces WHERE code = 'charmast'").fetchone()[0]
+        actor_id = self.connection.execute("""
+            INSERT INTO public.app_users (username, display_name, role, status)
+            VALUES ('old-operator', '迁移测试', 'admin', 'invited') RETURNING id
+        """).fetchone()[0]
+        model_id = self.connection.execute("""
+            INSERT INTO public.product_models (brand_id, model_key, factory_model, brand_model, updated_by)
+            VALUES (%s, 'sample', '', 'W2002P', %s) RETURNING id
+        """, (brand_id, actor_id)).fetchone()[0]
+        old_batches = {}
+        old_routes = {}
+        for color, month, preprint in (("黑色", "2026-12-01", False), ("白色", "2027-03-01", True)):
+            variant_id, color_slug = self.connection.execute("""
+                INSERT INTO public.model_variants (brand_id, model_id, color_key, color_name, updated_by)
+                VALUES (%s, %s, %s, %s, %s) RETURNING id, route_slug
+            """, (brand_id, model_id, month, color, actor_id)).fetchone()
+            batch_id, batch_slug = self.connection.execute("""
+                INSERT INTO public.production_batches
+                    (brand_id, variant_id, manufacture_month, usage_class, batch_code, normalized_batch_code, created_by, updated_by)
+                VALUES (%s, %s, %s, 'production', '0007', '0007', %s, %s) RETURNING id, route_slug
+            """, (brand_id, variant_id, month, actor_id, actor_id)).fetchone()
+            old_batches[batch_id] = (model_id, variant_id, batch_slug, not preprint)
+            old_routes[batch_id] = self.connection.execute("""
+                INSERT INTO public.batch_routes (brand_id, domain_id, host, batch_id, exact_path, issued_query, kind, preprinted_at)
+                SELECT brand_id, id, host, %s, %s, 'source=qr', 'primary', CASE WHEN %s THEN now() END
+                FROM public.brand_domains WHERE brand_id = %s
+                RETURNING id, host, exact_path, issued_query, preprinted_at
+            """, (batch_id, f"/battery-info/{color_slug}/{batch_slug}", preprint, brand_id)).fetchone()
+
+        migrate(self.dsn)
+        assert {batch_id: tuple(fields) for batch_id, *fields in self.connection.execute("""
+            SELECT id, model_id, variant_id, route_slug, legacy_model_duplicate
+            FROM public.production_batches WHERE model_id = %s
+        """, (model_id,))} == old_batches
+        assert {batch_id: tuple(fields) for batch_id, *fields in self.connection.execute("""
+            SELECT batch_id, id, host, exact_path, issued_query, preprinted_at FROM public.batch_routes
+        """)} == old_routes
+
+        insert = """
+            INSERT INTO public.production_batches
+                (brand_id, model_id, manufacture_month, usage_class, batch_code, normalized_batch_code, created_by, updated_by)
+            VALUES (%s, %s, '2027-08-01', 'test', %s, %s, %s, %s)
+            RETURNING variant_id, route_slug, legacy_model_duplicate
+        """
+        with self.assertRaises(psycopg.errors.UniqueViolation) as duplicate:
+            self.connection.execute(insert, (brand_id, model_id, "0007", "0007", actor_id, actor_id))
+        assert duplicate.exception.diag.constraint_name == "production_batches_identity_idx"
+        assert self.connection.execute(
+            insert, (brand_id, model_id, "0008", "0008", actor_id, actor_id),
+        ).fetchone() == (None, None, False)
+
     def test_brand_seed_preserves_existing_workspace_and_initializes_six_brands(self):
         initial_migrations = [
             MIGRATIONS / name for name in (
