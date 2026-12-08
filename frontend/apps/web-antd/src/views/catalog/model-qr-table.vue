@@ -39,8 +39,12 @@ const { administrator: isAdmin, allows } = useStaffPermissions();
 const canCreate = computed(() => props.canEdit && allows('model.qr.create'));
 const canEditPage = computed(() => props.canEdit && allows('model.qr.edit'));
 const canSubmit = computed(() => props.canEdit && allows('model.qr.submit'));
+const canOpenEditor = computed(
+  () => canEditPage.value || canSubmit.value || (props.canEdit && isAdmin.value),
+);
 const reviewReason = ref('');
 const editor = useTemplateRef('editor');
+const editRecord = shallowRef<ModelQr>();
 const previewId = ref<string>();
 const previewRecord = shallowRef<ModelQr>();
 const page = ref(1);
@@ -61,8 +65,23 @@ const {
 } = useCatalogLoad(listKey, ([brand, model, current, size], signal) =>
   modelQrApi.list(brand, model, current, size, signal),
 );
-const { error, idempotencyKey, persist, reset, saving, stale } =
+const { error, idempotencyKey, persist, reset, saving } =
   useCatalogEditor();
+const {
+  error: editError,
+  persist: persistEdit,
+  reset: resetEdit,
+  saving: editSaving,
+  stale: editStale,
+} = useCatalogEditor();
+watch(data, (result) => {
+  const item = result?.items.find(({ id }) => id === editRecord.value?.id);
+  if (item) editRecord.value = item;
+});
+const reviewPending = computed(() => editRecord.value?.review_status === 'pending');
+const editReadonly = computed(
+  () => !canEditPage.value || reviewPending.value || editRecord.value?.status === 'publishing',
+);
 const preview = useCatalogLoad(previewId, async (id, signal) => {
   const [image, page] = await Promise.allSettled([
     modelQrApi.image(props.brandId, props.modelId, id, signal),
@@ -120,7 +139,6 @@ async function newQr() {
 }
 
 function openPreview(qr: ModelQr) {
-  reviewReason.value = '';
   previewRecord.value = qr;
   previewId.value = qr.id;
 }
@@ -137,6 +155,9 @@ function refresh() {
 
 function editPage(qr: ModelQr) {
   closePreview();
+  resetEdit();
+  reviewReason.value = '';
+  editRecord.value = qr;
   editor.value?.open({
     brandCode: props.brandCode,
     brandId: props.brandId,
@@ -148,44 +169,69 @@ function editPage(qr: ModelQr) {
   });
 }
 
-async function publish(qr: ModelQr) {
-  await persist(
-    () => modelQrApi.publish(props.brandId, props.modelId, qr),
-    (updated) => {
-      previewRecord.value = updated;
-      reload();
-    },
+function updatedEditRecord(qr: ModelQr) {
+  editRecord.value = qr;
+  reload();
+}
+
+function refreshEditor() {
+  resetEdit();
+  reload();
+  void editor.value?.reload();
+}
+
+function editActionDisabled(blocked: boolean, version: number) {
+  const qr = editRecord.value;
+  return (
+    !qr ||
+    blocked ||
+    !version ||
+    qr.version > version ||
+    editSaving.value ||
+    editStale.value ||
+    qr.status === 'publishing'
   );
 }
 
-async function submit(qr: ModelQr) {
-  await persist(
-    () => modelQrApi.submit(props.brandId, props.modelId, qr),
-    (updated) => {
-      previewRecord.value = updated;
-      reload();
-    },
+async function publish(version: number) {
+  const qr = editRecord.value;
+  if (!qr) return;
+  await persistEdit(
+    () => modelQrApi.publish(props.brandId, props.modelId, { ...qr, version }),
+    updatedEditRecord,
   );
 }
 
-async function decide(qr: ModelQr, decision: 'approve' | 'return') {
+async function submit(version: number) {
+  const qr = editRecord.value;
+  if (!qr) return;
+  await persistEdit(
+    () => modelQrApi.submit(props.brandId, props.modelId, { ...qr, version }),
+    updatedEditRecord,
+  );
+}
+
+async function decide(version: number, decision: 'approve' | 'return') {
+  const qr = editRecord.value;
   const reason = reviewReason.value.trim();
-  if (decision === 'return' && !reason) return;
-  await persist(
-    () => modelQrApi.decide(props.brandId, props.modelId, qr, decision, reason),
+  if (!qr || (decision === 'return' && !reason)) return;
+  await persistEdit(
+    () => modelQrApi.decide(props.brandId, props.modelId, { ...qr, version }, decision, reason),
     (updated) => {
       reviewReason.value = '';
-      previewRecord.value = updated;
-      reload();
+      updatedEditRecord(updated);
     },
   );
 }
 
-async function remove(qr: ModelQr) {
-  await persist(
-    () => modelQrApi.remove(props.brandId, props.modelId, qr),
+async function remove(version: number) {
+  const qr = editRecord.value;
+  if (!qr) return;
+  await persistEdit(
+    () => modelQrApi.remove(props.brandId, props.modelId, { ...qr, version }),
     () => {
-      closePreview();
+      void editor.value?.close();
+      editRecord.value = undefined;
       if (data.value?.items.length === 1 && page.value > 1) page.value--;
       else reload();
     },
@@ -261,14 +307,10 @@ function paginate(current: number, size: number) {
             {{ $t('content-editor.preview') }}
           </Button>
           <Button
-            v-if="canEditPage"
+            v-if="canOpenEditor"
             type="link"
             size="small"
             class="!p-0"
-            :disabled="
-              record.status === 'publishing' ||
-              record.review_status === 'pending'
-            "
             @click="editPage(record as ModelQr)"
           >
             <template #icon><SquarePen class="size-4" /></template>
@@ -290,9 +332,6 @@ function paginate(current: number, size: number) {
     :open="!!previewId"
     :title="$t('content-editor.preview')"
     :width="940"
-    :closable="!saving"
-    :keyboard="!saving"
-    :mask-closable="!saving"
     :z-index="1080"
     centered
     @cancel="closePreview"
@@ -334,27 +373,10 @@ function paginate(current: number, size: number) {
         </div>
       </div>
       <Alert
-        v-if="
-          error ||
-          preview.error.value ||
-          preview.data.value?.error ||
-          selected.error
-        "
+        v-if="preview.error.value || preview.data.value?.error"
         class="mb-3"
-        :message="
-          error ||
-          preview.error.value ||
-          preview.data.value?.error ||
-          selected.error
-        "
+        :message="preview.error.value || preview.data.value?.error"
         type="error"
-        show-icon
-      />
-      <Alert
-        v-if="selected.review_status === 'returned' && selected.review_reason"
-        class="mb-3"
-        :message="selected.review_reason"
-        type="warning"
         show-icon
       />
       <iframe
@@ -364,105 +386,101 @@ function paginate(current: number, size: number) {
         :srcdoc="preview.data.value.html"
         :title="$t('content-editor.preview')"
       ></iframe>
-      <Input.TextArea
-        v-if="
-          selected.review_required &&
-          selected.review_status === 'pending' &&
-          selected.can_decide &&
-          isAdmin
-        "
-        v-model:value="reviewReason"
-        class="mt-2"
-        :aria-label="$t('model-qr.reviewReason')"
-        :placeholder="$t('model-qr.reviewReason')"
-        :maxlength="500"
-        :rows="2"
-      />
     </template>
     <template #footer>
-      <template v-if="selected && canEdit">
-        <Popconfirm
-          v-if="isAdmin"
-          :title="$t('model-qr.deleteConfirm')"
-          :disabled="
-            saving ||
-            stale ||
-            selected.status === 'publishing' ||
-            selected.review_status === 'pending'
-          "
-          @confirm="remove(selected)"
-        >
-          <Button
-            :disabled="
-              saving ||
-              stale ||
-              selected.status === 'publishing' ||
-              selected.review_status === 'pending'
-            "
-            danger
-          >
-            {{ $t('catalog.deleteModel') }}
-          </Button>
-        </Popconfirm>
-        <Popconfirm
-          v-if="isAdmin && !selected.review_required"
-          :title="$t('model-qr.publishConfirm')"
-          :disabled="saving || stale || selected.status === 'publishing'"
-          @confirm="publish(selected)"
-        >
-          <Button
-            :disabled="saving || stale || selected.status === 'publishing'"
-            type="primary"
-          >
-            {{ $t('model-qr.publish') }}
-          </Button>
-        </Popconfirm>
-        <Button
-          v-if="
-            selected.review_required &&
-            canSubmit &&
-            selected.review_status !== 'pending'
-          "
-          :disabled="
-            saving ||
-            stale ||
-            selected.status === 'publishing' ||
-            !selected.unpublished_changes
-          "
-          type="primary"
-          @click="submit(selected)"
-        >
-          {{ $t('model-qr.submitReview') }}
-        </Button>
-        <template
-          v-if="
-            selected.review_required &&
-            selected.review_status === 'pending' &&
-            selected.can_decide &&
-            isAdmin
-          "
-        >
-          <Button
-            :disabled="saving || stale || !reviewReason.trim()"
-            danger
-            @click="decide(selected, 'return')"
-          >
-            {{ $t('model-qr.returnReview') }}
-          </Button>
-          <Button
-            :disabled="saving || stale"
-            type="primary"
-            @click="decide(selected, 'approve')"
-          >
-            {{ $t('model-qr.approveReview') }}
-          </Button>
-        </template>
-      </template>
-      <Button v-if="stale" @click="refresh">{{ $t('catalog.reload') }}</Button>
-      <Button :disabled="saving" @click="closePreview">
+      <Button @click="closePreview">
         {{ $t('catalog.closeDetails') }}
       </Button>
     </template>
   </Modal>
-  <ContentEditorDrawer ref="editor" @saved="reload" />
+  <ContentEditorDrawer
+    ref="editor"
+    :qr-busy="editSaving"
+    :qr-readonly="editReadonly"
+    :qr-review-pending="reviewPending"
+    @saved="reload"
+  >
+    <template #qr-actions="{ version, blocked }">
+      <template v-if="editRecord && canEdit">
+        <Alert
+          v-if="editError || editRecord.error"
+          :message="editError || editRecord.error"
+          type="error"
+          show-icon
+        />
+        <Alert
+          v-if="editRecord.review_status === 'returned' && editRecord.review_reason"
+          :message="editRecord.review_reason"
+          type="warning"
+          show-icon
+        />
+        <Input.TextArea
+          v-if="reviewPending && editRecord.can_decide && isAdmin"
+          v-model:value="reviewReason"
+          :aria-label="$t('model-qr.reviewReason')"
+          :placeholder="$t('model-qr.reviewReason')"
+          :maxlength="500"
+          :rows="2"
+        />
+        <div class="flex flex-wrap items-center gap-2">
+          <Popconfirm
+            v-if="isAdmin && !reviewPending"
+            :title="$t('model-qr.deleteConfirm')"
+            :disabled="editActionDisabled(blocked, version)"
+            @confirm="remove(version)"
+          >
+            <Button :disabled="editActionDisabled(blocked, version)" danger>
+              {{ $t('catalog.deleteModel') }}
+            </Button>
+          </Popconfirm>
+          <Popconfirm
+            v-if="isAdmin && !editRecord.review_required"
+            :title="$t('model-qr.publishConfirm')"
+            :disabled="editActionDisabled(blocked, version)"
+            @confirm="publish(version)"
+          >
+            <Button
+              :disabled="editActionDisabled(blocked, version)"
+              type="primary"
+            >
+              {{ $t('model-qr.publish') }}
+            </Button>
+          </Popconfirm>
+          <Button
+            v-if="editRecord.review_required && canSubmit && !reviewPending"
+            :disabled="
+              editActionDisabled(blocked, version) ||
+              (!editRecord.unpublished_changes && version === editRecord.version)
+            "
+            type="primary"
+            @click="submit(version)"
+          >
+            {{ $t('model-qr.submitReview') }}
+          </Button>
+          <template v-if="reviewPending && editRecord.can_decide && isAdmin">
+            <Button
+              :disabled="editActionDisabled(blocked, version) || !reviewReason.trim()"
+              danger
+              @click="decide(version, 'return')"
+            >
+              {{ $t('model-qr.returnReview') }}
+            </Button>
+            <Button
+              :disabled="editActionDisabled(blocked, version)"
+              type="primary"
+              @click="decide(version, 'approve')"
+            >
+              {{ $t('model-qr.approveReview') }}
+            </Button>
+          </template>
+          <Button
+            v-if="editStale || editRecord.version > version"
+            @click="refreshEditor"
+          >
+            {{ $t('catalog.reload') }}
+          </Button>
+        </div>
+      </template>
+    </template>
+  </ContentEditorDrawer>
 </template>

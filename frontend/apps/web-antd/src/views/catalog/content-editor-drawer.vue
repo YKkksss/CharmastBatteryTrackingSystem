@@ -91,7 +91,12 @@ type Target = TargetBrand &
     | { id?: string; mode: 'template' }
   );
 
-const props = defineProps<{ embedded?: boolean }>();
+const props = defineProps<{
+  embedded?: boolean;
+  qrBusy?: boolean;
+  qrReviewPending?: boolean;
+  qrReadonly?: boolean;
+}>();
 const emit = defineEmits<{ saved: [] }>();
 const router = useRouter();
 const { locale } = useI18n();
@@ -230,6 +235,7 @@ const canEditContent = computed(() => {
   if (!record) return false;
   if (record.mode === 'model') return allows('model.content.edit');
   if (record.mode === 'batch') return allows('batch.content.edit');
+  if (record.mode === 'qr') return allows('model.qr.edit');
   return allows(
     record.id || template.value?.id ? 'template.edit' : 'template.create',
   );
@@ -246,12 +252,13 @@ const changed = computed(() =>
 const readOnly = computed(() =>
   Boolean(
     target.value?.readonly ||
+    (target.value?.mode === 'qr' && props.qrReadonly) ||
     model.value?.status === 'archived' ||
     (!canEditContent.value && !canEditIdentity.value),
   ),
 );
 const editorDisabled = computed(() =>
-  Boolean(readOnly.value || saving.value || stale.value),
+  Boolean(readOnly.value || saving.value || stale.value || props.qrBusy),
 );
 const contentDisabled = computed(
   () => editorDisabled.value || !canEditContent.value,
@@ -339,13 +346,13 @@ const sectionMoveActions = computed(() => {
 
 const dismissOutside = useDialogDismiss({
   isDirty: () => changed.value,
-  isBusy: () => saving.value,
+  isBusy: () => saving.value || !!props.qrBusy,
   close: closeWithoutDiscard,
 });
 
 const [Drawer, api] = useVbenDrawer({
   onBeforeClose() {
-    if (saving.value) return false;
+    if (saving.value || props.qrBusy) return false;
     if (!changed.value || bypassDiscard) return true;
     return confirmDiscard();
   },
@@ -434,7 +441,14 @@ watch(resources.data, (value) => {
 });
 
 watch(
-  [target, previewSignature, previewRefresh, previewModelIdentity, model],
+  [
+    target,
+    previewSignature,
+    previewRefresh,
+    previewModelIdentity,
+    model,
+    () => props.qrReviewPending,
+  ],
   ([record], _previous, onCleanup) => {
     const input = payload.value;
     if (!record || !input) return;
@@ -445,13 +459,20 @@ watch(
       try {
         let result: { html: string };
         if (record.mode === 'qr') {
-          result = await modelQrApi.preview(
-            record.brandId,
-            record.modelId,
-            record.id,
-            input,
-            controller.signal,
-          );
+          result = props.qrReviewPending
+            ? await modelQrApi.savedPreview(
+                record.brandId,
+                record.modelId,
+                record.id,
+                controller.signal,
+              )
+            : await modelQrApi.preview(
+                record.brandId,
+                record.modelId,
+                record.id,
+                input,
+                controller.signal,
+              );
         } else if (record.mode === 'model') {
           result = await contentApi.previewModel(
             record.brandId,
@@ -771,6 +792,7 @@ defineExpose({
   busy: saving,
   changed,
   clear,
+  close: closeWithoutDiscard,
   confirmDiscard,
   open,
   reload: loadLatest,
@@ -848,6 +870,12 @@ defineExpose({
             v-if="target.mode === 'model'"
             name="model-source"
             :has-saved-content="hasSavedModelContent"
+          ></slot>
+          <slot
+            v-if="target.mode === 'qr'"
+            name="qr-actions"
+            :version="version"
+            :blocked="changed || saving || stale || resources.loading.value"
           ></slot>
           <Form
             v-if="target.mode === 'template'"
