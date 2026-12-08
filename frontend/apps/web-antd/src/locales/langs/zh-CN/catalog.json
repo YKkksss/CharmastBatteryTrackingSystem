@@ -26,6 +26,7 @@
   "batchDetailDescription": "核对批次身份、当前工作稿与公开状态。",
   "batchDescription": "按品牌、型号及制造年月筛选实际批次。",
   "batchIdentity": "批次身份",
+  "batchManagement": "批次管理",
   "batchMonth": "制造年月",
   "batchOwner": "负责人",
   "batchRequired": "请选择型号、颜色、制造年月及用途，并填写有效批号。",

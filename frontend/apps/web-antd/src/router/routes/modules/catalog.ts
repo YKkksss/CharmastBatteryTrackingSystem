@@ -38,6 +38,7 @@ const routes: RouteRecordRaw[] = [
     meta: {
       authority: ['page.batches'],
       fullPathKey: false,
+      hideInMenu: true,
       icon: 'lucide:layers-3',
       order: 21,
       title: $t('catalog.batches'),

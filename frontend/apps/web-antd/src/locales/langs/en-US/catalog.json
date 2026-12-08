@@ -26,6 +26,7 @@
   "batchDetailDescription": "Review the batch identity, working draft, and public status.",
   "batchDescription": "Filter actual batches by brand, model, and manufacturing month.",
   "batchIdentity": "Batch identity",
+  "batchManagement": "Batch management",
   "batchMonth": "Manufacturing month",
   "batchOwner": "Owner",
   "batchRequired": "Choose the model, color, manufacturing month, and usage, and enter a valid batch code.",
