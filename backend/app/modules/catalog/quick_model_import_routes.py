@@ -4,7 +4,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Request
-from pydantic import Field, StrictBool, StringConstraints, ValidationError
+from pydantic import Field, StrictBool, StringConstraints, ValidationError, model_validator
 
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
@@ -12,7 +12,7 @@ from app.modules.catalog.brand_support import brand_connection, lock_brand_admin
 from app.modules.catalog.entry_repository import lock_actor, store_catalog_create_request
 from app.modules.catalog.entry_schemas import EntryInput, EntryText, ModelCreate
 from app.modules.catalog.identity import production_host
-from app.modules.catalog.model_import_parser import key_text
+from app.modules.catalog.model_import_parser import MAX_SHEET_ROWS, key_text, quick_import_cells
 from app.modules.catalog.model_import_routes import (
     MAX_ITEMS, Staff, active_import_brands, import_replay, read_import_catalog, read_selection,
     read_workbooks, require_valid_import, resolve_import_brand, save_import_model,
@@ -28,14 +28,28 @@ router = APIRouter(prefix="/api/v1", tags=["快速建档"])
 class QuickModelImportItem(EntryInput):
     filename: Annotated[str, StringConstraints(min_length=1, max_length=255)]
     sheet: Annotated[str, StringConstraints(min_length=1, max_length=128)]
-    column: Annotated[str, StringConstraints(pattern=r"^(?:[B-Z]|[A-Z]{2,3})$")]
+    column: Annotated[str, StringConstraints(pattern=r"^(?:[B-Z]|[A-Z]{2,3})$")] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    row: Annotated[int, Field(strict=True, ge=2, le=MAX_SHEET_ROWS)] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     brand_hint: EntryText
     brand_model: EntryText
     brand_id: UUID
     generate_qr: StrictBool
 
+    @model_validator(mode="after")
+    def require_one_location(self):
+        if (self.row is None) == (self.column is None):
+            raise ValueError("请提供一项 Excel 行号或列号。")
+        return self
+
     def source(self) -> dict:
-        return {key: getattr(self, key) for key in ("filename", "sheet", "column")}
+        source = {"filename": self.filename, "sheet": self.sheet}
+        if self.row is not None:
+            return {**source, "row": self.row}
+        return {**source, "column": self.column}
 
 
 class QuickModelImportSelection(EntryInput):
@@ -49,20 +63,20 @@ async def validate_quick_import(connection, rows: list[dict], session: StaffSess
     accepted = {}
     for index, row in enumerate(rows):
         expected_brand_id = row.get("brand_id")
-        column = row["column"]
+        brand_cell, model_cell, _ = quick_import_cells(row)
         hint = row["brand_hint"]
         brand_id = None
         errors = row.setdefault("errors", [])
         row.update(skipped_duplicate=False, planned_qr_count=0, existing_model_id=None)
         if hint:
             if len(hint) > 120:
-                errors.append(f"{column}1 品牌须为 1 至 120 位有效文字。")
+                errors.append(f"{brand_cell} 品牌须为 1 至 120 位有效文字。")
             else:
-                brand_id, _, error = resolve_import_brand(brands, hint, None, cell=f"{column}1")
+                brand_id, _, error = resolve_import_brand(brands, hint, None, cell=f"{brand_cell}")
                 if error:
                     errors.append(error)
         if expected_brand_id is not None and brand_id != expected_brand_id:
-            errors.append(f"{column}1 品牌归属已变更，请重新预检。")
+            errors.append(f"{brand_cell} 品牌归属已变更，请重新预检。")
         elif brand_id is not None:
             row.update(brand_id=brand_id, brand_name=brands.labels[brand_id])
             if row["brand_model"]:
@@ -76,7 +90,7 @@ async def validate_quick_import(connection, rows: list[dict], session: StaffSess
             try:
                 accepted[index] = ModelCreate(brand_model=row["brand_model"])
             except ValidationError:
-                errors.append(f"{column}2 品牌型号须为 1 至 120 位有效文字。")
+                errors.append(f"{model_cell} 品牌型号须为 1 至 120 位有效文字。")
     required = set()
     for brand_id, indexes in grouped.items():
         catalog = await read_import_catalog(
@@ -86,17 +100,18 @@ async def validate_quick_import(connection, rows: list[dict], session: StaffSess
         for index in indexes:
             row = rows[index]
             errors = row["errors"]
+            _, model_cell, choice_cell = quick_import_cells(row)
             matches = catalog.models.get(key_text(row["brand_model"]), [])
             existing_id = None
             if len(matches) > 1:
-                errors.append(f"{row['column']}2 匹配到多个型号，无法确定归属。")
+                errors.append(f"{model_cell} 匹配到多个型号，无法确定归属。")
             elif matches:
                 existing_id, _, state = matches[0]
                 if row["generate_qr"] and state != "active":
-                    errors.append(f"{row['column']}2 型号已归档，不能生成二维码。")
+                    errors.append(f"{model_cell} 型号已归档，不能生成二维码。")
             row["existing_model_id"] = existing_id
             if row["generate_qr"] and (domain is None or not production_host(domain[1])):
-                errors.append("请先为品牌登记正式扫码子域名。")
+                errors.append(f"{choice_cell} 请先为品牌登记正式扫码子域名。")
             if not errors and index in accepted:
                 try:
                     permissions = await quick_write_permissions(session, row["generate_qr"])
