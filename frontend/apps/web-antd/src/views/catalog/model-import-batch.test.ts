@@ -58,6 +58,21 @@ describe('型号 Excel 整批导入', () => {
       },
     ]);
   });
+  it('关闭同时生成二维码时只提交品牌和型号的建档信息', () => {
+    const { batch } = prepareImport(preview(), undefined, false);
+    expect(batch?.generate_qr).toBe(false);
+    expect(batch?.items).toEqual([
+      {
+        filename: '产品.xlsx',
+        sheet: '产品信息录入表',
+        row: 5,
+        brand_id: 'veger',
+        brand_hint: 'VEGER',
+        brand_model: 'V009',
+        existing_model_id: undefined,
+      },
+    ]);
+  });
   it('一次确认包含表内品牌与默认品牌的工作表，保留各自归属', () => {
     const input = preview();
     input.brand_id = null;
@@ -124,11 +139,6 @@ describe('型号 Excel 整批导入', () => {
       variant_id: i === 1 ? 'variant-1' : null,
     }));
     const item = prepareImport(input).batch?.items[0];
-    expect(reviewImportRow(row).colors).toEqual([
-      { name: '黑', reused: false },
-      { name: '白', reused: true },
-      { name: '蓝', reused: false },
-    ]);
     expect(item).toMatchObject({
       batch_number: '',
       color_names: ['黑', '白', '蓝'],

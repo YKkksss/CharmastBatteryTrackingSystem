@@ -14,17 +14,20 @@ interface ModelImportSource {
   sheet: string;
 }
 
-export interface ModelImportInput extends ModelImportSource {
-  basic_info: BatchBasicInfo;
-  batch_number: string;
+interface ModelImportIdentity extends ModelImportSource {
   brand_hint?: null | string;
   brand_model: string;
+  existing_model_id?: null | string;
+}
+
+export interface ModelImportInput extends ModelImportIdentity {
+  basic_info: BatchBasicInfo;
+  batch_number: string;
   color_matches?: { name: string; variant_id: null | string }[];
   color_names: string[];
   content: Omit<Partial<ProductContent>, 'sections'> & {
     sections?: Record<string, Partial<ContentSection>>;
   };
-  existing_model_id?: null | string;
   factory_model: string;
   locale: 'en' | 'zh-CN';
   manufacture_month: string;
@@ -42,6 +45,7 @@ export interface ModelImportPreviewRow extends ModelImportInput {
   brand_source?: 'fallback' | 'workbook' | null;
   errors: string[];
   planned_batch_count?: number;
+  planned_qr_count?: number;
   review_fields?: { cell: string; label: string; value: string }[];
   warnings: string[];
 }
@@ -60,16 +64,22 @@ export interface ModelImportPreview {
 
 export interface ModelImportSelection {
   fallback_brand_id?: string;
-  items: (ModelImportInput & { brand_id: string })[];
+  generate_qr: boolean;
+  items: (ModelImportIdentity &
+    Partial<ModelImportInput> & { brand_id: string })[];
 }
 
-interface ModelImportResult {
+export interface ModelImportResult {
+  created_qrs: number;
   items: (ModelImportSource & {
     batch_ids: string[];
     brand_id: string;
     brand_model: string;
     factory_model: string;
     model_id: string;
+    qr_id?: null | string;
+    qr_token?: null | string;
+    qr_url?: null | string;
     reused_model: boolean;
   })[];
   total: number;
@@ -79,9 +89,15 @@ const importPath = (brandId: string) =>
   `/brands/${encodeURIComponent(brandId)}/models/import`;
 
 export const modelImportApi = {
-  preview(files: File[], signal: AbortSignal, fallbackBrandId?: string) {
+  preview(
+    files: File[],
+    signal: AbortSignal,
+    generateQr: boolean,
+    fallbackBrandId?: string,
+  ) {
     const form = new FormData();
     for (const file of files) form.append('files', file);
+    form.append('generate_qr', String(generateQr));
     if (fallbackBrandId) form.append('fallback_brand_id', fallbackBrandId);
     return requestClient.post<ModelImportPreview>(
       '/models/import-preview',

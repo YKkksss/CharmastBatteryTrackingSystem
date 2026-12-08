@@ -11,17 +11,26 @@ import { $t } from '#/locales';
 
 import { useCatalogLoad } from './catalog-state';
 
-const selected = shallowRef<{ brandId: string; modelId: string; qr: ModelQr }>();
+type PreviewQr = Pick<ModelQr, 'id' | 'token' | 'url'> &
+  Partial<Pick<ModelQr, 'image_url' | 'published_at'>>;
+
+const selected = shallowRef<{
+  brandId: string;
+  modelId: string;
+  qr: PreviewQr;
+}>();
 const preview = useCatalogLoad(selected, ({ brandId, modelId, qr }, signal) =>
   modelQrApi.savedPreview(brandId, modelId, qr.id, signal),
 );
 const image = computed(() => {
   const row = selected.value;
-  return row?.qr.image_url ||
-    (row && modelQrApi.thumbnail(row.brandId, row.modelId, row.qr.id));
+  return (
+    row?.qr.image_url ||
+    (row && modelQrApi.thumbnail(row.brandId, row.modelId, row.qr.id))
+  );
 });
 
-function open(brandId: string, modelId: string, qr: ModelQr) {
+function open(brandId: string, modelId: string, qr: PreviewQr) {
   selected.value = { brandId, modelId, qr };
 }
 
@@ -58,7 +67,14 @@ defineExpose({ open });
             type="link"
             size="small"
             class="!p-0"
-            :href="modelQrApi.download(selected.brandId, selected.modelId, selected.qr.id, format)"
+            :href="
+              modelQrApi.download(
+                selected.brandId,
+                selected.modelId,
+                selected.qr.id,
+                format,
+              )
+            "
             :download="`qr-${selected.qr.token}.${format}`"
           >
             <template #icon><Download class="size-4" /></template>

@@ -3,9 +3,19 @@ import type { UploadProps } from 'ant-design-vue';
 
 import type { ImportProblem } from './model-import-batch';
 
-import type { ModelImportPreview } from '#/api/core/model-import';
+import type {
+  ModelImportPreview,
+  ModelImportResult,
+} from '#/api/core/model-import';
 
-import { computed, nextTick, ref, shallowRef, watch } from 'vue';
+import {
+  computed,
+  nextTick,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from 'vue';
 
 import {
   BookOpenText,
@@ -22,6 +32,7 @@ import {
 import {
   Alert,
   Button,
+  Checkbox,
   message,
   Modal,
   Select,
@@ -38,6 +49,7 @@ import {
 import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
@@ -49,6 +61,7 @@ import {
 } from './model-import-batch';
 import ModelImportDetails from './model-import-details.vue';
 import ModelImportReview from './model-import-review.vue';
+import ModelQrPreview from './model-qr-preview.vue';
 
 defineProps<{ brandOptions: { label: string; value: string }[] }>();
 
@@ -58,7 +71,18 @@ const templateUrl = `${import.meta.env.BASE_URL}templates/${templateName}`;
 const opened = ref(false);
 const files = shallowRef<File[]>([]);
 const fallbackBrandId = ref<string>();
+const { allows } = useStaffPermissions();
+const canGenerateQr = computed(() => allows('model.qr.create'));
+const qrChoice = ref(true);
+const generateQr = computed({
+  get: () => canGenerateQr.value && qrChoice.value,
+  set: (checked: boolean) => {
+    qrChoice.value = checked;
+  },
+});
 const preview = shallowRef<ModelImportPreview>();
+const importedQrs = shallowRef<ModelImportResult['items']>([]);
+const qrPreview = useTemplateRef('qrPreview');
 const reviewPanel = ref<HTMLElement>();
 const conflicts = shallowRef<ImportProblem[]>([]);
 const showProblems = ref(false);
@@ -69,7 +93,9 @@ const failure = ref('');
 const retry = ref(0);
 const { idempotencyKey, reset } = useCatalogEditor();
 const prepared = computed(
-  () => preview.value && prepareImport(preview.value, fallbackBrandId.value),
+  () =>
+    preview.value &&
+    prepareImport(preview.value, fallbackBrandId.value, generateQr.value),
 );
 const localProblems = computed(() => {
   const problems: ImportProblem[] = [];
@@ -99,6 +125,7 @@ function close() {
   opened.value = false;
   files.value = [];
   fallbackBrandId.value = undefined;
+  qrChoice.value = true;
   showProblems.value = false;
   reset();
 }
@@ -123,8 +150,8 @@ function removeFile(index: number) {
 }
 
 watch(
-  [files, fallbackBrandId, retry],
-  ([current, selectedBrandId], _, onCleanup) => {
+  [files, fallbackBrandId, generateQr, retry],
+  ([current, selectedBrandId, withQr], _, onCleanup) => {
     preview.value = undefined;
     conflicts.value = [];
     failure.value = '';
@@ -145,6 +172,7 @@ watch(
         const result = await modelImportApi.preview(
           current,
           request.signal,
+          withQr,
           selectedBrandId,
         );
         if (request.signal.aborted) return;
@@ -185,20 +213,17 @@ async function submit() {
   failure.value = '';
   try {
     const result = await modelImportApi.save(batch, idempotencyKey(batch));
-    const batches = result.items.reduce(
-      (sum, item) => sum + item.batch_ids.length,
-      0,
-    );
     const reused = result.items.filter((item) => item.reused_model).length;
     message.success(
       $t('model-import.success', {
         created: result.total - reused,
         reused,
-        batches,
+        codes: result.created_qrs,
       }),
     );
     const importedBrands = new Set(result.items.map((item) => item.brand_id));
     close();
+    importedQrs.value = result.items.filter((item) => item.qr_id);
     emit(
       'imported',
       importedBrands.size === 1 ? result.items[0]?.brand_id : undefined,
@@ -214,6 +239,15 @@ async function submit() {
   } finally {
     saving.value = false;
   }
+}
+
+function previewImportedQr(row: ModelImportResult['items'][number]) {
+  if (!row.qr_id || !row.qr_token || !row.qr_url) return;
+  qrPreview.value?.open(row.brand_id, row.model_id, {
+    id: row.qr_id,
+    token: row.qr_token,
+    url: row.qr_url,
+  });
 }
 
 defineExpose({ open });
@@ -423,8 +457,11 @@ defineExpose({ open });
                     <Tag v-if="row.existing_model_id" color="blue" class="m-0">
                       {{ $t('model-import.reuseModel') }}
                     </Tag>
+                    <Tag v-if="row.planned_qr_count" color="green" class="m-0">
+                      {{ $t('model-import.plannedQr') }}
+                    </Tag>
                     <span
-                      v-if="row.factory_model"
+                      v-if="generateQr && row.factory_model"
                       class="font-normal text-muted-foreground"
                       >{{ $t('catalog.factoryModel') }}
                       {{ row.factory_model }}</span
@@ -446,21 +483,10 @@ defineExpose({ open });
                         {{ $t('model-import.defaultBrand') }}
                       </Tag>
                     </span>
-                    <span class="wrap-anywhere">
-                      <span class="me-1 text-muted-foreground">{{
-                        $t('catalog.batchCode')
-                      }}</span>
-                      {{ row.batch_number || '—' }}
-                    </span>
-                    <span>
-                      <span class="me-1 text-muted-foreground">{{
-                        $t('catalog.batchMonth')
-                      }}</span>
-                      {{ row.manufacture_month || '—' }}
-                    </span>
                   </div>
                 </div>
                 <Button
+                  v-if="generateQr"
                   class="shrink-0"
                   type="link"
                   size="small"
@@ -484,10 +510,7 @@ defineExpose({ open });
                   }}
                 </Button>
               </div>
-              <ModelImportReview
-                :row="row"
-                :ready="Boolean(prepared?.batch && !problems.length)"
-              />
+              <ModelImportReview :row="row" />
               <div
                 v-if="expanded === modelImportRowKey(row)"
                 class="grid gap-3 bg-muted/30 p-3"
@@ -501,28 +524,84 @@ defineExpose({ open });
     </div>
     <template #footer>
       <div
-        class="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4"
+        class="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4 text-start"
       >
-        <Button :disabled="saving" @click="dismiss">
-          <template #icon>
-            <X aria-hidden="true" class="size-4" />
-          </template>
-          {{ $t('catalog.cancel') }}
-        </Button>
-        <Button
-          type="primary"
-          :disabled="!prepared?.batch || problems.length > 0"
-          :loading="saving"
-          @click="submit"
-        >
-          <template #icon>
-            <Upload aria-hidden="true" class="size-4" />
-          </template>
-          {{ $t('model-import.confirm') }}
-        </Button>
+        <div class="min-w-0">
+          <Checkbox
+            v-model:checked="generateQr"
+            :disabled="saving || !canGenerateQr"
+            aria-describedby="model-import-generate-qr-help"
+          >
+            {{ $t('model-import.generateQr') }}
+          </Checkbox>
+          <p
+            id="model-import-generate-qr-help"
+            class="mb-0 mt-1 text-xs text-muted-foreground"
+          >
+            {{
+              $t(
+                generateQr
+                  ? 'model-import.generateQrHelp'
+                  : 'model-import.modelOnlyHelp',
+              )
+            }}
+          </p>
+        </div>
+        <div class="ms-auto flex flex-wrap justify-end gap-3">
+          <Button :disabled="saving" @click="dismiss">
+            <template #icon>
+              <X aria-hidden="true" class="size-4" />
+            </template>
+            {{ $t('catalog.cancel') }}
+          </Button>
+          <Button
+            type="primary"
+            :disabled="!prepared?.batch || problems.length > 0"
+            :loading="saving"
+            @click="submit"
+          >
+            <template #icon>
+              <Upload aria-hidden="true" class="size-4" />
+            </template>
+            {{ $t('model-import.confirm') }}
+          </Button>
+        </div>
       </div>
     </template>
   </Modal>
+  <Modal
+    :open="importedQrs.length > 0"
+    :title="$t('model-import.qrResultTitle')"
+    width="min(680px, calc(100vw - 32px))"
+    centered
+    @cancel="importedQrs = []"
+  >
+    <ul class="m-0 grid max-h-[50dvh] list-none gap-2 overflow-y-auto p-0">
+      <li
+        v-for="row in importedQrs"
+        :key="row.qr_id ?? modelImportRowKey(row)"
+        class="flex items-start justify-between gap-3 rounded-lg border border-border px-4 py-3"
+      >
+        <div class="grid min-w-0 gap-1 break-all">
+          <span class="font-medium">{{ row.brand_model }}</span>
+          <span class="text-xs text-muted-foreground"
+            >{{ row.filename }} / {{ row.sheet }}</span
+          >
+          <code class="text-xs">{{ row.qr_url }}</code>
+        </div>
+        <Button size="small" type="link" @click="previewImportedQr(row)">
+          <template #icon><Eye aria-hidden="true" class="size-4" /></template>
+          {{ $t('content-editor.preview') }}
+        </Button>
+      </li>
+    </ul>
+    <template #footer>
+      <Button type="primary" @click="importedQrs = []">
+        {{ $t('catalog.closeDetails') }}
+      </Button>
+    </template>
+  </Modal>
+  <ModelQrPreview ref="qrPreview" />
   <Modal
     v-model:open="showProblems"
     centered
