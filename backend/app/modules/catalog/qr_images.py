@@ -38,10 +38,14 @@ def encode_qr(url: str) -> dict[str, bytes]:
 
 
 @lru_cache(maxsize=512)
-def encode_qr_preview(url: str) -> str:
+def encode_qr_thumbnail(url: str) -> bytes:
     buffer = BytesIO()
     qr_symbol(url).save(buffer, kind="png", scale=4, border=QR_QUIET_ZONE, dark="#000", light="#fff")
-    return "data:image/png;base64," + b64encode(buffer.getvalue()).decode("ascii")
+    return buffer.getvalue()
+
+
+def encode_qr_preview(url: str) -> str:
+    return "data:image/png;base64," + b64encode(encode_qr_thumbnail(url)).decode("ascii")
 
 
 def verify_qr(file_format: str, image: bytes, expected_url: str) -> int:

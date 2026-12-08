@@ -1,19 +1,29 @@
 <script lang="ts" setup>
 import type { TableColumnsType, TableProps } from 'ant-design-vue';
 
-import type { BatchLink, QrDelivery, QrPurpose } from '#/api/core/qr';
+import type { GlobalModelQr, ModelQr } from '#/api/core/model-qr';
 
-import { computed, onDeactivated, ref, shallowRef, watch } from 'vue';
+import { computed, onActivated, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
-import { Copy, Download, Eraser, RotateCw, Search } from '@vben/icons';
-import { useClipboard, useEventListener } from '@vueuse/core';
+import {
+  Copy,
+  Download,
+  Eraser,
+  Plus,
+  RotateCw,
+  Search,
+  SquarePen,
+} from '@vben/icons';
+
+import { useClipboard } from '@vueuse/core';
 import {
   Alert,
   Button,
   Empty,
-  Image,
+  Form,
+  FormItem,
   Input,
   message,
   Select,
@@ -21,20 +31,16 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import {
-  canPreprintLink,
-  maxQrBatches,
-  preprintOptions,
-  qrApi,
-} from '#/api/core/qr';
-import { getApiMessage } from '#/api/request';
+import { modelQrApi } from '#/api/core/model-qr';
+import { maxQrBatches } from '#/api/core/qr';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import CatalogPicker from './catalog-picker.vue';
-import { modelOptions, variantOptions } from './catalog-choices';
+import { modelOptions } from './catalog-choices';
+import { useCatalogEditor } from './catalog-editor-state';
 import {
   displayTime,
   pageIn,
@@ -45,62 +51,34 @@ import {
   useCatalogLoad,
   useTableSearch,
 } from './catalog-state';
+import ModelQrEditor from './model-qr-editor.vue';
+import ModelQrPreview from './model-qr-preview.vue';
+import { useModelQrExport } from './use-model-qr-export';
 
 const route = useRoute();
 const router = useRouter();
 const workspace = useCatalogBrand('CatalogLinks', { allowAllBrands: true });
-const { brand, brandError, brandLoading, brands } = workspace;
+const { brand, brandError, brandLoading, brands, modelCreationBrandOptions } =
+  workspace;
 const clipboard = useClipboard({ legacy: true });
-const { administrator, allows } = useStaffPermissions();
+const { administrator: isAdmin, allows } = useStaffPermissions();
+const canCreate = computed(() => allows('model.qr.create'));
+const canExport = computed(() => allows('qr.export.bulk'));
+const canManage = computed(
+  () => isAdmin.value || allows('model.qr.edit') || allows('model.qr.submit'),
+);
 
+const preview = useTemplateRef('preview');
+const editor = useTemplateRef('editor');
 const search = ref('');
-const status = computed(() => paramText(route.query.state));
-const verification = computed(() => paramText(route.query.verification));
 const term = computed(() => paramText(route.query.q).slice(0, 120));
 const model = computed(() => paramText(route.query.model));
-const variant = computed(() => paramText(route.query.variant));
 const brandKey = computed(() => paramText(route.query.brand));
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
-const selections = shallowRef(new Map<string, BatchLink>());
-const selectedRows = computed(() => [...selections.value.values()]);
-const canExportSelection = computed(
-  () =>
-    selectedRows.value.length > 0 && selectedRows.value.every(canExportLink),
-);
-const canPreprintSelection = computed(
-  () =>
-    selectedRows.value.some((row) => !canExportLink(row)) &&
-    selectedRows.value.every(canPreprintLink),
-);
-const exportRows = shallowRef<BatchLink[]>([]);
-const delivery = ref<QrDelivery>('package');
-const exportPurpose = ref<QrPurpose>('publication');
-const saving = ref(false);
-const exportError = ref('');
-const previewImage = ref('');
-const previewOpen = ref(false);
-let requestKey = '';
+const selectedIds = ref<string[]>([]);
+const { exportError, exporting, exportSelected } = useModelQrExport();
 
-useEventListener('keydown', ({ key }) => {
-  if (key === 'Escape') previewOpen.value = false;
-});
-onDeactivated(() => (previewOpen.value = false));
-
-const stateOptions = ['unassigned', 'reserved', 'serving', 'tombstone'].map(
-  (value) => ({
-    get label() {
-      return $t('qr.state.' + value);
-    },
-    value,
-  }),
-);
-const verificationOptions = ['passed', 'not_checked'].map((value) => ({
-  get label() {
-    return $t('qr.check.' + value);
-  },
-  value,
-}));
 const brandOptions = computed(() => [
   { label: $t('catalog.allBrands'), value: '' },
   ...(brands.value ?? []).map((item) => ({
@@ -117,100 +95,80 @@ const key = computed(() => {
   return [
     brand.value?.id,
     model.value,
-    variant.value,
     term.value,
-    status.value,
-    verification.value,
     page.value,
     pageSize.value,
   ] as const;
 });
 const { data, error, loading, reload } = useCatalogLoad(
   key,
-  (
-    [brandId, modelId, variantId, q, state, verificationStatus, current, size],
-    signal,
-  ) =>
-    qrApi.links(
+  ([brandId, modelId, q, current, size], signal) =>
+    modelQrApi.globalList(
       {
         brand_id: brandId,
-        include_preview: true,
         model_id: modelId || undefined,
-        variant_id: variantId || undefined,
         q: q || undefined,
-        state: state || undefined,
-        verification_status: verificationStatus || undefined,
         page: current,
         page_size: size,
       },
       signal,
     ),
 );
-const columns = computed<TableColumnsType<BatchLink>>(() => [
-  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 98 },
-  { title: $t('qr.modelColor'), key: 'identity', width: 140 },
-  { title: $t('catalog.batchCode'), key: 'batch', width: 128 },
-  { title: $t('qr.batchQr'), key: 'preview', width: 88 },
-  { title: $t('qr.targetUrl'), key: 'url', width: 235 },
-  { title: $t('qr.readiness'), key: 'readiness', width: 136 },
-  { title: $t('qr.verifiedAt'), key: 'verified', width: 128 },
-  { title: $t('catalog.operations'), key: 'actions', width: 192 },
-]);
-const rowSelection = computed<TableProps<BatchLink>['rowSelection']>(() => ({
-  selectedRowKeys: [...selections.value.keys()],
-  preserveSelectedRowKeys: true,
-  getCheckboxProps: (row) => ({ disabled: !canSelectLink(row) }),
-  onChange(keys, rows) {
-    if (keys.length > maxQrBatches) {
-      message.warning($t('qr.selectionLimit', { count: maxQrBatches }));
-      return;
-    }
-    const available = new Map([
-      ...selections.value,
-      ...rows.filter(Boolean).map((row) => [row.batch_id, row] as const),
-    ]);
-    selections.value = new Map(
-      keys.flatMap((id) => {
-        const row = available.get(String(id));
-        return row && canSelectLink(row) ? [[row.batch_id, row] as const] : [];
-      }),
-    );
-  },
-}));
 
-const [ConfirmModal, confirmModalApi] = useVbenModal({
-  onBeforeClose: () => !saving.value,
+const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
+  { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 185 },
+  { title: $t('model-qr.qr'), key: 'qr', width: 120 },
+  { title: $t('model-qr.qrAddress'), key: 'url' },
+  { title: $t('model-qr.exportStatusLabel'), key: 'export', width: 120 },
+  { title: $t('model-qr.lastVerified'), key: 'verified', width: 170 },
+]);
+const exportColors = {
+  failed: 'error',
+  queued: 'default',
+  running: 'processing',
+  succeeded: 'success',
+};
+const rowSelection = computed<TableProps<GlobalModelQr>['rowSelection']>(
+  () => ({
+    selectedRowKeys: selectedIds.value,
+    preserveSelectedRowKeys: true,
+    getCheckboxProps: () => ({ disabled: exporting.value }),
+    onChange(keys) {
+      if (keys.length > maxQrBatches) {
+        message.warning($t('qr.selectionLimit', { count: maxQrBatches }));
+        return;
+      }
+      selectedIds.value = keys.map(String);
+    },
+  }),
+);
+
+const createBrandId = ref<string>();
+const createModelId = ref<string>();
+const {
+  error: createError,
+  idempotencyKey,
+  persist,
+  reset: resetCreation,
+  saving: creating,
+} = useCatalogEditor();
+const [CreateModal, createModalApi] = useVbenModal({
+  onBeforeClose: () => !creating.value,
   onClosed() {
-    exportRows.value = [];
-    exportError.value = '';
-    requestKey = '';
+    createBrandId.value = undefined;
+    createModelId.value = undefined;
+    resetCreation();
   },
-  onConfirm: submitExport,
+  onConfirm: createQr,
 });
 
+onActivated(() => {
+  if (data.value) reload();
+});
 watch(term, (q) => (search.value = q), { immediate: true });
+watch([brandKey, model, term], () => (selectedIds.value = []));
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
   if (route.name === 'CatalogLinksHome') navigate({});
-});
-watch(
-  () => route.name,
-  (name, previous) => {
-    if (name === 'CatalogLinksHome' && previous === 'CatalogQrExport') reload();
-  },
-);
-watch(
-  [brandKey, model, variant, term, status, verification],
-  () => (selections.value = new Map()),
-);
-watch(data, (result) => {
-  const next = new Map(selections.value);
-  for (const row of result?.items ?? []) {
-    if (next.has(row.batch_id)) {
-      if (!canSelectLink(row)) next.delete(row.batch_id);
-      else next.set(row.batch_id, row);
-    }
-  }
-  selections.value = next;
 });
 
 function navigate(changes: Record<string, number | string | undefined>) {
@@ -221,10 +179,7 @@ function navigate(changes: Record<string, number | string | undefined>) {
     query: queryValues({
       brand: brandKey.value,
       model: model.value,
-      variant: variant.value,
       q,
-      state: status.value,
-      verification: verification.value,
       page_size: pageSize.value,
       ...changes,
       page: q !== term.value ? 1 : changes.page,
@@ -232,27 +187,101 @@ function navigate(changes: Record<string, number | string | undefined>) {
   });
 }
 
-function reset() {
+function resetFilters() {
   search.value = '';
-  navigate({ brand: '', model: '', variant: '', state: '', verification: '' });
+  navigate({ brand: '', model: '' });
 }
 
-function loadModels(q: string, signal: AbortSignal) {
+function modelsForFilter(q: string, signal: AbortSignal) {
   return brand.value
     ? modelOptions(brand.value.id, q, signal)
     : Promise.resolve([]);
 }
 
-function loadVariants(q: string, signal: AbortSignal) {
-  return brand.value && model.value
-    ? variantOptions(brand.value.id, model.value, q, signal)
+function modelsForCreation(q: string, signal: AbortSignal) {
+  return createBrandId.value
+    ? modelOptions(createBrandId.value, q, signal)
     : Promise.resolve([]);
 }
 
-async function copyLink(target: string | null) {
-  if (!target) return;
+function changeCreationBrand(value: unknown) {
+  createBrandId.value = typeof value === 'string' ? value : undefined;
+  createModelId.value = undefined;
+  resetCreation();
+}
+
+function openCreation() {
+  const activeBrand =
+    brand.value?.status === 'active' ? brand.value : undefined;
+  createBrandId.value = activeBrand?.id;
+  createModelId.value = activeBrand ? model.value || undefined : undefined;
+  createModalApi.open();
+}
+
+async function showCreated(brandId: string, modelId: string, qr: ModelQr) {
+  await createModalApi.close();
+  const createdBrand = brands.value?.find((item) => item.id === brandId);
+  const hiddenByFilters =
+    term.value ||
+    (brand.value && brand.value.id !== brandId) ||
+    (model.value && model.value !== modelId);
+  if (hiddenByFilters || page.value !== 1) {
+    search.value = '';
+    navigate({
+      brand: hiddenByFilters ? createdBrand?.code : brandKey.value,
+      model: hiddenByFilters ? undefined : model.value,
+      page: 1,
+    });
+  } else {
+    reload();
+  }
+  preview.value?.open(brandId, modelId, qr);
+}
+
+async function createQr() {
+  const brandId = createBrandId.value;
+  const modelId = createModelId.value;
+  if (!canCreate.value || !brandId || !modelId) return;
+  await persist(
+    () =>
+      modelQrApi.create(brandId, modelId, idempotencyKey({ brandId, modelId })),
+    (qr) => void showCreated(brandId, modelId, qr),
+  );
+}
+
+function editPage(row: GlobalModelQr) {
+  if (!canEditPage(row)) return;
+  editor.value?.open({
+    brandCode: row.brand_code,
+    brandId: row.brand_id,
+    brandName: row.brand_name || row.brand_code,
+    qr: row,
+    modelId: row.model_id,
+    modelName: row.model_name || '',
+  });
+}
+
+function canEditPage(row: GlobalModelQr) {
+  return (
+    canManage.value &&
+    brands.value?.some(
+      (item) => item.id === row.brand_id && item.status === 'active',
+    )
+  );
+}
+
+function refreshAfterRemoval(id: string) {
+  selectedIds.value = selectedIds.value.filter((selected) => selected !== id);
+  if (data.value?.items.length === 1 && page.value > 1) {
+    navigate({ page: page.value - 1 });
+    return;
+  }
+  reload();
+}
+
+async function copyLink(url: string) {
   try {
-    await clipboard.copy(target);
+    await clipboard.copy(url);
     if (clipboard.copied.value) message.success($t('catalog.routeCopied'));
     else message.error($t('catalog.routeCopyFailed'));
   } catch {
@@ -260,71 +289,10 @@ async function copyLink(target: string | null) {
   }
 }
 
-function canExportLink(row: BatchLink) {
-  return (
-    row.blocked_reason === null &&
-    (administrator.value || (row.state === 'serving' && Boolean(row.issued_at)))
-  );
-}
-
-function canSelectLink(row: BatchLink) {
-  return (
-    (allows('qr.export.bulk') && canExportLink(row)) ||
-    (administrator.value && canPreprintLink(row))
-  );
-}
-
-function showPreview(source: string) {
-  previewImage.value = source;
-  previewOpen.value = true;
-}
-
-function openExport(
-  mode: QrDelivery,
-  rows: BatchLink[],
-  purpose: QrPurpose = 'publication',
-) {
-  if (
-    purpose === 'preprint'
-      ? !administrator.value
-      : !allows(mode === 'single' ? 'qr.export.single' : 'qr.export.bulk')
-  )
-    return;
-  const eligible = purpose === 'preprint' ? canPreprintLink : canExportLink;
-  if (!rows.length || !rows.every(eligible)) return;
-  delivery.value = mode;
-  exportPurpose.value = purpose;
-  exportRows.value = rows;
-  requestKey = crypto.randomUUID();
-  exportError.value = '';
-  confirmModalApi.open();
-}
-
-async function submitExport() {
-  if (saving.value) return;
-  saving.value = true;
-  exportError.value = '';
-  try {
-    const result = await qrApi.create(
-      exportRows.value.map((row) => row.batch_id),
-      delivery.value,
-      requestKey,
-      exportPurpose.value === 'preprint'
-        ? preprintOptions(exportRows.value)
-        : undefined,
-    );
-    saving.value = false;
-    await confirmModalApi.close();
-    await router.push({
-      name: 'CatalogQrExport',
-      params: { jobId: result.resource_id },
-      query: route.query,
-    });
-  } catch (reason) {
-    exportError.value = getApiMessage(reason, $t('qr.exportFailed'));
-  } finally {
-    saving.value = false;
-  }
+async function exportCodes() {
+  const success = await exportSelected(selectedIds.value);
+  if (success) selectedIds.value = [];
+  reload();
 }
 </script>
 
@@ -334,34 +302,29 @@ async function submitExport() {
     :brand-error="brandError"
     :brand-loading="brandLoading"
     :title="$t('qr.title')"
-    :description="$t('qr.description')"
+    :description="$t('qr.modelListDescription')"
     @retry="workspace.reloadBrands"
   >
     <template #actions>
       <Button
-        v-if="administrator"
-        :disabled="!canPreprintSelection"
-        @click="openExport('package', selectedRows, 'preprint')"
+        v-if="canExport && selectedIds.length"
+        :loading="exporting"
+        @click="exportCodes"
       >
         <template #icon><Download class="size-4" /></template>
-        {{ $t('qr.preprint.exportPackage') }}
+        {{ $t('model-qr.bulkExport') }}
       </Button>
-      <Button
-        v-if="allows('qr.export.bulk')"
-        type="primary"
-        :disabled="!canExportSelection"
-        @click="openExport('package', selectedRows)"
-      >
-        <template #icon><Download class="size-4" /></template>
-        {{ $t('qr.exportPackage') }}
+      <Button v-if="canCreate" type="primary" @click="openCreation">
+        <template #icon><Plus class="size-4" /></template>
+        {{ $t('model-qr.create') }}
       </Button>
     </template>
     <Alert
-      v-if="data?.test_only"
-      class="mb-4"
-      :message="$t('qr.testOnly')"
+      v-if="exportError"
+      class="mb-3"
+      :message="exportError"
       show-icon
-      type="warning"
+      type="error"
     />
     <section class="overflow-hidden rounded-lg border border-border bg-card">
       <form
@@ -369,40 +332,30 @@ async function submitExport() {
         @submit.prevent="applySearch"
       >
         <Select
-          class="!w-32"
+          class="!w-36"
           :aria-label="$t('catalog.brand')"
           :options="brandOptions"
           :value="brand?.code ?? brandKey"
           @change="
-            (value) =>
-              navigate({ brand: String(value ?? ''), model: '', variant: '' })
+            (value) => navigate({ brand: String(value ?? ''), model: '' })
           "
         />
         <CatalogPicker
-          class="!w-32"
+          class="!w-36"
           :label="$t('catalog.model')"
           :scope="brand?.id ?? ''"
           :disabled="!brand"
-          :load="loadModels"
+          :load="modelsForFilter"
           :value="model || undefined"
-          @update:value="(value) => navigate({ model: value, variant: '' })"
-        />
-        <CatalogPicker
-          class="!w-28"
-          :label="$t('catalog.color')"
-          :scope="model"
-          :disabled="!brand || !model"
-          :load="loadVariants"
-          :value="variant || undefined"
-          @update:value="(value) => navigate({ variant: value })"
+          @update:value="(value) => navigate({ model: value })"
         />
         <Input
           v-model:value="search"
-          class="!w-48"
+          class="!w-52"
           allow-clear
           :maxlength="120"
-          :aria-label="$t('qr.search')"
-          :placeholder="$t('qr.search')"
+          :aria-label="$t('qr.modelListSearch')"
+          :placeholder="$t('qr.modelListSearch')"
           @press-enter.prevent="applySearch"
           @update:value="() => scheduleSearch()"
         >
@@ -410,46 +363,19 @@ async function submitExport() {
             ><Search class="size-4 text-muted-foreground"
           /></template>
         </Input>
-        <Select
-          class="!w-36"
-          allow-clear
-          :aria-label="$t('qr.routeState')"
-          :placeholder="$t('qr.routeState')"
-          :options="stateOptions"
-          :value="status || undefined"
-          @change="
-            (value) =>
-              navigate({ state: typeof value === 'string' ? value : undefined })
-          "
-        />
-        <Select
-          class="!w-32"
-          allow-clear
-          :aria-label="$t('qr.verification')"
-          :placeholder="$t('qr.verification')"
-          :options="verificationOptions"
-          :value="verification || undefined"
-          @change="
-            (value) =>
-              navigate({
-                verification: typeof value === 'string' ? value : undefined,
-              })
-          "
-        />
-        <Button html-type="submit"
-          ><template #icon
-            ><Search aria-hidden="true" class="size-4" /></template
-          >{{ $t('catalog.filter') }}</Button
-        >
-        <Button type="text" @click="reset"
-          ><template #icon
+        <Button html-type="submit">{{ $t('catalog.filter') }}</Button>
+        <Button type="text" @click="resetFilters">
+          <template #icon
             ><Eraser aria-hidden="true" class="size-4"
           /></template>
           {{ $t('qr.reset') }}
         </Button>
-        <span v-if="selections.size" class="text-sm text-muted-foreground">{{
-          $t('qr.selected', { count: selections.size })
-        }}</span>
+        <Button class="ml-auto" :disabled="loading" @click="reload">
+          <template #icon
+            ><RotateCw aria-hidden="true" class="size-4"
+          /></template>
+          {{ $t('catalog.reload') }}
+        </Button>
       </form>
       <Alert
         v-if="missingBrand || error"
@@ -457,15 +383,7 @@ async function submitExport() {
         :message="error || $t('catalog.brandMissing')"
         show-icon
         type="error"
-      >
-        <template v-if="error" #action
-          ><Button size="small" @click="reload"
-            ><template #icon
-              ><RotateCw aria-hidden="true" class="size-4" /></template
-            >{{ $t('catalog.reload') }}</Button
-          ></template
-        >
-      </Alert>
+      />
       <Table
         v-else
         class="catalog-table"
@@ -473,138 +391,103 @@ async function submitExport() {
         :data-source="data?.items ?? []"
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
-        :row-selection="rowSelection"
-        :scroll="{ x: 1190 }"
-        row-key="batch_id"
+        :row-selection="canExport ? rowSelection : undefined"
+        :scroll="{ x: 830 }"
+        row-key="id"
         size="middle"
       >
-        <template #emptyText
-          ><Empty
+        <template #emptyText>
+          <Empty
             :image="Empty.PRESENTED_IMAGE_SIMPLE"
             :description="$t('catalog.noItems')"
-        /></template>
+          />
+        </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'identity'">
-            <div class="font-medium">{{ record.product_label }}</div>
-            <div class="text-xs text-muted-foreground">
-              {{ record.color_label }}
-            </div>
-          </template>
-          <template v-else-if="column.key === 'batch'">
-            <div class="font-medium">{{ record.batch_code }}</div>
-            <div class="text-xs text-muted-foreground">
-              {{ record.manufacture_month }}
-            </div>
-          </template>
-          <template v-else-if="column.key === 'preview'">
+          <span v-if="column.dataIndex === 'model_name'">
+            {{ record.model_name || '—' }}
+          </span>
+          <div
+            v-else-if="column.key === 'qr'"
+            class="flex flex-col items-center gap-1"
+          >
             <button
-              v-if="record.preview_png"
+              v-if="record.url"
               type="button"
-              class="mx-auto grid cursor-zoom-in place-items-center rounded-md border border-border bg-white p-0.5 transition-colors hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-              :aria-label="$t('qr.previewBatch', { code: record.batch_code })"
-              :title="$t('qr.previewBatch', { code: record.batch_code })"
-              @click="showPreview(record.preview_png)"
+              class="grid cursor-zoom-in place-items-center rounded-md border border-border bg-white p-0.5 hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+              :aria-label="$t('content-editor.preview')"
+              :title="$t('content-editor.preview')"
+              @click="
+                preview?.open(
+                  record.brand_id,
+                  record.model_id,
+                  record as GlobalModelQr,
+                )
+              "
             >
               <img
-                :src="record.preview_png"
-                alt=""
+                :src="
+                  modelQrApi.thumbnail(
+                    record.brand_id,
+                    record.model_id,
+                    record.id,
+                  )
+                "
+                :alt="$t('model-qr.qr')"
                 class="block size-[57px]"
                 width="57"
                 height="57"
               />
             </button>
             <span v-else class="text-muted-foreground">—</span>
-          </template>
-          <template v-else-if="column.key === 'url'">
-            <span
-              class="line-clamp-2 break-all text-sm"
-              :title="record.qr_url ?? undefined"
-              >{{ record.qr_url ?? '—' }}</span
+            <Button
+              v-if="canEditPage(record as GlobalModelQr)"
+              type="link"
+              size="small"
+              class="!p-0"
+              @click="editPage(record as GlobalModelQr)"
             >
-          </template>
-          <template v-else-if="column.key === 'readiness'">
-            <div
-              v-if="record.blocked_reason"
-              class="flex flex-wrap justify-center gap-1"
+              <template #icon
+                ><SquarePen aria-hidden="true" class="size-4"
+              /></template>
+              {{ $t('content-editor.batchEdit') }}
+            </Button>
+          </div>
+          <div v-else-if="column.key === 'url'" class="flex items-start gap-1">
+            <code class="min-w-0 break-all text-xs">{{
+              record.url || '—'
+            }}</code>
+            <Button
+              v-if="record.url"
+              type="text"
+              size="small"
+              :aria-label="$t('qr.copy')"
+              :title="$t('qr.copy')"
+              @click="copyLink(record.url)"
             >
-              <Tag class="m-0">{{
-                $t('qr.block.' + record.blocked_reason)
-              }}</Tag>
-              <Tag
-                v-if="
-                  record.preprinted_at || canPreprintLink(record as BatchLink)
-                "
-                class="m-0"
-                color="warning"
-              >
-                {{
-                  $t(
-                    record.preprinted_at
-                      ? 'qr.preprint.preprinted'
-                      : 'qr.preprint.eligible',
-                  )
-                }}
-              </Tag>
-            </div>
+              <template #icon
+                ><Copy aria-hidden="true" class="size-4"
+              /></template>
+            </Button>
+          </div>
+          <template v-else-if="column.key === 'export'">
             <Tag
-              v-else
-              :color="
-                record.verification_status === 'passed' ? 'success' : 'blue'
-              "
+              v-if="record.export_status"
               class="m-0"
+              :color="
+                exportColors[record.export_status as keyof typeof exportColors]
+              "
             >
-              {{
-                $t(
-                  record.verification_status === 'passed'
-                    ? 'qr.issued'
-                    : 'qr.ready',
-                )
-              }}
+              {{ $t('model-qr.exportStatus.' + record.export_status) }}
             </Tag>
+            <span v-else class="text-muted-foreground">—</span>
           </template>
-          <template v-else-if="column.key === 'verified'">
-            {{ record.verified_at ? displayTime(record.verified_at) : '—' }}
-          </template>
-          <template v-else-if="column.key === 'actions'">
-            <div class="flex flex-wrap justify-center whitespace-nowrap">
-              <Button
-                size="small"
-                type="link"
-                :disabled="!record.qr_url"
-                @click="copyLink(record.qr_url)"
-                ><template #icon
-                  ><Copy aria-hidden="true" class="size-4" /></template
-                >{{ $t('qr.copy') }}</Button
-              >
-              <Button
-                v-if="allows('qr.export.single')"
-                size="small"
-                type="link"
-                :disabled="
-                  !canExportLink(record as BatchLink) &&
-                  !(administrator && canPreprintLink(record as BatchLink))
-                "
-                @click="
-                  openExport(
-                    'single',
-                    [record as BatchLink],
-                    record.blocked_reason ? 'preprint' : 'publication',
-                  )
-                "
-                ><template #icon
-                  ><Download aria-hidden="true" class="size-4"
-                /></template>
-                {{
-                  $t(
-                    record.blocked_reason &&
-                      canPreprintLink(record as BatchLink)
-                      ? 'qr.preprint.single'
-                      : 'qr.single',
-                  )
-                }}
-              </Button>
-            </div>
-          </template>
+          <span v-else-if="column.key === 'verified'">
+            {{
+              record.last_verified_at
+                ? displayTime(record.last_verified_at)
+                : '—'
+            }}
+          </span>
         </template>
       </Table>
       <CatalogPagination
@@ -617,88 +500,50 @@ async function submitExport() {
         "
       />
     </section>
-    <Image
-      :src="previewImage || undefined"
-      :alt="$t('qr.previewAlt')"
-      :wrapper-style="{ display: 'none' }"
-      :preview="{
-        visible: previewOpen,
-        onVisibleChange: (visible) => (previewOpen = visible),
-      }"
-    />
-    <ConfirmModal
-      class="w-[720px]"
+    <CreateModal
       centered
-      open-auto-focus
       :fullscreen-button="false"
-      :submitting="saving"
-      :confirm-text="
-        $t(
-          exportPurpose === 'preprint'
-            ? 'qr.preprint.confirmButton'
-            : 'qr.createExport',
-        )
-      "
-      :title="
-        $t(
-          exportPurpose === 'preprint'
-            ? delivery === 'single'
-              ? 'qr.preprint.single'
-              : 'qr.preprint.exportPackage'
-            : delivery === 'single'
-              ? 'qr.single'
-              : 'qr.exportPackage',
-        )
-      "
+      :submitting="creating"
+      :confirm-disabled="!createBrandId || !createModelId"
+      :title="$t('model-qr.create')"
     >
       <Alert
-        v-if="exportError"
+        v-if="createError"
         class="mb-3"
-        :message="exportError"
+        :message="createError"
         show-icon
         type="error"
       />
-      <Alert
-        v-if="data?.test_only"
-        class="mb-3"
-        :message="$t('qr.testOnly')"
-        show-icon
-        type="warning"
-      />
-      <Alert
-        v-if="exportPurpose === 'preprint'"
-        class="mb-3"
-        :message="$t('qr.preprint.confirmHint')"
-        show-icon
-        type="warning"
-      />
-      <p class="mb-3 text-sm text-muted-foreground">
-        {{
-          $t(
-            exportPurpose === 'preprint'
-              ? 'qr.preprint.selection'
-              : 'qr.confirmCopy',
-            { count: exportRows.length },
-          )
-        }}
-      </p>
-      <ul
-        class="max-h-64 space-y-2 overflow-y-auto rounded-md border border-border p-3"
-      >
-        <li v-for="row in exportRows" :key="row.batch_id" class="text-sm">
-          <span class="font-medium"
-            >{{ row.brand_name }} · {{ row.product_label }} ·
-            {{ row.color_label }} · {{ row.batch_code }}</span
-          >
-          <div class="break-all text-xs text-muted-foreground">
-            {{
-              exportPurpose === 'preprint'
-                ? $t('qr.preprint.domain', { host: row.preprint_host })
-                : row.qr_url
-            }}
-          </div>
-        </li>
-      </ul>
-    </ConfirmModal>
+      <Form layout="vertical">
+        <FormItem required :label="$t('catalog.brand')">
+          <Select
+            :aria-label="$t('catalog.brand')"
+            :disabled="creating"
+            :options="modelCreationBrandOptions"
+            :placeholder="$t('catalog.brand')"
+            :value="createBrandId"
+            option-filter-prop="label"
+            show-search
+            @change="changeCreationBrand"
+          />
+        </FormItem>
+        <FormItem required :label="$t('catalog.brandModel')">
+          <CatalogPicker
+            :disabled="!createBrandId || creating"
+            :label="$t('catalog.brandModel')"
+            :load="modelsForCreation"
+            :scope="createBrandId ?? ''"
+            v-model:value="createModelId"
+          />
+        </FormItem>
+      </Form>
+    </CreateModal>
+    <ModelQrPreview ref="preview" />
+    <ModelQrEditor
+      ref="editor"
+      :items="data?.items"
+      @saved="reload"
+      @removed="refreshAfterRemoval"
+    />
   </CatalogPage>
 </template>

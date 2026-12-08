@@ -178,7 +178,7 @@ async def upload_draft_logo(
 
 
 @router.get("/{brand_id}/profile-draft/logo-files/{file_id}", dependencies=[
-    Depends(require_page("page.brands", "page.models", "page.batches", "page.templates")),
+    Depends(require_page("page.brands", "page.models", "page.batches", "page.templates", "page.links")),
 ])
 async def read_draft_logo(
     brand_id: UUID,

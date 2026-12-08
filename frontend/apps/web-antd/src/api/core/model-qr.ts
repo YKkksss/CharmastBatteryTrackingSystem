@@ -3,11 +3,15 @@ import type { ContentDraft, ContentInput } from './product-content';
 
 import { requestClient } from '#/api/request';
 
+export type ModelQrExportStatus = 'failed' | 'queued' | 'running' | 'succeeded';
+
 export interface ModelQr {
   can_decide?: boolean;
   created_at: string;
   error?: null | string;
   id: string;
+  export_status?: ModelQrExportStatus | null;
+  last_verified_at?: null | string;
   image_url?: string;
   published_at: null | string;
   review_reason?: null | string;
@@ -20,6 +24,14 @@ export interface ModelQr {
   version: number;
 }
 
+export interface GlobalModelQr extends ModelQr {
+  brand_code: string;
+  brand_id: string;
+  brand_name: string;
+  model_id: string;
+  model_name: string;
+}
+
 const collection = (brand: string, model: string) =>
   `/brands/${brand}/models/${model}/qr-codes`;
 const entry = (brand: string, model: string, id: string) =>
@@ -27,6 +39,26 @@ const entry = (brand: string, model: string, id: string) =>
 const versionHeader = (version: number) => ({ 'If-Match': `"${version}"` });
 
 export const modelQrApi = {
+  globalList(
+    params: { brand_id?: string; model_id?: string; page: number; page_size: number; q?: string },
+    signal: AbortSignal,
+  ) {
+    return requestClient.get<CatalogPage<GlobalModelQr>>('/model-qr-codes', {
+      params,
+      signal,
+    });
+  },
+  createExport(qrIds: string[], key: string, signal: AbortSignal) {
+    return requestClient.post<{ resource_id: string }>(
+      '/bulk-runs/qr-exports',
+      { delivery: 'package', selection: { qr_ids: qrIds } },
+      { headers: { 'Idempotency-Key': key }, signal },
+    );
+  },
+  thumbnail(brand: string, model: string, id: string) {
+    const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
+    return base + entry(brand, model, id) + '/thumbnail';
+  },
   list(
     brand: string,
     model: string,

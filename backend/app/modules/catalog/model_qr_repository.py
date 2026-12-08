@@ -7,26 +7,34 @@ from psycopg.types.json import Jsonb
 from app.errors import ApiError
 from app.modules.catalog.batch_attachments import list_revision_refs, resolve_refs
 from app.modules.catalog.brand_profiles import load_profile
-from app.modules.catalog.entry_repository import resource_not_found
+from app.modules.catalog.entry_repository import add_search, page_result, resource_not_found
 from app.modules.catalog.identity import production_host
 from app.modules.catalog.product_content import apply_form, file_section, form_from_document, visible_files
 from app.modules.catalog.product_templates import model_content_row, model_content_source
 
 
-QR_FIELDS = """
-    q.id, q.brand_id, q.model_id, q.domain_id, q.host, q.path, q.token, q.url,
-    q.deleted_at, q.created_at, q.job_id, q.published_at, q.published_version, q.published_release_id,
-    p.source_data, p.source_locale, p.version, p.updated_by, j.state AS job_state, j.last_error,
-    r.id AS review_id, r.status AS review_status, r.participants, r.reason AS review_reason
+QR_PUBLIC_FIELDS = """
+    q.id, q.brand_id, q.model_id, q.url, q.token, q.created_at, q.published_at, q.published_version,
+    p.version, j.state AS job_state, j.last_error, w.code AS brand_code,
+    w.internal_name AS brand_name, m.brand_model AS model_name,
+    e.state AS export_status, q.last_verified_at, r.status AS review_status, r.participants, r.reason AS review_reason
 """
-QR_ROWS = f"""
-    SELECT {QR_FIELDS} FROM public.model_qr_codes q
+QR_JOINS = """
+    FROM public.model_qr_codes q
     JOIN public.model_qr_pages p ON p.qr_id = q.id
+    JOIN public.brand_workspaces w ON w.id = q.brand_id AND w.deleted_at IS NULL
+    JOIN public.product_models m ON m.brand_id = q.brand_id AND m.id = q.model_id AND m.deleted_at IS NULL
     LEFT JOIN public.background_jobs j ON j.id = q.job_id
+    LEFT JOIN public.background_jobs e ON e.id = q.export_job_id
     LEFT JOIN LATERAL (
         SELECT id, status, participants, reason FROM public.model_qr_reviews
         WHERE qr_id = q.id ORDER BY submitted_at DESC, id DESC LIMIT 1
     ) r ON true
+"""
+QR_ROWS = f"""
+    SELECT {QR_PUBLIC_FIELDS}, q.domain_id, q.host, q.path, q.deleted_at, q.job_id,
+           q.published_release_id, p.source_data, p.source_locale, p.updated_by, r.id AS review_id
+    {QR_JOINS}
     WHERE q.brand_id = %s AND q.model_id = %s AND q.deleted_at IS NULL
 """
 
@@ -34,7 +42,10 @@ QR_ROWS = f"""
 def qr_view(row: dict, session, review_required: bool) -> dict:
     pending = row["job_state"] in {"queued", "running"}
     return {
-        **{key: row[key] for key in ("id", "url", "token", "version", "created_at", "published_at")},
+        **{key: row[key] for key in (
+            "id", "url", "token", "version", "created_at", "published_at", "brand_id", "model_id",
+            "brand_code", "brand_name", "model_name", "export_status", "last_verified_at",
+        )},
         "status": "publishing" if pending else (
             "failed" if row["job_state"] == "failed" else "published" if row["published_at"] else "draft"
         ),
@@ -43,7 +54,7 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         "review_required": review_required, "review_status": row["review_status"],
         "review_reason": row["review_reason"],
         "can_decide": (review_required and session.role == "admin" and row["review_status"] == "pending"
-                       and session.user_id not in row["participants"]),
+                       and str(session.user_id) not in {str(user_id) for user_id in row["participants"]}),
     }
 
 
@@ -57,16 +68,19 @@ async def one_qr(connection, brand_id: UUID, model_id: UUID, qr_id: UUID, *, loc
     return row
 
 
-async def qr_list(connection, brand_id: UUID, model_id: UUID, page: int, size: int, session, review_required: bool) -> dict:
-    async with connection.cursor(row_factory=dict_row) as cursor:
-        await cursor.execute(
-            f"{QR_ROWS} ORDER BY q.created_at DESC, q.id LIMIT %s OFFSET %s", (brand_id, model_id, size, (page - 1) * size),
-        )
-        rows = await cursor.fetchall()
-    result = await connection.execute("""
-        SELECT count(*) FROM public.model_qr_codes WHERE brand_id = %s AND model_id = %s AND deleted_at IS NULL
-    """, (brand_id, model_id))
-    return {"items": [qr_view(row, session, review_required) for row in rows], "total": (await result.fetchone())[0], "page": page, "page_size": size}
+async def qr_list(
+    connection, query, session, review_required: bool, brand_id: UUID | None = None, model_id: UUID | None = None,
+) -> dict:
+    filters = ["q.deleted_at IS NULL"]
+    params = []
+    for column, value in (("q.brand_id", brand_id), ("q.model_id", model_id)):
+        if value is not None:
+            filters.append(f"{column} = %s")
+            params.append(value)
+    add_search(filters, params, ("w.internal_name", "m.brand_model"), query.q)
+    selection = f"SELECT {QR_PUBLIC_FIELDS} {QR_JOINS} WHERE {' AND '.join(filters)}"
+    page = await page_result(connection, selection, "created_at DESC, id", params, query)
+    return {**page, "items": [qr_view(row, session, review_required) for row in page["items"]]}
 
 
 async def create_qr(connection, brand_id: UUID, model: dict, user_id: UUID, key: str) -> tuple[dict, bool]:

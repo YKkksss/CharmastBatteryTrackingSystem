@@ -66,7 +66,9 @@ class ModelContentPreview(ContentPreview):
     model_identity: ModelIdentityValues | None = None
 
 
-@router.get("/catalog/content-layout", dependencies=[Depends(require_page("page.models", "page.batches", "page.templates"))])
+@router.get("/catalog/content-layout", dependencies=[
+    Depends(require_page("page.models", "page.batches", "page.templates", "page.links")),
+])
 async def get_content_layout(request: Request):
     return success(request, {"sections": LAYOUT, "identity": IDENTITY})
 

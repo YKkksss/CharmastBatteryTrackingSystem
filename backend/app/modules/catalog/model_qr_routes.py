@@ -27,17 +27,30 @@ from app.modules.catalog.model_qr_repository import (
 from app.modules.catalog.product_content import apply_form, visible_files
 from app.modules.catalog.product_templates import ContentEdit
 from app.modules.catalog.publication_page import project_for_page, render_page
-from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, verify_qr
+from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, encode_qr_thumbnail, verify_qr
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["型号二维码"], dependencies=[Depends(require_page("page.models"))])
+router = APIRouter(prefix="/api/v1", tags=["型号二维码"], dependencies=[Depends(require_page("page.models", "page.links"))])
 Admin = Annotated[StaffSession, Depends(require_brand_admin)]
 BASE = "/brands/{brand_id}/models/{model_id}/qr-codes"
 ITEM = f"{BASE}/{{qr_id}}"
 CreateQr = Annotated[StaffSession, Depends(require_permission("model.qr.create"))]
 EditQr = Annotated[StaffSession, Depends(require_permission("model.qr.edit"))]
 SubmitQr = Annotated[StaffSession, Depends(require_permission("model.qr.submit"))]
+
+
+class ModelQrQuery(PageQuery):
+    brand_id: UUID | None = None
+    model_id: UUID | None = None
+
+
+@router.get("/model-qr-codes", dependencies=[Depends(require_page("page.links"))])
+async def list_all_model_qrs(request: Request, query: Annotated[ModelQrQuery, Query()], session: Staff):
+    async with brand_connection(request) as connection:
+        data = await qr_list(connection, query, session, request.app.state.settings.publication_review_required,
+                             query.brand_id, query.model_id)
+    return success(request, data)
 
 
 class ModelQrDecision(EntryInput):
@@ -66,8 +79,8 @@ async def writable_model(connection, brand_id: UUID, model_id: UUID) -> dict:
 async def list_model_qrs(request: Request, brand_id: UUID, model_id: UUID, query: Annotated[PageQuery, Query()], session: Staff):
     async with brand_connection(request) as connection:
         await fetch_entry(connection, MODEL, brand_id, model_id)
-        data = await qr_list(connection, brand_id, model_id, query.page, query.page_size, session,
-                             request.app.state.settings.publication_review_required)
+        data = await qr_list(connection, query, session, request.app.state.settings.publication_review_required,
+                             brand_id, model_id)
     return success(request, data)
 
 
@@ -90,6 +103,16 @@ async def get_model_qr_image(request: Request, brand_id: UUID, model_id: UUID, q
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
     return success(request, {"image_url": await run_in_threadpool(encode_qr_preview, row["url"])})
+
+
+@router.get(f"{ITEM}/thumbnail")
+async def get_model_qr_thumbnail(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
+    async with brand_connection(request) as connection:
+        row = await one_qr(connection, brand_id, model_id, qr_id)
+    return Response(
+        await run_in_threadpool(encode_qr_thumbnail, row["url"]),
+        media_type="image/png", headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get(f"{ITEM}/download/{{file_format}}")

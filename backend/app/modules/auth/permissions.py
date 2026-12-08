@@ -34,7 +34,7 @@ OPERATION_PERMISSIONS = {
     "batch.import": ("资料导入", "批次多行录入"),
     "file.upload": ("文件库", "上传文件和登记入库"),
     "qr.export.single": ("链接与二维码", "下载单个已签发二维码"),
-    "qr.export.bulk": ("链接与二维码", "批量导出已签发二维码"),
+    "qr.export.bulk": ("链接与二维码", "批量导出二维码"),
 }
 ALL_OPERATIONS = frozenset(OPERATION_PERMISSIONS)
 PAGE_PERMISSIONS = {
@@ -58,9 +58,9 @@ OPERATION_PAGES = {
     "variant.create": ("page.models",),
     "variant.edit": ("page.models",),
     "model.content.edit": ("page.models",),
-    "model.qr.create": ("page.models",),
-    "model.qr.edit": ("page.models",),
-    "model.qr.submit": ("page.models",),
+    "model.qr.create": ("page.models", "page.links"),
+    "model.qr.edit": ("page.models", "page.links"),
+    "model.qr.submit": ("page.models", "page.links"),
     "batch.create": ("page.batches",),
     "batch.edit": ("page.batches",),
     "batch.content.edit": ("page.batches",),
@@ -73,7 +73,7 @@ OPERATION_PAGES = {
     "batch.import": ("page.batches",),
     "file.upload": ("page.files",),
     "qr.export.single": ("page.links", "page.batches"),
-    "qr.export.bulk": ("page.links",),
+    "qr.export.bulk": ("page.links", "page.models"),
 }
 
 

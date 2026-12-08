@@ -1,4 +1,6 @@
 {
+  "modelListDescription": "按品牌和型号查看、创建和导出二维码。",
+  "modelListSearch": "搜索品牌型号",
   "title": "链接与二维码",
   "description": "核对批次的固定链接和二维码。勾选批次后，在右上角批量导出。",
   "modelColor": "型号 / 颜色",
