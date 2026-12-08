@@ -43,6 +43,7 @@ import CatalogPagination from './catalog-pagination.vue';
 import IdentityEditor from './identity-editor.vue';
 import ModelDetailsDrawer from './model-details-drawer.vue';
 import ModelImportDialog from './model-import-dialog.vue';
+import ModelQuickImportDialog from './model-quick-import-dialog.vue';
 import {
   displayTime,
   pageIn,
@@ -72,6 +73,7 @@ watch(accountId, () => (deleteTarget.value = undefined));
 const editor = useTemplateRef('editor');
 const modelDetails = useTemplateRef('modelDetails');
 const modelImport = useTemplateRef('modelImport');
+const modelQuickImport = useTemplateRef('modelQuickImport');
 const workspace = useCatalogBrand('CatalogModels', { allowAllBrands: true });
 const { brand, brandError, brandLoading, brands, modelCreationBrandOptions } =
   workspace;
@@ -371,6 +373,9 @@ async function confirmDelete() {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
+      <Button v-if="canCreate" @click="modelQuickImport?.open()">{{
+        $t('model-quick-import.title')
+      }}</Button>
       <Button v-if="canCreate" @click="modelImport?.open()">
         <template #icon><Upload aria-hidden="true" class="size-4" /></template>
         {{ $t('model-import.title') }}
@@ -553,6 +558,11 @@ async function confirmDelete() {
       :brand="brand"
       :model-creation-brand-options="modelCreationBrandOptions"
       @saved="onModelSaved"
+    />
+    <ModelQuickImportDialog
+      v-if="canCreate"
+      ref="modelQuickImport"
+      @imported="onImported"
     />
     <ModelImportDialog
       v-if="canCreate"

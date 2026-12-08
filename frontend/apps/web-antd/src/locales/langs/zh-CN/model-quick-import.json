@@ -1,0 +1,18 @@
+{
+  "title": "快速建档",
+  "download": "下载型号快速建档模板",
+  "templateHelp": "从 B 列起，每列填写一个型号的品牌、品牌型号和是否生成二维码。",
+  "summary": "共读取 {count} 列，预计生成 {codes} 个二维码，预计跳过 {skipped} 条重复数据。",
+  "empty": "没有找到填写了型号的列，请检查模板。",
+  "fixIssues": "请修正标出的问题，移除原文件后重新上传。",
+  "source": "{filename} / {sheet} / {column} 列",
+  "create": "待新建型号",
+  "reuse": "复用已有型号",
+  "planQr": "待生成二维码",
+  "confirm": "确认建档",
+  "created": "已新建型号",
+  "reused": "已复用型号",
+  "qrCreated": "已生成二维码",
+  "skipped": "重复，将跳过",
+  "result": "新建 {created} 个型号，复用 {reused} 个型号，生成 {codes} 个二维码，跳过 {skipped} 条重复数据。"
+}

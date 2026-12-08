@@ -1,0 +1,18 @@
+{
+  "title": "Quick model import",
+  "download": "Download quick model import template",
+  "templateHelp": "Use one column per model, starting at column B. Fill in the brand, brand model and whether to generate a QR code.",
+  "summary": "{count} columns read. {codes} QR codes planned. {skipped} duplicate entries to skip.",
+  "empty": "No columns contain a model. Check the completed template.",
+  "fixIssues": "Fix the flagged issues, remove the original files, and upload the corrected copies.",
+  "source": "{filename} / {sheet} / column {column}",
+  "create": "New model",
+  "reuse": "Existing model",
+  "planQr": "QR code planned",
+  "confirm": "Confirm import",
+  "created": "Model created",
+  "reused": "Model reused",
+  "qrCreated": "QR code created",
+  "skipped": "Duplicate to skip",
+  "result": "Models created: {created}. Models reused: {reused}. QR codes created: {codes}. Duplicate entries skipped: {skipped}."
+}

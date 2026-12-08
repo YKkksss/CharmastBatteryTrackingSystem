@@ -2,6 +2,7 @@
   "address": "Permanent address",
   "bulkExport": "Export QR codes",
   "create": "Create QR code",
+  "createdAt": "Created at",
   "deleteConfirm": "The permanent address will stop serving this QR page.",
   "download": "Download {format}",
   "edit": "Edit",

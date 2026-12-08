@@ -31,6 +31,7 @@ from app.modules.catalog.model_qr_routes import router as model_qr_router
 from app.modules.catalog.qr_routes import router as qr_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.model_import_routes import router as model_import_router
+from app.modules.catalog.quick_model_import_routes import router as quick_model_import_router
 from app.modules.catalog.logos import router as logo_router
 from app.modules.catalog.routes import router as catalog_router
 from app.modules.files.routes import router as files_router
@@ -137,6 +138,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(catalog_router)
     app.include_router(entry_router)
     app.include_router(model_import_router)
+    app.include_router(quick_model_import_router)
     app.include_router(content_router)
     app.include_router(model_qr_router)
     app.include_router(batch_link_router)

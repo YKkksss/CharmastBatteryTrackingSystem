@@ -214,7 +214,7 @@ defineExpose({ open });
 
 <template>
   <Drawer
-    class="w-[960px] max-w-full"
+    class="w-[1080px] max-w-full"
     placement="right"
     close-icon-placement="right"
     open-auto-focus

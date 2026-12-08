@@ -2,6 +2,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from io import BytesIO
+from itertools import zip_longest
 from pathlib import PurePosixPath
 from unicodedata import category, normalize
 from urllib.parse import urlsplit
@@ -12,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 from defusedxml.ElementTree import fromstring
 from defusedxml.common import DefusedXmlException
 from openpyxl import load_workbook
+from openpyxl.utils.cell import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import TypeAdapter, ValidationError
 
@@ -506,8 +508,44 @@ def parse_sheet(
     return draft.export(filename, require_brand=require_brand) if used or draft.model_cell else None
 
 
+
+def parse_quick_model_sheet(sheet, filename: str) -> list[dict]:
+    if sheet.sheet_state != "visible":
+        return []
+    sheet.reset_dimensions()
+    rows = tuple(sheet.iter_rows(min_row=1, max_row=3))
+    columns = iter(zip_longest(*rows))
+    header = next(columns, None)
+    if header is None:
+        return []
+    titles = tuple(cell_text(cell) if cell is not None else "" for cell in header)
+    if titles != ("品牌", "品牌型号", "是否生成二维码"):
+        raise WorkbookImportError(f"工作表「{sheet.title}」的 A1 至 A3 应依次为「品牌」「品牌型号」「是否生成二维码」。")
+
+    items = []
+    for index, cells in enumerate(columns, start=2):
+        values = [cell_text(cell) if cell is not None else "" for cell in cells]
+        invalid = [cell.coordinate for cell in cells if getattr(cell, "data_type", None) in {"e", "f"}]
+        if not any(values) and not invalid:
+            continue
+        brand, model, choice = values
+        column = get_column_letter(index)
+        errors = [f"{coordinate} 含公式或错误值，请填写实际值。" for coordinate in invalid]
+        if not brand:
+            errors.append(f"{column}1 请填写品牌。")
+        if not model:
+            errors.append(f"{column}2 请填写品牌型号。")
+        if choice not in {"是", "否"}:
+            errors.append(f"{column}3 请选择「是」或「否」。")
+        items.append({
+            "filename": filename, "sheet": sheet.title, "column": column, "brand_hint": brand,
+            "brand_model": model, "generate_qr": choice == "是", "errors": errors,
+        })
+    return items
+
 def parse_model_workbook(
     data: bytes, filename: str, *, require_brand: bool = True, generate_qr: bool | None = None,
+    quick_import: bool = False,
 ) -> list[dict]:
     if not filename.casefold().endswith(".xlsx"):
         raise WorkbookImportError("请选择 .xlsx 格式的 Excel 文件。")
@@ -517,10 +555,13 @@ def parse_model_workbook(
         try:
             if len(workbook.worksheets) > MAX_SHEETS:
                 raise WorkbookImportError("Excel 工作表数量超过限制。")
-            candidates = [
-                candidate for sheet in workbook.worksheets
-                if (candidate := parse_sheet(sheet, filename, require_brand=require_brand, generate_qr=generate_qr))
-            ]
+            if quick_import:
+                candidates = [item for sheet in workbook.worksheets for item in parse_quick_model_sheet(sheet, filename)]
+            else:
+                candidates = [
+                    candidate for sheet in workbook.worksheets
+                    if (candidate := parse_sheet(sheet, filename, require_brand=require_brand, generate_qr=generate_qr))
+                ]
         finally:
             workbook.close()
     except WorkbookImportError:
@@ -529,5 +570,7 @@ def parse_model_workbook(
             ParseError, TypeError, ValueError) as exc:
         raise WorkbookImportError("Excel 文件无法读取，请使用正常的 .xlsx 工作簿。") from exc
     if not candidates:
+        if quick_import:
+            raise WorkbookImportError("快速建档模板中没有填写资料的产品列。")
         raise WorkbookImportError("没有找到填写了资料的产品工作表。前三列应为「分组」「字段」「填写值」。")
     return candidates
