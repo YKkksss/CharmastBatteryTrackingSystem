@@ -50,6 +50,7 @@ import {
   FormItem,
   Input,
   Modal,
+  Popconfirm,
   Select,
   Skeleton,
   Space,
@@ -90,8 +91,8 @@ type Target = TargetBrand &
     | { id?: string; mode: 'template' }
   );
 
-const props = defineProps<{ embedded?: boolean }>();
-const emit = defineEmits<{ saved: [] }>();
+const props = defineProps<{ embedded?: boolean; manageQr?: boolean }>();
+const emit = defineEmits<{ qrRemoved: []; saved: [] }>();
 const router = useRouter();
 const { locale } = useI18n();
 const { token } = theme.useToken();
@@ -234,6 +235,9 @@ const readOnly = computed(() =>
 );
 const editorDisabled = computed(() =>
   Boolean(readOnly.value || saving.value || stale.value),
+);
+const canManageQr = computed(
+  () => target.value?.mode === 'qr' && props.manageQr && !!form.value,
 );
 const previewModelIdentity = computed<ModelNames | undefined>(() => {
   const initial = initialModelIdentity.value;
@@ -723,6 +727,43 @@ async function save() {
   );
 }
 
+async function publishQr() {
+  const record = target.value;
+  if (record?.mode !== 'qr' || !canManageQr.value || editorDisabled.value)
+    return;
+  if (changed.value) await save();
+  if (target.value !== record || changed.value || editorDisabled.value) return;
+  await persist(
+    () =>
+      modelQrApi.publish(record.brandId, record.modelId, {
+        id: record.id,
+        version: version.value,
+      }),
+    () => {
+      emit('saved');
+      api.close();
+    },
+  );
+}
+
+async function removeQr() {
+  const record = target.value;
+  if (record?.mode !== 'qr' || !canManageQr.value || editorDisabled.value)
+    return;
+  await persist(
+    () =>
+      modelQrApi.remove(record.brandId, record.modelId, {
+        id: record.id,
+        version: version.value,
+      }),
+    () => {
+      emit('qrRemoved');
+      bypassDiscard = true;
+      api.close();
+    },
+  );
+}
+
 async function goToPublication() {
   const record = target.value;
   if (!record || record.mode !== 'batch' || !record.id) return;
@@ -1109,6 +1150,26 @@ defineExpose({
       </Button>
     </div>
     <template #prepend-footer>
+      <template v-if="canManageQr">
+        <Popconfirm
+          :title="$t('model-qr.deleteConfirm')"
+          :disabled="editorDisabled"
+          @confirm="removeQr"
+        >
+          <Button :disabled="editorDisabled" danger>
+            {{ $t('catalog.deleteModel') }}
+          </Button>
+        </Popconfirm>
+        <Popconfirm
+          :title="$t(changed ? 'model-qr.savePublishConfirm' : 'model-qr.publishConfirm')"
+          :disabled="editorDisabled"
+          @confirm="publishQr"
+        >
+          <Button :disabled="editorDisabled">
+            {{ $t('model-qr.publish') }}
+          </Button>
+        </Popconfirm>
+      </template>
       <Button
         v-if="batch"
         :disabled="saving || (changed && editorDisabled)"

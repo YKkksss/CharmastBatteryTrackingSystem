@@ -7,6 +7,7 @@
   "link": "打开公开页",
   "publish": "确认发布",
   "publishConfirm": "发布当前保存的扫码页资料？",
+  "savePublishConfirm": "保存并发布当前扫码页资料？",
   "status": {
     "draft": "草稿",
     "failed": "发布失败",

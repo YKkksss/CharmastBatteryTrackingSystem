@@ -94,14 +94,22 @@ export const modelQrApi = {
       { signal },
     );
   },
-  publish(brand: string, model: string, qr: ModelQr) {
+  publish(
+    brand: string,
+    model: string,
+    qr: Pick<ModelQr, 'id' | 'version'>,
+  ) {
     return requestClient.post<ModelQr>(
       `${entry(brand, model, qr.id)}/publish`,
       {},
       { headers: versionHeader(qr.version) },
     );
   },
-  remove(brand: string, model: string, qr: ModelQr) {
+  remove(
+    brand: string,
+    model: string,
+    qr: Pick<ModelQr, 'id' | 'version'>,
+  ) {
     return requestClient.delete(entry(brand, model, qr.id), {
       headers: versionHeader(qr.version),
       responseReturn: 'raw',

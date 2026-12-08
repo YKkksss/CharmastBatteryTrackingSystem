@@ -7,6 +7,7 @@
   "link": "Open public page",
   "publish": "Confirm publication",
   "publishConfirm": "Publish the saved QR page?",
+  "savePublishConfirm": "Save and publish the current QR page?",
   "status": {
     "draft": "Draft",
     "failed": "Publication failed",

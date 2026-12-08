@@ -8,7 +8,7 @@ import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
 import { Download, Eye, Plus, RotateCw, SquarePen } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
-import { Alert, Button, Modal, Popconfirm, Table, Tag } from 'ant-design-vue';
+import { Alert, Button, Modal, Table, Tag } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
 import { getApiMessage } from '#/api/request';
@@ -51,8 +51,7 @@ const {
 } = useCatalogLoad(listKey, ([brand, model, current, size], signal) =>
   modelQrApi.list(brand, model, current, size, signal),
 );
-const { error, idempotencyKey, persist, reset, saving, stale } =
-  useCatalogEditor();
+const { error, idempotencyKey, persist, reset, saving } = useCatalogEditor();
 const preview = useCatalogLoad(previewId, async (id, signal) => {
   const [image, page] = await Promise.allSettled([
     modelQrApi.image(props.brandId, props.modelId, id, signal),
@@ -137,25 +136,9 @@ function editPage(qr: ModelQr) {
   });
 }
 
-async function publish(qr: ModelQr) {
-  await persist(
-    () => modelQrApi.publish(props.brandId, props.modelId, qr),
-    (updated) => {
-      previewRecord.value = updated;
-      reload();
-    },
-  );
-}
-
-async function remove(qr: ModelQr) {
-  await persist(
-    () => modelQrApi.remove(props.brandId, props.modelId, qr),
-    () => {
-      closePreview();
-      if (data.value?.items.length === 1 && page.value > 1) page.value--;
-      else reload();
-    },
-  );
+function refreshAfterRemoval() {
+  if (data.value?.items.length === 1 && page.value > 1) page.value--;
+  else reload();
 }
 
 function paginate(current: number, size: number) {
@@ -182,7 +165,7 @@ function paginate(current: number, size: number) {
       </Button>
     </header>
     <Alert
-      v-if="listError || (error && !previewId)"
+      v-if="listError || error"
       class="m-3"
       :message="listError || error"
       type="error"
@@ -254,9 +237,6 @@ function paginate(current: number, size: number) {
     :open="!!previewId"
     :title="$t('content-editor.preview')"
     :width="940"
-    :closable="!saving"
-    :keyboard="!saving"
-    :mask-closable="!saving"
     :z-index="1080"
     centered
     @cancel="closePreview"
@@ -298,19 +278,9 @@ function paginate(current: number, size: number) {
         </div>
       </div>
       <Alert
-        v-if="
-          error ||
-          preview.error.value ||
-          preview.data.value?.error ||
-          selected.error
-        "
+        v-if="preview.error.value || preview.data.value?.error"
         class="mb-3"
-        :message="
-          error ||
-          preview.error.value ||
-          preview.data.value?.error ||
-          selected.error
-        "
+        :message="preview.error.value || preview.data.value?.error"
         type="error"
         show-icon
       />
@@ -323,37 +293,15 @@ function paginate(current: number, size: number) {
       ></iframe>
     </template>
     <template #footer>
-      <template v-if="selected && canEdit && isAdmin">
-        <Popconfirm
-          :title="$t('model-qr.deleteConfirm')"
-          :disabled="saving || stale || selected.status === 'publishing'"
-          @confirm="remove(selected)"
-        >
-          <Button
-            :disabled="saving || stale || selected.status === 'publishing'"
-            danger
-          >
-            {{ $t('catalog.deleteModel') }}
-          </Button>
-        </Popconfirm>
-        <Popconfirm
-          :title="$t('model-qr.publishConfirm')"
-          :disabled="saving || stale || selected.status === 'publishing'"
-          @confirm="publish(selected)"
-        >
-          <Button
-            :disabled="saving || stale || selected.status === 'publishing'"
-            type="primary"
-          >
-            {{ $t('model-qr.publish') }}
-          </Button>
-        </Popconfirm>
-      </template>
-      <Button v-if="stale" @click="refresh">{{ $t('catalog.reload') }}</Button>
-      <Button :disabled="saving" @click="closePreview">
+      <Button @click="closePreview">
         {{ $t('catalog.closeDetails') }}
       </Button>
     </template>
   </Modal>
-  <ContentEditorDrawer ref="editor" @saved="reload" />
+  <ContentEditorDrawer
+    ref="editor"
+    :manage-qr="canEdit && !!isAdmin"
+    @saved="reload"
+    @qr-removed="refreshAfterRemoval"
+  />
 </template>
