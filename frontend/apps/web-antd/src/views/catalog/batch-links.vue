@@ -116,6 +116,7 @@ const { data, error, loading, reload } = useCatalogLoad(
 );
 
 const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
+  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 140 },
   { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 185 },
   { title: $t('model-qr.qr'), key: 'qr', width: 120 },
   { title: $t('model-qr.qrAddress'), key: 'url' },
@@ -392,7 +393,7 @@ async function exportCodes() {
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
         :row-selection="canExport ? rowSelection : undefined"
-        :scroll="{ x: 830 }"
+        :scroll="{ x: 970 }"
         row-key="id"
         size="middle"
       >
@@ -403,7 +404,10 @@ async function exportCodes() {
           />
         </template>
         <template #bodyCell="{ column, record }">
-          <span v-if="column.dataIndex === 'model_name'">
+          <span v-if="column.dataIndex === 'brand_name'" class="wrap-anywhere">
+            {{ record.brand_name || '—' }}
+          </span>
+          <span v-else-if="column.dataIndex === 'model_name'">
             {{ record.model_name || '—' }}
           </span>
           <div
