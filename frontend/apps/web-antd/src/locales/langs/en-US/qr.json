@@ -1,4 +1,6 @@
 {
+  "modelListDescription": "View, create, and export QR codes by brand and model.",
+  "modelListSearch": "Search model names",
   "title": "Links and QR codes",
   "description": "Check permanent batch links and QR codes. Select batches to export them together.",
   "modelColor": "Model / Color",

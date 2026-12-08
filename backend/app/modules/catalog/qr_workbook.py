@@ -16,7 +16,13 @@ COLUMNS = (
 )
 
 
-def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile) -> None:
+MODEL_COLUMNS = (
+    ("品牌", 18), ("品牌型号", 22), ("二维码", 22),
+    ("完整 URL", 57), ("PNG 文件", 42), ("SVG 文件", 42),
+)
+
+
+def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile, *, model_qrs: bool = False) -> None:
     book = Workbook()
     sheet = book.active
     sheet.title = "二维码清单"
@@ -35,7 +41,12 @@ def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile) -> None:
     aligned = Alignment(vertical="center", wrap_text=True, indent=1)
     centered = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    for column, (label, width) in enumerate(COLUMNS, 1):
+    columns = MODEL_COLUMNS if model_qrs else COLUMNS
+    qr_column = 3 if model_qrs else 6
+    url_column = 4 if model_qrs else 7
+    centered_columns = (qr_column,) if model_qrs else (5, 6, 8)
+
+    for column, (label, width) in enumerate(columns, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
         cell = sheet.cell(1, column, label)
         cell.fill = header_fill
@@ -44,32 +55,36 @@ def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile) -> None:
 
     for row_number, item in enumerate(items, 2):
         sheet.row_dimensions[row_number].height = 111
-        status = "测试包\n码图通过" if item["test_only"] else "码图通过"
-        if item.get("purpose") == "preprint":
-            status += "\n线上待核验"
-        values = (
-            item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
-            None, item["url"], status, item["png_file"], item["svg_file"],
-        )
+        if model_qrs:
+            values = (item["brand"], item["model"], None, item["url"], item["png_file"], item["svg_file"])
+        else:
+            status = "测试包\n码图通过" if item["test_only"] else "码图通过"
+            if item.get("purpose") == "preprint":
+                status += "\n线上待核验"
+            values = (
+                item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
+                None, item["url"], status, item["png_file"], item["svg_file"],
+            )
         for column, value in enumerate(values, 1):
             cell = sheet.cell(row_number, column, value)
             if isinstance(value, str):
                 cell.data_type = "s"
             cell.font = text_font
-            cell.alignment = centered if column in (5, 6, 8) else aligned
+            cell.alignment = centered if column in centered_columns else aligned
             cell.border = row_border
             if row_number % 2 == 0:
                 cell.fill = alternate_fill
-        sheet.cell(row_number, 4).number_format = "@"
-        url_cell = sheet.cell(row_number, 7)
+        if not model_qrs:
+            sheet.cell(row_number, 4).number_format = "@"
+        url_cell = sheet.cell(row_number, url_column)
         url_cell.hyperlink = item["url"]
         url_cell.font = link_font
 
         image = Image(BytesIO(archive.read(item["png_file"])))
         image.anchor = TwoCellAnchor(
             editAs="twoCell",
-            _from=AnchorMarker(col=5, row=row_number - 1, colOff=pixels_to_EMU(12), rowOff=pixels_to_EMU(8)),
-            to=AnchorMarker(col=5, row=row_number - 1, colOff=pixels_to_EMU(144), rowOff=pixels_to_EMU(140)),
+            _from=AnchorMarker(col=qr_column - 1, row=row_number - 1, colOff=pixels_to_EMU(12), rowOff=pixels_to_EMU(8)),
+            to=AnchorMarker(col=qr_column - 1, row=row_number - 1, colOff=pixels_to_EMU(144), rowOff=pixels_to_EMU(140)),
         )
         sheet.add_image(image)
 

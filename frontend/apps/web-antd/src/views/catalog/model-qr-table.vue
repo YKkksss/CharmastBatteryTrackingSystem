@@ -3,21 +3,23 @@ import type { TableColumnsType } from 'ant-design-vue';
 
 import type { ModelQr } from '#/api/core/model-qr';
 
-import { computed, ref, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 
-import { Download, Eye, Plus, RotateCw, SquarePen } from '@vben/icons';
+import { Download, Eye, Plus, RotateCw, SquarePen, Trash2 } from '@vben/icons';
 import { useUserStore } from '@vben/stores';
 
-import { Alert, Button, Modal, Table, Tag } from 'ant-design-vue';
+import { Alert, Button, Popconfirm, Table, Tag } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
-import { getApiMessage } from '#/api/request';
+import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 
 import CatalogPagination from './catalog-pagination.vue';
 import { useCatalogEditor } from './catalog-editor-state';
 import { useCatalogLoad } from './catalog-state';
 import ContentEditorDrawer from './content-editor-drawer.vue';
+import ModelQrPreview from './model-qr-preview.vue';
+import { useModelQrExport } from './use-model-qr-export';
 
 const props = defineProps<{
   brandCode: string;
@@ -31,15 +33,9 @@ const props = defineProps<{
 const userStore = useUserStore();
 const isAdmin = computed(() => userStore.userInfo?.roles?.includes('admin'));
 const editor = useTemplateRef('editor');
-const previewId = ref<string>();
-const previewRecord = shallowRef<ModelQr>();
+const preview = useTemplateRef('preview');
 const page = ref(1);
 const pageSize = ref(10);
-const selected = computed(
-  () =>
-    data.value?.items.find((item) => item.id === previewId.value) ??
-    previewRecord.value,
-);
 const listKey = computed(
   () => [props.brandId, props.modelId, page.value, pageSize.value] as const,
 );
@@ -52,32 +48,14 @@ const {
   modelQrApi.list(brand, model, current, size, signal),
 );
 const { error, idempotencyKey, persist, reset, saving } = useCatalogEditor();
-const preview = useCatalogLoad(previewId, async (id, signal) => {
-  const [image, page] = await Promise.allSettled([
-    modelQrApi.image(props.brandId, props.modelId, id, signal),
-    modelQrApi.savedPreview(props.brandId, props.modelId, id, signal),
-  ]);
-  return {
-    html: page.status === 'fulfilled' ? page.value.html : undefined,
-    image: image.status === 'fulfilled' ? image.value.image_url : undefined,
-    error:
-      page.status === 'rejected' || image.status === 'rejected'
-        ? getApiMessage(
-            page.status === 'rejected'
-              ? page.reason
-              : (image as PromiseRejectedResult).reason,
-            $t('content-editor.previewFailed'),
-          )
-        : undefined,
-  };
-});
-const previewImage = computed(
-  () => preview.data.value?.image ?? selected.value?.image_url,
-);
+const { clearSelection, rowSelection } = usePageRowSelection(() => data.value?.items);
+const { exportSelected, exporting, exportError } = useModelQrExport();
+const selectedIds = computed(() => (rowSelection.value.selectedRowKeys ?? []).map(String));
 const columns = computed<TableColumnsType<ModelQr>>(() => [
+  { title: $t('model-qr.qr'), key: 'qr', width: 82 },
   { title: $t('model-qr.address'), key: 'url' },
-  { title: $t('catalog.status'), key: 'status', width: 100 },
-  { title: $t('catalog.operations'), key: 'action', width: 205 },
+  { title: $t('model-qr.pageStatus'), key: 'status', width: 112 },
+  { title: $t('model-qr.pageActions'), key: 'action', width: 205 },
 ]);
 const colors: Record<ModelQr['status'], string> = {
   draft: 'default',
@@ -109,13 +87,22 @@ async function newQr() {
 }
 
 function openPreview(qr: ModelQr) {
-  previewRecord.value = qr;
-  previewId.value = qr.id;
+  preview.value?.open(props.brandId, props.modelId, qr);
 }
 
-function closePreview() {
-  previewId.value = undefined;
-  previewRecord.value = undefined;
+async function exportRows() {
+  if (await exportSelected(selectedIds.value)) {
+    clearSelection();
+    reload();
+  }
+}
+
+async function remove(qr: ModelQr) {
+  if (!props.canEdit || !isAdmin.value || qr.status === 'publishing') return;
+  await persist(
+    () => modelQrApi.remove(props.brandId, props.modelId, qr),
+    refreshAfterRemoval,
+  );
 }
 
 function refresh() {
@@ -124,7 +111,6 @@ function refresh() {
 }
 
 function editPage(qr: ModelQr) {
-  closePreview();
   editor.value?.open({
     brandCode: props.brandCode,
     brandId: props.brandId,
@@ -150,6 +136,14 @@ function paginate(current: number, size: number) {
 <template>
   <section class="overflow-hidden rounded-lg border border-border bg-card">
     <header class="flex justify-end gap-2 p-3">
+      <Button
+        v-if="selectedIds.length"
+        :loading="exporting"
+        @click="exportRows"
+      >
+        <template #icon><Download class="size-4" /></template>
+        {{ $t('model-qr.bulkExport') }}
+      </Button>
       <Button :disabled="loading" @click="refresh">
         <template #icon><RotateCw class="size-4" /></template>
         {{ $t('catalog.reload') }}
@@ -165,9 +159,9 @@ function paginate(current: number, size: number) {
       </Button>
     </header>
     <Alert
-      v-if="listError || error"
+      v-if="listError || error || exportError"
       class="m-3"
-      :message="listError || error"
+      :message="listError || error || exportError"
       type="error"
       show-icon
     />
@@ -176,13 +170,29 @@ function paginate(current: number, size: number) {
       :data-source="data?.items"
       :loading="loading"
       :pagination="false"
-      :scroll="{ x: 690 }"
+      :row-selection="isAdmin ? rowSelection : undefined"
+      :scroll="{ x: 730 }"
       row-key="id"
       size="middle"
       table-layout="fixed"
     >
       <template #bodyCell="{ column, record }">
-        <code v-if="column.key === 'url'" class="break-all text-xs">{{
+        <button
+          v-if="column.key === 'qr'"
+          type="button"
+          class="inline-flex rounded-sm"
+          :aria-label="$t('model-qr.preview')"
+          @click="openPreview(record as ModelQr)"
+        >
+          <img
+            :src="modelQrApi.thumbnail(brandId, modelId, record.id)"
+            :alt="$t('qr.previewAlt')"
+            width="54"
+            height="54"
+            loading="lazy"
+          />
+        </button>
+        <code v-else-if="column.key === 'url'" class="break-all text-xs">{{
           record.url
         }}</code>
         <Tag
@@ -208,7 +218,7 @@ function paginate(current: number, size: number) {
             @click="openPreview(record as ModelQr)"
           >
             <template #icon><Eye class="size-4" /></template>
-            {{ $t('content-editor.preview') }}
+            {{ $t('model-qr.preview') }}
           </Button>
           <Button
             v-if="canEdit"
@@ -219,8 +229,25 @@ function paginate(current: number, size: number) {
             @click="editPage(record as ModelQr)"
           >
             <template #icon><SquarePen class="size-4" /></template>
-            {{ $t('content-editor.batchEdit') }}
+            {{ $t('model-qr.edit') }}
           </Button>
+          <Popconfirm
+            v-if="canEdit && isAdmin"
+            :title="$t('model-qr.deleteConfirm')"
+            :disabled="saving || record.status === 'publishing'"
+            @confirm="remove(record as ModelQr)"
+          >
+            <Button
+              type="link"
+              size="small"
+              class="!p-0"
+              :disabled="saving || record.status === 'publishing'"
+              danger
+            >
+              <template #icon><Trash2 class="size-4" /></template>
+              {{ $t('catalog.deleteModel') }}
+            </Button>
+          </Popconfirm>
         </div>
       </template>
     </Table>
@@ -233,71 +260,7 @@ function paginate(current: number, size: number) {
     />
   </section>
 
-  <Modal
-    :open="!!previewId"
-    :title="$t('content-editor.preview')"
-    :width="940"
-    :z-index="1080"
-    centered
-    @cancel="closePreview"
-  >
-    <template v-if="selected">
-      <div class="mb-3 flex items-center gap-3">
-        <img
-          v-if="previewImage"
-          :src="previewImage"
-          :alt="$t('qr.previewAlt')"
-          width="72"
-          height="72"
-        />
-        <div class="min-w-0">
-          <code class="block break-all text-xs">{{ selected.url }}</code>
-          <Button
-            v-for="format in ['png', 'svg'] as const"
-            :key="format"
-            type="link"
-            size="small"
-            class="!p-0"
-            :href="modelQrApi.download(brandId, modelId, selected.id, format)"
-            :download="`qr-${selected.token}.${format}`"
-          >
-            <template #icon><Download class="size-4" /></template>
-            {{ $t('model-qr.download', { format: format.toUpperCase() }) }}
-          </Button>
-          <Button
-            v-if="selected.published_at"
-            class="ml-3 !p-0"
-            type="link"
-            size="small"
-            :href="selected.url"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {{ $t('model-qr.link') }}
-          </Button>
-        </div>
-      </div>
-      <Alert
-        v-if="preview.error.value || preview.data.value?.error"
-        class="mb-3"
-        :message="preview.error.value || preview.data.value?.error"
-        type="error"
-        show-icon
-      />
-      <iframe
-        v-if="preview.data.value?.html"
-        class="h-[52vh] w-full rounded-md border border-border bg-white"
-        sandbox=""
-        :srcdoc="preview.data.value.html"
-        :title="$t('content-editor.preview')"
-      ></iframe>
-    </template>
-    <template #footer>
-      <Button @click="closePreview">
-        {{ $t('catalog.closeDetails') }}
-      </Button>
-    </template>
-  </Modal>
+  <ModelQrPreview ref="preview" />
   <ContentEditorDrawer
     ref="editor"
     :manage-qr="canEdit && !!isAdmin"

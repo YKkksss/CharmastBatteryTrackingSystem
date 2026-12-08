@@ -1,12 +1,28 @@
 {
   "address": "固定地址",
+  "bulkExport": "批量导出二维码",
   "create": "新建二维码",
   "deleteConfirm": "删除后，此二维码的固定地址停止访问。",
   "download": "下载 {format}",
+  "edit": "编辑",
+  "exportLimit": "每次最多导出 {max} 张二维码。",
+  "exportStatus": {
+    "failed": "导出失败",
+    "queued": "排队中",
+    "running": "导出中",
+    "succeeded": "已导出"
+  },
+  "exportStatusLabel": "导出状态",
   "hasChanges": "修改待发布",
+  "lastVerified": "最近核验操作",
   "link": "打开公开页",
+  "pageActions": "扫码页操作",
+  "pageStatus": "扫码页状态",
+  "preview": "预览",
   "publish": "确认发布",
   "publishConfirm": "发布当前保存的扫码页资料？",
+  "qr": "二维码",
+  "qrAddress": "二维码地址",
   "savePublishConfirm": "保存并发布当前扫码页资料？",
   "status": {
     "draft": "草稿",

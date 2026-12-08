@@ -10,7 +10,6 @@ import { useVbenModal } from '@vben/common-ui';
 import {
   Copy,
   Eraser,
-  Eye,
   Plus,
   RotateCw,
   Search,
@@ -268,13 +267,6 @@ function openDetails(brandId: string, modelId: string, event: MouseEvent) {
   modelDetails.value?.open(brandId, modelId, opener);
 }
 
-function previewUrl(brandId: string, modelId: string) {
-  return router.resolve({
-    name: 'CatalogModelScanPreview',
-    params: { brandId, modelId },
-  }).href;
-}
-
 function askToCopy(model: CatalogModel, event: MouseEvent) {
   if (!writableBrands.value.has(model.brand_id) || copySource.value) return;
   copySource.value = {
@@ -499,19 +491,6 @@ async function confirmDelete() {
             <div
               class="flex flex-wrap items-center justify-center gap-x-3 gap-y-1"
             >
-              <Button
-                class="!px-0"
-                type="link"
-                size="small"
-                :href="previewUrl(record.brand_id, record.id)"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                <template #icon
-                  ><Eye aria-hidden="true" class="size-4"
-                /></template>
-                {{ $t('catalog.previewModel') }}
-              </Button>
               <Button
                 aria-haspopup="dialog"
                 class="!px-0"

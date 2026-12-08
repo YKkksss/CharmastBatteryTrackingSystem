@@ -18,7 +18,7 @@ from app.modules.catalog.publication_store import PublicationError, ReleaseRoute
 from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
 from app.modules.catalog.qr_images import QR_ERROR_LEVEL, QR_IMAGE_STANDARD, QR_QUIET_ZONE, QrDecodeError, encode_qr, verify_qr
-from app.modules.catalog.qr_links import QR_JOB, RETENTION_DAYS, preprint_identity, safety_block, selection_pin, worker_links
+from app.modules.catalog.qr_links import MODEL_QR_EXPORT_JOB, QR_JOB, RETENTION_DAYS, preprint_identity, safety_block, selection_pin, worker_links
 from app.modules.catalog.qr_workbook import write_qr_workbook
 
 
@@ -27,6 +27,7 @@ ARTIFACT_TYPES = {
     "batch.svg": "image/svg+xml",
     "qr-export.zip": "application/zip",
     "manifest.csv": "text/csv",
+    "manifest.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
 CSV_COLUMNS = (
     "brand", "model", "color", "manufacture_month", "batch_code", "batch_id", "url",
@@ -64,15 +65,16 @@ def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
 
 
 def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: str | None = None) -> None:
+    action = "model_qr_export" if "qr_ids" in payload else "batch_qr_export"
     brand_count = Counter(item["brand_id"] for item in payload["pins"])
     for brand_id, count in brand_count.items():
         connection.execute("""
             INSERT INTO public.audit_events
                 (actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id,
                  action, outcome, changes, correlation_id)
-            VALUES (%s, 'employee', %s, %s, 'qr_export', %s, 'batch_qr_export', %s, %s, %s)
+            VALUES (%s, 'employee', %s, %s, 'qr_export', %s, %s, %s, %s, %s)
         """, (
-            payload["actor_id"], payload["actor_name"], brand_id, str(job_id), outcome,
+            payload["actor_id"], payload["actor_name"], brand_id, str(job_id), action, outcome,
             Jsonb({
                 "count": count, "delivery": payload["delivery"], "test_only": payload["test_only"], "error": code,
                 "purpose": payload.get("purpose", "publication"),
@@ -321,18 +323,18 @@ def build_qr_export(
 def expire_qr_exports(connection, root: Path) -> None:
     rows = connection.execute("""
         SELECT id FROM public.background_jobs
-        WHERE kind = %s AND state IN ('succeeded', 'failed') AND result->>'artifacts_removed' IS NULL
+        WHERE kind IN (%s, %s) AND state IN ('succeeded', 'failed') AND result->>'artifacts_removed' IS NULL
           AND finished_at <= CURRENT_TIMESTAMP - %s * interval '1 day'
         ORDER BY finished_at, id LIMIT 24
-    """, (QR_JOB, RETENTION_DAYS)).fetchall()
+    """, (QR_JOB, MODEL_QR_EXPORT_JOB, RETENTION_DAYS)).fetchall()
     for (job_id,) in rows:
         folder = export_folder(root, job_id)
         if folder.exists():
             shutil.rmtree(folder)
         connection.execute("""
             UPDATE public.background_jobs SET result = COALESCE(result, '{}'::jsonb) || '{"artifacts_removed":true}'
-            WHERE id = %s AND kind = %s
-        """, (job_id, QR_JOB))
+            WHERE id = %s AND kind IN (%s, %s)
+        """, (job_id, QR_JOB, MODEL_QR_EXPORT_JOB))
     threshold = time() - 60 * 60
     for folder in export_root(root).glob(".qr-*"):
         if folder.is_dir() and folder.stat().st_mtime < threshold:

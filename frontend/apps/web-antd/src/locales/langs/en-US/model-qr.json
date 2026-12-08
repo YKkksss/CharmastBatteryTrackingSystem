@@ -1,12 +1,28 @@
 {
   "address": "Permanent address",
+  "bulkExport": "Export QR codes",
   "create": "Create QR code",
   "deleteConfirm": "The permanent address will stop serving this QR page.",
   "download": "Download {format}",
+  "edit": "Edit",
+  "exportLimit": "Export up to {max} QR codes at a time.",
+  "exportStatus": {
+    "failed": "Export failed",
+    "queued": "Queued",
+    "running": "Exporting",
+    "succeeded": "Exported"
+  },
+  "exportStatusLabel": "Export status",
   "hasChanges": "Unpublished changes",
+  "lastVerified": "Last verification",
   "link": "Open public page",
+  "pageActions": "Scan page actions",
+  "pageStatus": "Scan page status",
+  "preview": "Preview",
   "publish": "Confirm publication",
   "publishConfirm": "Publish the saved QR page?",
+  "qr": "QR code",
+  "qrAddress": "QR address",
   "savePublishConfirm": "Save and publish the current QR page?",
   "status": {
     "draft": "Draft",
