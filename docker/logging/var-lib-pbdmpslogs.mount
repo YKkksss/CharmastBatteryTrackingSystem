@@ -1,0 +1,12 @@
+[Unit]
+Description=PBDMPS runtime log disk quota
+Before=pbdmps-log-archive.service
+
+[Mount]
+What=/var/lib/pbdmps-runtime-logs.img
+Where=/var/lib/pbdmpslogs
+Type=ext4
+Options=loop,discard,nodev,nosuid,noexec
+
+[Install]
+WantedBy=multi-user.target

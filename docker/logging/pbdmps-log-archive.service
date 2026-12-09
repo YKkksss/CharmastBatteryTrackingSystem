@@ -1,0 +1,27 @@
+[Unit]
+Description=PBDMPS shared runtime log archive
+After=network.target
+Requires=var-lib-pbdmpslogs.mount
+After=var-lib-pbdmpslogs.mount
+ConditionPathIsMountPoint=/var/lib/pbdmpslogs
+
+[Service]
+Type=simple
+User=pbdmps-logs
+ReadWritePaths=/var/lib/pbdmpslogs
+UMask=0077
+LoadCredential=production.token:/etc/pbdmps-logging/production.token
+LoadCredential=development.token:/etc/pbdmps-logging/development.token
+ExecStart=/usr/bin/python3 -B /opt/pbdmps-log-tools/receive.py --directory /var/lib/pbdmpslogs/archive --port 17163 --max-bytes 9000000000 --segment-bytes 16777216 --source-token production=%d/production.token --source-token development=%d/development.token
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LogRateLimitIntervalSec=60s
+LogRateLimitBurst=12
+
+[Install]
+WantedBy=multi-user.target
