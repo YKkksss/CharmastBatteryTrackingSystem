@@ -237,7 +237,9 @@ def render_group(group: dict, labels: PageLabels, *, show_empty_fields: bool = F
                 f'<div class="file-row"><span class="file-type">HTTPS</span><span class="file-actions">'
                 f'<a class="file-view" href="{escape(safe_href)}" target="_blank" rel="noopener">{labels.view} ↗</a>'
                 f'</span></div>'
-                if safe_href else ""
+                if safe_href else render_rows(
+                    [InfoRow(column["label"], "") for column in columns if column["key"] == "url"], labels,
+                )
             )
             cards.append(
                 f'<div class="attachment" data-role="external"><div class="attachment-head">{badge}'
@@ -351,11 +353,11 @@ def render_hero_kpis(approved: dict, locale: str, basic_hidden: set[str]) -> str
     if not page_content or not page_content.get("summary_visible", True):
         return ""
     names = FIELD_NAMES_ZH if locale == "zh-CN" else BASIC_FIELDS
-    values = {item["key"]: item["value"].strip() for item in approved["basic_info"] if item.get("value", "").strip()}
+    values = {item["key"]: item["value"].strip() for item in approved["basic_info"]}
     items = [
-        f'<div class="hero-kpi" data-kpi="{key}"><dt>{escape(names[key])}</dt><dd>{escape(values[key])}</dd></div>'
+        f'<div class="hero-kpi" data-kpi="{key}"><dt>{escape(names[key])}</dt><dd>{escape(values.get(key) or "—")}</dd></div>'
         for key in HERO_KPI_KEYS
-        if key not in basic_hidden and key in values
+        if key not in basic_hidden
     ]
     return f'<dl class="hero-kpis">{"".join(items)}</dl>' if items else ""
 
@@ -378,8 +380,8 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     summary_visible = page_content.get("summary_visible", True)
     if not summary_visible or "product_name" in basic_hidden:
         product = ""
-    title = escape(summary_fields.get("heading") or (product if not page_content else "") or labels.heading)
-    browser_title = escape(summary_fields["page_title"]) if summary_fields.get("page_title") else title
+    title = escape(summary_fields.get("heading", (product if not page_content else "") or labels.heading) or "—")
+    browser_title = escape(summary_fields.get("page_title") or "—") if "page_title" in summary_fields else title
     if "logo" in assets:
         mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" width="120" height="36">'
     else:
@@ -395,7 +397,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     identity_rows = "".join(
         f'<div><dt>{label}</dt><dd>{escape(summary_values.get(key) or "—")}</dd></div>'
         for label, key in zip(labels.identity, IDENTITY_KEYS, strict=True)
-        if key not in basic_hidden and (not model_preview or summary_values.get(key))
+        if key not in basic_hidden
     )
     summary = f'<dl class="identity">{identity_rows}</dl>' if identity_rows else ""
     fragment_base = "about:srcdoc" if model_preview else ""
@@ -411,8 +413,10 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <div class="mobile-nav"><details><summary>{labels.contents}<span aria-hidden="true">⌄</span></summary>
 <nav aria-label="{labels.contents}"><ul>{nav}</ul></nav></details>{documents}</div>"""
     content = "".join(render_section(section, labels, locale, show_empty_fields=model_preview) for section in sections)
-    regulation = summary_fields.get("regulation") or (labels.heading if product and not page_content else "")
-    description = summary_fields.get("subtitle")
+    regulation = (summary_fields["regulation"] or "—") if "regulation" in summary_fields else (
+        labels.heading if product and not page_content else ""
+    )
+    description = (summary_fields["subtitle"] or "—") if "subtitle" in summary_fields else ""
     battery_category = (
         basic_map.get("battery_category", "").strip()
         if summary_visible and "battery_category" not in basic_hidden else ""

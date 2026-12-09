@@ -261,7 +261,7 @@ def public_value(key: str, label: str, value: str, kind: str = "text", href: str
     return {"key": key, "label": label, "value": value, "href": href or (secure_url(value) if kind == "https" else None)}
 
 
-def project_group(definition: dict, rows: list[dict], locale: str, draft_preview: bool) -> tuple[dict, list[dict]]:
+def project_group(definition: dict, rows: list[dict], locale: str) -> tuple[dict, list[dict]]:
     key = definition["key"]
     title = localised(definition, locale)
     fields = definition["fields"]
@@ -271,8 +271,6 @@ def project_group(definition: dict, rows: list[dict], locale: str, draft_preview
         if not row.get("visible", True):
             continue
         values = {entry["key"]: row["values"].get(entry["key"], "").strip() for entry in fields}
-        if not draft_preview and not any(values.values()):
-            continue
         href = secure_url(values["url"]) if key == "links" else None
         projected.append({"values": values, "href": href})
         first = values[fields[0]["key"]]
@@ -297,8 +295,8 @@ def project_content(document: dict, basic: list[dict], identity: dict, locale: s
     hidden = set(content.get("basic_hidden", []))
     summary = sections.get("summary", {})
     summary_fields = {
-        name: item["value"] for name, item in summary.get("fields", {}).items()
-        if item.get("visible", True) and item.get("value", "").strip()
+        name: item.get("value", "").strip() for name, item in summary.get("fields", {}).items()
+        if item.get("visible", True)
     } if summary.get("visible", True) else {}
     basics = {item["key"]: item["value"] for item in basic}
     removed = set(content.get("removed_sections", []))
@@ -315,15 +313,15 @@ def project_content(document: dict, basic: list[dict], identity: dict, locale: s
         if key in {"basic", "specifications"}:
             keys = BASIC_FIELDS if key == "basic" else CAPACITY
             rows.extend(public_value(name, names[name], basics.get(name, "")) for name in keys
-                        if name not in hidden and (draft_preview or name in basics))
+                        if name not in hidden)
         if key == "basic":
             rows.extend(public_value(entry["key"], localised(entry, locale), identity.get(entry["key"]) or "")
-                        for entry in IDENTITY if entry["key"] not in hidden and (draft_preview or identity.get(entry["key"])))
+                        for entry in IDENTITY if entry["key"] not in hidden)
         if definition:
             for entry in definition["fields"]:
                 field = item.get("fields", {}).get(entry["key"], {})
                 value = field.get("value", "").strip()
-                if not field.get("visible", True) or (not value and not draft_preview):
+                if not field.get("visible", True):
                     continue
                 href = None
                 if entry["key"] == "email" and "@" in value and all(c.isalnum() or c in "@._+-" for c in value):
@@ -332,18 +330,16 @@ def project_content(document: dict, basic: list[dict], identity: dict, locale: s
                     href = f"tel:{value.replace(' ', '')}"
                 rows.append(public_value(entry["key"], localised(entry, locale), value, entry["kind"], href))
             for group in definition["groups"]:
-                projected, flat = project_group(group, item.get("groups", {}).get(group["key"], []), locale, draft_preview)
+                projected, flat = project_group(group, item.get("groups", {}).get(group["key"], []), locale)
                 if draft_preview or projected["rows"]:
                     groups.append(projected)
                     rows.extend(flat)
         for entry in item.get("custom", item.get("fields", []) if not definition else []):
             label, value = entry.get("label", "").strip(), entry.get("value", "").strip()
-            if entry.get("visible", True) and (draft_preview or (label and value)):
+            if entry.get("visible", True):
                 label = label or ("自定义字段" if locale == "zh-CN" else "Custom field")
                 rows.append(public_value(entry["id"], label, value, entry["kind"]))
-        default_title = localised(definition, locale) if definition else (
-            ("自定义栏目" if locale == "zh-CN" else "Custom section") if draft_preview else ""
-        )
+        default_title = localised(definition, locale) if definition else ("自定义栏目" if locale == "zh-CN" else "Custom section")
         result.append({
             "key": key, "number": f"{index:02d}",
             "title": item.get("title", "").strip() or default_title,

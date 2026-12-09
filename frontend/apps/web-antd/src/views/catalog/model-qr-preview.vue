@@ -51,22 +51,25 @@ defineExpose({ open });
     @cancel="close"
   >
     <template v-if="selected">
-      <div class="mb-3 flex items-center gap-3">
+      <div class="mb-3 flex flex-col items-center gap-3">
+        <code class="max-w-full break-all text-center text-xs">{{
+          selected.qr.url
+        }}</code>
         <img
           v-if="image"
+          class="aspect-square h-auto max-w-full bg-white [image-rendering:pixelated]"
           :src="image"
           :alt="$t('qr.previewAlt')"
-          width="72"
-          height="72"
+          width="240"
+          height="240"
         />
-        <div class="min-w-0">
-          <code class="block break-all text-xs">{{ selected.qr.url }}</code>
+        <div class="flex max-w-full items-center justify-center gap-2">
           <Button
             v-for="format in ['png', 'svg'] as const"
             :key="format"
             type="link"
             size="small"
-            class="!p-0"
+            class="!inline-flex !h-8 min-w-0 items-center justify-center gap-1.5 !whitespace-normal !px-1"
             :href="
               modelQrApi.download(
                 selected.brandId,
@@ -77,12 +80,12 @@ defineExpose({ open });
             "
             :download="`qr-${selected.qr.token}.${format}`"
           >
-            <template #icon><Download class="size-4" /></template>
+            <template #icon><Download class="size-4 shrink-0" /></template>
             {{ $t('model-qr.download', { format: format.toUpperCase() }) }}
           </Button>
           <Button
             v-if="selected.qr.published_at"
-            class="ml-3 !p-0"
+            class="!inline-flex !h-8 min-w-0 items-center justify-center !whitespace-normal !px-1"
             type="link"
             size="small"
             :href="selected.qr.url"
