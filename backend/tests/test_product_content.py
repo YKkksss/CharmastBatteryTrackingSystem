@@ -56,7 +56,12 @@ def test_draft_projection_includes_all_empty_visible_fields_and_preserves_group_
     assert all(not row["value"] for row in sections["basic"]["rows"])
     manufacturer_fields = next(item["fields"] for item in LAYOUT if item["key"] == "manufacturer")
     assert [row["key"] for row in sections["manufacturer"]["rows"]] == [entry["key"] for entry in manufacturer_fields]
-    assert all(not item["rows"] for item in project_content(document, [], {}, "en", BASIC_FIELDS)["sections"])
+    public_sections = {
+        item["key"]: item for item in project_content(document, [], {}, "en", BASIC_FIELDS)["sections"]
+    }
+    assert public_sections["basic"]["rows"] == sections["basic"]["rows"]
+    assert public_sections["manufacturer"]["rows"] == sections["manufacturer"]["rows"]
+    assert not public_sections["composition"]["groups"]
 
     product_fields = {
         "sections": {

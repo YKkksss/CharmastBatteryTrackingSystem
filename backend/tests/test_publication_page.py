@@ -133,6 +133,54 @@ def test_brand_pages_preview_uses_full_layout_and_visible_values():
     assert 'id="manufacturer"' not in render_page(approved, {}).decode()
 
 
+@pytest.mark.parametrize("draft_preview", [False, True])
+def test_visible_empty_fields_render_as_dashes(draft_preview):
+    approved = approved_page()
+    approved["identity"].pop("manufacture_month")
+    approved["draft_preview"] = draft_preview
+    document = {"product_content": {
+        "basic_hidden": ["chemistry", "batch_code"],
+        "sections": {
+            "summary": {"fields": {
+                "heading": {"value": "", "visible": True},
+                "page_title": {"value": "", "visible": True},
+                "regulation": {"value": "Internal regulation", "visible": False},
+                "subtitle": {"value": "  ", "visible": True},
+            }},
+            "manufacturer": {"fields": {
+                "email": {"value": "  ", "visible": True},
+                "website": {"value": "https://unpublished.example/", "visible": False},
+            }},
+            "representative": {"visible": False, "fields": {"website": {"value": "", "visible": True}}},
+            "composition": {"groups": {"components": [
+                {"id": str(uuid4()), "values": {}, "visible": True},
+                {"id": str(uuid4()), "values": {"name": "Internal component"}, "visible": False},
+            ]}, "custom": [
+                {"id": str(uuid4()), "label": "Container code", "value": " ", "kind": "text", "visible": True},
+                {"id": str(uuid4()), "label": "Internal container", "value": "", "kind": "text", "visible": False},
+            ]},
+            "reports": {"groups": {"links": [
+                {"id": str(uuid4()), "values": {"name": "Report in preparation"}, "visible": True},
+            ]}},
+        },
+        "removed_sections": ["declaration"],
+    }}
+    approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en",
+                                                draft_preview=draft_preview)
+    html = render_page(approved, {}, model_preview=draft_preview).decode()
+    assert "<h1>—</h1>" in html and "<title>— · charmast</title>" in html
+    assert '<p class="hero-description">—</p>' in html
+    assert '<dt>Manufactured</dt><dd>—</dd>' in html
+    for label in ("Country of origin", "Email", "Container code", "HTTPS address"):
+        assert f'<dt>{label}</dt><dd class="field-value">—</dd>' in html
+    assert 'data-kpi="rated_capacity"><dt>Rated capacity</dt><dd>—</dd>' in html
+    assert '<tr><td>—</td><td>—</td><td>—</td></tr>' in html
+    assert all(item not in html for item in (
+        "Internal regulation", "Battery chemistry", "Batch number", "Internal component", "Internal container",
+        "unpublished.example", 'id="representative"', 'id="declaration"',
+    ))
+
+
 def test_attachment_name_tracks_visible_reference_and_exact_file_version():
     slot, version, grant = [uuid4() for _ in range(3)]
     item = {"slot_key": str(slot), "file_version_id": str(version), "grant_id": str(grant), "media_type": "application/pdf"}
@@ -167,7 +215,7 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
         release, sha256(version_two).hexdigest(),
     )
 
-    for legacy_version in (3, 4):
+    for legacy_version in (3, 4, 5):
         old_layout["layout_version"] = legacy_version
         previous_html = f"<!doctype html><html lang='zh-CN'>Prepared layout {legacy_version}</html>".encode()
         for name in old_layout["pages"]:
