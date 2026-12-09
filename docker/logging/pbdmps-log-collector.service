@@ -1,0 +1,25 @@
+[Unit]
+Description=PBDMPS Docker runtime log collector
+Requires=docker.service
+After=docker.service pbdmps-log-archive.service
+Wants=pbdmps-log-archive.service
+
+[Service]
+Type=simple
+StateDirectory=pbdmps-log-collector
+StateDirectoryMode=0700
+UMask=0077
+LoadCredential=production.token:/etc/pbdmps-logging/production.token
+ExecStart=/usr/bin/python3 -B /opt/pbdmps-log-tools/collect.py docker --project pbdmps --environment production --url http://127.0.0.1:17163/__pbdmps_logs_ingest --token-file %d/production.token --state-file /var/lib/pbdmps-log-collector/cursors.json
+Restart=on-failure
+RestartSec=3s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LogRateLimitIntervalSec=60s
+LogRateLimitBurst=12
+
+[Install]
+WantedBy=multi-user.target
