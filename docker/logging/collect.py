@@ -20,6 +20,7 @@ MAX_PAYLOAD_BYTES = 256 * 1024
 MAX_LINE_BYTES = 16 * 1024
 COMMAND_QUEUE_LENGTH = 256
 CONTAINER_BATCH_LIMIT = 8
+BACKGROUND_CREATION_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 LABEL_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 ENVIRONMENT_PATTERN = re.compile(r"[a-z][a-z0-9-]{0,31}")
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{32,256}")
@@ -101,7 +102,7 @@ class Sender:
             result = run(
                 [self.windows_powershell, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", command],
                 input=payload, stdout=PIPE, stderr=DEVNULL, env=client_environment,
-                creationflags=subprocess.CREATE_NO_WINDOW, timeout=20, check=False,
+                creationflags=BACKGROUND_CREATION_FLAGS, timeout=20, check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as error:
             raise DeliveryError("归档入口暂时无法连接") from error
@@ -148,7 +149,8 @@ def discover_containers(executable, projects):
             executable, "container", "ls", "--all", "--no-trunc",
             "--filter", f"label=com.docker.compose.project={project}",
             "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}',
-        ], capture_output=True, timeout=10, check=True, text=True, encoding="utf-8")
+        ], capture_output=True, timeout=10, check=True, text=True, encoding="utf-8",
+            creationflags=BACKGROUND_CREATION_FLAGS)
         for line in result.stdout.splitlines():
             container, _, service = line.partition(" ")
             if CONTAINER_ID.fullmatch(container) and LABEL_PATTERN.fullmatch(service):
@@ -193,7 +195,8 @@ def capture_container(args, sender, container, service, cursors, state_file):
     if starting_stamp:
         command.extend(["--since", starting_stamp])
     command.append(container)
-    with Popen(command, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT) as process:
+    with Popen(command, stdin=DEVNULL, stdout=PIPE, stderr=STDOUT,
+               creationflags=BACKGROUND_CREATION_FLAGS) as process:
         timeout = Timer(30, process.kill)
         timeout.start()
         try:
