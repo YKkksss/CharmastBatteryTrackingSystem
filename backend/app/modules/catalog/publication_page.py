@@ -45,6 +45,8 @@ FIELD_NAMES_ZH = {
     "rated_voltage": "额定电压", "rated_capacity": "额定容量", "nominal_energy": "标称能量",
     "approximate_weight": "近似重量", "manufacture_location": "制造地点", "country_of_origin": "原产国",
 }
+HERO_KPI_KEYS = ("rated_capacity", "nominal_energy", "rated_voltage", "approximate_weight")
+HERO_VISUAL_BRANDS = {"charmast", "vrurc", "veger", "coowisty", "viyisi"}
 FILE_TYPES = {"application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WebP", "image/gif": "GIF"}
 IDENTITY_KEYS = ("model", "color", "batch_code", "manufacture_month")
 BRAND_HOSTS = {
@@ -177,7 +179,7 @@ def render_file(item: PublishedFile, labels: PageLabels) -> str:
     meta = " · ".join(part for part in (item.kind, item.version) if part)
     return f"""<div class="file-row"><span class="file-type">{escape(meta)}</span><span class="file-actions">
 <a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener">{labels.view}</a>
-<a href="{url}" aria-label="{escape(f'{labels.download} {item.name}')}" download="{escape(item.download_name)}">{labels.download}</a>
+<a class="file-download" href="{url}" aria-label="{escape(f'{labels.download} {item.name}')}" download="{escape(item.download_name)}">{labels.download}</a>
 </span></div>"""
 
 
@@ -199,37 +201,53 @@ def render_attachments(rows: list[InfoRow], labels: PageLabels) -> str:
         if file is None:
             continue
         image = ""
+        role_attr = f' data-role="{escape(row.role)}"' if row.role else ""
         if row.role in {"product_image", "symbol"}:
             image = (f'<img class="published-image" src="{escape(file.url)}" '
                      f'alt="{escape(row.label)}" loading="lazy">')
         description = f'<p class="field-value">{escape(row.value)}</p>' if row.value else ""
-        cards.append(f'<div class="attachment">{image}<h3>{escape(row.label)}</h3>{description}{render_file(file, labels)}</div>')
+        badge = f'<span class="attachment-kind">{escape(file.kind)}</span>' if file.kind and not image else ""
+        cards.append(
+            f'<div class="attachment"{role_attr}>{image}<div class="attachment-head">{badge}'
+            f'<h3>{escape(row.label)}</h3></div>{description}{render_file(file, labels)}</div>'
+        )
     return f'<div class="attachments">{"".join(cards)}</div>' if cards else ""
 
 
 def render_group(group: dict, labels: PageLabels, *, show_empty_fields: bool = False) -> str:
     columns, rows = group["columns"], group["rows"]
+    raw_key = group.get("key", "")
+    group_class = f"field-group group-{escape(raw_key)}" if raw_key else "field-group"
     heading = f'<h3>{escape(group["title"])}</h3>'
-    if not columns or (not rows and (len(columns) == 1 or group.get("key") == "links")):
+    if not columns or (not rows and (len(columns) == 1 or raw_key == "links")):
         details = '<div class="empty-value">—</div>'
         if show_empty_fields and columns:
             details = render_rows([InfoRow(column["label"], "") for column in columns], labels)
-        return f'<div class="field-group">{heading}{details}</div>'
-    if group.get("key") == "links":
+        return f'<div class="{group_class}">{heading}{details}</div>'
+    if raw_key == "links":
         cards = []
         for item in rows:
             values = item["values"]
+            category = values.get("category", "").strip()
+            badge = f'<span class="attachment-kind">{escape(category or "HTTPS")}</span>'
             detail = "".join(render_row(InfoRow(column["label"], values.get(column["key"], "")), labels)
                              for column in columns if column["key"] not in {"name", "url"})
             safe_href = https_website(item.get("href"))
-            link = (f'<a class="file-view" href="{escape(safe_href)}" target="_blank" rel="noopener">{labels.view} ↗</a>'
-                    if safe_href else "")
-            cards.append(f'<div class="attachment"><h4>{escape(values.get("name") or "—")}</h4><dl>{detail}</dl>{link}</div>')
-        return f'<div class="field-group">{heading}<div class="attachments">{"".join(cards)}</div></div>'
+            link = (
+                f'<div class="file-row"><span class="file-type">HTTPS</span><span class="file-actions">'
+                f'<a class="file-view" href="{escape(safe_href)}" target="_blank" rel="noopener">{labels.view} ↗</a>'
+                f'</span></div>'
+                if safe_href else ""
+            )
+            cards.append(
+                f'<div class="attachment" data-role="external"><div class="attachment-head">{badge}'
+                f'<h4>{escape(values.get("name") or "—")}</h4></div><dl class="fields">{detail}</dl>{link}</div>'
+            )
+        return f'<div class="{group_class}">{heading}<div class="attachments">{"".join(cards)}</div></div>'
     if len(columns) == 1:
         key = columns[0]["key"]
         items = "".join(f'<li>{escape(item["values"].get(key) or "—")}</li>' for item in rows)
-        return f'<div class="field-group">{heading}<ul class="group-list">{items}</ul></div>'
+        return f'<div class="{group_class}">{heading}<ul class="group-list">{items}</ul></div>'
     headers = "".join(f'<th scope="col">{escape(column["label"])}</th>' for column in columns)
     records = []
     for item in rows:
@@ -237,7 +255,7 @@ def render_group(group: dict, labels: PageLabels, *, show_empty_fields: bool = F
         records.append(f'<tr>{cells}</tr>')
     if not records:
         records.append(f'<tr><td colspan="{len(columns)}">—</td></tr>')
-    return (f'<div class="field-group">{heading}<div class="table-scroll" tabindex="0" role="region" '
+    return (f'<div class="{group_class}">{heading}<div class="table-scroll" tabindex="0" role="region" '
             f'aria-label="{escape(group["title"])}"><table><thead><tr>{headers}</tr></thead>'
             f'<tbody>{"".join(records)}</tbody></table></div></div>')
 
@@ -328,6 +346,20 @@ def toc_links(sections: tuple[Section, ...], fragment_base: str = "") -> str:
     return "".join(links)
 
 
+def render_hero_kpis(approved: dict, locale: str, basic_hidden: set[str]) -> str:
+    page_content = approved.get("page_content")
+    if not page_content or not page_content.get("summary_visible", True):
+        return ""
+    names = FIELD_NAMES_ZH if locale == "zh-CN" else BASIC_FIELDS
+    values = {item["key"]: item["value"].strip() for item in approved["basic_info"] if item.get("value", "").strip()}
+    items = [
+        f'<div class="hero-kpi" data-kpi="{key}"><dt>{escape(names[key])}</dt><dd>{escape(values[key])}</dd></div>'
+        for key in HERO_KPI_KEYS
+        if key not in basic_hidden and key in values
+    ]
+    return f'<dl class="hero-kpis">{"".join(items)}</dl>' if items else ""
+
+
 def render_page(approved: dict, assets: dict[str, str], *, host: str | None = None, model_preview: bool = False) -> bytes:
     identity = approved["identity"]
     theme = approved["brand_theme"]
@@ -338,15 +370,20 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     brand = escape(identity["brand_name"])
     brand_code = approved.get("brand_code") or BRAND_HOSTS.get(host) or identity["brand_name"].lower()
     brand_code = brand_code if brand_code in BRAND_HOSTS.values() else "default"
-    product = next((item["value"] for item in approved["basic_info"] if item["key"] == "product_name"), "")
+    basic_map = {item["key"]: item["value"] for item in approved["basic_info"] if item.get("value")}
+    product = basic_map.get("product_name", "")
     page_content = approved.get("page_content") or {}
     summary_fields = page_content.get("summary", {})
     basic_hidden = set(page_content.get("basic_hidden", []))
-    if not page_content.get("summary_visible", True) or "product_name" in basic_hidden:
+    summary_visible = page_content.get("summary_visible", True)
+    if not summary_visible or "product_name" in basic_hidden:
         product = ""
     title = escape(summary_fields.get("heading") or (product if not page_content else "") or labels.heading)
     browser_title = escape(summary_fields["page_title"]) if summary_fields.get("page_title") else title
-    mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" width="120" height="36">' if "logo" in assets else brand
+    if "logo" in assets:
+        mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" width="120" height="36">'
+    else:
+        mark = f'<span class="brand-emblem" aria-hidden="true"></span><span class="brand-wordmark">{brand}</span>'
     website = https_website(theme.get("official_website_url"))
     website_link = ""
     if website:
@@ -369,16 +406,25 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     nav = toc_links(sections, fragment_base)
     contents = ""
     if nav:
-        contents = f"""<nav class="contents" aria-label="{labels.contents}"><p>{labels.contents}</p><ul>{nav}</ul></nav>
+        rail_shortcut = f'<div class="contents-shortcut">{documents}</div>' if documents else ""
+        contents = f"""<nav class="contents" aria-label="{labels.contents}"><p>{labels.contents}</p><ul>{nav}</ul>{rail_shortcut}</nav>
 <div class="mobile-nav"><details><summary>{labels.contents}<span aria-hidden="true">⌄</span></summary>
 <nav aria-label="{labels.contents}"><ul>{nav}</ul></nav></details>{documents}</div>"""
     content = "".join(render_section(section, labels, locale, show_empty_fields=model_preview) for section in sections)
     regulation = summary_fields.get("regulation") or (labels.heading if product and not page_content else "")
     description = summary_fields.get("subtitle")
-    if brand_code == "orfeika":
-        description = " · ".join(part for part in (regulation, description) if part)
-        regulation = ""
+    battery_category = (
+        basic_map.get("battery_category", "").strip()
+        if summary_visible and "battery_category" not in basic_hidden else ""
+    )
+    chemistry = (
+        basic_map.get("chemistry", "").strip()
+        if summary_visible and "chemistry" not in basic_hidden else ""
+    )
+    chip_parts = [part for part in (battery_category, chemistry) if part]
+    category_chip = f'<span class="category-chip">{escape(" · ".join(chip_parts))}</span>' if chip_parts and page_content else ""
     kicker = f'<p class="category">{escape(regulation)}</p>' if regulation else ""
+    badges = f'<div class="hero-badges">{kicker}{category_chip}</div>' if (kicker or category_chip) else ""
     product_name = f'<p class="product-name">{escape(product)}</p>' if product and page_content else ""
     subtitle = f'<p class="hero-description">{escape(description)}</p>' if description else ""
     manufacturer = next((row.value for section in sections if section.anchor == "manufacturer"
@@ -386,13 +432,15 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     maker_label = "制造商" if locale == "zh-CN" else "Manufacturer"
     maker = f'<p class="hero-manufacturer">{maker_label} · {escape(manufacturer)}</p>' if manufacturer else ""
     hero_image = ""
-    if brand_code in {"veger", "coowisty"}:
+    if brand_code in HERO_VISUAL_BRANDS:
         image = next((row for section in sections for row in section.rows if row.role == "product_image" and row.file), None)
         if image:
-            hero_image = (f'<img class="hero-image" src="{escape(image.file.url)}" '
-                          f'alt="{escape(image.label)}" fetchpriority="high">')
+            hero_image = (f'<div class="hero-media"><img class="hero-image" src="{escape(image.file.url)}" '
+                          f'alt="{escape(image.label)}" fetchpriority="high"></div>')
         elif draft and not model_preview:
-            hero_image = f'<div class="hero-image hero-image-empty">{labels.image}</div>'
+            hero_image = f'<div class="hero-media"><div class="hero-image hero-image-empty">{labels.image}</div></div>'
+    hero_kpis = render_hero_kpis(approved, locale, basic_hidden) if brand_code in HERO_VISUAL_BRANDS else ""
+    hero_aside = f'<div class="hero-aside">{hero_image}{hero_kpis}</div>' if (hero_image or hero_kpis) else ""
     accent = theme.get("primary_color")
     accent_style = ""
     if accent and len(accent) == 7 and accent.startswith("#") and all(ch in "0123456789abcdefABCDEF" for ch in accent[1:]):
@@ -421,13 +469,12 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 </div></header>
 {language_notice}
 <main id="content">
-<div class="hero-shell"><div class="wrap hero"><div class="hero-intro"><h1>{title}</h1>{product_name}{kicker}{subtitle}{maker}</div>
-{hero_image}{summary}</div></div>
+<div class="hero-shell"><div class="wrap hero"><div class="hero-main"><div class="hero-intro">{badges}<h1>{title}</h1>{product_name}{subtitle}{maker}</div>{summary}</div>{hero_aside}</div></div>
 <div class="wrap reading-layout">
 {contents}
 <div class="sections">{content}</div>
 </div></main>
-<footer class="wrap page-footer"><span>{brand}</span><div>{website_link}<a href="{fragment_base}#top">{labels.top} <span aria-hidden="true">↑</span></a></div></footer>
+<footer class="page-footer"><div class="wrap footer-inner"><span>{brand}</span><div>{website_link}<a href="{fragment_base}#top">{labels.top} <span aria-hidden="true">↑</span></a></div></div></footer>
 {language_script}
 </body></html>
 """.encode()

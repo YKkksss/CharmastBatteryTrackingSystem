@@ -83,21 +83,50 @@ def test_brand_pages_preview_uses_full_layout_and_visible_values():
     approved = approved_page()
     approved["identity"]["brand_name"] = "Renamed brand"
     approved["draft_preview"] = True
-    document = {"product_content": {"sections": {
-        "basic": {"title": "& New title"},
-        "composition": {"groups": {"components": [
-            {"id": str(uuid4()), "values": {"name": "LFP", "proportion": "< 10%"}},
-        ]}},
-    }}}
+    approved["basic_info"].extend([
+        {"key": "battery_category", "value": "Portable battery"},
+        {"key": "chemistry", "value": "Li-ion"},
+        {"key": "rated_capacity", "value": "10,000 mAh"},
+    ])
+    custom_section_id = str(uuid4())
+    document = {"product_content": {
+        "custom_sections": [{
+            "id": custom_section_id, "title": "Storage conditions", "visible": True,
+            "fields": [{"id": str(uuid4()), "label": "Humidity", "value": "45% - 75%", "kind": "text", "visible": True}],
+        }],
+        "sections": {
+            "summary": {"fields": {"regulation": {"value": "EU 2023/1542"}, "subtitle": {"value": "Public batch dossier"}}},
+            "basic": {"title": "& New title"},
+            "composition": {"groups": {"components": [
+                {"id": str(uuid4()), "values": {"name": "LFP", "proportion": "< 10%"}},
+            ]}},
+            "extinguishing": {"groups": {"agents": [
+                {"id": str(uuid4()), "values": {"name": "CO2"}},
+            ]}},
+            "safety": {"groups": {
+                "warnings": [{"id": str(uuid4()), "values": {"text": "Do not puncture"}}],
+                "precautions": [{"id": str(uuid4()), "values": {"text": "Store dry"}}],
+            }},
+        },
+    }}
     approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en", draft_preview=True)
     for host, code in BRAND_HOSTS.items():
         html = render_page(approved, {}, host=host).decode()
         assert f'data-brand="{code}"' in html
-        assert html.count('<section class="panel"') == 12
+        assert html.count('<section class="panel"') == 13
         assert 'href="#documents"' in html and 'id="documents"' in html
         assert '&amp; New title' in html and 'LFP' in html and '&lt; 10%' in html
         assert 'Electrical specifications' in html and '<dl class="metrics">' in html
         assert '<dt>Country of origin</dt><dd class="field-value">—</dd>' in html
+        assert 'class="field-group group-agents"' in html and 'CO2' in html
+        assert 'class="field-group group-warnings"' in html and 'Do not puncture' in html
+        assert 'class="field-group group-precautions"' in html and 'Store dry' in html
+        assert 'Storage conditions' in html and 'Humidity' in html and '45% - 75%' in html
+        assert 'class="category-chip">Portable battery · Li-ion</span>' in html
+        if code == "orfeika":
+            assert 'class="hero-kpis"' not in html and 'class="hero-image' not in html
+        else:
+            assert 'class="hero-kpis"' in html and '10,000 mAh' in html and 'class="hero-image hero-image-empty"' in html
 
     document["product_content"]["removed_sections"] = ["manufacturer"]
     approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en", draft_preview=True)
@@ -138,17 +167,18 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
         release, sha256(version_two).hexdigest(),
     )
 
-    old_layout["layout_version"] = 3
-    previous_html = b"<!doctype html><html lang='zh-CN'>Prepared with previous design</html>"
-    for name in old_layout["pages"]:
-        (release / name).write_bytes(previous_html)
-        old_layout["pages"][name] = sha256(previous_html).hexdigest()
-    version_three = encoded_json(old_layout)
-    (release / "manifest.json").write_bytes(version_three)
-    assert prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None) == (
-        release, sha256(version_three).hexdigest(),
-    )
-    assert (release / "zh-CN.html").read_bytes() == previous_html
+    for legacy_version in (3, 4):
+        old_layout["layout_version"] = legacy_version
+        previous_html = f"<!doctype html><html lang='zh-CN'>Prepared layout {legacy_version}</html>".encode()
+        for name in old_layout["pages"]:
+            (release / name).write_bytes(previous_html)
+            old_layout["pages"][name] = sha256(previous_html).hexdigest()
+        legacy_manifest = encoded_json(old_layout)
+        (release / "manifest.json").write_bytes(legacy_manifest)
+        assert prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None) == (
+            release, sha256(legacy_manifest).hexdigest(),
+        )
+        assert (release / "zh-CN.html").read_bytes() == previous_html
     (release / "zh-CN.html").write_bytes(b"corrupt")
     with pytest.raises(PublicationError, match="PUBLICATION_RELEASE_MISMATCH"):
         prepare_release(tmp_path, route, confirmation, approved_page("zh-CN"), {}, None)

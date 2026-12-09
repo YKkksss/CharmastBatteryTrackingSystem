@@ -17,7 +17,7 @@ MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
 }
-RELEASE_LAYOUT = 4
+RELEASE_LAYOUT = 5
 
 
 class PublicationError(RuntimeError):
