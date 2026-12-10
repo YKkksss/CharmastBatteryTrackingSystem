@@ -56,8 +56,9 @@ export interface PublicationPreview {
     available: boolean;
     description: string;
     display_name: string;
-    file_id: string;
-    file_version_id: string;
+    external_url?: null | string;
+    file_id: null | string;
+    file_version_id: null | string;
     media_type: string;
     original_filename?: string;
     sha256?: string;

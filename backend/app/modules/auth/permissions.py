@@ -50,6 +50,7 @@ PAGE_PERMISSIONS = {
     "page.tutorial": "使用教程",
 }
 ALL_PAGES = frozenset(PAGE_PERMISSIONS)
+REQUIRED_STAFF_PAGES = frozenset({"page.files"})
 OPERATION_PAGES = {
     "brand.draft.edit": ("page.brands",),
     "model.create": ("page.models",),
@@ -89,7 +90,7 @@ def effective_pages(role: str, stored: Iterable[str] | None) -> frozenset[str]:
     if role == "admin" or (role == "editor" and stored is None):
         return ALL_PAGES
     if role == "editor":
-        return ALL_PAGES.intersection(stored or ())
+        return ALL_PAGES.intersection(stored or ()) | REQUIRED_STAFF_PAGES
     return frozenset()
 
 

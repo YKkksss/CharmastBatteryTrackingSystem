@@ -13,6 +13,7 @@ import {
   Button,
   Empty,
   Input,
+  Modal,
   Select,
   Skeleton,
   Table,
@@ -20,7 +21,8 @@ import {
 } from 'ant-design-vue';
 
 import { getBrandOptionsApi } from '#/api/core/brands';
-import { fileContentUrl, libraryApi } from '#/api/core/files';
+import { fileContentUrl, fileThumbnailUrl, libraryApi } from '#/api/core/files';
+import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
@@ -37,34 +39,56 @@ import {
   useTableSearch,
 } from '../catalog/catalog-state';
 import UploadDialog from './upload-dialog.vue';
+import FileCategoriesDialog from './file-categories-dialog.vue';
+import FileModelSelect from './file-model-select.vue';
 
 const route = useRoute();
 const router = useRouter();
-const { allows } = useStaffPermissions();
+const { administrator, allows } = useStaffPermissions();
 const canUpload = computed(() => allows('file.upload'));
+const inTrash = computed(() => route.name === 'FileLibraryTrash');
+const section = computed(() =>
+  inTrash.value ? 'FileLibraryTrash' : 'FileLibrary',
+);
 const showUpload = ref(false);
+const showCategories = ref(false);
+const showQuota = ref(false);
+const quota = useCatalogLoad(
+  computed(() => showQuota.value || undefined),
+  (_visible, signal) => libraryApi.quota(signal),
+);
+const actionError = ref('');
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
 const filters = computed(() => ({
   brand: paramText(route.query.owner_brand_id) || undefined,
+  applicableBrand: paramText(route.query.use_brand_id) || undefined,
   category: paramText(route.query.category_id) || undefined,
   format: paramText(route.query.format) || undefined,
+  model: paramText(route.query.model_id) || undefined,
   q: paramText(route.query.q),
 }));
 const form = reactive({ ...filters.value });
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
-  if (route.name === 'FileLibrary') apply();
+  if (route.name === section.value) apply();
 });
 watch(filters, (value) => Object.assign(form, value));
 const response = useCatalogLoad(
-  computed(() => ({
-    category_id: filters.value.category,
-    format: filters.value.format,
-    owner_brand_id: filters.value.brand,
-    page: page.value,
-    page_size: pageSize.value,
-    q: filters.value.q,
-  })),
+  computed(() =>
+    !inTrash.value || administrator.value
+      ? {
+          category_id: filters.value.category,
+          format: filters.value.format,
+          owner_brand_id: filters.value.brand,
+          use_brand_id: filters.value.applicableBrand,
+          model_id: filters.value.model,
+          page: page.value,
+          page_size: pageSize.value,
+          q: filters.value.q,
+          trashed: inTrash.value || undefined,
+        }
+      : undefined,
+  ),
   libraryApi.list,
 );
 const { data, error, loading, reload } = response;
@@ -113,21 +137,28 @@ const columns = computed<TableColumnsType<LibraryFile>>(() => [
   { title: $t('files.name'), key: 'name', width: 252 },
   { title: $t('files.category'), dataIndex: 'category_name', width: 156 },
   { title: $t('files.brand'), dataIndex: 'owner_brand_name', width: 130 },
+  { title: $t('files.models'), key: 'models', width: 140 },
   { title: $t('files.version'), key: 'version', width: 98 },
   { title: $t('files.size'), key: 'size', width: 105 },
   { title: $t('files.uploader'), key: 'uploader', width: 145 },
-  { title: $t('files.when'), key: 'time', width: 160 },
-  { title: $t('files.actions'), key: 'actions', width: 150, fixed: 'right' },
+  {
+    title: $t(inTrash.value ? 'files.retainedUntil' : 'files.when'),
+    key: 'time',
+    width: 160,
+  },
+  { title: $t('files.actions'), key: 'actions', width: 240, fixed: 'right' },
 ]);
 
 function apply(values = form, current = 1, size = pageSize.value) {
   scheduleSearch.cancel();
   void router.replace({
-    name: 'FileLibrary',
+    name: section.value,
     query: queryValues({
       owner_brand_id: values.brand,
+      use_brand_id: values.applicableBrand,
       category_id: values.category,
       format: values.format,
+      model_id: values.model,
       q: values.q.trim(),
       page: current,
       page_size: size,
@@ -143,15 +174,56 @@ function paginate(current: number, size: number) {
 function clear() {
   Object.assign(form, {
     brand: undefined,
+    applicableBrand: undefined,
     category: undefined,
     format: undefined,
+    model: undefined,
     q: '',
   });
   apply();
 }
+function selectModel(values: string[]) {
+  form.model = values[0];
+  applySearch();
+}
+
+function brandChanged() {
+  form.model = undefined;
+  applySearch();
+}
+
+function openFile(file: LibraryFile) {
+  void router.push({
+    name: 'FileLibraryDetail',
+    params: { fileId: file.id },
+    query: { ...route.query, trash: inTrash.value ? '1' : undefined },
+  });
+}
+
+function confirmTrashAction(file: LibraryFile, action: 'purge' | 'restore') {
+  Modal.confirm({
+    title: $t(`files.${action}Confirm`),
+    content: file.display_name,
+    okText: $t(`files.${action}Action`),
+    cancelText: $t('files.cancel'),
+    okType: action === 'purge' ? 'danger' : 'primary',
+    onOk: async () => {
+      actionError.value = '';
+      try {
+        await libraryApi[action](file.id, file.version);
+        if (page.value > 1 && data.value?.items.length === 1)
+          apply(filters.value, page.value - 1);
+        else reload();
+      } catch (reason) {
+        actionError.value = getApiMessage(reason, $t('files.uploadFailed'));
+      }
+    },
+  });
+}
 function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(1)} KiB`;
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
   return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
 }
 function refreshOptions() {
@@ -165,20 +237,38 @@ function refreshOptions() {
     <header class="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-[26px] font-semibold leading-tight">
-          {{ $t('files.title') }}
+          {{ $t(inTrash ? 'files.trash' : 'files.title') }}
         </h1>
         <p class="mt-2 text-sm text-muted-foreground">
-          {{ $t('files.subtitle') }}
+          {{ $t(inTrash ? 'files.trashSubtitle' : 'files.subtitle') }}
         </p>
       </div>
-      <Button
-        v-if="canUpload"
-        type="primary"
-        :disabled="!allowedBrands.length || !categoryOptions.length"
-        @click="showUpload = true"
-        ><template #icon><Upload aria-hidden="true" class="size-4" /></template>
-        {{ $t('files.upload') }}
-      </Button>
+      <div class="flex flex-wrap gap-2">
+        <Button v-if="inTrash" @click="router.push({ name: 'FileLibrary' })">{{
+          $t('files.back')
+        }}</Button>
+        <template v-else>
+          <Button @click="showQuota = true">{{ $t('files.quota') }}</Button>
+          <Button
+            v-if="administrator"
+            @click="router.push({ name: 'FileLibraryTrash' })"
+            >{{ $t('files.trash') }}</Button
+          >
+          <Button v-if="administrator" @click="showCategories = true">{{
+            $t('files.manageCategories')
+          }}</Button>
+          <Button
+            v-if="canUpload"
+            type="primary"
+            :disabled="!allowedBrands.length || !categoryOptions.length"
+            @click="showUpload = true"
+            ><template #icon
+              ><Upload aria-hidden="true" class="size-4"
+            /></template>
+            {{ $t('files.upload') }}
+          </Button>
+        </template>
+      </div>
     </header>
     <Alert
       v-if="filterError"
@@ -195,7 +285,13 @@ function refreshOptions() {
         >
       </template>
     </Alert>
-    <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
+    <Alert
+      v-if="error || actionError"
+      class="mb-3"
+      :message="error || actionError"
+      show-icon
+      type="error"
+    >
       <template #action>
         <Button size="small" @click="reload"
           ><template #icon
@@ -204,7 +300,13 @@ function refreshOptions() {
         >
       </template>
     </Alert>
-    <div class="overflow-hidden rounded-lg border border-border bg-card">
+    <Alert
+      v-if="inTrash && !administrator"
+      :message="$t('files.trashPermission')"
+      show-icon
+      type="warning"
+    />
+    <div v-else class="overflow-hidden rounded-lg border border-border bg-card">
       <form
         class="flex flex-wrap items-center gap-2 p-3"
         @submit.prevent="applySearch"
@@ -228,7 +330,25 @@ function refreshOptions() {
           allow-clear
           show-search
           option-filter-prop="label"
-          @change="applySearch"
+          @change="brandChanged"
+        />
+        <Select
+          v-if="!inTrash"
+          v-model:value="form.applicableBrand"
+          :aria-label="$t('files.applicableBrand')"
+          :placeholder="$t('files.applicableBrand')"
+          :options="allBrands"
+          class="w-40"
+          allow-clear
+          show-search
+          option-filter-prop="label"
+          @change="brandChanged"
+        />
+        <FileModelSelect
+          :model-value="form.model ? [form.model] : []"
+          :brand="form.applicableBrand || form.brand"
+          class="w-44"
+          @update:model-value="selectModel"
         />
         <Select
           v-model:value="form.category"
@@ -269,7 +389,7 @@ function refreshOptions() {
         :data-source="data.items"
         :pagination="false"
         :loading="{ spinning: loading, delay: 200 }"
-        :scroll="{ x: 1150 }"
+        :scroll="{ x: 1350 }"
         row-key="id"
       >
         <template #emptyText>
@@ -280,11 +400,39 @@ function refreshOptions() {
         </template>
         <template #bodyCell="{ column, record }">
           <template v-if="column.key === 'name'">
-            <div class="break-all font-medium">{{ record.display_name }}</div>
-            <div class="break-all text-xs text-muted-foreground">
-              {{ record.current_version.original_filename }}
+            <div class="flex items-center gap-3">
+              <img
+                v-if="
+                  !inTrash &&
+                  record.current_version.media_type.startsWith('image/')
+                "
+                :src="fileThumbnailUrl(record.id, record.current_version.id)"
+                :alt="record.display_name"
+                loading="lazy"
+                class="size-9 shrink-0 rounded border border-border object-contain"
+              />
+              <div class="min-w-0">
+                <button
+                  type="button"
+                  class="break-all text-left font-medium text-primary hover:underline"
+                  @click="openFile(record as LibraryFile)"
+                >
+                  {{ record.display_name }}
+                </button>
+                <p class="break-all text-xs text-muted-foreground">
+                  {{ record.current_version.original_filename }}
+                </p>
+              </div>
             </div>
           </template>
+          <div v-else-if="column.key === 'models'" class="flex flex-wrap gap-1">
+            <Tag v-for="item in record.models ?? []" :key="item.id">{{
+              item.brand_model
+            }}</Tag>
+            <span v-if="!record.models?.length" class="text-muted-foreground"
+              >—</span
+            >
+          </div>
           <template v-else-if="column.key === 'version'">
             <Tag>{{
               record.current_version.version_label ||
@@ -298,21 +446,58 @@ function refreshOptions() {
             record.current_version.uploaded_by_name
           }}</template>
           <template v-else-if="column.key === 'time'">{{
-            displayTime(record.current_version.uploaded_at)
+            displayTime(
+              (inTrash
+                ? record.purge_after
+                : record.current_version.uploaded_at) || '',
+            )
           }}</template>
           <div
             v-else-if="column.key === 'actions'"
             class="flex justify-center gap-3"
           >
-            <a
-              class="inline-flex items-center gap-1.5 text-primary hover:underline"
-              :href="fileContentUrl(record.id, record.current_version.id)"
-              target="_blank"
-              rel="noopener noreferrer"
-              ><Eye aria-hidden="true" class="size-4" />{{
-                $t('files.preview')
-              }}</a
-            >
+            <template v-if="!inTrash">
+              <a
+                class="inline-flex items-center gap-1.5 text-primary hover:underline"
+                :href="fileContentUrl(record.id, record.current_version.id)"
+                target="_blank"
+                rel="noopener noreferrer"
+                ><Eye aria-hidden="true" class="size-4" />{{
+                  $t('files.preview')
+                }}</a
+              >
+              <Button
+                type="link"
+                size="small"
+                @click="openFile(record as LibraryFile)"
+                >{{ $t('files.details') }}</Button
+              >
+            </template>
+            <template v-else>
+              <Button
+                type="link"
+                size="small"
+                @click="openFile(record as LibraryFile)"
+                >{{ $t('files.references') }}</Button
+              >
+              <Button
+                type="link"
+                size="small"
+                @click="confirmTrashAction(record as LibraryFile, 'restore')"
+                >{{ $t('files.restoreAction') }}</Button
+              >
+              <Button
+                type="link"
+                size="small"
+                danger
+                :disabled="
+                  !record.purge_after ||
+                  +new Date(record.purge_after) > Date.now()
+                "
+                @click="confirmTrashAction(record as LibraryFile, 'purge')"
+                >{{ $t('files.purgeAction') }}</Button
+              >
+            </template>
             <a
               class="inline-flex items-center gap-1.5 text-primary hover:underline"
               :href="fileContentUrl(record.id, record.current_version.id, true)"
@@ -332,12 +517,46 @@ function refreshOptions() {
       />
     </div>
     <UploadDialog
-      v-if="canUpload"
+      v-if="canUpload && !inTrash"
       v-model:open="showUpload"
       :brands="allowedBrands"
       :categories="categories.data.value?.items ?? []"
       :initial-brand="filters.brand"
       @saved="reload"
     />
+    <FileCategoriesDialog
+      v-if="administrator && !inTrash"
+      v-model:open="showCategories"
+      @changed="
+        categories.reload();
+        reload();
+      "
+    />
+    <Modal
+      v-model:open="showQuota"
+      :title="$t('files.quota')"
+      :footer="null"
+      centered
+    >
+      <Skeleton v-if="quota.loading.value" active />
+      <Alert
+        v-else-if="quota.error.value"
+        :message="quota.error.value"
+        type="error"
+        show-icon
+      />
+      <dl v-else-if="quota.data.value" class="grid grid-cols-2 gap-2">
+        <dt>{{ $t('files.quotaUsed') }}</dt>
+        <dd>{{ formatSize(quota.data.value.used_bytes) }}</dd>
+        <dt>{{ $t('files.quotaReserved') }}</dt>
+        <dd>{{ formatSize(quota.data.value.reserved_bytes) }}</dd>
+        <dt>{{ $t('files.quotaTotal') }}</dt>
+        <dd>{{ formatSize(quota.data.value.capacity_bytes) }}</dd>
+        <dt>{{ $t('files.quotaFile') }}</dt>
+        <dd>{{ formatSize(quota.data.value.max_file_bytes) }}</dd>
+        <dt>{{ $t('files.quotaBatch') }}</dt>
+        <dd>{{ formatSize(quota.data.value.max_batch_bytes) }}</dd>
+      </dl>
+    </Modal>
   </StaffPage>
 </template>

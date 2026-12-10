@@ -278,6 +278,20 @@
     "batch_qr_export": "Generate batch QR codes",
     "batch_qr_download": "Download batch QR codes",
     "file_create": "Register library file",
-    "file_reuse": "Reuse library file"
+    "file_public_availability": "Check public attachment availability",
+    "file_capacity_alert": "Check file library capacity",
+    "file_reuse": "Reuse library file",
+    "file_update": "Edit file details",
+    "file_version_create": "Add file version",
+    "file_trash": "Move file to trash",
+    "file_restore": "Restore file",
+    "file_purge": "Permanently remove file",
+    "file_version_trash": "Move file version to trash",
+    "file_version_restore": "Restore file version",
+    "file_version_purge": "Permanently remove file version",
+    "file_grant_create": "Grant file version access",
+    "file_grant_revoke": "Revoke file version access",
+    "file_category_create": "Add file category",
+    "file_category_update": "Edit file category"
   }
 }

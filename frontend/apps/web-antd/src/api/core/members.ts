@@ -41,6 +41,7 @@ interface CreateMemberInput {
 export interface AssignablePage {
   code: string;
   label: string;
+  required?: boolean;
 }
 
 export interface AssignablePermission extends AssignablePage {

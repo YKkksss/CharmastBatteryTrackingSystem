@@ -31,7 +31,7 @@
   "authorization": {
     "title": "权限设置",
     "pages": "页面权限",
-    "pagesHelp": "勾选成员可访问的页面。成员须同时拥有对应的页面权限和操作权限，才能执行操作。",
+    "pagesHelp": "所有启用成员可查看文件库。勾选其他可访问的页面，按需分配操作权限。",
     "pagesUnavailable": "当前后台还未提供页面权限设置。请确认后台已更新，再重新加载。",
     "operations": "操作权限",
     "administrators": "管理员专属",

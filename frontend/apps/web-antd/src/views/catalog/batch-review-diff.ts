@@ -108,7 +108,7 @@ export function snapshotFields(snapshot: null | ReviewSnapshot) {
       $t('attachments.title'),
       item.display_name,
       [
-        item.version_label || `V${item.version_no}`,
+        item.external_url || item.version_label || `V${item.version_no}`,
         item.original_filename,
         item.description,
         item.sha256 ? `SHA-256 ${item.sha256}` : undefined,

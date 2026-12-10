@@ -20,12 +20,23 @@ import {
 import { fileContentUrl, libraryApi } from '#/api/core/files';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
+import FileModelSelect from '#/views/files/file-model-select.vue';
 
 import { useCatalogLoad, useTableSearch } from './catalog-state';
 
-const props = defineProps<{ brandId: string; disabled: boolean }>();
+interface Selection {
+  file: LibraryFile;
+  version: AuthorizedFileVersion;
+}
+
+const props = defineProps<{
+  brandId: string;
+  disabled: boolean;
+  multiple?: boolean;
+}>();
 const emit = defineEmits<{
   select: [file: LibraryFile, version: AuthorizedFileVersion];
+  selectMany: [selection: Selection[]];
 }>();
 const page = ref(1);
 const versionPage = ref(1);
@@ -34,6 +45,8 @@ const search = ref('');
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(apply);
 const category = ref<string>();
 const format = ref<string>();
+const models = ref<string[]>([]);
+const selected = ref<Selection[]>([]);
 const file = shallowRef<LibraryFile>();
 const categories = useCatalogLoad(
   computed(() => props.brandId),
@@ -58,6 +71,7 @@ const library = useCatalogLoad(
           format: format.value,
           page: page.value,
           page_size: 10,
+          model_id: models.value[0],
           q: search.value,
           use_brand_id: props.brandId,
         },
@@ -119,20 +133,49 @@ function paginate(current: number) {
   else applySearch();
 }
 
+function toggle(file: LibraryFile, version: AuthorizedFileVersion) {
+  if (!props.multiple) {
+    emit('select', file, version);
+    return;
+  }
+  if (selected.value.some((item) => item.version.id === version.id)) {
+    selected.value = selected.value.filter(
+      (item) => item.version.id !== version.id,
+    );
+  } else {
+    selected.value.push({ file, version });
+  }
+}
+
 function selectLatest(record: LibraryFile) {
-  emit('select', record, {
+  toggle(record, {
     ...record.current_version,
     grant_id: record.grant_id,
   });
 }
 
 function selectVersion(version: AuthorizedFileVersion) {
-  if (file.value) emit('select', file.value, version);
+  if (file.value) toggle(file.value, version);
+}
+
+function acceptAll() {
+  if (!selected.value.length || props.disabled) return;
+  emit('selectMany', [...selected.value]);
+  selected.value = [];
 }
 </script>
 
 <template>
   <div class="grid gap-4">
+    <div v-if="multiple" class="flex justify-end">
+      <Button
+        type="primary"
+        :disabled="disabled || !selected.length"
+        @click="acceptAll"
+      >
+        {{ $t('files.applySelection', { count: selected.length }) }}
+      </Button>
+    </div>
     <template v-if="file">
       <div class="flex flex-wrap items-center gap-3">
         <Button size="small" @click="file = undefined"
@@ -184,10 +227,17 @@ function selectVersion(version: AuthorizedFileVersion) {
             <Button
               size="small"
               :disabled="disabled"
+              :type="
+                selected.some((item) => item.version.id === record.id)
+                  ? 'primary'
+                  : 'default'
+              "
               @click="selectVersion(record as AuthorizedFileVersion)"
               ><template #icon
                 ><Check aria-hidden="true" class="size-4" /></template
-              >{{ $t('attachments.selectFile') }}</Button
+              >{{
+                $t(multiple ? 'files.multiSelect' : 'attachments.selectFile')
+              }}</Button
             >
           </div>
         </template>
@@ -223,6 +273,12 @@ function selectVersion(version: AuthorizedFileVersion) {
           show-search
           option-filter-prop="label"
           @change="applySearch"
+        />
+        <FileModelSelect
+          v-model="models"
+          :brand="brandId"
+          class="w-40"
+          @update:model-value="applySearch"
         />
         <Select
           v-model:value="format"
@@ -297,10 +353,19 @@ function selectVersion(version: AuthorizedFileVersion) {
             <Button
               size="small"
               :disabled="disabled"
+              :type="
+                selected.some(
+                  (item) => item.version.id === record.current_version.id,
+                )
+                  ? 'primary'
+                  : 'default'
+              "
               @click="selectLatest(record as LibraryFile)"
               ><template #icon
                 ><Check aria-hidden="true" class="size-4" /></template
-              >{{ $t('attachments.selectFile') }}</Button
+              >{{
+                $t(multiple ? 'files.multiSelect' : 'attachments.selectFile')
+              }}</Button
             >
           </div>
         </template>

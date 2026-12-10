@@ -35,6 +35,8 @@ def test_page_guard_denies_full_catalog_but_allows_batch_selectors(database_dsn)
             assert (await editor.get(f"{prefix}/batches")).status_code == 200
             assert (await editor.get("/api/v1/catalog/owners")).status_code == 200
             assert (await editor.get("/api/v1/catalog/content-layout")).status_code == 200
+            assert (await editor.get("/api/v1/files")).status_code == 200
+            assert (await editor.post("/api/v1/file-upload-sessions", json={})).json()["code"] == "ACCESS_DENIED"
             assert (await editor.get(f"{model_path}/variants/{variant['id']}/batch-defaults")).status_code == 200
             for path, page in [
                 (BRANDS, "page.brands"),
@@ -45,7 +47,6 @@ def test_page_guard_denies_full_catalog_but_allows_batch_selectors(database_dsn)
                 (f"{model_path}/scan-page-preview", "page.models"),
                 (f"{prefix}/product-templates", "page.templates"),
                 ("/api/v1/batch-links", "page.links"),
-                ("/api/v1/files", "page.files"),
                 ("/api/v1/audit-events", "page.audit"),
                 ("/api/v1/dashboard/summary", "page.workspace"),
             ]:

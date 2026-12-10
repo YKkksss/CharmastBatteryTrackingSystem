@@ -184,6 +184,7 @@ const payload = computed<ContentInput | undefined>(() => {
       ({
         description,
         display_name,
+        external_url,
         file_version_id,
         grant_id,
         role,
@@ -192,8 +193,7 @@ const payload = computed<ContentInput | undefined>(() => {
       }) => ({
         description,
         display_name: display_name.trim(),
-        file_version_id,
-        grant_id,
+        ...(external_url ? { external_url } : { file_version_id, grant_id }),
         ...(role ? { role } : {}),
         slot_key,
         visible,

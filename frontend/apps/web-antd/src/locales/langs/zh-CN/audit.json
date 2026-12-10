@@ -278,6 +278,20 @@
     "batch_qr_export": "生成批次二维码",
     "batch_qr_download": "下载批次二维码",
     "file_create": "文件入库",
-    "file_reuse": "复用文件"
+    "file_public_availability": "公开附件可用性巡检",
+    "file_capacity_alert": "文件库容量巡检",
+    "file_reuse": "复用文件",
+    "file_update": "编辑文件档案",
+    "file_version_create": "新增文件版本",
+    "file_trash": "回收文件",
+    "file_restore": "恢复文件",
+    "file_purge": "最终清理文件",
+    "file_version_trash": "回收文件版本",
+    "file_version_restore": "恢复文件版本",
+    "file_version_purge": "最终清理文件版本",
+    "file_grant_create": "授予文件版本使用权限",
+    "file_grant_revoke": "撤销文件版本使用权限",
+    "file_category_create": "新增文件分类",
+    "file_category_update": "编辑文件分类"
   }
 }

@@ -29,12 +29,13 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { fileContentUrl, libraryApi } from '#/api/core/files';
+import { attachmentContentUrl, libraryApi } from '#/api/core/files';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import UploadDialog from '#/views/files/upload-dialog.vue';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
+import ExternalAttachmentDialog from './external-attachment-dialog.vue';
 import { useCatalogLoad } from './catalog-state';
 import { belongsToContentRole } from './content-attachment-role';
 
@@ -49,6 +50,7 @@ const { allows, allowsPage } = useStaffPermissions();
 const canUseLibrary = computed(() => allowsPage('page.files'));
 const choosing = ref(false);
 const uploading = ref(false);
+const addingExternal = ref(false);
 const pickerVersion = ref(0);
 const error = ref('');
 const replacing = ref<string>();
@@ -64,6 +66,11 @@ function openPicker(slot?: string) {
   replacing.value = slot;
   error.value = '';
   choosing.value = true;
+}
+
+function addExternal(item: BatchAttachment) {
+  if (attachments.value.length >= 100) return;
+  attachments.value = [...attachments.value, item];
 }
 
 function select(file: LibraryFile, version: AuthorizedFileVersion) {
@@ -140,6 +147,14 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
             ><FolderOpen aria-hidden="true" class="size-4" /></template
           >{{ $t('content-editor.addAttachment') }}</Button
         >
+        <Button
+          v-if="role === 'report'"
+          size="small"
+          :disabled="attachments.length >= 100"
+          @click="addingExternal = true"
+        >
+          {{ $t('files.externalLink') }}
+        </Button>
       </Space>
     </template>
     <p v-if="!items.length" class="text-sm text-muted-foreground">
@@ -154,16 +169,23 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
         <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
           <Space wrap>
             <a
-              v-if="canUseLibrary"
-              :href="fileContentUrl(item.file_id, item.file_version_id)"
+              v-if="
+                item.external_url ||
+                (canUseLibrary && item.file_id && item.file_version_id)
+              "
+              :href="attachmentContentUrl(item)"
               target="_blank"
               rel="noopener noreferrer"
               class="break-all text-primary"
             >
-              {{ item.original_filename }}
+              {{ item.external_url || item.original_filename }}
             </a>
             <span v-else class="break-all">{{ item.original_filename }}</span>
-            <Tag>{{ item.version_label || `V${item.version_no}` }}</Tag>
+            <Tag>{{
+              item.external_url
+                ? $t('files.sourceExternal')
+                : item.version_label || `V${item.version_no}`
+            }}</Tag>
             <Tag v-if="!item.available" color="red">{{
               $t('attachments.unavailable')
             }}</Tag>
@@ -187,7 +209,10 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
               ><template #icon
                 ><ArrowDown aria-hidden="true" class="size-4" /></template
             ></Button>
-            <Button v-if="canUseLibrary" size="small" @click="openPicker(item.slot_key)"
+            <Button
+              v-if="canUseLibrary"
+              size="small"
+              @click="openPicker(item.slot_key)"
               ><template #icon
                 ><ArrowRightLeft aria-hidden="true" class="size-4" /></template
               >{{ $t('attachments.replace') }}</Button
@@ -246,9 +271,20 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
       :key="pickerVersion"
       :brand-id="brandId"
       :disabled="disabled"
+      :multiple="!replacing"
       @select="select"
+      @select-many="
+        (choices) => {
+          for (const { file, version } of choices) select(file, version);
+        }
+      "
     />
   </Modal>
+  <ExternalAttachmentDialog
+    v-if="role === 'report'"
+    v-model:open="addingExternal"
+    @add="addExternal"
+  />
   <UploadDialog
     v-if="allows('file.upload')"
     v-model:open="uploading"
@@ -256,6 +292,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
     :brands="[{ label: brandName, value: brandId }]"
     :categories="categories.data.value?.items ?? []"
     :initial-brand="brandId"
+    :image-only="role === 'product_image' || role === 'symbol'"
     @saved="
       pickerVersion++;
       openPicker();

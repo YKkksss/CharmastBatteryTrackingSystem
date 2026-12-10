@@ -40,7 +40,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { fileContentUrl, libraryApi } from '#/api/core/files';
+import { attachmentContentUrl, libraryApi } from '#/api/core/files';
 import { getApiErrorCode, getApiMessage, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
@@ -48,6 +48,7 @@ import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
+import ExternalAttachmentDialog from './external-attachment-dialog.vue';
 import { useCatalogLoad } from './catalog-state';
 
 const props = defineProps<{
@@ -71,6 +72,7 @@ const conflict = ref(false);
 const editError = ref('');
 const selectionNotice = ref('');
 const selectedSlot = ref<string>();
+const addingExternal = ref(false);
 const items = ref<BatchAttachment[]>([]);
 const editorVersion = ref(0);
 const baseline = ref('');
@@ -102,10 +104,18 @@ function fields(item: BatchAttachment): BatchAttachmentInput {
     slot_key: item.slot_key,
     file_version_id: item.file_version_id,
     grant_id: item.grant_id,
+    external_url: item.external_url,
+    role: item.role,
     display_name: item.display_name.trim(),
     description: item.description.trim(),
     visible: item.visible,
   };
+}
+
+function addExternal(item: BatchAttachment) {
+  if (items.value.length >= 100) return;
+  items.value.push(item);
+  tab.value = 'draft';
 }
 
 const canSave = computed(
@@ -298,7 +308,9 @@ async function save() {
           </p>
         </div>
         <template v-else-if="column.key === 'version'">{{
-          record.version_label || 'V' + record.version_no
+          record.external_url
+            ? $t('files.sourceExternal')
+            : record.version_label || 'V' + record.version_no
         }}</template>
         <template v-else-if="column.key === 'visibility'">
           <Tag v-if="!record.available" color="red">{{
@@ -309,8 +321,12 @@ async function save() {
           }}</Tag>
         </template>
         <a
-          v-else-if="column.key === 'actions' && record.available && canUseLibrary"
-          :href="fileContentUrl(record.file_id, record.file_version_id)"
+          v-else-if="
+            column.key === 'actions' &&
+            record.available &&
+            (canUseLibrary || record.external_url)
+          "
+          :href="attachmentContentUrl(record as BatchAttachment)"
           target="_blank"
           rel="noopener noreferrer"
           class="inline-flex items-center gap-1.5 text-primary hover:underline"
@@ -372,6 +388,14 @@ async function save() {
           key="draft"
           :tab="$t('attachments.draftItems', { count: items.length })"
         >
+          <Button
+            size="small"
+            :disabled="working || items.length >= 100"
+            class="mb-3"
+            @click="addingExternal = true"
+          >
+            {{ $t('files.externalLink') }}
+          </Button>
           <Form layout="vertical" class="grid gap-4" :disabled="working">
             <p v-if="!items.length" class="text-sm text-muted-foreground">
               {{ $t('attachments.empty') }}
@@ -383,10 +407,16 @@ async function save() {
             >
               <div class="flex flex-wrap items-start justify-between gap-3">
                 <div class="min-w-0 break-all">
-                  <h3 class="font-medium">{{ item.original_filename }}</h3>
+                  <h3 class="font-medium">
+                    {{ item.external_url || item.original_filename }}
+                  </h3>
                   <span class="text-xs text-muted-foreground"
-                    >{{ item.version_label || 'V' + item.version_no }} ·
-                    {{ item.category_name }}</span
+                    >{{
+                      item.external_url
+                        ? $t('files.sourceExternal')
+                        : item.version_label || 'V' + item.version_no
+                    }}
+                    · {{ item.category_name }}</span
                   >
                 </div>
                 <div class="flex flex-wrap items-center gap-1">
@@ -468,7 +498,11 @@ async function save() {
             </section>
           </Form>
         </TabPane>
-        <TabPane v-if="canUseLibrary" key="library" :tab="$t('attachments.library')">
+        <TabPane
+          v-if="canUseLibrary"
+          key="library"
+          :tab="$t('attachments.library')"
+        >
           <div class="grid gap-3">
             <Alert
               v-if="selectedSlot"
@@ -500,4 +534,5 @@ async function save() {
       </Tabs>
     </div>
   </Modal>
+  <ExternalAttachmentDialog v-model:open="addingExternal" @add="addExternal" />
 </template>

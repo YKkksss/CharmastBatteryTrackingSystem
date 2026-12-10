@@ -21,10 +21,29 @@ DEFAULT_FILE_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps
 DEFAULT_PUBLICATION_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-public-1/published"
 DEFAULT_MAX_FILE_BYTES = 100 * 1024**2
 DEFAULT_FILE_CAPACITY_BYTES = 100 * 1024**3
+DEFAULT_MAX_ATTACHMENT_BYTES = 1024**3
+MAX_COS_UPLOAD_BYTES = 5 * 1024**3
 PUBLICATION_LOCALES = frozenset(
     ("bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "ga", "hr", "hu",
      "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "sk", "sl", "sv", "zh-CN"),
 )
+
+
+@dataclass(frozen=True)
+class CosSettings:
+    bucket: str
+    region: str
+    endpoint: str
+    prefix: str
+    credential_file: Path | None
+    credential_target: str = "PBDMPS/COS/dev"
+
+
+@dataclass(frozen=True)
+class FileMonitorSettings:
+    interval_seconds: int = 0
+    capacity_percent: int = 85
+    webhook: str | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -39,6 +58,10 @@ class Settings:
     file_root: Path = DEFAULT_FILE_ROOT
     max_file_bytes: int = DEFAULT_MAX_FILE_BYTES
     file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES
+    max_attachment_bytes: int = DEFAULT_MAX_ATTACHMENT_BYTES
+    file_trash_retention_days: int = 30
+    file_monitor: FileMonitorSettings = field(default_factory=FileMonitorSettings)
+    cos: CosSettings | None = None
     emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
     publication_root: Path = DEFAULT_PUBLICATION_ROOT
     publication_verify_port: int = 443
@@ -140,6 +163,54 @@ def read_publication_languages(value: str) -> dict[str, tuple[str, ...]]:
         ) from None
 
 
+def read_cos_settings(env: Mapping[str, str]) -> CosSettings | None:
+    bucket = env.get("PBDMPS_COS_BUCKET", "").strip()
+    region = env.get("PBDMPS_COS_REGION", "").strip()
+    endpoint = env.get("PBDMPS_COS_ENDPOINT", "").strip()
+    credential_path = env.get("PBDMPS_COS_CREDENTIAL_FILE", "").strip()
+    if not any((bucket, region, endpoint, credential_path)):
+        return None
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,50}-[0-9]{5,20}", bucket):
+        raise ConfigurationError("PBDMPS_COS_BUCKET 需要包含 APPID 的完整 COS 桶名。")
+    if not re.fullmatch(r"[a-z][a-z0-9-]{1,31}", region):
+        raise ConfigurationError("PBDMPS_COS_REGION 需要有效的 COS 地域代码。")
+    endpoint = endpoint or f"https://{bucket}.cos.{region}.myqcloud.com"
+    try:
+        url = urlsplit(endpoint)
+        if (url.scheme != "https" or not url.hostname or url.username is not None or url.port not in (None, 443)
+                or url.path not in {"", "/"} or url.query or url.fragment
+                or not re.fullmatch(r"[a-z0-9.-]+", url.hostname)):
+            raise ValueError
+    except ValueError:
+        raise ConfigurationError("PBDMPS_COS_ENDPOINT 需要 HTTPS 对象存储域名。") from None
+    default_prefix = "pbdmps/prod" if credential_path else "pbdmps/test"
+    prefix = (env.get("PBDMPS_COS_PREFIX", "").strip() or default_prefix).strip("/")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", prefix) or len(prefix) > 120:
+        raise ConfigurationError("PBDMPS_COS_PREFIX 需要有效的项目目录前缀。")
+    if not credential_path and os.name != "nt":
+        raise ConfigurationError("PBDMPS_COS_CREDENTIAL_FILE 需要指向服务器提供的只读凭据文件。")
+    return CosSettings(bucket, region, url.hostname, prefix, Path(credential_path) if credential_path else None)
+
+
+def read_file_monitor_settings(env: Mapping[str, str]) -> FileMonitorSettings:
+    interval = env.get("PBDMPS_FILE_MONITOR_INTERVAL_SECONDS", "0").strip()
+    percent = env.get("PBDMPS_FILE_MONITOR_CAPACITY_PERCENT", "85").strip()
+    webhook = env.get("PBDMPS_FILE_MONITOR_WEBHOOK", "").strip()
+    if not re.fullmatch(r"[0-9]{1,5}", interval) or (int(interval) and not 60 <= int(interval) <= 86400):
+        raise ConfigurationError("PBDMPS_FILE_MONITOR_INTERVAL_SECONDS 需要 0 或 60 至 86400 秒。")
+    if not re.fullmatch(r"[0-9]{1,3}", percent) or not 1 <= int(percent) <= 100:
+        raise ConfigurationError("PBDMPS_FILE_MONITOR_CAPACITY_PERCENT 需要 1 至 100。")
+    if webhook:
+        try:
+            endpoint = urlsplit(webhook)
+            if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.port == 0 or endpoint.username is not None
+                    or endpoint.fragment or any(char.isspace() for char in webhook)):
+                raise ValueError
+        except ValueError:
+            raise ConfigurationError("PBDMPS_FILE_MONITOR_WEBHOOK 需要有效的 HTTPS 通知地址。") from None
+    return FileMonitorSettings(int(interval), int(percent), webhook or None)
+
+
 def read_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("PORT", "3000")
     if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
@@ -163,6 +234,12 @@ def read_settings(env: Mapping[str, str]) -> Settings:
     file_capacity_bytes = read_byte_limit(env, "PBDMPS_FILE_CAPACITY_BYTES", DEFAULT_FILE_CAPACITY_BYTES)
     if max_file_bytes > file_capacity_bytes:
         raise ConfigurationError("单文件额度不能超过文件库总额度。")
+    cos = read_cos_settings(env)
+    if cos and max_file_bytes > MAX_COS_UPLOAD_BYTES:
+        raise ConfigurationError("COS 单次上传的单文件额度最多为 5 GiB。")
+    retention_days = env.get("PBDMPS_FILE_TRASH_RETENTION_DAYS", "30").strip()
+    if not re.fullmatch(r"[0-9]{1,4}", retention_days):
+        raise ConfigurationError("PBDMPS_FILE_TRASH_RETENTION_DAYS 需要 0 至 9999 天。")
     return Settings(
         database_url=database_url,
         direct_url=database_address(direct_url, "DIRECT_URL") if direct_url else database_url,
@@ -174,6 +251,10 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         file_root=Path(env["PBDMPS_FILE_ROOT"]).resolve() if env.get("PBDMPS_FILE_ROOT") else DEFAULT_FILE_ROOT,
         max_file_bytes=max_file_bytes,
         file_capacity_bytes=file_capacity_bytes,
+        max_attachment_bytes=read_byte_limit(env, "PBDMPS_MAX_ATTACHMENT_BYTES", DEFAULT_MAX_ATTACHMENT_BYTES),
+        file_trash_retention_days=int(retention_days),
+        file_monitor=read_file_monitor_settings(env),
+        cos=cos,
         emergency_publication_languages=read_publication_languages(
             env.get("PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES", ""),
         ),

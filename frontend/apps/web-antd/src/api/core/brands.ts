@@ -16,8 +16,19 @@ interface BrandWorkspace {
   updated_at: string;
 }
 
+interface BrandLibraryAsset {
+  file_version_id: string;
+  grant_id: string;
+}
+
 interface BrandProfileDraft {
+  library_logo?: BrandLibraryAsset | null;
+  library_favicon?: BrandLibraryAsset | null;
+  library_logo_preview_url?: null | string;
+  library_favicon_preview_url?: null | string;
   logo_file_id: null | string;
+  logo_href?: null | string;
+  logo_width?: null | number;
   official_website_url: null | string;
   primary_color: null | string;
   public_name: null | string;
@@ -43,7 +54,11 @@ interface BrandSettingsInput {
   internal_name?: string;
   logo?: BrandLogoInput;
   profile: {
+    library_logo?: BrandLibraryAsset | null;
+    library_favicon?: BrandLibraryAsset | null;
     logo_file_id?: null;
+    logo_href?: null | string;
+    logo_width?: null | number;
     official_website_url: null | string;
     primary_color: null | string;
     public_name: string;
@@ -173,6 +188,7 @@ export {
   uploadBrandProfileLogo,
 };
 export type {
+  BrandLibraryAsset,
   BrandLogoInput,
   BrandProfileDraft,
   BrandReference,

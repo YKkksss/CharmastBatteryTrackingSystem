@@ -140,3 +140,30 @@ def test_file_attachment_requires_the_exact_active_brand_grant(database_dsn, tmp
             assert (await client.get(version_path)).json()["data"]["total"] == 1
 
     run(check())
+
+
+def test_bulk_external_attachment_is_preserved_and_requires_https(database_dsn, tmp_path):
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+            brand_id = (await brand_row(client, "charmast"))["id"]
+            first, first_path = await create_batch(client, brand_id, "LINK-1")
+            second, second_path = await create_batch(client, brand_id, "LINK-2", first["variant_id"])
+            item = {
+                "slot_key": str(uuid4()), "role": "report", "display_name": "测试报告",
+                "external_url": "https://reports.example.com/battery.pdf",
+            }
+            bulk = f"{BRANDS}/{brand_id}/batches/attachments/bulk"
+            payload = {"batch_ids": [second["id"], first["id"]], "attachments": [item]}
+            response = await client.post(bulk, json=payload)
+            assert response.status_code == 200, response.text
+            assert {record["version"] for record in response.json()["data"]["items"]} == {2}
+            repeated = await client.post(bulk, json=payload)
+            assert repeated.status_code == 200 and repeated.json()["data"] == response.json()["data"]
+            for path in (first_path, second_path):
+                stored = (await client.get(f"{path}/draft/attachments")).json()["data"]["attachments"][0]
+                assert stored["external_url"] == item["external_url"] and stored["available"]
+                assert stored["file_version_id"] is None
+            bad = {**item, "external_url": "https://user@reports.example.com/battery.pdf"}
+            assert (await client.post(bulk, json={**payload, "attachments": [bad]})).status_code == 422
+
+    run(check())

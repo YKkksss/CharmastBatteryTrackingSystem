@@ -354,15 +354,16 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert set(initial["pages"]) == ALL_PAGES
             assert (await second_editor.get(permissions_path)).status_code == 403
             granted = ["variant.create", "batch.create"]
-            granted_pages = ["page.brands", "page.models"]
-            body = {"version": initial["version"], "permissions": granted, "pages": granted_pages}
+            requested_pages = ["page.brands", "page.models"]
+            granted_pages = sorted([*requested_pages, "page.files"])
+            body = {"version": initial["version"], "permissions": granted, "pages": requested_pages}
             assert (await editor.put(permissions_path, headers=editor_headers, json=body)).status_code == 403
             assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "permissions": ["team.manage"]})).status_code == 422
             assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "pages": ["team.manage"]})).status_code == 422
             updated = await admin.put(permissions_path, headers=admin_headers, json=body)
             assert updated.status_code == 200
             assert set(updated.json()["data"]["permissions"]) == set(granted)
-            assert updated.json()["data"]["pages"] == granted_pages
+            assert sorted(updated.json()["data"]["pages"]) == granted_pages
             preserved = await admin.put(permissions_path, headers=admin_headers, json={
                 "version": updated.json()["data"]["version"], "permissions": granted,
             })

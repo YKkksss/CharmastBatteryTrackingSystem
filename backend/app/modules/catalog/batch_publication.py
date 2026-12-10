@@ -82,6 +82,10 @@ def unavailable_blobs(root: Path, rows: list[dict]) -> set[str]:
     unavailable = set()
     checked = {}
     for row in rows:
+        if row["storage_backend"] == "cos":
+            if not row["available"]:
+                unavailable.add(row["slot_key"])
+            continue
         key = row["storage_key"]
         if row["available"] and key not in checked:
             checked[key] = blob_present(root, key, row["byte_size"])
@@ -96,7 +100,7 @@ async def publication_files(connection, brand_id: UUID, revision_id: UUID, root:
         await cursor.execute(f"""
             SELECT r.slot_key, r.role, r.display_name, r.description, r.version_label, r.file_version_id, r.grant_id,
                    v.file_id, v.version_no, v.original_filename, b.media_type,
-                   b.byte_size, encode(b.sha256, 'hex') AS sha256, b.storage_key,
+                   b.byte_size, encode(b.sha256, 'hex') AS sha256, b.storage_key, b.storage_backend, r.sort_order,
                    (g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
                     AND v.trashed_at IS NULL AND f.trashed_at IS NULL AND b.state = 'ready') AS available
             FROM public.revision_file_refs r
@@ -110,11 +114,23 @@ async def publication_files(connection, brand_id: UUID, revision_id: UUID, root:
             {lock}
         """, (brand_id, revision_id))
         files = await cursor.fetchall()
+        await cursor.execute("""
+            SELECT slot_key, role, display_name, description, version_label, file_version_id, grant_id,
+                   NULL AS file_id, NULL AS version_no, NULL AS original_filename, NULL AS media_type,
+                   NULL AS byte_size, NULL AS sha256, external_url, sort_order, true AS available
+            FROM public.revision_file_refs
+            WHERE brand_id = %s AND revision_id = %s AND visible AND external_url IS NOT NULL
+        """, (brand_id, revision_id))
+        links = await cursor.fetchall()
     unavailable = await run_in_threadpool(unavailable_blobs, root, files) if files else set()
     for item in files:
         item.pop("storage_key")
+        item.pop("storage_backend")
         item["available"] = item["slot_key"] not in unavailable
-    return files
+    result = sorted([*files, *links], key=lambda item: (item["sort_order"], item["slot_key"]))
+    for item in result:
+        item.pop("sort_order")
+    return result
 
 
 async def confirmation_row(connection, brand_id: UUID, batch_id: UUID, *, digest_key: str | None = None):
@@ -150,7 +166,8 @@ async def collect_preview(
     route = target["current_route"]
     domain = await bound_domain(connection, brand_id, route, locked=locked) if route else None
     files = await publication_files(connection, brand_id, draft["id"], settings.file_root, locked=locked)
-    files = visible_files(draft["source_data"], files)
+    assets = await publication_files(connection, brand_id, profile["revision_id"], settings.file_root, locked=locked)
+    files = [*visible_files(draft["source_data"], files), *assets]
     basic_info = visible_basic_info(draft["source_data"])
     required_languages = settings.emergency_publication_languages.get(profile["code"], ())
     locale = draft["source_locale"]
@@ -191,7 +208,8 @@ async def collect_preview(
             "variant_id": target["variant_id"], "color": target["color_label"], "batch_code": target["batch_code"],
             "manufacture_month": batch["manufacture_month"], "usage_class": batch["usage_class"],
         },
-        "brand_theme": {name: theme[name] for name in ("official_website_url", "primary_color", "logo_file_id")},
+        "brand_theme": {name: theme[name] for name in ("official_website_url", "primary_color", "logo_file_id",
+                                                       "logo_width", "logo_href") if name in theme},
         "locale": locale, "required_languages": list(required_languages), "basic_info": basic_info, "attachments": files,
     }
     page_content = project_for_page(draft["source_data"], basic_info, {

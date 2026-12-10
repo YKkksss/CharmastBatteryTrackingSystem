@@ -125,12 +125,12 @@ async def create_upload(
     result = await connection.execute("""
         INSERT INTO public.file_upload_sessions
             (actor_id, request_key, request_hash, purpose, original_filename, declared_media_type,
-             declared_byte_size, declared_sha256, expires_at)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP + INTERVAL '2 hours')
+             declared_byte_size, declared_sha256, storage_backend, expires_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, CURRENT_TIMESTAMP + INTERVAL '2 hours')
         RETURNING id
     """, (
         session.user_id, key, digest, body.purpose, body.original_filename, body.media_type, body.byte_size,
-        bytes.fromhex(body.sha256) if body.sha256 else None,
+        bytes.fromhex(body.sha256) if body.sha256 else None, "cos" if settings.cos else "local",
     ))
     return upload_view(await find_upload(connection, session.user_id, (await result.fetchone())[0])), True
 

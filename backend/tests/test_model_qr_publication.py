@@ -14,12 +14,124 @@ from app.modules.catalog import model_qr_publication, publication_verification
 from app.modules.catalog.publication_store import ModelQrReleaseRoute, current_release
 from app.modules.catalog.publication_verification import OnlineVerificationError
 from app.worker import run_one
+from test_batch_attachments import attachment, upload_file
 from test_batch_links import brand_row, verify_existing_domain
 from test_batch_reviews import other_admin
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create
-from test_file_library import config
+from test_file_library import FILES, config, png_bytes, ready_upload
 from test_staff_authentication import database_dsn, run
+
+
+def test_brand_library_assets_are_visible_in_qr_preview(database_dsn, tmp_path):
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+            brand = (await brand_row(client, "charmast"))["id"]
+            verify_existing_domain(database_dsn, brand)
+            base = f"{BRANDS}/{brand}"
+            logo = await upload_file(client, database_dsn, tmp_path, brand, "logo.png", "image/png", png_bytes("navy"))
+            favicon = await upload_file(client, database_dsn, tmp_path, brand, "icon.png", "image/png", png_bytes("red"))
+            profile = f"{base}/profile-draft"
+            original = await client.get(profile)
+            updated = await client.patch(profile, headers={"If-Match": original.headers["ETag"]}, json={
+                "library_logo": {"file_version_id": logo["version"]["id"], "grant_id": logo["grant_id"]},
+                "library_favicon": {"file_version_id": favicon["version"]["id"], "grant_id": favicon["grant_id"]},
+                "logo_width": 160, "logo_href": "https://example.com/logo",
+            })
+            assert updated.status_code == 200, updated.text
+            updated = updated.json()["data"]
+            model = await create(client, f"{base}/models", brand_model="素材测试")
+            codes = f"{base}/models/{model['id']}/qr-codes"
+            created = await client.post(codes, headers={"Idempotency-Key": uuid4().hex}, json={})
+            assert created.status_code == 201, created.text
+            preview = await client.get(f"{codes}/{created.json()['data']['id']}/preview")
+            assert preview.status_code == 200, preview.text
+            html = preview.json()["data"]["html"]
+            assert f'<link rel="icon" href="{updated["library_favicon_preview_url"]}">' in html
+            assert f'src="{updated["library_logo_preview_url"]}"' in html
+            assert 'width="160"' in html and 'href="https://example.com/logo"' in html
+
+    run(check())
+
+
+@pytest.mark.skipif(name != "posix", reason="发布进程使用 Linux Compose 发布卷")
+def test_shared_file_replacement_preserves_other_qr_and_history(database_dsn, tmp_path, monkeypatch):
+    root = Path(environ.get("PBDMPS_TEST_PUBLIC_ROOT", tmp_path / "published"))
+    root.mkdir(exist_ok=True)
+    tls_port = environ.get("PBDMPS_TEST_PUBLIC_HTTPS_PORT")
+    tls_ca = Path(environ["PBDMPS_TEST_PUBLIC_CA"]) if tls_port else None
+    original_verify = publication_verification.verify_response
+
+    def verify(*args, **kwargs):
+        if tls_port:
+            return original_verify(*args, **kwargs)
+
+    monkeypatch.setattr(publication_verification, "verify_response", verify)
+
+    async def check():
+        settings = replace(config(tmp_path), publication_review_required=False)
+        async with brand_client(database_dsn, settings=settings) as (client, _):
+            brand_id = (await brand_row(client, "charmast"))["id"]
+            verify_existing_domain(database_dsn, brand_id)
+            models = f"{BRANDS}/{brand_id}/models"
+            model = await create(client, models, brand_model="共享附件二维码")
+            codes = f"{models}/{model['id']}/qr-codes"
+            original_image, new_image = png_bytes("navy"), png_bytes("red")
+            original = await upload_file(client, database_dsn, tmp_path, brand_id, "产品.png", "image/png", original_image)
+            template = {**attachment(original, "产品图"), "role": "product_image"}
+            file_path = f'{FILES}/{original["file"]["id"]}'
+            pages = []
+            for _ in range(2):
+                response = await client.post(codes, headers={"Idempotency-Key": uuid4().hex}, json={})
+                assert response.status_code == 201, response.text
+                code = response.json()["data"]
+                url = urlsplit(code["url"])
+                pages.append((f"{codes}/{code['id']}", ModelQrReleaseRoute(url.netloc, url.path, code["token"])))
+
+            async def replace_and_publish(qr_path, item):
+                response = await client.get(f"{qr_path}/content")
+                draft = response.json()["data"]
+                saved = await client.put(f"{qr_path}/content", headers={"If-Match": response.headers["etag"]}, json={
+                    "locale": draft["locale"], "basic_info": draft["basic_info"],
+                    "content": draft["content"], "attachments": [item],
+                })
+                assert saved.status_code == 200, saved.text
+                published = await client.post(f"{qr_path}/publish", headers={"If-Match": saved.headers["etag"]})
+                assert published.status_code == 202, published.text
+                with psycopg.connect(database_dsn, autocommit=True) as connection:
+                    assert run_one(connection, {model_qr_publication.MODEL_QR_PUBLISH: partial(
+                        model_qr_publication.publish_model_qr, file_root=tmp_path, publication_root=root,
+                        verify_port=int(tls_port or 443), verify_ca_file=tls_ca,
+                    )})
+
+            for qr_path, _ in pages:
+                await replace_and_publish(qr_path, template)
+            first_release = current_release(root, pages[0][1])
+            second_release = current_release(root, pages[1][1])
+            assert first_release and second_release
+            first_object = next((first_release / "files").glob("*.png"))
+            second_object = next((second_release / "files").glob("*.png"))
+            assert first_object.resolve() == second_object.resolve()
+            assert first_object.read_bytes() == original_image
+
+            upload = await ready_upload(client, database_dsn, tmp_path, "产品新版.png", "image/png", new_image)
+            version = await client.post(f"{file_path}/versions", json={"upload_id": upload["id"]},
+                                        headers={"Idempotency-Key": uuid4().hex})
+            assert version.status_code == 201, version.text
+            new_record = version.json()["data"]
+            updated = {**template, "file_version_id": new_record["version"]["id"], "grant_id": new_record["grant_id"]}
+            await replace_and_publish(pages[0][0], updated)
+            replacement = current_release(root, pages[0][1])
+            assert replacement and replacement != first_release
+            assert current_release(root, pages[1][1]) == second_release
+            assert next((replacement / "files").glob("*.png")).read_bytes() == new_image
+            assert second_object.read_bytes() == original_image
+            assert not (replacement / "files" / first_object.name).exists()
+            refs = await client.get(f"{file_path}/references", params={"version_id": original["version"]["id"]})
+            assert refs.status_code == 200, refs.text
+            assert refs.json()["data"]["counts"] == {"draft": 1, "current": 1, "history": 1}
+
+    run(check())
 
 
 @pytest.mark.skipif(name != "posix", reason="发布进程使用 Linux Compose 发布卷")

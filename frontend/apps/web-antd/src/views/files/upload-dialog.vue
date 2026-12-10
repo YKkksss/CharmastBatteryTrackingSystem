@@ -40,11 +40,14 @@ import {
   createUploadItem,
   runUploadQueue,
 } from './upload-queue';
+import FileModelSelect from './file-model-select.vue';
 
 const props = defineProps<{
   brands: { label: string; value: string }[];
   categories: FileCategory[];
   initialBrand?: string;
+  imageOnly?: boolean;
+  targetFile?: { category_id: string; id: string; owner_brand_id: string };
 }>();
 const emit = defineEmits<{ saved: [] }>();
 const opened = defineModel<boolean>('open', { required: true });
@@ -53,6 +56,14 @@ const rejected = ref<string[]>([]);
 const controller = shallowRef<AbortController>();
 const defaults = reactive<{ brand?: string; category?: string }>({});
 const running = computed(() => Boolean(controller.value));
+const accepted = computed(() =>
+  props.imageOnly
+    ? acceptedFiles
+        .split(',')
+        .filter((value) => value !== '.pdf')
+        .join(',')
+    : acceptedFiles,
+);
 const categories = computed(() =>
   props.categories.map((category) => ({
     label: category.display_name,
@@ -68,13 +79,15 @@ const requests = computed(() =>
     return request ? [request] : [];
   }),
 );
-const missingMetadata = computed(() =>
-  pending.value.some(
-    (item) =>
-      !(item.brand ?? defaults.brand) ||
-      !(item.category ?? defaults.category) ||
-      !item.name.trim(),
-  ),
+const missingMetadata = computed(
+  () =>
+    !props.targetFile &&
+    pending.value.some(
+      (item) =>
+        !(item.brand ?? defaults.brand) ||
+        !(item.category ?? defaults.category) ||
+        !item.name.trim(),
+    ),
 );
 const dismiss = useDialogDismiss({
   isDirty: () => pending.value.length > 0,
@@ -106,7 +119,10 @@ watch(
   () => defaults.brand,
   () => {
     for (const item of pending.value) {
-      if (!item.brand) clearReuseOptions(item);
+      if (!item.brand) {
+        item.modelIds = undefined;
+        clearReuseOptions(item);
+      }
     }
   },
 );
@@ -121,7 +137,15 @@ function rejectFiles(sources: File[]) {
 const selectFile: UploadProps['beforeUpload'] = (source) => {
   if (running.value) return false;
   const item = createUploadItem(source);
-  if (item) items.value.push(item);
+  if (
+    props.targetFile &&
+    items.value.some((entry) => entry.stage !== 'saved')
+  ) {
+    rejectFiles([source]);
+    return false;
+  }
+  if (item && (!props.imageOnly || item.mediaType.startsWith('image/')))
+    items.value.push(item);
   else rejectFiles([source]);
   return false;
 };
@@ -129,7 +153,10 @@ const selectFile: UploadProps['beforeUpload'] = (source) => {
 function setBrand(item: UploadItem, brand: string | undefined) {
   const previousBrand = item.brand ?? defaults.brand;
   item.brand = brand;
-  if ((brand ?? defaults.brand) !== previousBrand) clearReuseOptions(item);
+  if ((brand ?? defaults.brand) !== previousBrand) {
+    item.modelIds = undefined;
+    clearReuseOptions(item);
+  }
 }
 
 function removeItem(id: string) {
@@ -137,6 +164,13 @@ function removeItem(id: string) {
 }
 
 function uploadRequest(item: UploadItem): UploadRequest | undefined {
+  if (props.targetFile)
+    return {
+      brand: props.targetFile.owner_brand_id,
+      category: props.targetFile.category_id,
+      item,
+      targetFileId: props.targetFile.id,
+    };
   const brand = item.brand ?? defaults.brand;
   const category = item.category ?? defaults.category;
   if (
@@ -175,7 +209,7 @@ function retry(item: UploadItem) {
 <template>
   <Modal
     :open="opened"
-    :title="$t('files.upload')"
+    :title="$t(targetFile ? 'files.uploadVersion' : 'files.upload')"
     width="min(860px, calc(100vw - 32px))"
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
     :closable="!running"
@@ -186,13 +220,13 @@ function retry(item: UploadItem) {
   >
     <div class="grid gap-4">
       <UploadDragger
-        :accept="acceptedFiles"
+        :accept="accepted"
         class="focus-within:ring-2 focus-within:ring-ring"
         :before-upload="selectFile"
         :disabled="running"
         :file-list="[]"
         :height="144"
-        :multiple="true"
+        :multiple="!targetFile"
         :show-upload-list="false"
         @dragover.prevent
         @drop.prevent
@@ -202,7 +236,17 @@ function retry(item: UploadItem) {
           <Inbox aria-hidden="true" class="mx-auto size-8 text-primary" />
         </p>
         <p class="ant-upload-text">{{ $t('files.dropFile') }}</p>
-        <p class="ant-upload-hint">{{ $t('files.dropFileHint') }}</p>
+        <p class="ant-upload-hint">
+          {{
+            $t(
+              imageOnly
+                ? 'files.dropImageHint'
+                : targetFile
+                  ? 'files.dropVersionHint'
+                  : 'files.dropFileHint',
+            )
+          }}
+        </p>
       </UploadDragger>
       <Alert
         v-if="rejected.length"
@@ -221,7 +265,7 @@ function retry(item: UploadItem) {
         class="grid gap-4"
       >
         <section
-          v-if="pending.length > 1"
+          v-if="!targetFile && pending.length > 1"
           class="rounded-lg border border-border px-5 py-4"
         >
           <p class="mb-3 text-sm text-muted-foreground">
@@ -310,6 +354,7 @@ function retry(item: UploadItem) {
             class="dialog-form-fields sm:grid-cols-2"
           >
             <FormItem
+              v-if="!targetFile"
               :label="$t('files.brand')"
               :html-for="`upload-brand-${item.id}`"
               required
@@ -331,6 +376,7 @@ function retry(item: UploadItem) {
               />
             </FormItem>
             <FormItem
+              v-if="!targetFile"
               :label="$t('files.category')"
               :html-for="`upload-category-${item.id}`"
               required
@@ -350,6 +396,7 @@ function retry(item: UploadItem) {
               />
             </FormItem>
             <FormItem
+              v-if="!targetFile"
               :label="$t('files.displayName')"
               :html-for="`upload-name-${item.id}`"
               required
@@ -358,6 +405,13 @@ function retry(item: UploadItem) {
                 :id="`upload-name-${item.id}`"
                 v-model:value="item.name"
                 :maxlength="160"
+              />
+            </FormItem>
+            <FormItem v-if="!targetFile" :label="$t('files.models')">
+              <FileModelSelect
+                v-model="item.modelIds"
+                :brand="item.brand ?? defaults.brand"
+                multiple
               />
             </FormItem>
             <FormItem
@@ -389,7 +443,7 @@ function retry(item: UploadItem) {
             show-icon
             type="warning"
           />
-          <div v-if="item.stage !== 'saved'" class="grid gap-2">
+          <div v-if="!targetFile && item.stage !== 'saved'" class="grid gap-2">
             <Checkbox v-model:checked="item.distinct">{{
               $t('files.createDistinct')
             }}</Checkbox>

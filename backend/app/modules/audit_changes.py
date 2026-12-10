@@ -23,6 +23,7 @@ BUSINESS_METADATA = frozenset({
     "path", "purpose", "reused_blob", "route_id", "source_model_id", "source_row", "test_only", "variant_count",
     "bulk_run_id", "revision_id", "before_revision_id", "published_revision_id", "publication_id", "snapshot_id",
     "review_id", "rollback_source_id", "target_generation",
+    "sample_id", "resource_kind", "http_status", "used_bytes", "capacity_bytes", "threshold_percent",
 })
 SECURITY_METADATA = frozenset({"method", "route", "missing_permissions", "missing_pages"})
 RUN_FIELDS = frozenset({

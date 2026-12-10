@@ -45,7 +45,7 @@ def test_quick_template_reads_nonempty_rows_and_reports_invalid_coordinates():
     for column, value in enumerate(("charmast", "004", "否"), start=1):
         workbook.active.cell(201, column, value)
     workbook.active["D6"] = "=1+2"
-    workbook.active["E6"] = "说明"
+    workbook.active["H6"] = "说明"
     workbook.active["D5000"] = "远处说明"
     rows = parse_model_workbook(workbook_bytes(workbook), "快速建档.xlsx", quick_import=True)
     assert [(row["row"], row["brand_model"], row["generate_qr"]) for row in rows] == [

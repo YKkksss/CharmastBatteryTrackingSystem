@@ -9,7 +9,10 @@ from app.modules.auth.permissions import lock_permissions, require_page
 from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
-from app.modules.catalog.batch_attachments import BatchAttachment, draft_for_attachments, list_revision_refs, resolve_refs
+from app.modules.catalog.batch_attachments import (
+    BatchAttachment, BatchAttachmentsWrite, attachment_fields, draft_for_attachments, list_revision_refs, resolve_refs,
+    save_batch_attachments,
+)
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
@@ -40,6 +43,10 @@ class PreviewAttachment(BatchAttachment):
 class ContentPreview(ContentEdit):
     attachments: Annotated[list[PreviewAttachment], Field(max_length=100)]
     content: PreviewProductContent
+
+
+class BulkBatchAttachments(BatchAttachmentsWrite):
+    batch_ids: Annotated[list[UUID], Field(min_length=1, max_length=100)]
 
 
 class ModelIdentityValues(EntryInput):
@@ -99,7 +106,10 @@ async def get_catalog_templates(request: Request, query: Annotated[PageQuery, Qu
 async def post_template(request: Request, brand_id: UUID, body: ProductTemplateWrite, session: Staff):
     key = require_idempotency_key(request, "创建产品资料模板")
     async with brand_connection(request) as connection, connection.transaction():
-        data = await create_product_template(connection, brand_id, body, session, request.state.request_id, key)
+        data = await create_product_template(
+            connection, brand_id, body, session, request.state.request_id, key,
+            max_bytes=request.app.state.settings.max_attachment_bytes,
+        )
     return version_response(request, data, status_code=201)
 
 
@@ -115,7 +125,10 @@ async def get_template(request: Request, brand_id: UUID, template_id: UUID):
 async def put_template(request: Request, brand_id: UUID, template_id: UUID, body: ProductTemplateWrite, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
-        data = await update_product_template(connection, brand_id, template_id, body, expected, session, request.state.request_id)
+        data = await update_product_template(
+            connection, brand_id, template_id, body, expected, session, request.state.request_id,
+            max_bytes=request.app.state.settings.max_attachment_bytes,
+        )
     return version_response(request, data)
 
 
@@ -161,6 +174,7 @@ async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, bo
             revision_id, changed = await append_content(
                 connection, brand_id, row, body, session.user_id,
                 adopted=True, force=row["adopted_revision_id"] != row["id"],
+                max_bytes=request.app.state.settings.max_attachment_bytes,
             )
             if changed:
                 if identity is None or model["version"] == identity.version:
@@ -201,6 +215,7 @@ async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, bo
         match_version(expected, row["draft_version"])
         revision_id, changed = await append_content(
             connection, brand_id, row, body, session.user_id, adopted=False, batch_session=session,
+            max_bytes=request.app.state.settings.max_attachment_bytes,
         )
         if changed:
             await connection.execute("""
@@ -231,14 +246,54 @@ async def render_scan_preview(
     default_file_name = "附件" if locale == "zh-CN" else "Attachment"
     files = [{**item, "slot_key": str(item["slot_key"]), "display_name": item["display_name"] or default_file_name}
              for item in visible_files(document, attachments) if item["visible"]]
-    assets = {item["slot_key"]: f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content' for item in files}
+    assets = {item["slot_key"]: preview_attachment_url(item) for item in files}
     if profile["logo_file_id"]:
         assets["logo"] = f'/api/v1/brands/{brand_id}/profile-draft/logo-files/{profile["logo_file_id"]}'
+    assets.update(brand_preview_assets(await list_revision_refs(connection, brand_id, profile_row["revision_id"])))
     approved = {"identity": identity, "brand_code": profile_row["code"], "brand_theme": profile, "locale": locale,
                 "draft_preview": True,
                 "basic_info": basics, "attachments": files,
                 "page_content": project_for_page(document, basics, identity, locale, draft_preview=True)}
     return render_page(approved, assets, model_preview=model_preview).decode()
+
+
+def preview_attachment_url(item: dict) -> str:
+    return item.get("external_url") or f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content'
+
+
+def brand_preview_assets(items: list[dict]) -> dict[str, str]:
+    return {item["role"]: preview_attachment_url(item) for item in items
+            if item["role"] in {"logo", "favicon"} and item["available"]}
+
+
+@router.post(f"{BRAND}/batches/attachments/bulk", dependencies=[Depends(require_page("page.batches", "page.files"))])
+async def post_bulk_batch_attachments(request: Request, brand_id: UUID, body: BulkBatchAttachments, session: Staff):
+    if not body.attachments:
+        raise ApiError(422, "EMPTY_SELECTION", "请至少选择一个附件。")
+    items = []
+    async with brand_connection(request) as connection, connection.transaction():
+        for batch_id in sorted(set(body.batch_ids)):
+            draft = await draft_for_attachments(connection, brand_id, batch_id)
+            current = await list_revision_refs(connection, brand_id, draft["id"])
+            slots = {str(item["slot_key"]): item for item in current}
+            incoming = []
+            for item in body.attachments:
+                existing = slots.get(str(item.slot_key))
+                if existing is None:
+                    incoming.append(item)
+                elif BatchAttachment.model_validate(attachment_fields(existing)) != item:
+                    raise ApiError(409, "ATTACHMENT_SLOT_CONFLICT", "选中的附件位置已被修改，请重新选择。")
+            if len(current) + len(incoming) > 100:
+                raise ApiError(422, "ATTACHMENT_COUNT_EXCEEDED", "每个批次最多可维护 100 个附件。")
+            combined = BatchAttachmentsWrite(attachments=[
+                *(BatchAttachment.model_validate(attachment_fields(item)) for item in current), *incoming,
+            ])
+            result = await save_batch_attachments(
+                connection, brand_id, batch_id, combined, draft["draft_version"], session, request.state.request_id,
+                max_bytes=request.app.state.settings.max_attachment_bytes,
+            )
+            items.append({"batch_id": batch_id, "version": result["version"]})
+    return success(request, {"items": items})
 
 
 async def preview_page(connection, brand_id: UUID, body: ContentPreview, overrides: dict | None = None) -> str:

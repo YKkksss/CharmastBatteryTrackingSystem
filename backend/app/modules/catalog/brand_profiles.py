@@ -1,17 +1,32 @@
 import re
+from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
+from fastapi.encoders import jsonable_encoder
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError
+from app.modules.catalog.batch_attachments import BatchAttachment, insert_revision_refs, list_revision_refs, resolve_refs
 from app.modules.catalog.brand_support import brand_not_found, match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.identity import canonical_public_host
 
 
 HEX_COLOR_PATTERN = re.compile(r"#[0-9A-Fa-f]{6}")
+BRAND_ASSET_ROLES = {"logo": UUID(int=1), "favicon": UUID(int=2)}
+
+
+class BrandLibraryAsset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    file_version_id: UUID
+    grant_id: UUID
+
+
+class BrandAssetAttachment(BatchAttachment):
+    role: Literal["logo", "favicon"]
 
 
 class BrandProfilePatch(BaseModel):
@@ -21,13 +36,17 @@ class BrandProfilePatch(BaseModel):
     official_website_url: str | None = Field(default=None, min_length=1, max_length=2048)
     primary_color: str | None = None
     logo_file_id: UUID | None = None
+    library_logo: BrandLibraryAsset | None = None
+    library_favicon: BrandLibraryAsset | None = None
+    logo_width: int | None = Field(default=None, ge=40, le=240)
+    logo_href: str | None = Field(default=None, max_length=2048)
 
     @field_validator("public_name", mode="before")
     @classmethod
     def clean_name(cls, value: object) -> object:
         return validate_display_text(value) if isinstance(value, str) else value
 
-    @field_validator("official_website_url")
+    @field_validator("official_website_url", "logo_href")
     @classmethod
     def check_website(cls, value: str | None) -> str | None:
         if value is None:
@@ -67,6 +86,20 @@ def profile_view(row: dict) -> dict:
         "primary_color": theme.get("palette", {}).get("primary"),
         "logo_file_id": row["logo_file_id"],
         "version": row["version"],
+        **{key: theme[key] for key in ("library_logo", "library_favicon", "logo_width", "logo_href") if key in theme},
+    }
+
+
+async def profile_editor_view(connection, row: dict) -> dict:
+    profile = profile_view(row)
+    if not (profile.get("library_logo") or profile.get("library_favicon")):
+        return profile
+    items = await list_revision_refs(connection, row["brand_id"], row["revision_id"])
+    return {
+        **profile,
+        **{f'library_{item["role"]}_preview_url': (
+            f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content'
+        ) for item in items if item["role"] in BRAND_ASSET_ROLES and item["available"]},
     }
 
 
@@ -104,10 +137,15 @@ async def lock_profile(connection, brand_id: UUID, expected_version: int) -> dic
 
 
 async def save_profile_revision(connection, profile_row: dict, updates: dict, session, request_id: str) -> dict:
+    updates = {key: jsonable_encoder(value) if key.startswith("library_") else value for key, value in updates.items()}
     before = profile_view(profile_row)
     after = {**before, **updates}
     brand_id = profile_row["brand_id"]
     subject_id = profile_row["subject_id"]
+    if updates.get("library_logo") is not None:
+        after["logo_file_id"] = None
+    elif updates.get("logo_file_id") is not None:
+        after["library_logo"] = None
     logo_file_id = after["logo_file_id"]
     if profile_row["code"] == "charmast" and after["public_name"] != "charmast":
         raise ApiError(422, "VALIDATION_FAILED", "此品牌的公开名称固定为 charmast。", details={
@@ -130,10 +168,20 @@ async def save_profile_revision(connection, profile_row: dict, updates: dict, se
         "official_website_url": after["official_website_url"],
         "palette": {**theme.get("palette", {}), "primary": after["primary_color"]},
     }
+    for key in ("library_logo", "library_favicon", "logo_width", "logo_href"):
+        if key in after:
+            updated_theme[key] = after[key]
+    assets = [
+        BrandAssetAttachment(slot_key=slot, role=role, display_name=role, **selected)
+        for role, slot in BRAND_ASSET_ROLES.items() if (selected := after.get(f"library_{role}"))
+    ]
+    manifest = await resolve_refs(connection, brand_id, assets, [])
+    for item in manifest:
+        item["slot_key"] = f'brand-{item["role"]}'
     if "logo_file_id" in updates:
         updated_theme["logo_slot_key"] = "brand-logo" if logo_file_id is not None else None
     updated_document = {**document, "theme": updated_theme}
-    await connection.execute("""
+    result = await connection.execute("""
         WITH next_revision AS (
             INSERT INTO public.content_revisions
                 (brand_id, subject_id, revision_no, revision_kind, parent_revision_id, schema_version,
@@ -150,10 +198,12 @@ async def save_profile_revision(connection, profile_row: dict, updates: dict, se
         UPDATE public.content_subjects SET draft_revision_id = next_revision.id,
             draft_version = draft_version + 1
         FROM next_revision WHERE content_subjects.brand_id = %s AND content_subjects.id = %s
+        RETURNING next_revision.id
     """, (
         brand_id, subject_id, brand_id, subject_id, profile_row["revision_id"], profile_row["schema_version"],
         profile_row["source_locale"], session.user_id, Jsonb(updated_document), logo_file_id, brand_id, subject_id,
     ))
+    await insert_revision_refs(connection, brand_id, (await result.fetchone())[0], jsonable_encoder(manifest))
     after["version"] += 1
     await write_brand_audit(
         connection, request_id, session, brand_id,

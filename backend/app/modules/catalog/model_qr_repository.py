@@ -163,6 +163,7 @@ async def page_files(connection, brand_id: UUID, document: dict) -> list[dict]:
         """, (brand_id, [item["grant_id"] for item in current]))
         available = {(str(row["grant_id"]), str(row["file_version_id"])): row for row in await cursor.fetchall()}
     return [
+        {**item, "available": True} if item.get("external_url") else
         {**item, **available.get((str(item["grant_id"]), str(item["file_version_id"])), {"available": False})}
         for item in current
     ]
@@ -178,12 +179,12 @@ async def page_view(connection, brand_id: UUID, model: dict, row: dict) -> dict:
     }
 
 
-async def update_page(connection, brand_id: UUID, row: dict, body, user_id: UUID) -> bool:
+async def update_page(connection, brand_id: UUID, row: dict, body, user_id: UUID, *, max_bytes: int | None = None) -> bool:
     previous = row["source_data"]
     selected = body.attachments
     if removed := set(body.content.removed_sections):
         selected = [item for item in selected if file_section({"role": item.role}) not in removed]
-    files = await resolve_refs(connection, brand_id, selected, [])
+    files = await resolve_refs(connection, brand_id, selected, [], max_bytes=max_bytes)
     value = {**apply_form(previous, body), "attachments": jsonable_encoder(files)}
     if value == previous and body.locale == row["source_locale"]:
         return False

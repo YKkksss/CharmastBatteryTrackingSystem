@@ -34,7 +34,7 @@ import {
 import { publicationApi } from '#/api/core/batch-publication';
 import { batchReviewApi } from '#/api/core/batch-reviews';
 import { brandLogoUrl } from '#/api/core/brands';
-import { fileContentUrl } from '#/api/core/files';
+import { attachmentContentUrl } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -561,7 +561,11 @@ async function retryBuild() {
                   <div class="min-w-0 break-all">
                     <p class="font-medium">{{ item.display_name }}</p>
                     <p class="text-xs text-muted-foreground">
-                      {{ item.version_label || `V${item.version_no}` }}
+                      {{
+                        item.external_url
+                          ? $t('files.sourceExternal')
+                          : item.version_label || `V${item.version_no}`
+                      }}
                     </p>
                     <p
                       v-if="item.description"
@@ -571,8 +575,11 @@ async function retryBuild() {
                     </p>
                   </div>
                   <a
-                    v-if="item.available && allowsPage('page.files')"
-                    :href="fileContentUrl(item.file_id, item.file_version_id)"
+                    v-if="
+                      item.available &&
+                      (allowsPage('page.files') || item.external_url)
+                    "
+                    :href="attachmentContentUrl(item)"
                     target="_blank"
                     rel="noopener noreferrer"
                     class="shrink-0 text-primary hover:underline"

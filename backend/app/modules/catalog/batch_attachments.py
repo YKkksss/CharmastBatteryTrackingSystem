@@ -1,4 +1,5 @@
 from typing import Annotated, Literal
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 from fastapi.encoders import jsonable_encoder
@@ -14,12 +15,14 @@ from app.modules.catalog.brand_support import match_version, validate_display_te
 from app.modules.catalog.entry_content import append_entry_revision, entry_draft
 from app.modules.catalog.entry_repository import BATCH, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput
+from app.modules.catalog.identity import canonical_public_host
 
 
 class BatchAttachment(EntryInput):
     slot_key: UUID
-    file_version_id: UUID
-    grant_id: UUID
+    file_version_id: UUID | None = None
+    grant_id: UUID | None = None
+    external_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2048)] | None = None
     display_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
     description: Annotated[str, StringConstraints(max_length=500)] = ""
     visible: StrictBool = True
@@ -29,6 +32,33 @@ class BatchAttachment(EntryInput):
     @classmethod
     def clean_text(cls, value: str, info):
         return validate_display_text(value, "\n\r\t" if info.field_name == "description" else "")
+
+    @field_validator("external_url")
+    @classmethod
+    def validate_external_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            if any(character.isspace() or ord(character) < 32 for character in value) or "\\" in value:
+                raise ValueError
+            address = urlsplit(value)
+            if address.scheme != "https" or address.username is not None or address.port not in {None, 443}:
+                raise ValueError
+            host = canonical_public_host((address.hostname or "").encode("idna").decode("ascii"))
+            if host.rsplit(".", 1)[-1] in {"local", "localhost", "internal"}:
+                raise ValueError
+            return urlunsplit(("https", host, address.path, address.query, address.fragment))
+        except (ValueError, UnicodeError):
+            raise ValueError("请填写有效的外部 HTTPS 文件地址。") from None
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        if self.external_url:
+            if self.file_version_id or self.grant_id or self.role not in {"attachment", "report", "manual"}:
+                raise ValueError("外链附件仅填写 HTTPS 地址，并选择报告、说明书或普通附件用途。")
+        elif self.file_version_id is None or self.grant_id is None:
+            raise ValueError("请选择文件库中的具体版本。")
+        return self
 
 
 class BatchAttachmentsWrite(EntryInput):
@@ -45,16 +75,16 @@ async def list_revision_refs(connection, brand_id: UUID, revision_id: UUID) -> l
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT r.slot_key, r.role, r.file_version_id, r.grant_id, r.category_id, r.display_name,
-                   r.description, r.version_label, r.visible, r.sort_order, v.file_id,
+                   r.description, r.version_label, r.visible, r.sort_order, v.file_id, r.external_url,
                    v.version_no, v.original_filename, b.media_type, c.display_name AS category_name,
-                   (g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
-                    AND v.trashed_at IS NULL AND f.trashed_at IS NULL AND b.state = 'ready') AS available
+                   (r.external_url IS NOT NULL OR (g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
+                    AND v.trashed_at IS NULL AND f.trashed_at IS NULL AND b.state = 'ready')) AS available
             FROM public.revision_file_refs r
-            JOIN public.file_brand_grants g
+            LEFT JOIN public.file_brand_grants g
               ON g.brand_id = r.brand_id AND g.file_version_id = r.file_version_id AND g.id = r.grant_id
-            JOIN public.file_versions v ON v.id = r.file_version_id
-            JOIN public.library_files f ON f.id = v.file_id
-            JOIN public.file_blobs b ON b.id = v.blob_id
+            LEFT JOIN public.file_versions v ON v.id = r.file_version_id
+            LEFT JOIN public.library_files f ON f.id = v.file_id
+            LEFT JOIN public.file_blobs b ON b.id = v.blob_id
             LEFT JOIN public.file_categories c ON c.id = r.category_id
             WHERE r.brand_id = %s AND r.revision_id = %s
             ORDER BY r.sort_order, r.slot_key
@@ -79,17 +109,19 @@ async def read_batch_attachments(connection, brand_id: UUID, batch_id: UUID) -> 
 
 
 def attachment_fields(item: dict) -> dict:
-    return {name: item[name] for name in BatchAttachment.model_fields}
+    return {name: item.get(name) for name in BatchAttachment.model_fields}
 
 
 async def resolve_refs(
-    connection, brand_id: UUID, attachments: list[BatchAttachment], current: list[dict], *, preview: bool = False,
+    connection, brand_id: UUID, attachments: list[BatchAttachment], current: list[dict],
+    *, preview: bool = False, max_bytes: int | None = None,
 ) -> list[dict]:
     if not attachments:
         return []
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
-            SELECT v.id AS file_version_id, g.id AS grant_id, f.category_id, v.version_label, b.media_type, v.file_id
+            SELECT v.id AS file_version_id, g.id AS grant_id, f.category_id, v.version_label, b.media_type,
+                   v.file_id, b.byte_size
             FROM unnest(%s::uuid[], %s::uuid[]) AS requested(version_id, grant_id)
             JOIN public.file_brand_grants g ON g.brand_id = %s AND g.file_version_id = requested.version_id
                 AND g.id = requested.grant_id AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
@@ -104,7 +136,12 @@ async def resolve_refs(
         allowed = {(row["file_version_id"], row["grant_id"]): row for row in await cursor.fetchall()}
     previous = {row["slot_key"]: row for row in current}
     result = []
+    total_bytes = 0
     for order, item in enumerate(attachments):
+        if item.external_url:
+            result.append({**item.model_dump(), "slot_key": str(item.slot_key), "sort_order": order,
+                           "category_id": None, "version_label": None})
+            continue
         file_key = (item.file_version_id, item.grant_id)
         info = allowed.get(file_key)
         if info is None:
@@ -114,11 +151,16 @@ async def resolve_refs(
                 "slot_key": str(item.slot_key),
             })
         old = previous.get(str(item.slot_key))
+        total_bytes += info["byte_size"]
+        if max_bytes is not None and total_bytes > max_bytes:
+            raise ApiError(413, "ATTACHMENT_CAPACITY_EXCEEDED", "附件总大小超过此页面可用额度。", details={
+                "max_bytes": max_bytes,
+            })
         if old and (old["file_version_id"], old["grant_id"]) == file_key:
             info = old
         role = old["role"] if old and "role" not in item.model_fields_set else item.role
         media_type = info["media_type"]
-        if (role in {"product_image", "symbol"} and not media_type.startswith("image/")) or (
+        if (role in {"product_image", "symbol", "logo", "favicon"} and not media_type.startswith("image/")) or (
             role == "declaration" and media_type != "application/pdf"
         ):
             if preview:
@@ -138,20 +180,20 @@ async def insert_revision_refs(connection, brand_id: UUID, revision_id: UUID, ma
         await connection.execute("""
             INSERT INTO public.revision_file_refs (
                 brand_id, revision_id, slot_key, role, file_version_id, grant_id,
-                category_id, display_name, description, version_label, visible, sort_order
+                category_id, display_name, description, version_label, visible, sort_order, external_url
             )
             SELECT %s, %s, slot_key, role, file_version_id, grant_id, category_id,
-                   display_name, description, version_label, visible, sort_order
+                   display_name, description, version_label, visible, sort_order, external_url
             FROM jsonb_to_recordset(%s) AS refs(
                 slot_key text, role text, file_version_id uuid, grant_id uuid, category_id uuid,
-                display_name text, description text, version_label text, visible boolean, sort_order integer
+                display_name text, description text, version_label text, visible boolean, sort_order integer, external_url text
             )
         """, (brand_id, revision_id, Jsonb(manifest)))
 
 
 async def save_batch_attachments(
     connection, brand_id: UUID, batch_id: UUID, body: BatchAttachmentsWrite,
-    expected: int, session: StaffSession, request_id: str,
+    expected: int, session: StaffSession, request_id: str, *, max_bytes: int | None = None,
 ) -> dict:
     await ensure_batch_review_editable(connection, brand_id, batch_id)
     await lock_permissions(connection, session, "batch.attachments.edit")
@@ -162,7 +204,7 @@ async def save_batch_attachments(
     row = await draft_for_attachments(connection, brand_id, batch_id, locked=True)
     match_version(expected, row["draft_version"])
     current = await list_revision_refs(connection, brand_id, row["id"])
-    resolved = await resolve_refs(connection, brand_id, body.attachments, current)
+    resolved = await resolve_refs(connection, brand_id, body.attachments, current, max_bytes=max_bytes)
     before = [attachment_fields(item) for item in current]
     after = [attachment_fields(item) for item in resolved]
     if before == after:

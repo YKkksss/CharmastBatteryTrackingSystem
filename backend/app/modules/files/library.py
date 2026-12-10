@@ -1,4 +1,5 @@
-from pathlib import Path
+import json
+from hashlib import sha256
 from uuid import UUID
 
 from psycopg.rows import dict_row
@@ -8,10 +9,10 @@ from app.config import Settings
 from app.errors import ApiError
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.permissions import lock_permissions
-from app.modules.catalog.brand_support import write_brand_audit
+from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audit
 from app.modules.catalog.entry_repository import read_brand_status
 from app.modules.catalog.entry_schemas import PaginationQuery
-from app.modules.files.schemas import CategoryQuery, CreateFile, FileQuery, VersionQuery
+from app.modules.files.schemas import CategoryQuery, CreateFile, CreateVersion, FileQuery, VersionQuery
 from app.modules.files.storage import FILE_LIBRARY_LOCK, FORMATS, record_blob, storage_key
 from app.modules.files.uploads import (
     check_expiry, find_upload, library_size, request_digest, storage_unavailable, upload_conflict,
@@ -31,6 +32,9 @@ VER_ROWS = """
 SUMMARY_FIELDS = """
     f.id, f.owner_brand_id, f.category_id, f.display_name, f.created_by, f.created_at, f.lock_version AS version,
     f.trashed_at, category.display_name AS category_name, w.internal_name AS owner_brand_name,
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'brand_model', m.brand_model) ORDER BY m.brand_model, m.id)
+        FROM public.library_file_models fm JOIN public.product_models m ON m.id = fm.model_id
+        WHERE fm.file_id = f.id AND m.deleted_at IS NULL), '[]') AS models,
     selected.grant_id, to_jsonb(selected) - 'grant_id' AS current_version
 """
 SUMMARY_ROWS = f"""
@@ -66,7 +70,7 @@ async def paginate(connection, fields: str, rows: str, order: str, params: tuple
 
 
 async def list_files(connection, query: FileQuery) -> dict:
-    predicates = ["f.trashed_at IS NULL"]
+    predicates = ["f.purged_at IS NULL", "f.trashed_at IS NOT NULL" if query.trashed else "f.trashed_at IS NULL"]
     params: list[object] = [query.use_brand_id]
     for column, value in (
         ("f.owner_brand_id", query.owner_brand_id), ("f.category_id", query.category_id),
@@ -80,15 +84,19 @@ async def list_files(connection, query: FileQuery) -> dict:
             OR position(lower(%s) IN lower(selected.original_filename)) > 0
             OR position(lower(%s) IN f.id::text) > 0)""")
         params.extend((query.q, query.q, query.q))
+    if query.model_id is not None:
+        predicates.append("EXISTS (SELECT 1 FROM public.library_file_models fm WHERE fm.file_id = f.id AND fm.model_id = %s)")
+        params.append(query.model_id)
     rows = SUMMARY_ROWS + " WHERE " + " AND ".join(predicates)
     return await paginate(connection, SUMMARY_FIELDS, rows, "created_at DESC, id", tuple(params), query)
 
 
-async def read_file(connection, file_id: UUID) -> dict:
+async def read_file(connection, file_id: UUID, *, include_trash: bool = False) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT {SUMMARY_FIELDS} {SUMMARY_ROWS} WHERE f.id = %s AND f.trashed_at IS NULL
-        """, (None, file_id))
+            SELECT {SUMMARY_FIELDS} {SUMMARY_ROWS} WHERE f.id = %s AND f.purged_at IS NULL
+            AND (%s OR f.trashed_at IS NULL)
+        """, (None, file_id, include_trash))
         item = await cursor.fetchone()
     if item is None:
         raise file_not_found()
@@ -96,20 +104,21 @@ async def read_file(connection, file_id: UUID) -> dict:
 
 
 async def list_versions(connection, file_id: UUID, query: VersionQuery) -> dict:
+    trash_filter = "v.trashed_at IS NOT NULL" if query.trashed else "v.trashed_at IS NULL"
     if query.use_brand_id is None:
-        await read_file(connection, file_id)
-        rows = VER_ROWS + " WHERE v.file_id = %s AND v.trashed_at IS NULL"
+        await read_file(connection, file_id, include_trash=True)
+        rows = VER_ROWS + " WHERE v.file_id = %s AND " + trash_filter
         return await paginate(connection, VER_COLUMNS, rows, "version_no DESC, id", (file_id,), query)
     exists = await connection.execute(
         "SELECT 1 FROM public.library_files WHERE id = %s AND trashed_at IS NULL", (file_id,),
     )
     if await exists.fetchone() is None:
         raise file_not_found()
-    rows = VER_ROWS + """
+    rows = VER_ROWS + f"""
         JOIN public.file_brand_grants g ON g.file_version_id = v.id AND g.brand_id = %s
           AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
         JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
-        WHERE v.file_id = %s AND v.trashed_at IS NULL
+        WHERE v.file_id = %s AND {trash_filter}
     """
     return await paginate(
         connection, VER_COLUMNS + ", g.id AS grant_id", rows, "version_no DESC, id",
@@ -120,7 +129,7 @@ async def list_versions(connection, file_id: UUID, query: VersionQuery) -> dict:
 async def read_version(connection, file_id: UUID, version_id: UUID) -> tuple[dict, str]:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
-            SELECT {VER_COLUMNS}, b.storage_key {VER_ROWS}
+            SELECT {VER_COLUMNS}, b.storage_backend, b.storage_key {VER_ROWS}
             JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
             WHERE v.file_id = %s AND v.id = %s AND v.trashed_at IS NULL
         """, (file_id, version_id))
@@ -156,26 +165,16 @@ async def create_library_file(
 ) -> tuple[dict, bool]:
     await lock_permissions(connection, session, "file.upload")
     await connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
-    request_hash = request_digest(body)
-    replay = await connection.execute("""
-        SELECT consume_hash, consumed_file_id, consumed_version_id, consumed_reused_blob
-        FROM public.file_upload_sessions WHERE actor_id = %s AND consume_key = %s
-    """, (session.user_id, key))
-    previous = await replay.fetchone()
-    if previous:
-        if previous[0] != request_hash:
-            raise upload_conflict()
-        return await registered_result(connection, previous[1], previous[2], previous[3]), False
-    upload = await find_upload(connection, session.user_id, body.upload_id, lock=True)
-    check_expiry(upload)
-    if upload["status"] != "ready":
-        raise ApiError(409, "UPLOAD_STATE_CONFLICT", "只有已通过校验且尚未入库的文件可以保存。")
+    request_hash = request_digest(body) if body.model_ids else sha256(json.dumps(
+        body.model_dump(mode="json", exclude={"model_ids"}), sort_keys=True, separators=(",", ":"),
+    ).encode()).digest()
+    previous = await replay_registration(connection, session, key, request_hash)
+    if previous is not None:
+        return previous, False
+    upload = await ready_registration_upload(connection, session, body.upload_id)
     await read_brand_status(connection, body.owner_brand_id, write=True)
-    category = await connection.execute("""
-        SELECT id FROM public.file_categories WHERE id = %s AND active FOR SHARE
-    """, (body.category_id,))
-    if await category.fetchone() is None:
-        raise ApiError(422, "FILE_CATEGORY_UNAVAILABLE", "请选择有效的文件分类。")
+    await validate_category(connection, body.category_id)
+    model_ids = await validate_models(connection, body.owner_brand_id, body.model_ids)
 
     blob_id, reused = await ensure_file_blob(connection, body.upload_id, upload, settings)
     existing = None
@@ -183,17 +182,15 @@ async def create_library_file(
         existing = await find_duplicate(connection, body.owner_brand_id, blob_id, body.reuse_file_version_id)
     file_id, version_id = existing or await insert_file(connection, body, upload, session, blob_id)
     created = existing is None
-    await connection.execute("""
-        UPDATE public.file_upload_sessions SET status = 'consumed', consume_key = %s, consume_hash = %s,
-            consumed_file_id = %s, consumed_version_id = %s, consumed_reused_blob = %s WHERE id = %s
-    """, (key, request_hash, file_id, version_id, reused, body.upload_id))
-    result = await registered_result(connection, file_id, version_id, reused)
+    if created and model_ids:
+        await set_file_models(connection, file_id, model_ids)
+    result = await consume_registration(connection, body.upload_id, key, request_hash, file_id, version_id, reused)
     changes = {"file_version_id": version_id, "reused_blob": reused}
     if created:
         changes["after"] = {
             "display_name": body.display_name, "category_id": body.category_id,
             "original_filename": upload["original_filename"], "media_type": upload["media_type"],
-            "byte_size": upload["declared_byte_size"], "file_version_id": version_id,
+            "byte_size": upload["declared_byte_size"], "file_version_id": version_id, "model_ids": model_ids,
         }
     await write_brand_audit(
         connection, request_id, session, body.owner_brand_id,
@@ -203,27 +200,121 @@ async def create_library_file(
     return result, created
 
 
+async def replay_registration(connection, session: StaffSession, key: str, request_hash: bytes) -> dict | None:
+    replay = await connection.execute("""
+        SELECT consume_hash, consumed_file_id, consumed_version_id, consumed_reused_blob
+        FROM public.file_upload_sessions WHERE actor_id = %s AND consume_key = %s
+    """, (session.user_id, key))
+    previous = await replay.fetchone()
+    if previous:
+        if previous[0] != request_hash:
+            raise upload_conflict()
+        return await registered_result(connection, previous[1], previous[2], previous[3])
+    return None
+
+
+async def ready_registration_upload(connection, session: StaffSession, upload_id: UUID) -> dict:
+    upload = await find_upload(connection, session.user_id, upload_id, lock=True)
+    check_expiry(upload)
+    if upload["status"] != "ready":
+        raise ApiError(409, "UPLOAD_STATE_CONFLICT", "只有已通过校验且尚未入库的文件可以保存。")
+    return upload
+
+
+async def validate_category(connection, category_id: UUID) -> None:
+    category = await connection.execute("""
+        SELECT id FROM public.file_categories WHERE id = %s AND active FOR SHARE
+    """, (category_id,))
+    if await category.fetchone() is None:
+        raise ApiError(422, "FILE_CATEGORY_UNAVAILABLE", "请选择有效的文件分类。")
+
+
+async def validate_models(connection, brand_id: UUID, model_ids: list[UUID]) -> list[UUID]:
+    ids = list(dict.fromkeys(model_ids))
+    if ids:
+        result = await connection.execute("""
+            SELECT id FROM public.product_models
+            WHERE brand_id = %s AND id = ANY(%s::uuid[]) AND deleted_at IS NULL FOR SHARE
+        """, (brand_id, ids))
+        if len(await result.fetchall()) != len(ids):
+            raise ApiError(422, "FILE_MODEL_UNAVAILABLE", "请选择文件所属品牌下仍存在的型号。")
+    return ids
+
+
+async def set_file_models(connection, file_id: UUID, ids: list[UUID]) -> None:
+    await connection.execute("DELETE FROM public.library_file_models WHERE file_id = %s", (file_id,))
+    if ids:
+        await connection.execute("""
+            INSERT INTO public.library_file_models (file_id, model_id)
+            SELECT %s, model_id FROM unnest(%s::uuid[]) AS models(model_id)
+        """, (file_id, ids))
+
+
+async def consume_registration(
+    connection, upload_id: UUID, key: str, request_hash: bytes, file_id: UUID, version_id: UUID, reused: bool,
+) -> dict:
+    await connection.execute("""
+        UPDATE public.file_upload_sessions SET status = 'consumed', consume_key = %s, consume_hash = %s,
+            consumed_file_id = %s, consumed_version_id = %s, consumed_reused_blob = %s WHERE id = %s
+    """, (key, request_hash, file_id, version_id, reused, upload_id))
+    return await registered_result(connection, file_id, version_id, reused)
+
+
+async def create_library_version(
+    connection, file_id: UUID, body: CreateVersion, key: str, session: StaffSession, settings: Settings, request_id: str,
+) -> tuple[dict, bool]:
+    await lock_brand_admin(connection, session)
+    await connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
+    request_hash = sha256(file_id.bytes + request_digest(body)).digest()
+    previous = await replay_registration(connection, session, key, request_hash)
+    if previous is not None:
+        return previous, False
+    upload = await ready_registration_upload(connection, session, body.upload_id)
+    row = await connection.execute("""
+        SELECT owner_brand_id FROM public.library_files WHERE id = %s AND trashed_at IS NULL FOR UPDATE
+    """, (file_id,))
+    file = await row.fetchone()
+    if file is None:
+        raise file_not_found()
+    version_row = await connection.execute(
+        "SELECT max(version_no) FROM public.file_versions WHERE file_id = %s", (file_id,),
+    )
+    version_no = (await version_row.fetchone())[0] + 1
+    blob_id, reused = await ensure_file_blob(connection, body.upload_id, upload, settings)
+    version_id = await insert_version(connection, file_id, file[0], version_no, body.version_label, upload, session, blob_id)
+    await connection.execute("UPDATE public.library_files SET lock_version = lock_version + 1 WHERE id = %s", (file_id,))
+    result = await consume_registration(connection, body.upload_id, key, request_hash, file_id, version_id, reused)
+    await write_brand_audit(
+        connection, request_id, session, file[0], action="file_version_create", object_kind="library_files",
+        object_id=file_id, changes={"after": result["version"], "reused_blob": reused},
+    )
+    return result, True
+
+
 async def ensure_file_blob(connection, upload_id: UUID, upload: dict, settings: Settings) -> tuple[UUID, bool]:
     digest = upload["received_sha256"]
     byte_size = upload["declared_byte_size"]
     media_type = upload["media_type"]
     existing = await connection.execute("""
-        SELECT id, byte_size, media_type, state FROM public.file_blobs WHERE sha256 = %s FOR SHARE
+        SELECT id, byte_size, media_type, state, storage_backend FROM public.file_blobs WHERE sha256 = %s FOR SHARE
     """, (digest,))
     blob = await existing.fetchone()
-    if blob and (blob[1], blob[2], blob[3]) != (byte_size, media_type, "ready"):
+    if blob and blob[1:4] != (byte_size, media_type, "ready"):
         raise storage_unavailable()
     if not blob and await library_size(connection) + byte_size > settings.file_capacity_bytes:
         raise ApiError(409, "FILE_QUOTA_EXCEEDED", "文件库可用容量不足。")
+    backend = blob[4] if blob else upload["storage_backend"]
     try:
-        await run_in_threadpool(record_blob, settings.file_root, upload_id, digest, byte_size, blob is not None)
+        await run_in_threadpool(record_blob, settings, upload_id, digest, byte_size, blob is not None,
+                                backend=backend, media_type=media_type)
     except OSError:
         raise storage_unavailable() from None
     if blob:
         return blob[0], True
     created = await connection.execute("""
-        INSERT INTO public.file_blobs (sha256, byte_size, media_type, storage_key) VALUES (%s, %s, %s, %s) RETURNING id
-    """, (digest, byte_size, media_type, storage_key(digest)))
+        INSERT INTO public.file_blobs (sha256, byte_size, media_type, storage_key, storage_backend)
+        VALUES (%s, %s, %s, %s, %s) RETURNING id
+    """, (digest, byte_size, media_type, storage_key(digest), backend))
     return (await created.fetchone())[0], False
 
 
@@ -259,23 +350,21 @@ async def insert_file(connection, body: CreateFile, upload: dict, session: Staff
         VALUES (%s, %s, %s, %s) RETURNING id
     """, (body.owner_brand_id, body.category_id, body.display_name, session.user_id))
     file_id = (await file_row.fetchone())[0]
+    version_id = await insert_version(connection, file_id, body.owner_brand_id, 1, body.version_label, upload, session, blob_id)
+    return file_id, version_id
+
+
+async def insert_version(
+    connection, file_id: UUID, brand_id: UUID, number: int, label: str | None,
+    upload: dict, session: StaffSession, blob_id: UUID,
+) -> UUID:
     created = await connection.execute("""
         INSERT INTO public.file_versions (file_id, version_no, version_label, blob_id, original_filename, uploaded_by)
-        VALUES (%s, 1, %s, %s, %s, %s) RETURNING id
-    """, (file_id, body.version_label, blob_id, upload["original_filename"], session.user_id))
+        VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
+    """, (file_id, number, label, blob_id, upload["original_filename"], session.user_id))
     version_id = (await created.fetchone())[0]
     await connection.execute("""
         INSERT INTO public.file_brand_grants (brand_id, file_version_id, granted_by)
         VALUES (%s, %s, %s)
-    """, (body.owner_brand_id, version_id, session.user_id))
-    return file_id, version_id
-
-
-def content_path(root: Path, key: str, size: int) -> Path:
-    path = root / key
-    try:
-        if path.is_file() and path.stat().st_size == size:
-            return path
-    except OSError:
-        pass
-    raise storage_unavailable()
+    """, (brand_id, version_id, session.user_id))
+    return version_id

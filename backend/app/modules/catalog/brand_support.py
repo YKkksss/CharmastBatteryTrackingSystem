@@ -52,7 +52,7 @@ async def write_brand_audit(
     connection,
     request_id: str,
     session: StaffSession,
-    brand_id: UUID,
+    brand_id: UUID | None,
     *,
     action: str,
     object_kind: str,

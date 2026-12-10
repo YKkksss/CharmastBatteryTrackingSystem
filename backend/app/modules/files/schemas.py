@@ -4,7 +4,7 @@ from uuid import UUID
 from pydantic import BeforeValidator, Field, StringConstraints, model_validator
 
 from app.modules.catalog.brand_support import validate_display_text
-from app.modules.catalog.entry_schemas import EntryInput, PageQuery, PaginationQuery
+from app.modules.catalog.entry_schemas import EntryInput, EntryPatch, PageQuery, PaginationQuery
 
 
 FileFormat = Literal["pdf", "jpeg", "png", "webp", "gif"]
@@ -33,12 +33,20 @@ class FinishUpload(EntryInput):
     pass
 
 
+FileName = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=160), BeforeValidator(clean_text)]
+VersionLabel = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=80), BeforeValidator(clean_text)]
+ModelIds = Annotated[list[UUID], Field(max_length=100)]
+CategoryName = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=120), BeforeValidator(clean_text)]
+SortOrder = Annotated[int, Field(strict=True, ge=0, le=2_147_483_647)]
+
+
 class CreateFile(EntryInput):
     upload_id: UUID
     owner_brand_id: UUID
     category_id: UUID
-    display_name: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=160), BeforeValidator(clean_text)]
-    version_label: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=80), BeforeValidator(clean_text)] | None = None
+    display_name: FileName
+    version_label: VersionLabel | None = None
+    model_ids: ModelIds = Field(default_factory=list)
     duplicate_action: Literal["return_existing", "create_distinct"] = "return_existing"
     reuse_file_version_id: UUID | None = None
 
@@ -54,6 +62,8 @@ class FileQuery(PageQuery):
     use_brand_id: UUID | None = None
     category_id: UUID | None = None
     format: FileFormat | None = None
+    model_id: UUID | None = None
+    trashed: bool = False
 
 
 class CategoryQuery(PaginationQuery):
@@ -62,3 +72,35 @@ class CategoryQuery(PaginationQuery):
 
 class VersionQuery(PaginationQuery):
     use_brand_id: UUID | None = None
+    trashed: bool = False
+
+
+class UpdateFile(EntryPatch):
+    display_name: FileName | None = None
+    category_id: UUID | None = None
+    model_ids: ModelIds | None = None
+
+
+class CreateVersion(EntryInput):
+    upload_id: UUID
+    version_label: VersionLabel | None = None
+
+
+class CreateCategory(EntryInput):
+    display_name: CategoryName
+    sort_order: SortOrder = 0
+
+
+class UpdateCategory(EntryPatch):
+    display_name: CategoryName | None = None
+    sort_order: SortOrder | None = None
+    is_active: bool | None = None
+
+
+class ReferenceQuery(PaginationQuery):
+    version_id: UUID | None = None
+
+
+class GrantBrand(EntryInput):
+    brand_id: UUID
+    reason: Annotated[str, StringConstraints(strict=True, min_length=1, max_length=500), BeforeValidator(clean_text)]

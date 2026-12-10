@@ -206,10 +206,10 @@ async def append_entry_revision(
         await connection.execute("""
             INSERT INTO public.revision_file_refs (
                 brand_id, revision_id, slot_key, role, file_version_id, grant_id,
-                category_id, display_name, description, version_label, visible, sort_order
+                category_id, display_name, description, version_label, visible, sort_order, external_url
             )
             SELECT brand_id, %s, slot_key, role, file_version_id, grant_id,
-                   category_id, display_name, description, version_label, visible, sort_order
+                   category_id, display_name, description, version_label, visible, sort_order, external_url
             FROM public.revision_file_refs
             WHERE brand_id = %s AND revision_id = %s
         """, (revision_id, brand_id, source_revision_id))

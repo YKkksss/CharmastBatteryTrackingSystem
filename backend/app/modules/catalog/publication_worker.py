@@ -7,11 +7,11 @@ from uuid import UUID
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.config import PUBLICATION_LOCALES
+from app.config import PUBLICATION_LOCALES, CosSettings
 from app.modules.catalog.batch_review_lock import batch_review_lock_key
 from app.modules.catalog.publication_store import (
-    PublicationError, ReleaseRoute, activate_release, current_release, ensure_object, point_to_release, prepare_release,
-    prepare_restored_release,
+    PublicationError, ReleaseRoute, activate_release, current_release, point_to_release, prepare_release,
+    prepare_restored_release, publication_objects,
 )
 from app.modules.catalog.publication_verification import OnlineVerificationError, verify_release
 from app.modules.files.storage import FORMATS
@@ -67,25 +67,29 @@ def validate_candidate(candidate: dict, route: ReleaseRoute) -> dict:
 
 
 def approved_files(connection, candidate: dict, approved: dict, *, locked: bool = False) -> dict:
+    stored = [item for item in approved["attachments"] if not item.get("external_url")]
+    revision_ids = [candidate["draft_revision_id"]]
+    if brand_revision := candidate.get("brand_revision_id", approved.get("brand_revision_id")):
+        revision_ids.append(brand_revision)
     lock = "FOR SHARE OF g, v, f, b" if locked else ""
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(f"""
             SELECT r.slot_key, r.file_version_id::text, r.grant_id::text, b.media_type, b.byte_size,
-                   encode(b.sha256, 'hex') AS sha256, b.storage_key
+                   encode(b.sha256, 'hex') AS sha256, b.storage_key, b.storage_backend
             FROM public.revision_file_refs r
             JOIN public.file_brand_grants g ON g.brand_id = r.brand_id AND g.file_version_id = r.file_version_id
                 AND g.id = r.grant_id AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
             JOIN public.file_versions v ON v.id = r.file_version_id AND v.trashed_at IS NULL
             JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
             JOIN public.file_blobs b ON b.id = v.blob_id AND b.state = 'ready'
-            WHERE r.brand_id = %s AND r.revision_id = %s AND r.visible AND r.slot_key = ANY(%s)
+            WHERE r.brand_id = %s AND r.revision_id = ANY(%s::uuid[]) AND r.visible AND r.slot_key = ANY(%s)
             ORDER BY v.id, g.id
             {lock}
-        """, (candidate["brand_id"], candidate["draft_revision_id"], [item["slot_key"] for item in approved["attachments"]]))
+        """, (candidate["brand_id"], revision_ids, [item["slot_key"] for item in stored]))
         files = {row["slot_key"]: row for row in cursor.fetchall()}
-    if len(files) != len(approved["attachments"]):
+    if len(files) != len(stored):
         raise PublicationError("PUBLICATION_FILE_UNAVAILABLE")
-    for item in approved["attachments"]:
+    for item in stored:
         source = files.get(item["slot_key"])
         if source is None or item["media_type"] not in FORMATS or any(
             item[key] != source[key] for key in ("file_version_id", "grant_id", "media_type", "byte_size", "sha256")
@@ -226,7 +230,7 @@ def prepare_candidate_release(connection, root: Path, route: ReleaseRoute, candi
 
 def build_publication(
     connection, job_id: UUID, payload: dict, *, file_root: Path, publication_root: Path,
-    verify_port: int = 443, verify_ca_file: Path | None = None,
+    verify_port: int = 443, verify_ca_file: Path | None = None, cos: CosSettings | None = None,
 ) -> dict:
     if not publication_root.is_dir():
         raise PublicationError("PUBLICATION_STORAGE_UNAVAILABLE")
@@ -237,10 +241,7 @@ def build_publication(
     route = ReleaseRoute(candidate["host"], candidate["exact_path"])
     approved = validate_candidate(candidate, route)
     sources = approved_files(connection, candidate, approved)
-    objects = {
-        slot: ensure_object(publication_root, file_root / info["storage_key"], info)
-        for slot, info in sources.items()
-    }
+    objects = publication_objects(publication_root, file_root, sources, cos)
     release, manifest_sha256 = prepare_candidate_release(connection, publication_root, route, candidate, approved, objects)
     if candidate["formal_review"] or candidate["rollback_source_id"]:
         from app.modules.catalog.publication_verification import verify_candidate_release

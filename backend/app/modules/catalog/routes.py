@@ -8,7 +8,9 @@ from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
-from app.modules.catalog.brand_profiles import BrandProfilePatch, load_profile, lock_profile, profile_view, save_profile_revision
+from app.modules.catalog.brand_profiles import (
+    BrandProfilePatch, load_profile, lock_profile, profile_editor_view, profile_view, save_profile_revision,
+)
 from app.modules.catalog.brand_settings import router as brand_settings_router
 from app.modules.catalog.brand_support import (
     brand_connection,
@@ -147,7 +149,7 @@ async def remove_brand(request: Request, brand_id: UUID, session: BrandAdmin):
 @router.get("/brands/{brand_id}/profile-draft", dependencies=[Depends(require_page("page.brands"))])
 async def read_brand_profile(request: Request, brand_id: UUID):
     async with brand_connection(request) as connection:
-        profile = profile_view(await load_profile(connection, brand_id))
+        profile = await profile_editor_view(connection, await load_profile(connection, brand_id))
     return version_response(request, profile)
 
 
@@ -157,9 +159,10 @@ async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfil
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "brand.draft.edit")
         row = await lock_profile(connection, brand_id, expected)
-        profile = await save_profile_revision(
+        await save_profile_revision(
             connection, row, body.model_dump(exclude_unset=True), session, request.state.request_id,
         )
+        profile = await profile_editor_view(connection, await load_profile(connection, brand_id))
     return version_response(request, profile)
 
 

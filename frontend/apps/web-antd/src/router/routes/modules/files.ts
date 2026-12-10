@@ -14,4 +14,24 @@ export default [
       title: $t('files.menu'),
     },
   },
+  {
+    name: 'FileLibraryTrash',
+    path: '/manage/files/trash',
+    component: () => import('#/views/files/index.vue'),
+    meta: {
+      authority: ['page.files'],
+      hideInMenu: true,
+      title: $t('files.trash'),
+    },
+  },
+  {
+    name: 'FileLibraryDetail',
+    path: '/manage/files/:fileId',
+    component: () => import('#/views/files/detail.vue'),
+    meta: {
+      authority: ['page.files'],
+      hideInMenu: true,
+      title: $t('files.details'),
+    },
+  },
 ] satisfies RouteRecordRaw[];

@@ -31,6 +31,7 @@ export interface UploadItem {
   error: string;
   id: string;
   mediaType: string;
+  modelIds?: string[];
   name: string;
   progress: number;
   replay?: { key: string; payload: string };
@@ -55,6 +56,7 @@ export interface UploadRequest {
   brand: string;
   category: string;
   item: UploadItem;
+  targetFileId?: string;
 }
 
 export function createUploadItem(source: File): UploadItem | undefined {
@@ -167,7 +169,7 @@ function recordFailure(item: UploadItem, error: unknown) {
 }
 
 async function uploadAndSave(
-  { brand, category, item }: UploadRequest,
+  { brand, category, item, targetFileId }: UploadRequest,
   signal: AbortSignal,
 ) {
   item.error = '';
@@ -182,15 +184,27 @@ async function uploadAndSave(
         ? ('create_distinct' as const)
         : ('return_existing' as const),
       owner_brand_id: brand,
+      model_ids: item.modelIds?.length ? item.modelIds : undefined,
       reuse_file_version_id: item.distinct ? undefined : item.reuseVersion,
       upload_id: session.id,
       version_label: item.version.trim() || undefined,
     };
-    const serialized = JSON.stringify(payload);
+    const versionPayload = {
+      upload_id: session.id,
+      version_label: payload.version_label,
+    };
+    const serialized = JSON.stringify(targetFileId ? versionPayload : payload);
     if (item.replay?.payload !== serialized) {
       item.replay = { key: crypto.randomUUID(), payload: serialized };
     }
-    const result = await libraryApi.create(payload, item.replay.key, signal);
+    const result = targetFileId
+      ? await libraryApi.addVersion(
+          targetFileId,
+          versionPayload,
+          item.replay.key,
+          signal,
+        )
+      : await libraryApi.create(payload, item.replay.key, signal);
     item.reused = result.reused_blob;
     item.stage = 'saved';
     return true;

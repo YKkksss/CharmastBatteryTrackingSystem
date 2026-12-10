@@ -8,6 +8,7 @@ import { createUploadItem, runUploadQueue } from './upload-queue';
 
 vi.mock('#/api/core/files', () => ({
   libraryApi: {
+    addVersion: vi.fn(),
     create: vi.fn(),
     getUpload: vi.fn(),
     start: vi.fn(),
@@ -75,6 +76,21 @@ beforeEach(() => {
 });
 
 describe('文件库上传队列', () => {
+  it('同一版本重试复用上传会话和入库键', async () => {
+    const item = { ...request('replacement.png'), targetFileId: 'file-id' };
+    api.addVersion
+      .mockRejectedValueOnce(new Error('请求中断'))
+      .mockResolvedValueOnce({
+        reused_blob: false,
+      } as Awaited<ReturnType<typeof libraryApi.addVersion>>);
+    const signal = new AbortController().signal;
+    await expect(runUploadQueue([item], signal)).resolves.toBe(0);
+    await expect(runUploadQueue([item], signal)).resolves.toBe(1);
+    expect(api.transfer).toHaveBeenCalledTimes(1);
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.addVersion.mock.calls[0]).toEqual(api.addVersion.mock.calls[1]);
+  });
+
   it('限制并行传输数量，并可在会话限额内连续完成六个文件', async () => {
     const work = [
       request('one.png'),

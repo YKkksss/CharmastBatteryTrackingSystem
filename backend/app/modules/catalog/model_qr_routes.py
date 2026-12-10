@@ -11,13 +11,14 @@ from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.batch_attachments import resolve_refs
+from app.modules.catalog.batch_publication import publication_files
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import (
     brand_connection, lock_brand_admin, match_version, require_brand_admin, require_idempotency_key,
     require_version, version_response, write_brand_audit,
 )
-from app.modules.catalog.content_routes import ContentPreview, Staff, render_scan_preview
+from app.modules.catalog.content_routes import ContentPreview, Staff, brand_preview_assets, preview_attachment_url, render_scan_preview
 from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.model_qr_repository import (
@@ -146,10 +147,15 @@ async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID,
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
         check_not_pending(row)
-        if await update_page(connection, brand_id, row, body, session.user_id):
-            await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_content_update",
-                                    object_kind="model_qr_codes", object_id=qr_id, changes={"version": version + 1})
+        before = row["source_data"].get("attachments", [])
+        if await update_page(connection, brand_id, row, body, session.user_id,
+                             max_bytes=request.app.state.settings.max_attachment_bytes):
             row = await one_qr(connection, brand_id, model_id, qr_id)
+            await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_content_update",
+                                    object_kind="model_qr_codes", object_id=qr_id, changes={
+                                        "version": row["version"],
+                                        "attachments": {"before": before, "after": row["source_data"].get("attachments", [])},
+                                    })
         data = await page_view(connection, brand_id, model, row)
     return version_response(request, data)
 
@@ -165,11 +171,12 @@ async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID,
             )
             approved = (await result.fetchone())[0]["approved"]
             assets = {
-                item["slot_key"]: f'/api/v1/files/{item["file_id"]}/versions/{item["file_version_id"]}/content'
+                item["slot_key"]: preview_attachment_url(item)
                 for item in approved["attachments"]
             }
             if logo := approved["brand_theme"]["logo_file_id"]:
                 assets["logo"] = f"/api/v1/brands/{brand_id}/profile-draft/logo-files/{logo}"
+            assets.update(brand_preview_assets(approved["attachments"]))
             html = render_page({**approved, "draft_preview": True}, assets, model_preview=True).decode()
         else:
             document = model_document(row["source_data"])
@@ -190,7 +197,7 @@ async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID
     return success(request, {"html": html})
 
 
-async def approved_page(connection, brand_id: UUID, model: dict, row: dict) -> tuple[dict, UUID]:
+async def approved_page(connection, brand_id: UUID, model: dict, row: dict, file_root) -> tuple[dict, UUID]:
     profile = await load_profile(connection, brand_id)
     theme = profile_view(profile)
     document = model_document(row["source_data"])
@@ -199,6 +206,7 @@ async def approved_page(connection, brand_id: UUID, model: dict, row: dict) -> t
     basics = visible_basic_info(document)
     files = await page_files(connection, brand_id, document)
     files = [file for file in visible_files(document, files) if file["visible"]]
+    files += await publication_files(connection, brand_id, profile["revision_id"], file_root, locked=True)
     if any(not file["available"] for file in files):
         raise ApiError(409, "FILE_GRANT_REQUIRED", "公开附件中存在已不可用的文件，请先更新扫码页。")
     return {
@@ -220,7 +228,9 @@ async def publish_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
         if row["job_state"] not in {"queued", "running"}:
-            approved, brand_revision_id = await approved_page(connection, brand_id, model, row)
+            approved, brand_revision_id = await approved_page(
+                connection, brand_id, model, row, request.app.state.settings.file_root,
+            )
             job_id = await queue_model_qr_job(connection, "model_qr.publish", {
                 "qr_id": qr_id, "approved": approved, "brand_revision_id": brand_revision_id,
                 "confirmed_by": session.user_id, "version": version,
@@ -265,7 +275,9 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
             return version_response(request, view(request, row, session))
         if row["job_state"] in {"queued", "running"}:
             raise ApiError(409, "MODEL_QR_PUBLISHING", "当前二维码正在发布，请稍后重试。")
-        approved, brand_revision_id = await approved_page(connection, brand_id, model, row)
+        approved, brand_revision_id = await approved_page(
+            connection, brand_id, model, row, request.app.state.settings.file_root,
+        )
         result = await connection.execute("""
             SELECT ARRAY(
                 SELECT DISTINCT a.actor_id FROM public.audit_events a

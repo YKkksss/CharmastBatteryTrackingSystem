@@ -1,5 +1,5 @@
 from base64 import b64encode
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from html import escape
 from pathlib import Path
@@ -97,6 +97,32 @@ COPY = {
     ),
 }
 
+FILE_ACTION_LABELS = {
+    "bg": ("Преглед", "Изтегляне"),
+    "cs": ("Zobrazit", "Stáhnout"),
+    "da": ("Vis", "Download"),
+    "de": ("Anzeigen", "Herunterladen"),
+    "el": ("Προβολή", "Λήψη"),
+    "es": ("Ver", "Descargar"),
+    "et": ("Vaata", "Laadi alla"),
+    "fi": ("Näytä", "Lataa"),
+    "fr": ("Consulter", "Télécharger"),
+    "ga": ("Féach", "Íoslódáil"),
+    "hr": ("Prikaži", "Preuzmi"),
+    "hu": ("Megtekintés", "Letöltés"),
+    "it": ("Visualizza", "Scarica"),
+    "lt": ("Peržiūrėti", "Atsisiųsti"),
+    "lv": ("Skatīt", "Lejupielādēt"),
+    "mt": ("Ara", "Niżżel"),
+    "nl": ("Bekijken", "Downloaden"),
+    "pl": ("Wyświetl", "Pobierz"),
+    "pt": ("Ver", "Descarregar"),
+    "ro": ("Vizualizează", "Descarcă"),
+    "sk": ("Zobraziť", "Stiahnuť"),
+    "sl": ("Prikaži", "Prenesi"),
+    "sv": ("Visa", "Ladda ner"),
+}
+
 
 @dataclass(frozen=True)
 class PublishedFile:
@@ -104,6 +130,7 @@ class PublishedFile:
     name: str
     kind: str
     version: str = ""
+    external: bool = False
 
     @property
     def download_name(self) -> str:
@@ -140,20 +167,21 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
                 tuple(InfoRow(row["label"], row["value"], href=row.get("href"), key=row.get("key", ""))
                       for row in item["rows"] if not (row.get("group") and item.get("groups")))
                 + tuple(attachment_row(file, assets) for file in approved["attachments"]
-                        if file_section(file) == item["key"] and file["slot_key"] in assets),
+                        if file.get("role") not in {"logo", "favicon"}
+                        and file_section(file) == item["key"] and file["slot_key"] in assets),
                 item["number"], tuple(item.get("groups", ())),
             ) for item in content["sections"] if item["title"]
         ) if draft or section.rows or section.groups)
     names = FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
     facts = tuple(InfoRow(names[item["key"]], item["value"], key=item["key"]) for item in approved["basic_info"])
     files = tuple(
-        InfoRow(
+        attachment_row(item, assets) if item.get("external_url") else InfoRow(
             item["display_name"], item["description"],
             PublishedFile(
                 assets[item["slot_key"]], item["display_name"], FILE_TYPES[item["media_type"]], item.get("version_label") or "",
             ),
         )
-        for item in approved["attachments"]
+        for item in approved["attachments"] if item.get("role") not in {"logo", "favicon"}
     )
     return tuple(section for section in (
         Section("basic", labels.basic, facts, "01"), Section("documents", labels.documents, files),
@@ -163,8 +191,8 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
 def attachment_row(item: dict, assets: dict[str, str]) -> InfoRow:
     return InfoRow(
         item["display_name"], item["description"],
-        PublishedFile(assets[item["slot_key"]], item["display_name"], FILE_TYPES[item["media_type"]],
-                      item.get("version_label") or ""),
+        PublishedFile(assets[item["slot_key"]], item["display_name"], FILE_TYPES.get(item.get("media_type"), ""),
+                      item.get("version_label") or "", external=bool(item.get("external_url"))),
         role=item.get("role", ""),
     )
 
@@ -177,6 +205,10 @@ def project_for_page(document: dict, basic: list[dict], identity: dict, locale: 
 def render_file(item: PublishedFile, labels: PageLabels) -> str:
     url = escape(item.url)
     meta = " · ".join(part for part in (item.kind, item.version) if part)
+    if item.external:
+        return f"""<div class="file-row"><span class="file-actions">
+<a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener noreferrer">{labels.view}</a>
+</span></div>"""
     return f"""<div class="file-row"><span class="file-type">{escape(meta)}</span><span class="file-actions">
 <a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener">{labels.view}</a>
 <a class="file-download" href="{url}" aria-label="{escape(f'{labels.download} {item.name}')}" download="{escape(item.download_name)}">{labels.download}</a>
@@ -367,6 +399,8 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     theme = approved["brand_theme"]
     locale = approved["locale"]
     labels = COPY.get(locale, COPY["en"])
+    if actions := FILE_ACTION_LABELS.get(locale):
+        labels = replace(labels, view=actions[0], download=actions[1])
     draft = approved.get("draft_preview", False)
     sections = sections_for(approved, assets, labels)
     brand = escape(identity["brand_name"])
@@ -382,8 +416,14 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
         product = ""
     title = escape(summary_fields.get("heading", (product if not page_content else "") or labels.heading) or "—")
     browser_title = escape(summary_fields.get("page_title") or "—") if "page_title" in summary_fields else title
+    icon = f'<link rel="icon" href="{escape(assets["favicon"])}">\n' if "favicon" in assets else ""
     if "logo" in assets:
-        mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" width="120" height="36">'
+        if width := theme.get("logo_width"):
+            logo_width = max(40, min(240, int(width)))
+            dimensions = f'width="{logo_width}" height="36" style="width:{logo_width}px"'
+        else:
+            dimensions = 'width="120" height="36"'
+        mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" {dimensions}>'
     else:
         mark = f'<span class="brand-emblem" aria-hidden="true"></span><span class="brand-wordmark">{brand}</span>'
     website = https_website(theme.get("official_website_url"))
@@ -391,8 +431,10 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     if website:
         destination = escape(website)
         link_target = ' target="_blank" rel="noopener"' if model_preview else ""
-        mark = f'<a href="{destination}"{link_target}>{mark}</a>'
         website_link = f'<a class="website" href="{destination}"{link_target}>{labels.brand_website} <span aria-hidden="true">↗</span></a>'
+    if logo_destination := https_website(theme.get("logo_href")) or website:
+        link_target = ' target="_blank" rel="noopener"' if model_preview else ""
+        mark = f'<a href="{escape(logo_destination)}"{link_target}>{mark}</a>'
     summary_values = {**identity, "manufacture_month": display_month(identity.get("manufacture_month") or "", locale)}
     identity_rows = "".join(
         f'<div><dt>{label}</dt><dd>{escape(summary_values.get(key) or "—")}</dd></div>'
@@ -463,7 +505,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 {control_policy}
-<title>{browser_title} · {brand}</title>
+{icon}<title>{browser_title} · {brand}</title>
 <style>{PAGE_CSS}{accent_style}</style>
 </head>
 <body id="top" class="brand-page" data-brand="{brand_code}">

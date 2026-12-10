@@ -29,6 +29,10 @@ BUSINESS_ACTIONS = [
     "batch_delete_test", "batch_attachment_update",
     "batch_review_submit", "batch_review_approve", "batch_review_return", "batch_publication_rollback_request",
     "bulk_import_confirm", "batch_route_reserve", "batch_legacy_route_register", "file_create", "file_reuse",
+    "file_update", "file_version_create", "file_trash", "file_restore", "file_purge",
+    "file_version_trash", "file_version_restore", "file_version_purge", "file_grant_create", "file_grant_revoke",
+    "file_category_create", "file_category_update",
+    "file_public_availability", "file_capacity_alert",
     "batch_publication_confirm", "batch_publication_activate", "batch_publication_retry", "batch_publication_verify",
     "batch_qr_export", "batch_qr_download",
     "batch_content_update", "product_template_create", "product_template_update", "model_template_bind",
@@ -38,7 +42,8 @@ SECURITY_ACTIONS = [
     "member_access_update", "member_password_reset", "permission_denied",
 ]
 SUMMARY_COLUMNS = "id, occurred_at, actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome"
-BUSINESS_SCOPE = "brand_id IS NOT NULL AND action = ANY(%s)"
+BUSINESS_SCOPE = ("(brand_id IS NOT NULL OR action IN ('file_category_create','file_category_update',"
+                  "'file_capacity_alert')) AND action = ANY(%s)")
 SECURITY_SCOPE = "brand_id IS NULL AND action = ANY(%s)"
 FILTER_FIELDS = ("brand_id", "actor_id", "object_kind", "object_id", "action", "outcome")
 

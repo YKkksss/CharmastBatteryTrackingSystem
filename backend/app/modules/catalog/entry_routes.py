@@ -282,6 +282,7 @@ async def put_batch_attachments(request: Request, brand_id: UUID, batch_id: UUID
     async with brand_connection(request) as connection, connection.transaction():
         data = await save_batch_attachments(
             connection, brand_id, batch_id, body, expected, session, request.state.request_id,
+            max_bytes=request.app.state.settings.max_attachment_bytes,
         )
     return version_response(request, data)
 

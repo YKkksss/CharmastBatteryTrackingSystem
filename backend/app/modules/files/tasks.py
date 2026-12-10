@@ -1,9 +1,16 @@
+import logging
 from pathlib import Path
 from time import time
 from uuid import UUID
 
+from app.config import CosSettings
 from app.modules.auth.permissions import effective_pages, effective_permissions, permitted_operations
-from app.modules.files.storage import FILE_LIBRARY_LOCK, file_digest, matches_media, staging_path, storage_key
+from app.modules.files.storage import (
+    FILE_LIBRARY_LOCK, file_digest, matches_media, remove_blob, remove_unregistered_cos_blob, staging_path, storage_key,
+)
+
+
+logger = logging.getLogger(__name__)
 
 
 def verify_file_upload(connection, job_id: UUID, payload: dict, *, root: Path) -> dict:
@@ -44,7 +51,7 @@ def verify_file_upload(connection, job_id: UUID, payload: dict, *, root: Path) -
     return {"status": status}
 
 
-def clean_staged_uploads(connection, root: Path) -> None:
+def clean_staged_uploads(connection, root: Path, *, cos: CosSettings | None = None) -> None:
     with connection.transaction():
         connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
         connection.execute("""
@@ -56,14 +63,26 @@ def clean_staged_uploads(connection, root: Path) -> None:
             WHERE expires_at <= CURRENT_TIMESTAMP AND status IN ('pending', 'uploaded', 'verifying', 'ready')
         """)
         rows = connection.execute("""
-            SELECT id, received_sha256 FROM public.file_upload_sessions
+            SELECT id, received_sha256, storage_backend FROM public.file_upload_sessions
             WHERE staging_cleaned_at IS NULL AND status IN ('failed', 'expired', 'consumed')
             ORDER BY expires_at, id LIMIT 24 FOR UPDATE SKIP LOCKED
         """).fetchall()
-        for upload_id, digest in rows:
+        for upload_id, digest, backend in rows:
             staging_path(root, upload_id).unlink(missing_ok=True)
-            if digest and not connection.execute("SELECT 1 FROM public.file_blobs WHERE sha256 = %s", (digest,)).fetchone():
-                (root / storage_key(digest)).unlink(missing_ok=True)
+            if digest and not connection.execute("""
+                SELECT 1 FROM public.file_blobs WHERE sha256 = %s AND storage_backend = %s
+            """, (digest, backend)).fetchone():
+                key = storage_key(digest)
+                if backend == "local":
+                    remove_blob(root, key, backend=backend)
+                elif cos is not None:
+                    try:
+                        remove_unregistered_cos_blob(cos, key)
+                    except OSError:
+                        logger.warning("COS 暂存对象清理失败，将重试。")
+                        continue
+                else:
+                    continue
             connection.execute("""
                 UPDATE public.file_upload_sessions SET staging_cleaned_at = CURRENT_TIMESTAMP WHERE id = %s
             """, (upload_id,))
@@ -74,3 +93,22 @@ def clean_staged_uploads(connection, root: Path) -> None:
                 part.unlink(missing_ok=True)
         except FileNotFoundError:
             continue
+    clean_retired_blobs(connection, root, cos=cos)
+
+
+def clean_retired_blobs(connection, root: Path, *, cos: CosSettings | None = None) -> None:
+    with connection.transaction():
+        connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
+        blobs = connection.execute("""
+            SELECT id, storage_key, storage_backend FROM public.file_blobs b
+            WHERE state = 'deleting' AND (%s OR storage_backend = 'local')
+              AND NOT EXISTS (SELECT 1 FROM public.file_versions v WHERE v.blob_id = b.id)
+            ORDER BY created_at, id LIMIT 8 FOR UPDATE SKIP LOCKED
+        """, (cos is not None,)).fetchall()
+        for blob_id, key, backend in blobs:
+            try:
+                remove_blob(root, key, backend=backend, cos=cos)
+            except OSError:
+                logger.warning("文件本体清理失败，将重试。")
+                continue
+            connection.execute("DELETE FROM public.file_blobs WHERE id = %s", (blob_id,))

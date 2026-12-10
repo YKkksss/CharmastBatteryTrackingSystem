@@ -15,7 +15,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from app.config import get_settings
+from app.config import DEFAULT_FILE_CAPACITY_BYTES, CosSettings, FileMonitorSettings, get_settings
 from app.modules.catalog.model_qr_publication import (
     MODEL_QR_PUBLISH, MODEL_QR_WITHDRAW, model_qr_audit, publish_model_qr, recover_model_qr, withdraw_model_qr,
 )
@@ -27,6 +27,7 @@ from app.modules.catalog.publication_worker import (
 from app.modules.catalog.model_qr_export import build_model_qr_export
 from app.modules.catalog.qr_links import MODEL_QR_EXPORT_JOB, QR_JOB
 from app.modules.catalog.qr_tasks import QrExportFailure, audit_export, build_qr_export, expire_qr_exports
+from app.modules.files.health import NOTIFICATION_JOB, check_file_health, deliver_file_health
 from app.modules.files.storage import UPLOAD_JOB
 from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
 
@@ -178,22 +179,28 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
 
 def serve(
     dsn: str, stop: Event, *, file_root: Path | None = None, publication_root: Path | None = None,
-    verify_port: int = 443, verify_ca_file: Path | None = None,
+    verify_port: int = 443, verify_ca_file: Path | None = None, cos: CosSettings | None = None,
+    file_monitor: FileMonitorSettings = FileMonitorSettings(), file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES,
 ) -> None:
-    handlers = HANDLERS if file_root is None else {**HANDLERS, UPLOAD_JOB: partial(verify_file_upload, root=file_root)}
+    handlers = dict(HANDLERS)
     if file_root is not None:
+        handlers[UPLOAD_JOB] = partial(verify_file_upload, root=file_root)
         handlers[MODEL_QR_EXPORT_JOB] = partial(
             build_model_qr_export, root=file_root, test_only=verify_port != 443 or verify_ca_file is not None,
         )
     if file_root is not None and publication_root is not None:
         handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root,
-                                            verify_port=verify_port, verify_ca_file=verify_ca_file)
+                                            verify_port=verify_port, verify_ca_file=verify_ca_file, cos=cos)
         handlers[MODEL_QR_PUBLISH] = partial(publish_model_qr, file_root=file_root, publication_root=publication_root,
-                                             verify_port=verify_port, verify_ca_file=verify_ca_file)
+                                             verify_port=verify_port, verify_ca_file=verify_ca_file, cos=cos)
         handlers[MODEL_QR_WITHDRAW] = partial(withdraw_model_qr, publication_root=publication_root)
         handlers[QR_JOB] = partial(build_qr_export, root=file_root, publication_root=publication_root,
                                    verify_port=verify_port, verify_ca_file=verify_ca_file)
+    if file_monitor.webhook:
+        handlers[NOTIFICATION_JOB] = partial(deliver_file_health, webhook=file_monitor.webhook)
     next_cleanup = 0.0
+    next_file_monitor = 0.0
+    next_file_sample = 0
     while not stop.is_set():
         try:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker") as connection:
@@ -204,10 +211,20 @@ def serve(
                         if file_root is not None and monotonic() >= next_cleanup:
                             next_cleanup = monotonic() + 60
                             try:
-                                clean_staged_uploads(connection, file_root)
+                                clean_staged_uploads(connection, file_root, cos=cos)
                                 expire_qr_exports(connection, file_root)
                             except OSError:
                                 print("文件暂存目录暂时无法清理", file=sys.stderr, flush=True)
+                        if (publication_root is not None and file_monitor.interval_seconds
+                                and monotonic() >= next_file_monitor):
+                            next_file_monitor = monotonic() + file_monitor.interval_seconds
+                            try:
+                                next_file_sample = check_file_health(
+                                    connection, publication_root, file_capacity_bytes, file_monitor,
+                                    port=verify_port, ca_file=verify_ca_file, enqueue=enqueue_job, next_sample=next_file_sample,
+                                )
+                            except OSError:
+                                print("公开附件巡检暂时不可用", file=sys.stderr, flush=True)
                         if not run_one(connection, handlers):
                             for _ in connection.notifies(timeout=2.0, stop_after=1):
                                 break
@@ -232,7 +249,8 @@ def main() -> int:
             for sig in (signal.SIGINT, signal.SIGTERM):
                 signal.signal(sig, lambda *_: stop.set())
             serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root,
-                  verify_port=settings.publication_verify_port, verify_ca_file=settings.publication_verify_ca_file)
+                  verify_port=settings.publication_verify_port, verify_ca_file=settings.publication_verify_ca_file,
+                  cos=settings.cos, file_monitor=settings.file_monitor, file_capacity_bytes=settings.file_capacity_bytes)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":

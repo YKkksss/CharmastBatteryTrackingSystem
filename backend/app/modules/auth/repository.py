@@ -8,7 +8,8 @@ from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
 from app.modules.auth.permissions import (
-    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions, lock_permissions, permitted_operations,
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, REQUIRED_STAFF_PAGES, effective_pages, effective_permissions,
+    lock_permissions, permitted_operations,
 )
 
 
@@ -243,7 +244,8 @@ def permission_view(permissions: frozenset[str], pages: frozenset[str], version:
         "permissions": [code for code in OPERATION_PERMISSIONS if code in permissions],
         "available": [{"code": code, "group": group, "label": label} for code, (group, label) in OPERATION_PERMISSIONS.items()],
         "pages": [code for code in PAGE_PERMISSIONS if code in pages],
-        "available_pages": [{"code": code, "label": label} for code, label in PAGE_PERMISSIONS.items()],
+        "available_pages": [{"code": code, "label": label, "required": code in REQUIRED_STAFF_PAGES}
+                            for code, label in PAGE_PERMISSIONS.items()],
         "version": version,
     }
 
@@ -277,7 +279,7 @@ async def update_member_permissions(
         before = effective_permissions(member["role"], member["operation_permissions"])
         before_pages = effective_pages(member["role"], member["page_permissions"])
         after = frozenset(permissions)
-        after_pages = before_pages if pages is None else frozenset(pages)
+        after_pages = before_pages if pages is None else frozenset(pages) | REQUIRED_STAFF_PAGES
         if before == after and before_pages == after_pages:
             return permission_view(before, before_pages, version)
         stored_operations = member["operation_permissions"] if before == after else sorted(after)

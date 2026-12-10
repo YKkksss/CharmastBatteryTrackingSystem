@@ -8,8 +8,10 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from app.config import CosSettings
 from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.publication_page import render_page
+from app.modules.files.storage import materialize_blob
 
 
 ROUTE_PATTERN = re.compile(r"/battery-info/(?:[a-z0-9]{12}/[a-z0-9]{12}|m-[a-f0-9]{32}/b-[a-f0-9]{32})")
@@ -155,6 +157,27 @@ def ensure_object(root: Path, source: Path, info: dict) -> Path:
     return path
 
 
+def publication_objects(root: Path, file_root: Path, sources: dict, cos: CosSettings | None) -> dict:
+    objects = {}
+    for slot, info in sources.items():
+        checksum = info["sha256"]
+        if re.fullmatch(r"[a-f0-9]{64}", checksum) is None:
+            raise PublicationError("PUBLICATION_FILE_MISMATCH")
+        cached = root / "objects" / checksum[:2] / checksum
+        if matches_file(cached, info["byte_size"], checksum):
+            objects[slot] = cached
+            continue
+        try:
+            with materialize_blob(
+                file_root, info["storage_key"], info["byte_size"],
+                backend=info.get("storage_backend", "local"), cos=cos,
+            ) as source:
+                objects[slot] = ensure_object(root, source, info)
+        except (OSError, ValueError) as error:
+            raise PublicationError("PUBLICATION_FILE_UNAVAILABLE") from error
+    return objects
+
+
 def release_layout(release: Path) -> int:
     if not release.exists():
         return RELEASE_LAYOUT
@@ -220,10 +243,14 @@ def prepare_release(
     release = folder / confirmation_id.hex
     layout = release_layout(release)
     names = {item["slot_key"]: attachment_name(item, objects[item["slot_key"]], layout)
-             for item in approved["attachments"]}
+             for item in approved["attachments"] if not item.get("external_url")}
     if logo:
         names["logo"] = f"logo-{sha256(logo).hexdigest()}.png"
     assets = {slot: route.file_path(name) for slot, name in names.items()}
+    assets.update({item["role"]: assets[item["slot_key"]] for item in approved["attachments"]
+                   if item.get("role") in {"logo", "favicon"} and item["slot_key"] in assets})
+    assets.update({item["slot_key"]: item["external_url"] for item in approved["attachments"]
+                   if item.get("external_url")})
     locale = approved["locale"]
     page = render_page(approved, assets, host=route.host)
     page_hash = sha256(page).hexdigest()
@@ -284,7 +311,7 @@ def prepare_restored_release(
         layout = release_layout(source)
         files = {
             attachment_name(item, objects[item["slot_key"]], layout): objects[item["slot_key"]]
-            for item in approved["attachments"]
+            for item in approved["attachments"] if not item.get("external_url")
         }
         if manifest["files"] != {name: blob.name for name, blob in files.items()}:
             raise ValueError

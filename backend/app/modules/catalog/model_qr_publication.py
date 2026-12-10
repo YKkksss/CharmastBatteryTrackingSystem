@@ -4,9 +4,9 @@ from uuid import UUID
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from app.config import PUBLICATION_LOCALES
+from app.config import PUBLICATION_LOCALES, CosSettings
 from app.modules.catalog.publication_store import (
-    ModelQrReleaseRoute, PublicationError, current_release, ensure_object, point_to_release, prepare_release,
+    ModelQrReleaseRoute, PublicationError, current_release, point_to_release, prepare_release, publication_objects,
 )
 from app.modules.catalog.publication_verification import OnlineVerificationError, verify_candidate_release, verify_release
 from app.modules.files.storage import FORMATS
@@ -38,13 +38,14 @@ def read_model_qr(connection, qr_id: UUID, *, locked: bool = False) -> dict:
 
 
 def model_qr_files(connection, brand_id: UUID, attachments: list[dict], *, locked: bool = False) -> dict:
+    attachments = [item for item in attachments if not item.get("external_url")]
     if not attachments:
         return {}
     locking = "FOR SHARE OF g, v, f, b" if locked else ""
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(f"""
             SELECT g.id::text AS grant_id, v.id::text AS file_version_id, b.media_type, b.byte_size,
-                   encode(b.sha256, 'hex') AS sha256, b.storage_key
+                   encode(b.sha256, 'hex') AS sha256, b.storage_key, b.storage_backend
             FROM public.file_brand_grants g
             JOIN public.file_versions v ON v.id = g.file_version_id AND v.trashed_at IS NULL
             JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
@@ -98,7 +99,7 @@ def model_qr_audit(connection, job_id: UUID, qr_id: UUID, action: str, outcome: 
 
 def publish_model_qr(
     connection, job_id: UUID, payload: dict, *, file_root: Path, publication_root: Path,
-    verify_port: int = 443, verify_ca_file: Path | None = None,
+    verify_port: int = 443, verify_ca_file: Path | None = None, cos: CosSettings | None = None,
 ) -> dict:
     if not publication_root.is_dir():
         raise PublicationError("PUBLICATION_STORAGE_UNAVAILABLE")
@@ -118,7 +119,7 @@ def publish_model_qr(
     if approved["locale"] not in PUBLICATION_LOCALES or approved["required_languages"] != [approved["locale"]]:
         raise PublicationError("PUBLICATION_LANGUAGE_UNAVAILABLE")
     sources = model_qr_files(connection, row["brand_id"], approved["attachments"], locked=True)
-    objects = {slot: ensure_object(publication_root, file_root / info["storage_key"], info) for slot, info in sources.items()}
+    objects = publication_objects(publication_root, file_root, sources, cos)
     logo = connection.execute("""
         SELECT l.data FROM public.content_revisions r
         JOIN public.brand_logo_files l ON l.brand_id = r.brand_id AND l.id = r.logo_file_id

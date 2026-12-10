@@ -3,6 +3,7 @@ name = "pbdmps-backend"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
 dependencies = [
+    "cos-python-sdk-v5>=1.9.46,<2",
     "defusedxml>=0.7,<1",
     "fastapi>=0.115,<1",
     "openpyxl>=3.1,<4",

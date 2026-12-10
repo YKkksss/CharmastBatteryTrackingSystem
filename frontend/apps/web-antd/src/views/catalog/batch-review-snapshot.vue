@@ -5,7 +5,7 @@ import { computed } from 'vue';
 
 import { Card, Tag } from 'ant-design-vue';
 
-import { fileContentUrl } from '#/api/core/files';
+import { attachmentContentUrl } from '#/api/core/files';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
@@ -60,15 +60,21 @@ const groups = computed(() => {
           <div class="min-w-0 break-words">
             <p class="m-0 font-medium">{{ item.display_name }}</p>
             <p class="m-0 text-xs text-muted-foreground">
-              {{ item.version_label || `V${item.version_no}` }}
+              {{
+                item.external_url
+                  ? $t('files.sourceExternal')
+                  : item.version_label || `V${item.version_no}`
+              }}
             </p>
             <p v-if="item.description" class="mb-0 mt-2 whitespace-pre-wrap">
               {{ item.description }}
             </p>
           </div>
           <a
-            v-if="item.available && allowsPage('page.files')"
-            :href="fileContentUrl(item.file_id, item.file_version_id)"
+            v-if="
+              item.available && (allowsPage('page.files') || item.external_url)
+            "
+            :href="attachmentContentUrl(item)"
             class="shrink-0 text-primary hover:underline"
             rel="noopener noreferrer"
             target="_blank"

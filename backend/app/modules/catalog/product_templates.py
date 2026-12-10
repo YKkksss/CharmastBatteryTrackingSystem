@@ -109,7 +109,7 @@ async def model_content_view(connection, brand_id: UUID, model: dict, row: dict)
 
 async def append_content(
     connection, brand_id: UUID, row: dict, body: ContentEdit, actor_id: UUID, *, adopted: bool, force: bool = False,
-    batch_session: StaffSession | None = None,
+    batch_session: StaffSession | None = None, max_bytes: int | None = None,
 ) -> tuple[UUID, bool]:
     old_document = row["source_data"]
     current = await list_revision_refs(connection, brand_id, row["id"]) if row["id"] else []
@@ -121,7 +121,7 @@ async def append_content(
             role = item.role if "role" in item.model_fields_set else roles.get(str(item.slot_key), item.role)
             if file_section({"role": role}) not in removed:
                 attachments.append(item)
-    resolved = await resolve_refs(connection, brand_id, attachments, current)
+    resolved = await resolve_refs(connection, brand_id, attachments, current, max_bytes=max_bytes)
     if batch_session is not None and [attachment_fields(item) for item in current] != [attachment_fields(item) for item in resolved]:
         await lock_permissions(connection, batch_session, "batch.attachments.edit")
     manifest = jsonable_encoder(resolved)
@@ -142,7 +142,10 @@ def template_name_conflict() -> ApiError:
     return ApiError(409, "PRODUCT_TEMPLATE_NAME_CONFLICT", "当前品牌已有同名的产品资料模板。")
 
 
-async def create_product_template(connection, brand_id: UUID, body: ProductTemplateWrite, session, request_id: str, key: str) -> dict:
+async def create_product_template(
+    connection, brand_id: UUID, body: ProductTemplateWrite, session, request_id: str, key: str,
+    *, max_bytes: int | None = None,
+) -> dict:
     await lock_permissions(connection, session, "template.create")
     await read_brand_status(connection, brand_id, write=True)
     request_hash = sha256(b"product-template\0" + body.model_dump_json().encode()).digest()
@@ -174,7 +177,7 @@ async def create_product_template(connection, brand_id: UUID, body: ProductTempl
         "id": None, "subject_id": subject_id, "draft_version": 0, "source_data": {}, "source_locale": body.locale,
         "template_revision_id": None, "model_source_revision_id": None, "variant_source_revision_id": None,
         "schema_version": 1, "logo_file_id": None,
-    }, body, session.user_id, adopted=True)
+    }, body, session.user_id, adopted=True, max_bytes=max_bytes)
     view = await product_template_view(connection, brand_id, template_id)
     await write_brand_audit(connection, request_id, session, brand_id, action="product_template_create",
                             object_kind="product_content_templates", object_id=template_id,
@@ -187,7 +190,7 @@ async def create_product_template(connection, brand_id: UUID, body: ProductTempl
 
 
 async def update_product_template(connection, brand_id: UUID, template_id: UUID, body: ProductTemplateWrite,
-                                  expected: int, session, request_id: str) -> dict:
+                                  expected: int, session, request_id: str, *, max_bytes: int | None = None) -> dict:
     await lock_permissions(connection, session, "template.edit")
     await read_brand_status(connection, brand_id, write=True)
     current = await template_record(connection, brand_id, template_id, locked=True)
@@ -195,7 +198,7 @@ async def update_product_template(connection, brand_id: UUID, template_id: UUID,
     match_version(expected, row["draft_version"])
     meta_changed = (body.name, body.description) != (current["name"], current["description"])
     revision_id, changed = await append_content(connection, brand_id, row, body, session.user_id,
-                                                adopted=True, force=meta_changed)
+                                                adopted=True, force=meta_changed, max_bytes=max_bytes)
     if meta_changed or changed:
         try:
             await connection.execute("""

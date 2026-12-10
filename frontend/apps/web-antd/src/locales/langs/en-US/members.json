@@ -31,7 +31,7 @@
   "authorization": {
     "title": "Permissions",
     "pages": "Page permissions",
-    "pagesHelp": "Select the pages this member can access. To perform an action, the member must have both access to its page and permission to perform it.",
+    "pagesHelp": "All active members can view the file library. Select other pages and grant operation permissions as needed.",
     "pagesUnavailable": "This server does not yet support page permissions. Check that it has been updated, then reload.",
     "operations": "Action permissions",
     "administrators": "Administrators only",

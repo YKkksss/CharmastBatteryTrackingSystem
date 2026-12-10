@@ -1,10 +1,12 @@
 <script lang="ts" setup>
 import type {
+  BrandLibraryAsset,
   BrandLogoInput,
   BrandProfileDraft,
   BrandSettingsInput,
   BrandWorkspace,
 } from '#/api/core/brands';
+import type { AuthorizedFileVersion, LibraryFile } from '#/api/core/files';
 
 import {
   computed,
@@ -32,6 +34,7 @@ import {
   Form,
   FormItem,
   Input,
+  Modal,
   Skeleton,
   Space,
   Textarea,
@@ -48,9 +51,14 @@ import {
   updateBrandSettingsApi,
   uploadBrandProfileLogo,
 } from '#/api/core/brands';
+import { externalFileUrl, fileContentUrl, libraryApi } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
+import AttachmentLibraryPicker from '#/views/catalog/attachment-library-picker.vue';
+import { useCatalogLoad } from '#/views/catalog/catalog-state';
+import UploadDialog from '#/views/files/upload-dialog.vue';
 
 const props = defineProps<{
   brand?: BrandWorkspace | undefined;
@@ -64,6 +72,8 @@ const fields = reactive({
   code: '',
   description: '',
   internalName: '',
+  logoHref: '',
+  logoWidth: '',
   officialWebsite: '',
   primaryColor: '',
   publicName: '',
@@ -77,6 +87,17 @@ const error = ref('');
 const needsReload = ref(false);
 const imageFailed = ref(false);
 const readingLogo = ref(false);
+const { allows, allowsPage } = useStaffPermissions();
+const choosingAsset = ref<'favicon' | 'logo'>();
+const uploadingAsset = ref<'favicon' | 'logo'>();
+type AssetChoice = BrandLibraryAsset & { preview: string };
+const libraryLogo = shallowRef<AssetChoice | null>();
+const libraryFavicon = shallowRef<AssetChoice | null>();
+const assetError = ref('');
+const categories = useCatalogLoad(
+  computed(() => uploadingAsset.value),
+  (_asset, signal) => libraryApi.categories(signal),
+);
 const logoChange = shallowRef<null | {
   input: BrandLogoInput;
   name: string;
@@ -133,14 +154,37 @@ const canSave = computed(
 const isDirty = computed(
   () =>
     canEdit.value &&
-    (fieldSnapshot() !== initialFields.value || logoChange.value !== undefined),
+    (fieldSnapshot() !== initialFields.value ||
+      logoChange.value !== undefined ||
+      libraryLogo.value !== undefined ||
+      libraryFavicon.value !== undefined),
 );
 const isBusy = computed(() => saving.value || readingLogo.value);
 const logoUrl = computed(() => {
   if (logoChange.value !== undefined) return logoChange.value?.url ?? '';
+  if (libraryLogo.value !== undefined) return libraryLogo.value?.preview ?? '';
+  if (draft.value?.library_logo_preview_url)
+    return draft.value.library_logo_preview_url;
   return workspace.value && draft.value?.logo_file_id
     ? brandLogoUrl(workspace.value.id, draft.value.logo_file_id)
     : '';
+});
+const faviconUrl = computed(() =>
+  libraryFavicon.value === undefined
+    ? draft.value?.library_favicon_preview_url
+    : libraryFavicon.value?.preview,
+);
+const assetPickerOpen = computed({
+  get: () => Boolean(choosingAsset.value),
+  set: (open) => {
+    if (!open) choosingAsset.value = undefined;
+  },
+});
+const assetUploadOpen = computed({
+  get: () => Boolean(uploadingAsset.value),
+  set: (open) => {
+    if (!open) uploadingAsset.value = undefined;
+  },
 });
 let readController: AbortController | undefined;
 let logoReader: FileReader | undefined;
@@ -185,12 +229,16 @@ async function reload() {
       code: brand.code,
       description: brand.description ?? '',
       internalName: brand.internal_name,
+      logoHref: profile.logo_href ?? '',
+      logoWidth: profile.logo_width ? String(profile.logo_width) : '',
       officialWebsite: profile.official_website_url ?? '',
       primaryColor: profile.primary_color ?? '',
       publicName: profile.public_name ?? '',
     });
     initialFields.value = fieldSnapshot();
     logoChange.value = undefined;
+    libraryLogo.value = undefined;
+    libraryFavicon.value = undefined;
     imageFailed.value = false;
     needsReload.value = false;
   } catch (reason) {
@@ -208,6 +256,8 @@ async function save() {
   const website = fields.officialWebsite.trim();
   const primaryColor = fields.primaryColor.trim();
   const internalName = fields.internalName.trim();
+  const width = fields.logoWidth.trim() ? Number(fields.logoWidth) : null;
+  const href = fields.logoHref.trim() ? externalFileUrl(fields.logoHref) : null;
   if (!publicName.value) {
     error.value = $t('page.brand.publicNameRequired');
     return;
@@ -224,6 +274,17 @@ async function save() {
     error.value = $t('page.brand.colorRule');
     return;
   }
+  if (
+    width !== null &&
+    (!Number.isInteger(width) || width < 40 || width > 240)
+  ) {
+    error.value = $t('files.logoWidthRange');
+    return;
+  }
+  if (href === undefined) {
+    error.value = $t('files.invalidExternalLink');
+    return;
+  }
 
   const values: BrandSettingsInput = {
     description: fields.description.trim() || null,
@@ -234,6 +295,16 @@ async function save() {
       official_website_url: website || null,
       primary_color: primaryColor || null,
       ...(logoChange.value === null ? { logo_file_id: null } : {}),
+      ...(libraryLogo.value === undefined
+        ? {}
+        : { library_logo: assetReference(libraryLogo.value) }),
+      ...(libraryFavicon.value === undefined
+        ? {}
+        : { library_favicon: assetReference(libraryFavicon.value) }),
+      ...(width !== (draft.value?.logo_width ?? null)
+        ? { logo_width: width }
+        : {}),
+      ...(href !== (draft.value?.logo_href ?? null) ? { logo_href: href } : {}),
     },
   };
   saving.value = true;
@@ -264,6 +335,8 @@ async function save() {
         );
         draft.value = saved;
         logoChange.value = undefined;
+        libraryLogo.value = undefined;
+        libraryFavicon.value = undefined;
         initialFields.value = fieldSnapshot();
         updated = { ...current, draft_logo_file_id: saved.logo_file_id };
       }
@@ -313,6 +386,7 @@ function selectLogo(file: File) {
       name: file.name,
       url: `data:${format.type};base64,${data}`,
     };
+    libraryLogo.value = undefined;
     imageFailed.value = false;
   });
   reader.addEventListener('error', () => {
@@ -328,7 +402,51 @@ function selectLogo(file: File) {
 
 function removeLogo() {
   logoChange.value = draft.value?.logo_file_id ? null : undefined;
+  libraryLogo.value = draft.value?.library_logo ? null : undefined;
   imageFailed.value = false;
+}
+
+function assetReference(choice: AssetChoice | null): BrandLibraryAsset | null {
+  return choice
+    ? { file_version_id: choice.file_version_id, grant_id: choice.grant_id }
+    : null;
+}
+
+function openAssetPicker(kind: 'favicon' | 'logo') {
+  assetError.value = '';
+  choosingAsset.value = kind;
+}
+
+function openAssetUpload(kind: 'favicon' | 'logo') {
+  uploadingAsset.value = kind;
+}
+
+function selectAsset(file: LibraryFile, version: AuthorizedFileVersion) {
+  if (!canSave.value || !choosingAsset.value) return;
+  if (!version.media_type.startsWith('image/')) {
+    assetError.value = $t('files.brandAssetImage');
+    return;
+  }
+  const choice = {
+    file_version_id: version.id,
+    grant_id: version.grant_id,
+    preview: fileContentUrl(file.id, version.id),
+  };
+  if (choosingAsset.value === 'logo') {
+    logoChange.value = undefined;
+    libraryLogo.value = choice;
+    imageFailed.value = false;
+  } else {
+    libraryFavicon.value = choice;
+  }
+  choosingAsset.value = undefined;
+}
+
+function assetUploaded() {
+  const kind = uploadingAsset.value;
+  if (!kind) return;
+  uploadingAsset.value = undefined;
+  openAssetPicker(kind);
 }
 
 defineExpose({
@@ -517,6 +635,20 @@ defineExpose({
               </div>
             </div>
             <Space v-if="canEdit" class="mt-3" wrap>
+              <Button
+                v-if="workspace && allowsPage('page.files')"
+                :disabled="!canSave"
+                @click="openAssetPicker('logo')"
+              >
+                {{ $t('files.chooseLibraryImage') }}
+              </Button>
+              <Button
+                v-if="workspace && allows('file.upload')"
+                :disabled="!canSave"
+                @click="openAssetUpload('logo')"
+              >
+                {{ $t('files.uploadLibraryImage') }}
+              </Button>
               <Upload
                 :accept="logoAccept"
                 :before-upload="selectLogo"
@@ -551,6 +683,58 @@ defineExpose({
             <p v-if="canEdit" class="mb-0 mt-2 text-xs text-muted-foreground">
               {{ $t('page.brand.logoRule') }}
             </p>
+            <div v-if="workspace" class="mt-4 grid gap-3">
+              <FormItem :label="$t('files.logoWidth')">
+                <Input
+                  v-model:value="fields.logoWidth"
+                  :readonly="!canEdit"
+                  placeholder="120"
+                  inputmode="numeric"
+                  :maxlength="3"
+                />
+              </FormItem>
+              <FormItem :label="$t('files.logoLink')">
+                <Input
+                  v-model:value="fields.logoHref"
+                  :readonly="!canEdit"
+                  :maxlength="2048"
+                />
+              </FormItem>
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm">{{ $t('files.favicon') }}</span>
+                <img
+                  v-if="faviconUrl"
+                  :src="faviconUrl"
+                  :alt="$t('files.favicon')"
+                  class="size-8 object-contain"
+                />
+                <Button
+                  v-if="canEdit && allowsPage('page.files')"
+                  size="small"
+                  :disabled="!canSave"
+                  @click="openAssetPicker('favicon')"
+                  >{{ $t('files.chooseLibraryImage') }}</Button
+                >
+                <Button
+                  v-if="canEdit && allows('file.upload')"
+                  size="small"
+                  :disabled="!canSave"
+                  @click="openAssetUpload('favicon')"
+                  >{{ $t('files.uploadLibraryImage') }}</Button
+                >
+                <Button
+                  v-if="canEdit && faviconUrl"
+                  size="small"
+                  type="text"
+                  danger
+                  :disabled="!canSave"
+                  @click="
+                    libraryFavicon = draft?.library_favicon ? null : undefined
+                  "
+                  >{{ $t('files.remove') }}</Button
+                >
+              </div>
+            </div>
           </div>
         </div>
       </Card>
@@ -638,5 +822,38 @@ defineExpose({
         </div>
       </Card>
     </Form>
+    <Modal
+      v-if="workspace"
+      v-model:open="assetPickerOpen"
+      :title="$t('files.chooseLibraryImage')"
+      :footer="null"
+      :z-index="1150"
+      width="min(960px, calc(100vw - 32px))"
+      centered
+      destroy-on-close
+    >
+      <Alert
+        v-if="assetError"
+        :message="assetError"
+        type="warning"
+        show-icon
+        class="mb-3"
+      />
+      <AttachmentLibraryPicker
+        :brand-id="workspace.id"
+        :disabled="!canSave"
+        @select="selectAsset"
+      />
+    </Modal>
+    <UploadDialog
+      v-if="workspace && allows('file.upload')"
+      v-model:open="assetUploadOpen"
+      :z-index="1160"
+      :brands="[{ label: workspace.internal_name, value: workspace.id }]"
+      :categories="categories.data.value?.items ?? []"
+      :initial-brand="workspace.id"
+      image-only
+      @saved="assetUploaded"
+    />
   </section>
 </template>

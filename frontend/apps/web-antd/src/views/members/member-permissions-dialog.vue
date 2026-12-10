@@ -59,9 +59,9 @@ const pageTitleKeys: Record<string, string> = {
   'page.workspace': 'page.dashboard.workspace',
 };
 const pages = computed(() =>
-  (original.value?.available_pages ?? []).map(({ code, label }) => {
+  (original.value?.available_pages ?? []).map(({ code, label, required }) => {
     const title = pageTitleKeys[code];
-    return { code, label: title ? $t(title) : label };
+    return { code, label: title ? $t(title) : label, required };
   }),
 );
 const groups = computed(() => {
@@ -254,7 +254,7 @@ defineExpose({ open });
               :key="item.code"
               :aria-label="item.label"
               :checked="selectedPages.has(item.code)"
-              :disabled="saving || stale"
+              :disabled="saving || stale || item.required"
               @update:checked="toggle('pages', item.code, Boolean($event))"
             >
               {{ item.label }}

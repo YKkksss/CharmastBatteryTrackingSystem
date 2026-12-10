@@ -30,7 +30,7 @@ class OnlineVerificationError(PublicationError):
 
 def verify_response(
     route: ReleaseRoute, path: str, resource: dict, media_type: str, size: int, expected_hash: str,
-    *, port: int, tls: ssl.SSLContext, deadline: float, probe_token: str | None = None,
+    *, port: int, tls: ssl.SSLContext, deadline: float, probe_token: str | None = None, headers_only: bool = False,
 ) -> None:
     def timeout() -> float:
         remaining = deadline - monotonic()
@@ -50,7 +50,7 @@ def verify_response(
         }
         if probe_token is not None:
             request_headers["X-Pbdmps-Release-Verify"] = probe_token
-        connection.request("GET", path, headers=request_headers)
+        connection.request("HEAD" if headers_only else "GET", path, headers=request_headers)
         transport.settimeout(timeout())
         with connection.getresponse() as response:
             if response.status != 200:
@@ -58,7 +58,7 @@ def verify_response(
             actual_type = response.headers.get_content_type()
             encoding = response.headers.get("Content-Encoding", "identity").lower()
             length = response.headers.get("Content-Length")
-            if actual_type != media_type or encoding != "identity" or (length is not None and length != str(size)):
+            if actual_type != media_type or encoding != "identity" or ((headers_only or length is not None) and length != str(size)):
                 raise OnlineVerificationError("PUBLICATION_ONLINE_CONTENT_MISMATCH", resource)
             cache_control = {
                 directive.strip().lower()
@@ -67,6 +67,8 @@ def verify_response(
             }
             if "no-store" not in cache_control:
                 raise OnlineVerificationError("PUBLICATION_ONLINE_CACHE_POLICY", resource)
+            if headers_only:
+                return
             digest = sha256()
             count = 0
             while count <= size and not response.isclosed():
@@ -116,7 +118,8 @@ def verify_release(
         verify(path, resource, "text/html", (release / name).stat().st_size, manifest["pages"][name])
 
     layout = release_layout(release)
-    for item in approved["attachments"]:
+    stored = [item for item in approved["attachments"] if not item.get("external_url")]
+    for item in stored:
         name = attachment_name(item, Path(item["sha256"]), layout)
         verify(route.file_path(name), {"kind": "attachment", "slot_key": item["slot_key"]},
                item["media_type"], item["byte_size"], item["sha256"])
@@ -127,7 +130,7 @@ def verify_release(
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "languages": approved["required_languages"],
-        "file_count": len(approved["attachments"]) + int(bool(logo_hash)),
+        "file_count": len(stored) + int(bool(logo_hash)),
     }
 
 
