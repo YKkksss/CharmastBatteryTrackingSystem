@@ -16,6 +16,7 @@ TEMPLATE_SELECT = """
     SELECT t.id, t.brand_id, workspace.status AS brand_status, t.name, t.version, t.is_default,
         t.archived_at IS NOT NULL AS is_archived,
         t.draft, t.draft_editors, t.draft_restored_from_revision_id, t.draft_restored_by, t.draft_restored_at,
+        t.translation_source_locale,
         source.revision_number AS draft_restored_from_revision_number,
         b.active_revision_id AS brand_active_revision_id, COALESCE(active.layout, '{}'::jsonb) AS brand_active,
         active.revision_number AS brand_active_revision_number,
@@ -46,7 +47,7 @@ TEMPLATE_SELECT = """
 """
 TEMPLATE_FIELDS = (
     "id", "name", "version", "is_default", "is_active", "is_archived", "draft", "approved", "active",
-    "approved_revision_id", "active_revision_id", "draft_restored_from_revision_number",
+    "approved_revision_id", "active_revision_id", "draft_restored_from_revision_number", "translation_source_locale",
 )
 
 
@@ -220,7 +221,7 @@ async def template_review_impact(connection, brand_id: UUID, operation: str, act
 
 async def submit_template_review(
     connection, row: dict, operation: str, activate_on_approval: bool, session, request_id: str,
-    expected_impact_digest: str | None = None,
+    expected_impact_digest: str | None = None, translations: dict | None = None,
 ) -> bool:
     if row["review_status"] == "pending" and row["operation"] == operation and row["activate_on_approval"] == activate_on_approval:
         return False
@@ -256,10 +257,11 @@ async def submit_template_review(
         revision_number = (await result.fetchone())[0]
         result = await connection.execute("""
             INSERT INTO public.brand_scan_template_revisions
-                (brand_id, template_id, revision_number, layout, participants, submitted_by,
+                (brand_id, template_id, revision_number, layout, participants, submitted_by, translations,
                  restored_from_revision_id, restored_by, restored_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
         """, (brand_id, template_id, revision_number, Jsonb(brand_template_layout(row["draft"])), participants, session.user_id,
+              Jsonb(translations or {}),
               row["draft_restored_from_revision_id"], row["draft_restored_by"], row["draft_restored_at"]))
         revision_id = (await result.fetchone())[0]
     elif revision_id is not None:

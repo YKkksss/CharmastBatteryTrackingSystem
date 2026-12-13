@@ -1,6 +1,6 @@
 import re
 from base64 import b64encode
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from html import escape
 from itertools import groupby
@@ -54,6 +54,26 @@ if (unavailable && fallback !== document.documentElement.lang) {
   notice.hidden = false;
 }"""
 LANGUAGE_CSP = b64encode(sha256(LANGUAGE_SCRIPT.encode()).digest()).decode()
+AUTO_LANGUAGE_SCRIPT = """const target = new URL(location.href);
+if (!target.searchParams.has('lang') && !target.searchParams.has('fallback')) {
+  const languages = [...document.querySelectorAll('#languages li')].map(choice => choice.dataset.locale);
+  const available = document.documentElement.dataset.availableLanguages.split(' ');
+  const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
+  const match = preferences.filter(Boolean).map(preference => {
+    const tag = preference.toLowerCase();
+    const base = tag.split('-')[0];
+    if (base === 'zh' && /(?:^|-)(hant|hk|mo|tw)(?:-|$)/.test(tag)) return undefined;
+    return languages.find(code => code.toLowerCase() === tag)
+      || languages.find(code => code.toLowerCase().split('-')[0] === base);
+  }).find(Boolean);
+  if (match && match !== document.documentElement.lang) {
+    const translated = available.includes(match);
+    target.searchParams.set('lang', translated ? match : 'en');
+    if (!translated) target.searchParams.set('fallback', match);
+    location.replace(target.href);
+  }
+}"""
+AUTO_LANGUAGE_CSP = b64encode(sha256(AUTO_LANGUAGE_SCRIPT.encode()).digest()).decode()
 FIELD_NAMES_ZH = {
     "product_name": "电池名称", "battery_category": "电池类别", "chemistry": "化学体系",
     "rated_voltage": "额定电压", "rated_capacity": "额定容量", "nominal_energy": "标称能量",
@@ -138,6 +158,35 @@ FILE_ACTION_LABELS = {
 }
 
 
+def publication_ui_labels(locale: str) -> dict:
+    labels = COPY.get(locale, COPY["en"])
+    if actions := FILE_ACTION_LABELS.get(locale):
+        labels = replace(labels, view=actions[0], download=actions[1])
+    chinese = locale == "zh-CN"
+    return {
+        **asdict(labels),
+        "manufacturer": "制造商" if chinese else "Manufacturer",
+        "other_reports": "其他报告" if chinese else "Other reports",
+        "basic_groups": {key: zh if chinese else en for key, en, zh, _ in BASIC_GROUPS},
+        "field_labels": FIELD_NAMES_ZH if chinese else BASIC_FIELDS,
+    }
+
+
+def localized_approved(approved: dict, locale: str) -> dict:
+    localized = (approved.get("translations") or {}).get(locale, {})
+    result = {**approved, "locale": locale}
+    for key in ("page_content", "basic_info", "layout", "ui_labels"):
+        if key in localized:
+            result[key] = localized[key]
+    if attachment_labels := localized.get("attachment_labels"):
+        result["attachments"] = [
+            {**item, **{key: value for key, value in attachment_labels.get(item["slot_key"], {}).items()
+                        if key in {"display_name", "description", "category_name"}}}
+            for item in approved["attachments"]
+        ]
+    return result
+
+
 @dataclass(frozen=True)
 class PublishedFile:
     url: str
@@ -201,8 +250,11 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
                 item["number"], tuple(item.get("groups", ())),
             ) for item in content["sections"] if item["title"]
         ) if draft or section.rows or section.groups)
-    names = FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
-    facts = tuple(InfoRow(names[item["key"]], item["value"], key=item["key"]) for item in approved["basic_info"])
+    names = (approved.get("ui_labels") or {}).get("field_labels") or (
+        FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
+    )
+    facts = tuple(InfoRow(names.get(item["key"]) or BASIC_FIELDS.get(item["key"], item["key"]),
+                          item["value"], key=item["key"]) for item in approved["basic_info"])
     files = tuple(
         attachment_row(item, assets) for item in approved["attachments"]
         if item.get("role") not in {"logo", "favicon"} and item["slot_key"] in assets
@@ -233,11 +285,11 @@ def render_file(item: PublishedFile, labels: PageLabels) -> str:
     meta = escape(" · ".join(part for part in (item.kind or ("HTTPS" if item.external else ""), item.version) if part))
     if item.external:
         return f"""<div class="file-row"><span class="file-type">{meta}</span><span class="file-actions">
-<a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener noreferrer">{labels.view}</a>
+<a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener noreferrer">{escape(labels.view)}</a>
 </span></div>"""
     return f"""<div class="file-row"><span class="file-type">{meta}</span><span class="file-actions">
-<a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener">{labels.view}</a>
-<a class="file-download" href="{url}" aria-label="{escape(f'{labels.download} {item.name}')}" download="{escape(item.download_name)}">{labels.download}</a>
+<a class="file-view" href="{url}" aria-label="{escape(f'{labels.view} {item.name}')}" target="_blank" rel="noopener">{escape(labels.view)}</a>
+<a class="file-download" href="{url}" aria-label="{escape(f'{labels.download} {item.name}')}" download="{escape(item.download_name)}">{escape(labels.download)}</a>
 </span></div>"""
 
 
@@ -256,7 +308,7 @@ def render_row(row: InfoRow, labels: PageLabels) -> str:
         rows = row.structured.get("rows", [])
         value = render_table(row.label, columns, rows, column_key="id")
     elif href := public_href(row.href):
-        value = f'<a href="{escape(href)}" target="_blank" rel="noopener">{value or labels.view}</a>'
+        value = f'<a href="{escape(href)}" target="_blank" rel="noopener">{value or escape(labels.view)}</a>'
     if row.kind in {"list", "table", "image"}:
         return (f'<div class="field-row structured-field"><dt>{escape(row.label)}</dt>'
                 f'<dd class="field-value">{value or "—"}</dd></div>')
@@ -324,12 +376,11 @@ def render_group(group: dict, labels: PageLabels, *, show_empty_fields: bool = F
     return f'<div class="{group_class}">{heading}{table}</div>'
 
 
-def render_reports(attachments: list[InfoRow], links: list[dict], labels: PageLabels, locale: str,
+def render_reports(attachments: list[InfoRow], links: list[dict], labels: PageLabels, other: str,
                    *, show_empty_fields: bool) -> str:
     categories: dict[tuple[str, str], tuple[str, list[str]]] = {}
     category_ids = {row.category_name.casefold(): row.category_id for row in attachments
                     if row.category_name and row.category_id}
-    other = "其他报告" if locale == "zh-CN" else "Other reports"
 
     def add(category: str, category_id: str, card: str) -> None:
         name = category.strip().casefold()
@@ -368,7 +419,7 @@ def render_reports(attachments: list[InfoRow], links: list[dict], labels: PageLa
     return grouped + "".join(placeholders)
 
 
-def render_section(section: Section, labels: PageLabels, locale: str, *, show_empty_fields: bool = False,
+def render_section(section: Section, labels: PageLabels, ui_labels: dict, *, show_empty_fields: bool = False,
                    field_order: list[str] | None = None, assets: dict[str, str]) -> str:
     number = f'<span class="section-number">{escape(section.number)}</span>' if section.number else ""
     rows = [row for row in section.rows if not row.file]
@@ -381,10 +432,10 @@ def render_section(section: Section, labels: PageLabels, locale: str, *, show_em
         rows.sort(key=lambda row: ranks.get(row.key, len(ranks)))
     if section.anchor == "basic" and not field_order:
         by_key = {row.key: row for row in rows if row.key}
-        for group_key, english, chinese, keys in BASIC_GROUPS:
+        for group_key, english, _, keys in BASIC_GROUPS:
             group = render_rows([by_key[key] for key in keys if key in by_key], labels)
             if group:
-                title = chinese if locale == "zh-CN" else english
+                title = escape(ui_labels["basic_groups"].get(group_key, english))
                 fields.append(f'<div class="field-group {group_key}"><h3>{title}</h3>{group}</div>')
             rows = [row for row in rows if row.key not in keys]
     if section.anchor == "specifications":
@@ -405,7 +456,8 @@ def render_section(section: Section, labels: PageLabels, locale: str, *, show_em
     fields.append(render_rows(rows, labels))
     if section.anchor == "documents":
         links = [group for group in section.groups if group.get("key") == "links"]
-        fields.append(render_reports(attachments, links, labels, locale, show_empty_fields=show_empty_fields))
+        fields.append(render_reports(attachments, links, labels, ui_labels["other_reports"],
+                                     show_empty_fields=show_empty_fields))
     else:
         fields.extend(render_group(group, labels, show_empty_fields=show_empty_fields, assets=assets)
                       for group in section.groups)
@@ -446,7 +498,7 @@ def display_month(value: str, locale: str) -> str:
 def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str = "") -> str:
     current = escape(LANGUAGE_NAMES.get(locale, locale))
     if draft:
-        return f'<span class="language"><span class="sr-only">{labels.language} </span>{current}</span>'
+        return f'<span class="language"><span class="sr-only">{escape(labels.language)} </span>{current}</span>'
     options = []
     for code, english in ENGLISH_LANGUAGE_NAMES.items():
         name = LANGUAGE_NAMES[code]
@@ -455,12 +507,12 @@ def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str
         query = f"?qr={qr_token}&lang={code}" if qr_token else f"?lang={code}"
         options.append(f'<li data-locale="{code}"><a href="{escape(query)}"{marker}>'
                        f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></a></li>')
-    return f"""<button type="button" class="language" popovertarget="languages" aria-label="{labels.language} {current}">{current}</button>
+    return f"""<button type="button" class="language" popovertarget="languages" aria-label="{escape(labels.language)} {current}">{current}</button>
 <aside class="language-drawer" popover id="languages" aria-labelledby="language-heading">
-<header><h2 id="language-heading">{labels.choose_language}</h2><button type="button" popovertarget="languages"
- popovertargetaction="hide" aria-label="{labels.close}">×</button></header>
-<input id="language-filter" type="search" placeholder="{labels.language_search}" aria-label="{labels.language_search}">
-<ul>{"".join(options)}</ul><p id="language-empty" hidden>{labels.language_empty}</p></aside>"""
+<header><h2 id="language-heading">{escape(labels.choose_language)}</h2><button type="button" popovertarget="languages"
+ popovertargetaction="hide" aria-label="{escape(labels.close)}">×</button></header>
+<input id="language-filter" type="search" placeholder="{escape(labels.language_search)}" aria-label="{escape(labels.language_search)}">
+<ul>{"".join(options)}</ul><p id="language-empty" hidden>{escape(labels.language_empty)}</p></aside>"""
 
 
 def toc_links(sections: tuple[Section, ...], fragment_base: str = "") -> str:
@@ -477,8 +529,7 @@ def ordered_markup(parts: dict[str, str], order: list[str]) -> str:
 
 
 def render_summary_intro(title: str, regulation: str, battery_category: str, chemistry: str, product: str,
-                         description: str, manufacturer: str, locale: str, order: list[str]) -> str:
-    maker_label = "制造商" if locale == "zh-CN" else "Manufacturer"
+                         description: str, manufacturer: str, maker_label: str, order: list[str]) -> str:
     parts = {
         "regulation": f'<p class="category">{escape(regulation)}</p>' if regulation else "",
         "battery_category": f'<span class="category-chip">{escape(battery_category)}</span>' if battery_category else "",
@@ -486,7 +537,7 @@ def render_summary_intro(title: str, regulation: str, battery_category: str, che
         "heading": f"<h1>{title}</h1>",
         "product_name": f'<p class="product-name">{escape(product)}</p>' if product else "",
         "subtitle": f'<p class="hero-description">{escape(description)}</p>' if description else "",
-        "manufacturer_name": f'<p class="hero-manufacturer">{maker_label} · {escape(manufacturer)}</p>' if manufacturer else "",
+        "manufacturer_name": f'<p class="hero-manufacturer">{escape(maker_label)} · {escape(manufacturer)}</p>' if manufacturer else "",
     }
     if any(key in parts for key in order):
         return '<div class="hero-intro hero-intro-ordered">' + ordered_markup(parts, order) + "</div>"
@@ -498,14 +549,13 @@ def render_summary_intro(title: str, regulation: str, battery_category: str, che
     return f'<div class="hero-intro">{badges}{"".join(parts.values())}</div>'
 
 
-def render_hero_kpis(approved: dict, locale: str, basic_hidden: set[str]) -> str:
+def render_hero_kpis(approved: dict, names: dict, basic_hidden: set[str]) -> str:
     page_content = approved.get("page_content")
     if not page_content or not page_content.get("summary_visible", True):
         return ""
-    names = FIELD_NAMES_ZH if locale == "zh-CN" else BASIC_FIELDS
     values = {item["key"]: item["value"].strip() for item in approved["basic_info"]}
     items = [
-        f'<div class="hero-kpi" data-kpi="{key}"><dt>{escape(names[key])}</dt><dd>{escape(values.get(key) or "—")}</dd></div>'
+        f'<div class="hero-kpi" data-kpi="{key}"><dt>{escape(names.get(key) or BASIC_FIELDS[key])}</dt><dd>{escape(values.get(key) or "—")}</dd></div>'
         for key in HERO_KPI_KEYS
         if key not in basic_hidden
     ]
@@ -542,13 +592,12 @@ def scan_layout_title_values(approved: dict, *, dynamic_titles: bool = True) -> 
 
 
 def render_page(approved: dict, assets: dict[str, str], *, host: str | None = None, model_preview: bool = False,
-                dynamic_titles: bool = True) -> bytes:
+                dynamic_titles: bool = True, automatic_languages: tuple[str, ...] = ()) -> bytes:
     identity = approved["identity"]
     theme = approved["brand_theme"]
     locale = approved["locale"]
-    labels = COPY.get(locale, COPY["en"])
-    if actions := FILE_ACTION_LABELS.get(locale):
-        labels = replace(labels, view=actions[0], download=actions[1])
+    ui_labels = publication_ui_labels(locale) | (approved.get("ui_labels") or {})
+    labels = PageLabels(**{key: ui_labels[key] for key in PageLabels.__dataclass_fields__})
     draft = approved.get("draft_preview", False)
     sections = sections_for(approved, assets, labels)
     brand = escape(identity["brand_name"])
@@ -592,12 +641,12 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     if home and layout.get("home_visible") is not False:
         destination = escape(home)
         link_target = ' target="_blank" rel="noopener"' if model_preview else ""
-        website_link = f'<a class="website" href="{destination}"{link_target}>{labels.brand_website} <span aria-hidden="true">↗</span></a>'
+        website_link = f'<a class="website" href="{destination}"{link_target}>{escape(labels.brand_website)} <span aria-hidden="true">↗</span></a>'
     if logo_destination := https_website(theme.get("logo_href")) or website:
         link_target = ' target="_blank" rel="noopener"' if model_preview else ""
         mark = f'<a href="{escape(logo_destination)}"{link_target}>{mark}</a>'
     identity_rows = {
-        key: f'<div><dt>{label}</dt><dd>{escape(summary_values.get(key) or "—")}</dd></div>'
+        key: f'<div><dt>{escape(label)}</dt><dd>{escape(summary_values.get(key) or "—")}</dd></div>'
         for label, key in zip(labels.identity, IDENTITY_KEYS, strict=True)
         if summary_visible and key not in basic_hidden | summary_hidden
     }
@@ -605,18 +654,19 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     summary = f'<dl class="identity">{ordered_markup(identity_rows, summary_order)}</dl>' if identity_rows else ""
     fragment_base = "about:srcdoc" if model_preview else ""
     documents = (
-        f'<a class="document-jump" href="{fragment_base}#documents">{labels.view_documents}<span aria-hidden="true">↓</span></a>'
+        f'<a class="document-jump" href="{fragment_base}#documents">{escape(labels.view_documents)}<span aria-hidden="true">↓</span></a>'
         if any(section.anchor == "documents" for section in sections) else ""
     )
     nav = toc_links(sections, fragment_base)
     contents = ""
     if nav:
         rail_shortcut = f'<div class="contents-shortcut">{documents}</div>' if documents else ""
-        contents = f"""<nav class="contents" aria-label="{labels.contents}"><p>{labels.contents}</p><ul>{nav}</ul>{rail_shortcut}</nav>
-<div class="mobile-nav"><details><summary>{labels.contents}<span aria-hidden="true">⌄</span></summary>
-<nav aria-label="{labels.contents}"><ul>{nav}</ul></nav></details>{documents}</div>"""
+        contents_label = escape(labels.contents)
+        contents = f"""<nav class="contents" aria-label="{contents_label}"><p>{contents_label}</p><ul>{nav}</ul>{rail_shortcut}</nav>
+<div class="mobile-nav"><details><summary>{contents_label}<span aria-hidden="true">⌄</span></summary>
+<nav aria-label="{contents_label}"><ul>{nav}</ul></nav></details>{documents}</div>"""
     content = "".join(render_section(
-        section, labels, locale, show_empty_fields=model_preview, assets=assets,
+        section, labels, ui_labels, show_empty_fields=model_preview, assets=assets,
         field_order=field_order.get("reports" if section.anchor == "documents" else section.anchor),
     ) for section in sections)
     regulation = (summary_fields["regulation"] or "—") if summary_visible and "regulation" in summary_fields else (
@@ -638,7 +688,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
                              for row in section.rows if row.key == "name"), "")
     introduction = render_summary_intro(
         title, regulation, battery_category, chemistry, product if page_content else "",
-        description, manufacturer, locale, summary_order,
+        description, manufacturer, ui_labels["manufacturer"], summary_order,
     )
     hero_image = ""
     if summary_visible and brand_code in HERO_VISUAL_BRANDS:
@@ -647,22 +697,27 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
             hero_image = (f'<div class="hero-media"><img class="hero-image" src="{escape(image.file.url)}" '
                           f'alt="{escape(image.label)}" fetchpriority="high"></div>')
         elif draft and not model_preview:
-            hero_image = f'<div class="hero-media"><div class="hero-image hero-image-empty">{labels.image}</div></div>'
-    hero_kpis = render_hero_kpis(approved, locale, basic_hidden) if brand_code in HERO_VISUAL_BRANDS else ""
+            hero_image = f'<div class="hero-media"><div class="hero-image hero-image-empty">{escape(labels.image)}</div></div>'
+    hero_kpis = render_hero_kpis(approved, ui_labels["field_labels"], basic_hidden) if brand_code in HERO_VISUAL_BRANDS else ""
     hero_aside = f'<div class="hero-aside">{hero_image}{hero_kpis}</div>' if (hero_image or hero_kpis) else ""
     accent = theme.get("primary_color")
     accent_style = ""
     if accent and len(accent) == 7 and accent.startswith("#") and all(ch in "0123456789abcdefABCDEF" for ch in accent[1:]):
         accent_style = f'.brand-page{{--brand-accent:{accent}}}'
     static_language = draft or model_preview
-    control_policy = "" if static_language else f'<meta http-equiv="Content-Security-Policy" content="script-src \'sha256-{LANGUAGE_CSP}\'; object-src \'none\'">'
+    automatic_languages = automatic_languages if not static_language else ()
+    automatic_csp = f" 'sha256-{AUTO_LANGUAGE_CSP}'" if automatic_languages else ""
+    language_data = f' data-available-languages="{escape(" ".join(automatic_languages))}"' if automatic_languages else ""
+    control_policy = "" if static_language else f'<meta http-equiv="Content-Security-Policy" content="script-src \'sha256-{LANGUAGE_CSP}\'{automatic_csp}; object-src \'none\'">'
     language_script = "" if static_language else f"<script>{LANGUAGE_SCRIPT}</script>"
+    if automatic_languages:
+        language_script += f"<script>{AUTO_LANGUAGE_SCRIPT}</script>"
     language_notice = "" if static_language else (
         f'<p class="wrap language-fallback" id="language-fallback" role="status" hidden>'
-        f'<strong></strong> {labels.language_fallback} {escape(LANGUAGE_NAMES.get(locale, locale))}.</p>'
+        f'<strong></strong> {escape(labels.language_fallback)} {escape(LANGUAGE_NAMES.get(locale, locale))}.</p>'
     )
     return f"""<!doctype html>
-<html lang="{escape(locale)}">
+<html lang="{escape(locale)}"{language_data}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -672,7 +727,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <style>{PAGE_CSS}{accent_style}{layout_style}</style>
 </head>
 <body id="top" class="brand-page" data-brand="{brand_code}"{layout_attr}>
-<a class="skip" href="{fragment_base}#content">{labels.skip}</a>
+<a class="skip" href="{fragment_base}#content">{escape(labels.skip)}</a>
 <header class="page-header"><div class="wrap header-content"><div class="brand">{mark}</div>
 <div class="header-tools">{website_link}{language_control(locale, labels, static_language, approved.get("qr_token") or "")}</div>
 </div></header>
@@ -683,7 +738,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 {contents}
 <div class="sections">{content}</div>
 </div></main>
-<footer class="page-footer"><div class="wrap footer-inner"><span>{brand}</span><div>{website_link}<a href="{fragment_base}#top">{labels.top} <span aria-hidden="true">↑</span></a></div></div></footer>
+<footer class="page-footer"><div class="wrap footer-inner"><span>{brand}</span><div>{website_link}<a href="{fragment_base}#top">{escape(labels.top)} <span aria-hidden="true">↑</span></a></div></div></footer>
 {language_script}
 </body></html>
 """.encode()

@@ -89,7 +89,10 @@ import {
   belongsToContentRole,
   contentAttachmentRole,
 } from './content-attachment-role';
-import { contentLanguageOptions } from './content-languages';
+import {
+  contentLanguageOptions,
+  scanPreviewLanguageOptions,
+} from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
 import ModelIdentificationFields from './model-identification-fields.vue';
 import {
@@ -102,6 +105,7 @@ import ScanContentExchange from './scan-content-exchange.vue';
 import ScanPageLayoutFields from './scan-page-layout-fields.vue';
 import { scanPageSections } from './scan-page-layout-options';
 import ScanPageTitleFields from './scan-page-title-fields.vue';
+import ScanTranslationPanel from './scan-translation-panel.vue';
 
 interface TargetBrand {
   brandCode: string;
@@ -123,7 +127,7 @@ const props = defineProps<{
   qrReviewPending?: boolean;
   qrReadonly?: boolean;
 }>();
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: []; translationsChanged: [] }>();
 const router = useRouter();
 const { locale } = useI18n();
 const { token } = theme.useToken();
@@ -155,6 +159,8 @@ const html = ref('');
 const previewError = ref('');
 const previewLoading = ref(false);
 const previewRefresh = ref(0);
+const previewLocale = ref<string>();
+const previewLocales = ref<string[]>([]);
 const previewContainer = useTemplateRef('previewContainer');
 const workspace = useTemplateRef('workspace');
 const frame = useTemplateRef('frame');
@@ -344,6 +350,23 @@ const contentDisabled = computed(
 const qrActionsBlocked = computed(
   () => changed.value || saving.value || stale.value || resources.loading.value,
 );
+const translationTarget = computed(() => {
+  const record = target.value;
+  return record?.mode === 'qr'
+    ? { brandId: record.brandId, modelId: record.modelId, qrId: record.id }
+    : undefined;
+});
+const sourceLanguageOptions = computed(() =>
+  translationTarget.value
+    ? contentLanguageOptions.map(({ label, value }) => ({ label, value }))
+    : contentLanguageOptions,
+);
+const previewLanguageOptions = computed(() =>
+  scanPreviewLanguageOptions(previewLocales.value),
+);
+watch(changed, (dirty) => {
+  if (dirty) previewLocale.value = undefined;
+});
 const previewModelIdentity = computed<ModelNames | undefined>(() => {
   const initial = initialModelIdentity.value;
   const edited = modelIdentityChange.value;
@@ -534,6 +557,7 @@ watch(
     previewModelIdentity,
     model,
     () => props.qrReviewPending,
+    previewLocale,
   ],
   ([record], _previous, onCleanup) => {
     const input = payload.value;
@@ -551,6 +575,7 @@ watch(
                 record.modelId,
                 record.id,
                 controller.signal,
+                previewLocale.value,
               )
             : await modelQrApi.preview(
                 record.brandId,
@@ -558,6 +583,7 @@ watch(
                 record.id,
                 input,
                 controller.signal,
+                previewLocale.value,
               );
         } else if (record.mode === 'model') {
           result = await contentApi.previewModel(
@@ -618,6 +644,12 @@ function confirmDiscard(): Promise<boolean> {
   );
 }
 
+function refreshTranslationPreview() {
+  previewRefresh.value++;
+  if (!changed.value) resources.reload();
+  emit('translationsChanged');
+}
+
 async function closeWithoutDiscard() {
   bypassDiscard = true;
   await api.close();
@@ -643,6 +675,8 @@ function clear() {
   version.value = 0;
   baseline.value = '';
   html.value = '';
+  previewLocale.value = undefined;
+  previewLocales.value = [];
   previewError.value = '';
   previewLoading.value = false;
   scrollTop = 0;
@@ -1138,14 +1172,14 @@ defineExpose({
                 v-model:value="form.locale"
                 :aria-label="$t('content-editor.sourceLanguage')"
                 :disabled="editorDisabled"
-                :options="contentLanguageOptions"
+                :options="sourceLanguageOptions"
                 :virtual="false"
                 class="w-56"
                 option-filter-prop="label"
                 show-search
               />
             </label>
-            <span class="text-xs text-muted-foreground">{{
+            <span v-if="!translationTarget" class="text-xs text-muted-foreground">{{
               $t('content-editor.sourceLanguageAvailability')
             }}</span>
           </div>
@@ -1350,6 +1384,22 @@ defineExpose({
               @update:model-value="updatePageLayout"
             />
           </TabPane>
+          <TabPane
+            v-if="translationTarget"
+            key="translations"
+            :tab="$t('scan-translations.tab')"
+          >
+            <ScanTranslationPanel
+              :key="translationTarget.qrId"
+              :blocked="changed || stale"
+              :readonly="contentDisabled"
+              :target="translationTarget"
+              :version="version"
+              @changed="refreshTranslationPreview"
+              @preview="previewLocale = $event"
+              @ready="previewLocales = $event"
+            />
+          </TabPane>
         </component>
       </div>
       <aside
@@ -1362,7 +1412,18 @@ defineExpose({
             <strong>{{ $t('content-editor.preview') }}</strong>
             <Tag color="blue">{{ $t('content-editor.previewDraft') }}</Tag>
           </div>
-          <Space>
+          <Space wrap>
+            <Select
+              v-if="translationTarget && previewLanguageOptions.length > 1"
+              v-model:value="previewLocale"
+              :aria-label="$t('scan-translations.previewLanguage')"
+              :disabled="changed"
+              :options="previewLanguageOptions"
+              :placeholder="$t('scan-translations.previewLanguage')"
+              class="w-44"
+              size="small"
+              allow-clear
+            />
             <Button
               size="small"
               :type="mode === 'mobile' ? 'primary' : 'default'"

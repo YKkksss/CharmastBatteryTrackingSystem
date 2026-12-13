@@ -14,11 +14,21 @@
 
 Windows 本机使用当前用户的普通凭据 `PBDMPS/AliyunMT/dev`，用户名对应 AccessKey ID，密码对应 AccessKey Secret。容器可通过 `PBDMPS_ALIYUN_MT_CREDENTIAL_FILE` 指向服务端只读 JSON 凭据文件，字段为 `AccessKeyId` 和 `AccessKeySecret`。`PBDMPS_ALIYUN_MT_REGION` 默认使用杭州 `cn-hangzhou`，也可配置新加坡 `ap-southeast-1`。调用身份需要 `alimt:TranslateGeneral` 权限。
 
+消费者扫码页和品牌模板的翻译任务按语言保存进度和译文。原文变更后只补译发生变化的字段，已有手工译文保留供校对。目标语向失败时可以借助英语或法语转译，供应商拒绝合并文本时可使用 `alimt:GetBatchTranslate` 按字段重试。型号、数值、单位、证书编号、链接和模板变量在写入前逐字段校验。
+
+阿里云通用翻译当前对克罗地亚语 `hr` 可能返回 `10033`。自动回退需要在运行 worker 的 Python 环境安装可选依赖 `pip install ".[translation-croatian]"`，并用 `PBDMPS_TRANSLATION_CROATIAN_MODEL_DIR` 指向已准备好的本地模型目录。目录需包含 `encoder_model_quantized.onnx`、`decoder_model_quantized.onnx`、`source.spm`、`target.spm` 和 `vocab.json`。当源语为其他语言时，由阿里云先生成英文，再由本地模型翻译成克罗地亚语。未配置模型时，任务显示供应商失败状态，员工仍可手工编辑译文并送审。[OPUS-MT 量化模型](https://huggingface.co/ukrbublik/opus-mt-en-hr-int8-shift-att) · [配套分词器和词表](https://huggingface.co/Helsinki-NLP/opus-mt-en-zls/tree/f127a88f95d3550a38f6fe8075f91d0548220f3a)
+
+以克罗地亚语为原文时，可安装 `pip install ".[translation-croatian-source]"`，并用 `PBDMPS_TRANSLATION_CROATIAN_SOURCE_MODEL_DIR` 指向反向模型。目录包含 `model.bin`、`config.json`、`shared_vocabulary.json`、`source.spm` 和 `target.spm`。回退时在本地生成英语，其他目标语言可以继续由阿里云从英语生成。[OPUS-MT 反向模型](https://huggingface.co/gaudi/opus-mt-zls-en-ctranslate2)
+
 在 `backend` 目录执行下列命令，用一条固定的示例文本验证中译英。成功时输出译文及请求编号，失败时输出错误分类。该命令直接使用服务端适配器。
 
 ```powershell
 .\.venv\Scripts\python.exe -m app.modules.translation.aliyun_mt
 ```
+
+扫码页翻译依赖数据库迁移 `0048_scan_translations.sql` 和后台任务进程。员工在品牌扫码页模板草稿或二维码的「编辑扫码页」中先保存原文，再打开「翻译」。面板按语言显示进度、失败原因和需重新校对的旧译文，并支持重试、人工修订和逐语预览。模板审核会冻结已完成的模板译文。二维码沿用其创建时固定的模板版本，并复用与当前原文相同的模板译文。
+
+系统按字段跟踪原文和译文。原文修改后，仅排队翻译新增或变更的字段，人工译文保留并提示重新校对。二维码送审后冻结原文、完整译文、图片和附件引用。审批通过后，发布进程生成并核验各语言 HTML，扫码链接仍沿用二维码的固定地址。消费者首次打开时按浏览器语言匹配，主动选择语言后按该选择显示。目标语言缺少已发布译文时，显示已发布的英语页面。
 
 ## 本机开发
 

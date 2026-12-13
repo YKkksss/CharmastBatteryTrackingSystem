@@ -2,6 +2,7 @@ import type { ScanPageTitles } from './brand-page-template';
 import type { CatalogPage } from './catalog';
 import type { BatchAttachment } from './files';
 import type { ContentDraft, ContentInput } from './product-content';
+import type { ScanLanguageProgress } from './scan-translations';
 
 import { requestClient } from '#/api/request';
 
@@ -46,8 +47,10 @@ export interface ModelQrComparison {
   changes: ModelQrChange[];
   current_html: null | string;
   current_version: null | number;
+  locales?: string[];
   proposed_html: string;
   proposed_version: number;
+  translation_progress?: ScanLanguageProgress[];
 }
 
 export interface ModelQrGenerationVerification {
@@ -209,10 +212,11 @@ export const modelQrApi = {
     id: string,
     release: string,
     signal: AbortSignal,
+    locale?: string,
   ) {
-    return requestClient.get<{ html: string; version: number }>(
+    return requestClient.get<{ html: string; locales?: string[]; version: number }>(
       `${entry(brand, model, id)}/publication-history/${release}`,
-      { showErrorMessage: false, signal },
+      { params: { locale }, showErrorMessage: false, signal },
     );
   },
   reviewComparison(
@@ -220,10 +224,11 @@ export const modelQrApi = {
     model: string,
     id: string,
     signal: AbortSignal,
+    locale?: string,
   ) {
     return requestClient.get<ModelQrComparison>(
       `${entry(brand, model, id)}/reviews/comparison`,
-      { showErrorMessage: false, signal },
+      { params: { locale }, showErrorMessage: false, signal },
     );
   },
   retryPublication(brand: string, model: string, id: string, jobId: string) {
@@ -258,10 +263,10 @@ export const modelQrApi = {
     const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
     return `${base}${entry(brand, model, id)}/download/${format}`;
   },
-  savedPreview(brand: string, model: string, id: string, signal: AbortSignal) {
-    return requestClient.get<{ html: string }>(
+  savedPreview(brand: string, model: string, id: string, signal: AbortSignal, locale?: string) {
+    return requestClient.get<{ html: string; locales?: string[] }>(
       `${entry(brand, model, id)}/preview`,
-      { signal },
+      { params: { locale }, signal },
     );
   },
   save(
@@ -283,11 +288,12 @@ export const modelQrApi = {
     id: string,
     input: ModelQrContentInput,
     signal: AbortSignal,
+    locale?: string,
   ) {
     return requestClient.post<{ html: string }>(
       `${entry(brand, model, id)}/content/preview`,
       input,
-      { signal },
+      { params: { locale }, signal },
     );
   },
   publish(brand: string, model: string, qr: ModelQr) {

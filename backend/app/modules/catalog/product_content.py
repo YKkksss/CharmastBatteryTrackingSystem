@@ -452,7 +452,7 @@ def project_group(definition: dict, rows: list[dict], locale: str) -> tuple[dict
             continue
         values = {entry["key"]: row["values"].get(entry["key"], "").strip() for entry in fields}
         href = secure_url(values["url"]) if key == "links" else None
-        projected_row = {"values": values, "href": href}
+        projected_row = {"id": row["id"], "values": values, "href": href}
         if row.get("image_slot_key"):
             projected_row["image_slot_key"] = row["image_slot_key"]
         projected.append(projected_row)

@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from app.config import CosSettings
 from app.modules.catalog.identity import canonical_public_host
-from app.modules.catalog.publication_page import render_page
+from app.modules.catalog.publication_page import localized_approved, render_page
 from app.modules.files.storage import materialize_blob
 
 
@@ -19,7 +19,7 @@ MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
 }
-RELEASE_LAYOUT = 8
+RELEASE_LAYOUT = 9
 
 
 class PublicationError(RuntimeError):
@@ -252,9 +252,20 @@ def prepare_release(
     assets.update({item["slot_key"]: item["external_url"] for item in approved["attachments"]
                    if item.get("external_url")})
     locale = approved["locale"]
-    page = render_page(approved, assets, host=route.host, dynamic_titles=layout >= 8 and approved.get("title_format") == 1)
-    page_hash = sha256(page).hexdigest()
-    pages = {"index.html": page_hash, f"{locale}.html": page_hash}
+    dynamic_titles = layout >= 8 and approved.get("title_format") == 1
+    automatic_languages = tuple(sorted(approved["required_languages"])) if approved.get("translations") else ()
+    if automatic_languages and layout < 9:
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    locales = automatic_languages or (locale,)
+    rendered = {
+        f"{language}.html": render_page(
+            localized_approved(approved, language), assets, host=route.host, dynamic_titles=dynamic_titles,
+            automatic_languages=automatic_languages if language == "en" else (),
+        )
+        for language in locales
+    }
+    rendered["index.html"] = rendered["en.html" if automatic_languages else f"{locale}.html"]
+    pages = {name: sha256(page).hexdigest() for name, page in rendered.items()}
     manifest = {
         "layout_version": layout, "confirmation_id": str(confirmation_id), "host": route.host, "path": route.path,
         "pages": pages, "files": {names[slot]: blob.name for slot, blob in objects.items()},
@@ -272,7 +283,7 @@ def prepare_release(
                 destination.symlink_to(os.path.relpath(blob, public_files))
             if logo:
                 write_bytes(public_files / names["logo"], logo)
-            for filename in pages:
+            for filename, page in rendered.items():
                 write_bytes(scratch / filename, page)
             write_bytes(scratch / "manifest.json", encoded)
             sync_directory(public_files)

@@ -9,7 +9,7 @@ import { computed, ref, watch } from 'vue';
 import { Maximize, Monitor, Smartphone } from '@vben/icons';
 
 import { useElementSize } from '@vueuse/core';
-import { Alert, Button, Modal, Skeleton, Tag } from 'ant-design-vue';
+import { Alert, Button, Modal, Select, Skeleton, Tag } from 'ant-design-vue';
 
 import { brandPageTemplateApi } from '#/api/core/brand-page-template';
 import { modelQrApi } from '#/api/core/model-qr';
@@ -17,16 +17,20 @@ import { getApiMessage } from '#/api/request';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import CatalogPicker from '#/views/catalog/catalog-picker.vue';
+import { scanPreviewLanguageOptions } from '#/views/catalog/content-languages';
 
-type LayoutSource = { label: string; layout: ScanPageLayout };
+type LayoutSource = { label: string; layout: ScanPageLayout; templateId?: string };
 type PreviewSource = LayoutSource | { label: string; revisionId: string };
 
 const props = withDefaults(
   defineProps<{
-    active?: LayoutSource;
+    active?: PreviewSource;
     brandId: string;
     enabled?: boolean;
     inline?: boolean;
+    locales?: string[];
+    revisionKey?: number;
+    selectedLocale?: string;
     selected: PreviewSource;
   }>(),
   { active: undefined, enabled: true },
@@ -34,6 +38,7 @@ const props = withDefaults(
 const emit = defineEmits<{
   close: [];
   sample: [data: ScanLayoutSample | undefined];
+    selectLocale: [locale: string | undefined];
 }>();
 
 const { allowsPage } = useStaffPermissions();
@@ -60,6 +65,8 @@ const html = ref('');
 const loading = ref(false);
 const error = ref('');
 const refresh = ref(0);
+const ownLocale = ref<string>();
+const revisionLocales = ref<string[]>([]);
 let scrollTop = 0;
 const { height, width } = useElementSize(previewContainer);
 const viewport = computed(() => (mode.value === 'mobile' ? 390 : 1440));
@@ -74,12 +81,32 @@ watch(
   () => props.selected.label,
   () => {
     showActive.value = false;
+    ownLocale.value = undefined;
+    revisionLocales.value = [];
   },
 );
+const selectedLocale = computed({
+  get: () => (props.inline ? props.selectedLocale : ownLocale.value),
+  set(value) {
+    if (props.inline) emit('selectLocale', value);
+    else ownLocale.value = value;
+  },
+});
+const languageOptions = computed(() =>
+  scanPreviewLanguageOptions(
+    (!showActive.value ? props.locales : undefined) ?? revisionLocales.value,
+  ),
+);
+watch(showActive, () => {
+  revisionLocales.value = [];
+  selectedLocale.value = undefined;
+});
 const previewInput = computed(() =>
   props.enabled
     ? {
         brandId: props.brandId,
+        selectedLocale: selectedLocale.value,
+        revisionKey: props.revisionKey,
         sampleId: canSelectSample.value
           ? sampleId.value || undefined
           : undefined,
@@ -94,7 +121,7 @@ watch(
     if (!input) return;
     error.value = '';
     const controller = new AbortController();
-    const { brandId, sampleId, source } = input;
+    const { brandId, sampleId, selectedLocale, source } = input;
     const { signal } = controller;
     const timer = setTimeout(
       async () => {
@@ -106,16 +133,20 @@ watch(
                   source.revisionId,
                   signal,
                   sampleId,
+                  selectedLocale,
                 )
               : await brandPageTemplateApi.preview(
                   brandId,
                   source.layout,
                   signal,
                   sampleId,
+                  selectedLocale,
+                  source.templateId,
                 );
           if (signal.aborted) return;
           scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
           html.value = result.html;
+          revisionLocales.value = result.locales ?? [];
           emit('sample', result.layout_sample);
         } catch (error_) {
           if (!signal.aborted)
@@ -201,6 +232,15 @@ function close() {
         </template>
         {{ $t('scan-template.enlargePreview') }}
       </Button>
+      <Select
+        v-if="languageOptions.length > 1"
+        v-model:value="selectedLocale"
+        :aria-label="$t('scan-translations.previewLanguage')"
+        :options="languageOptions"
+        :placeholder="$t('scan-translations.previewLanguage')"
+        class="w-44"
+        allow-clear
+      />
       <div class="flex flex-wrap items-center gap-2 sm:ms-auto">
         <template v-if="activeSource">
           <Button

@@ -16,7 +16,7 @@ from app.modules.catalog.content_routes import brand_preview_assets, preview_att
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery
 from app.modules.catalog.model_qr_diff import compare_qr_snapshots
 from app.modules.catalog.model_qr_repository import check_withdrawal_idle, one_qr, queue_model_qr_job
-from app.modules.catalog.publication_page import render_page
+from app.modules.catalog.publication_page import localized_approved, render_page
 from app.responses import success
 
 
@@ -75,8 +75,26 @@ async def get_model_qr_publication_history(
                              "active_release_id": active_release})
 
 
-def snapshot_html(snapshot: dict, brand_id: UUID) -> str:
+def snapshot_locales(snapshot: dict) -> list[str]:
     approved = snapshot["approved"]
+    return approved.get("required_languages") or [approved["locale"]]
+
+
+def snapshot_comparison(current: dict | None, proposed: dict, locale: str | None) -> list[dict]:
+    if locale and locale in snapshot_locales(proposed) and (current is None or locale in snapshot_locales(current)):
+        proposed = {**proposed, "approved": localized_approved(proposed["approved"], locale)}
+        if current is not None:
+            current = {**current, "approved": localized_approved(current["approved"], locale)}
+    return compare_qr_snapshots(current, proposed)
+
+
+def snapshot_html(snapshot: dict, brand_id: UUID, locale: str | None = None) -> str:
+    approved = snapshot["approved"]
+    languages = snapshot_locales(snapshot)
+    if locale in languages:
+        approved = localized_approved(approved, locale)
+    elif locale and "en" in languages:
+        approved = localized_approved(approved, "en")
     files = approved["attachments"]
     assets = {item["slot_key"]: preview_attachment_url(item) for item in files}
     if logo := approved["brand_theme"].get("logo_file_id"):
@@ -87,15 +105,18 @@ def snapshot_html(snapshot: dict, brand_id: UUID) -> str:
 
 
 @router.get(f"{HISTORY}/{{release_id}}")
-async def get_model_qr_publication_version(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, release_id: UUID):
+async def get_model_qr_publication_version(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                           release_id: UUID, locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         await one_qr(connection, brand_id, model_id, qr_id)
         snapshot = await read_release(connection, qr_id, release_id)
-    return success(request, {"html": snapshot_html(snapshot, brand_id), "version": snapshot["version"]})
+    return success(request, {"html": snapshot_html(snapshot, brand_id, locale), "version": snapshot["version"],
+                             "locales": snapshot_locales(snapshot)})
 
 
 @router.get(f"{QR_ITEM}/reviews/comparison")
-async def get_model_qr_review_comparison(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
+async def get_model_qr_review_comparison(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                        locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         qr = await one_qr(connection, brand_id, model_id, qr_id)
@@ -108,11 +129,13 @@ async def get_model_qr_review_comparison(request: Request, brand_id: UUID, model
         active = qr["published_release_id"]
         current = await read_release(connection, qr_id, active) if active else None
     return success(request, {
-        "current_html": snapshot_html(current, brand_id) if current else None,
-        "proposed_html": snapshot_html(proposed, brand_id),
+        "current_html": snapshot_html(current, brand_id, locale) if current else None,
+        "proposed_html": snapshot_html(proposed, brand_id, locale),
         "current_version": current["version"] if current else None,
         "proposed_version": proposed["version"],
-        "changes": compare_qr_snapshots(current, proposed),
+        "changes": snapshot_comparison(current, proposed, locale),
+        "locales": snapshot_locales(proposed),
+        "translation_progress": proposed["approved"].get("translation_progress", []),
     })
 
 

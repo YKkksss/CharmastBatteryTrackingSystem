@@ -44,7 +44,7 @@ export interface ModelQrReview {
 }
 
 export type ModelQrReviewDetail =
-  | (ModelQrReview & { comparison: ModelQrComparison; review_kind: 'content' })
+  | (ModelQrReview & { comparison: ModelQrComparison; locales?: string[]; review_kind: 'content' })
   | (ModelQrReview & {
       current_html: null | string;
       protection_reasons: ModelQrReviewProtection[];
@@ -61,8 +61,9 @@ export const modelQrReviewApi = {
       showErrorMessage: false,
     });
   },
-  detail(reviewId: string, signal: AbortSignal) {
+  detail(reviewId: string, signal: AbortSignal, locale?: string) {
     return requestClient.get<ModelQrReviewDetail>(`${collection}/${reviewId}`, {
+      params: { locale },
       signal,
       showErrorMessage: false,
     });

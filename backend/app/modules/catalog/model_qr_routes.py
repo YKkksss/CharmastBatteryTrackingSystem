@@ -1,3 +1,4 @@
+from functools import partial
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -18,20 +19,27 @@ from app.modules.catalog.brand_support import (
     brand_connection, lock_brand_admin, match_version, require_brand_admin, require_idempotency_key,
     require_version, validate_display_text, version_response, write_brand_audit,
 )
-from app.modules.catalog.content_routes import ContentPreview, Staff, brand_preview_assets, preview_attachment_url, render_scan_preview
+from app.modules.catalog.content_routes import ContentPreview, Staff, render_scan_preview
 from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.model_qr_repository import (
     check_withdrawal_idle, create_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
     qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
+from app.modules.catalog.model_qr_history import snapshot_html, snapshot_locales
 from app.modules.catalog.product_content import apply_form, content_image_slots, missing_required_fields, visible_files
 from app.modules.catalog.product_templates import ContentEdit
-from app.modules.catalog.publication_page import project_for_page, render_page
+from app.modules.catalog.publication_page import project_for_page
 from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, encode_qr_thumbnail, verify_qr
 from app.modules.catalog.review_audit import review_audit_data, review_submitter_name
 from app.modules.catalog.scan_content_exchange import SCAN_CONTENT_EXCHANGE_MAX_BYTES, export_scan_content, import_scan_content
 from app.modules.catalog.scan_layout import ScanPageLayout, ScanTitleLayout
+from app.modules.catalog.scan_templates import scan_template_revision
+from app.modules.catalog.scan_translation import (
+    ScanTranslationLocale, TranslationEdit, TranslationRequest, available_qr_translations, localized_projection, qr_preview_translations,
+    save_translation_edit, seed_template_translations, source_units, translation_response, unit_options,
+)
+from app.modules.translation.engine import queue_translation, register_translation_source
 from app.responses import success
 
 
@@ -74,11 +82,13 @@ class ModelQrWithdrawalDecision(ModelQrDecision):
 
 
 class ModelQrContentEdit(ContentEdit):
+    locale: ScanTranslationLocale
     layout: ScanPageLayout | None = None
     title_overrides: ScanTitleLayout | None = None
 
 
 class ModelQrContentPreview(ContentPreview):
+    locale: ScanTranslationLocale
     layout: ScanPageLayout | None = None
     title_overrides: ScanTitleLayout | None = None
 
@@ -201,6 +211,13 @@ async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID,
                              max_bytes=request.app.state.settings.max_attachment_bytes, layout=layout,
                              title_overrides=titles):
             row = await one_qr(connection, brand_id, model_id, qr_id)
+            current_source = await connection.execute(
+                "SELECT 1 FROM public.scan_translation_sources WHERE scope = 'qr' AND subject_id = %s", (qr_id,),
+            )
+            if await current_source.fetchone():
+                translated_page = await qr_translation_page(connection, brand_id, model, row)
+                locale, units = row["source_locale"], source_units(translated_page)
+                await register_translation_source(connection, "qr", qr_id, locale, units, **unit_options(locale, units))
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_content_update",
                                     object_kind="model_qr_codes", object_id=qr_id, changes={
                                         "version": row["version"],
@@ -209,6 +226,75 @@ async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID,
                                     })
         data = await page_view(connection, brand_id, model, row)
     return version_response(request, data)
+
+
+async def qr_translation_page(connection, brand_id: UUID, model: dict, row: dict) -> dict:
+    profile = await load_profile(connection, brand_id)
+    theme = profile_view(profile)
+    document = model_document(row["source_data"])
+    locale = row["source_locale"]
+    identity = {"brand_name": theme["public_name"] or profile["code"], **page_identity(model)}
+    basics = visible_basic_info(document)
+    files = await page_files(connection, brand_id, document)
+    files = [file for file in visible_files(document, files, row["layout"]) if file["visible"] and file["available"]]
+    return {"locale": locale, "layout": row["layout"], "identity": identity, "basic_info": basics, "attachments": files,
+            "page_content": project_for_page(document, basics, identity, locale, layout=row["layout"])}
+
+
+@router.get(f"{ITEM}/translations")
+async def get_qr_translations(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, session: Staff):
+    async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        model = await fetch_entry(connection, MODEL, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id)
+        page = await qr_translation_page(connection, brand_id, model, row)
+        data = await translation_response(connection, "qr", qr_id, page["locale"], source_units(page))
+    return success(request, data)
+
+
+@router.post(f"{ITEM}/translations")
+@router.patch(f"{ITEM}/translations")
+async def write_qr_translations(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                body: TranslationRequest | TranslationEdit, session: EditQr):
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_permissions(connection, session, "model.qr.edit")
+        model = await writable_model(connection, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
+        check_not_pending(row)
+        check_withdrawal_idle(row)
+        page = await qr_translation_page(connection, brand_id, model, row)
+        units, locale = source_units(page), page["locale"]
+        protected = tuple(value for value in page["identity"].values() if value)
+        if isinstance(body, TranslationRequest) and request.method == "POST":
+            if body.source_locale is not None and body.source_locale != locale:
+                raise ApiError(409, "SCAN_TRANSLATION_SOURCE_CHANGED", "请先保存扫码页的原文语言。")
+            inherited = 0
+            if row["template_revision_id"]:
+                revision = await scan_template_revision(connection, brand_id, row["template_revision_id"])
+                if revision["translations"]:
+                    inherited = await seed_template_translations(connection, row, revision, locale, units)
+            job_id = await queue_translation(connection, "qr", qr_id, locale, units, body.locales, retry=body.retry,
+                                             protected_values=protected,
+                                             **unit_options(locale, units))
+            action = "model_qr_translation_queue"
+            changes = {"job_id": job_id, "locales": body.locales, "retry": body.retry, "inherited": inherited} if (
+                job_id or inherited
+            ) else None
+        elif isinstance(body, TranslationEdit) and request.method == "PATCH":
+            await save_translation_edit(connection, "qr", qr_id, locale, units, body, protected_values=protected)
+            action = "model_qr_translation_edit"
+            changes = {"locale": body.locale, "fields": sorted(body.values)}
+        else:
+            raise ApiError(422, "SCAN_TRANSLATION_REQUEST", "翻译操作参数无效。")
+        if changes is not None:
+            await connection.execute("""
+                UPDATE public.model_qr_pages SET version = version + 1, updated_at = now(), updated_by = %s
+                WHERE qr_id = %s
+            """, (session.user_id, qr_id))
+            await write_brand_audit(connection, request.state.request_id, session, brand_id, action=action,
+                                    object_kind="model_qr_codes", object_id=qr_id, changes=changes)
+        data = await translation_response(connection, "qr", qr_id, locale, units)
+    return success(request, data)
 
 
 @router.get(f"{ITEM}/content/exchange/{{file_format}}")
@@ -263,7 +349,7 @@ async def import_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID
 
 
 @router.get(f"{ITEM}/preview")
-async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
+async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
         row = await one_qr(connection, brand_id, model_id, qr_id)
@@ -271,27 +357,25 @@ async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID,
             result = await connection.execute(
                 "SELECT snapshot FROM public.model_qr_reviews WHERE id = %s", (row["review_id"],),
             )
-            approved = (await result.fetchone())[0]["approved"]
-            assets = {
-                item["slot_key"]: preview_attachment_url(item)
-                for item in approved["attachments"]
-            }
-            if logo := approved["brand_theme"]["logo_file_id"]:
-                assets["logo"] = f"/api/v1/brands/{brand_id}/profile-draft/logo-files/{logo}"
-            assets.update(brand_preview_assets(approved["attachments"]))
-            html = render_page({**approved, "draft_preview": True}, assets, model_preview=True,
-                               dynamic_titles=approved.get("title_format") == 1).decode()
+            snapshot = (await result.fetchone())[0]
+            html = snapshot_html(snapshot, brand_id, locale)
+            locales = snapshot_locales(snapshot)
         else:
             document = model_document(row["source_data"])
             files = await page_files(connection, brand_id, document)
             html = await render_scan_preview(connection, brand_id, document, row["source_locale"],
                                              [item for item in files if item["available"]], page_identity(model),
-                                             model_preview=True, layout=row["layout"])
-    return success(request, {"html": html})
+                                             model_preview=True, layout=row["layout"], localize=partial(
+                                                 apply_qr_preview_locale, connection, qr_id, locale,
+                                             ) if locale else None)
+            page = await qr_translation_page(connection, brand_id, model, row)
+            locales = list(await available_qr_translations(connection, qr_id, page)) or [row["source_locale"]]
+    return success(request, {"html": html, "locales": locales})
 
 
 @router.post(f"{ITEM}/content/preview")
-async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: ModelQrContentPreview):
+async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                body: ModelQrContentPreview, locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
         row = await one_qr(connection, brand_id, model_id, qr_id)
@@ -302,8 +386,13 @@ async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID
             None if body.title_overrides is None else body.title_overrides.model_dump(exclude_none=True),
         )
         html = await render_scan_preview(connection, brand_id, model_document(apply_form({}, body)),
-                                         body.locale, files, page_identity(model), model_preview=True, layout=layout)
+                                         body.locale, files, page_identity(model), model_preview=True, layout=layout,
+                                         localize=partial(apply_qr_preview_locale, connection, qr_id, locale) if locale else None)
     return success(request, {"html": html})
+
+
+async def apply_qr_preview_locale(connection, qr_id: UUID, locale: str, page: dict) -> dict:
+    return await qr_preview_translations(connection, qr_id, page, locale)
 
 
 async def approved_page(connection, brand_id: UUID, model: dict, row: dict, file_root) -> tuple[dict, UUID]:
@@ -318,16 +407,35 @@ async def approved_page(connection, brand_id: UUID, model: dict, row: dict, file
     missing = missing_required_fields(document, basics, identity, locale, row["layout"], files)
     if missing:
         raise ApiError(422, "SCAN_REQUIRED_FIELDS", "请填写公开时必填的资料。", details={"fields": missing})
-    files += await publication_files(connection, brand_id, profile["revision_id"], file_root, locked=True)
-    if any(not file["available"] for file in files):
-        raise ApiError(409, "FILE_GRANT_REQUIRED", "公开附件中存在已不可用的文件，请先更新扫码页。")
-    return {
+    approved = {
         "identity": identity, "brand_code": profile["code"], "brand_theme": theme,
         "public_url": row["url"], "locale": locale, "required_languages": [locale], "attachments": files,
         "basic_info": basics, "page_content": project_for_page(document, basics, identity, locale, layout=row["layout"]),
         "qr_token": row["token"], "layout": row["layout"], "template_revision_id": row["template_revision_id"],
         "title_format": 1,
-    }, profile["revision_id"]
+    }
+    selected = await connection.execute("""
+        SELECT 1 FROM public.scan_translation_sources WHERE scope = 'qr' AND subject_id = %s
+        FOR UPDATE
+    """, (row["id"],))
+    multilingual = await selected.fetchone() or locale not in {"en", "zh-CN"}
+    if multilingual:
+        progress = await translation_response(connection, "qr", row["id"], locale, source_units(approved))
+        if any(language["status"] in {"queued", "running"} for language in progress["languages"]):
+            raise ApiError(409, "SCAN_TRANSLATION_RUNNING", "请等当前翻译任务完成后再提交。")
+        ready = {language["locale"] for language in progress["languages"] if language["status"] in {"source", "ready"}}
+        if locale not in ready:
+            raise ApiError(409, "SCAN_TRANSLATION_SOURCE_REQUIRED", "请完成原文语言下的预设标题和公共文案翻译。")
+        if "en" not in ready:
+            raise ApiError(409, "SCAN_TRANSLATION_ENGLISH_REQUIRED", "发布多语言页面需要准备完整的英语译文。")
+        translations = {target: localized_projection(approved, progress["units"][target]) for target in ready}
+        approved["translations"] = translations
+        approved["required_languages"] = [locale, *sorted(translations.keys() - {locale})]
+        approved["translation_progress"] = progress["languages"]
+    files += await publication_files(connection, brand_id, profile["revision_id"], file_root, locked=True)
+    if any(not file["available"] for file in files):
+        raise ApiError(409, "FILE_GRANT_REQUIRED", "公开附件中存在已不可用的文件，请先更新扫码页。")
+    return approved, profile["revision_id"]
 
 
 @router.post(f"{ITEM}/publish", status_code=202)
@@ -525,7 +633,9 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
             SELECT ARRAY(
                 SELECT DISTINCT a.actor_id FROM public.audit_events a
                 WHERE a.object_kind = 'model_qr_codes' AND a.object_id = %s
-                    AND a.actor_id IS NOT NULL AND a.action IN ('model_qr_create', 'model_qr_content_update')
+                    AND a.actor_id IS NOT NULL AND a.action IN (
+                        'model_qr_create', 'model_qr_content_update', 'model_qr_translation_queue', 'model_qr_translation_edit'
+                    )
                     AND a.occurred_at > COALESCE((
                         SELECT max(decided_at) FROM public.model_qr_reviews WHERE qr_id = %s AND status = 'approved'
                     ), '-infinity'::timestamptz)

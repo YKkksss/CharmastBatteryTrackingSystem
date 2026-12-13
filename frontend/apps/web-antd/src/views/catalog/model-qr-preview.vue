@@ -1,16 +1,17 @@
 <script lang="ts" setup>
 import type { ModelQr } from '#/api/core/model-qr';
 
-import { computed, shallowRef } from 'vue';
+import { computed, ref, shallowRef } from 'vue';
 
 import { Download } from '@vben/icons';
 
-import { Alert, Button, Modal, Tag } from 'ant-design-vue';
+import { Alert, Button, Modal, Select, Skeleton, Tag } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from './catalog-state';
+import { scanPreviewLanguageOptions } from './content-languages';
 
 type PreviewQr = Partial<
     Pick<ModelQr, 'generation_verification' | 'image_url' | 'published_at'>
@@ -25,6 +26,19 @@ const selected = shallowRef<{
 const preview = useCatalogLoad(selected, ({ brandId, modelId, qr }, signal) =>
   modelQrApi.savedPreview(brandId, modelId, qr.id, signal),
 );
+const previewLocale = ref<string>();
+const languageOptions = computed(() =>
+  scanPreviewLanguageOptions(preview.data.value?.locales ?? []),
+);
+const localized = useCatalogLoad(
+  computed(() => selected.value && previewLocale.value
+    ? { ...selected.value, locale: previewLocale.value }
+    : undefined),
+  ({ brandId, modelId, qr, locale }, signal) =>
+    modelQrApi.savedPreview(brandId, modelId, qr.id, signal, locale),
+);
+const previewError = computed(() => preview.error.value || localized.error.value);
+const previewHtml = computed(() => localized.data.value?.html ?? preview.data.value?.html);
 const verificationKey = computed(() => {
   const row = selected.value;
   return row?.qr.generation_verification === undefined ? row : undefined;
@@ -50,6 +64,7 @@ const verification = computed(
 );
 
 function open(brandId: string, modelId: string, qr: PreviewQr) {
+  previewLocale.value = undefined;
   selected.value = { brandId, modelId, qr };
 }
 
@@ -126,18 +141,28 @@ defineExpose({ open });
           </Button>
         </div>
       </div>
+      <Select
+        v-if="languageOptions.length > 1"
+        v-model:value="previewLocale"
+        :aria-label="$t('scan-translations.previewLanguage')"
+        :options="languageOptions"
+        :placeholder="$t('scan-translations.previewLanguage')"
+        class="mb-3 w-48"
+        allow-clear
+      />
       <Alert
-        v-if="preview.error.value"
+        v-if="previewError"
         class="mb-3"
-        :message="preview.error.value"
+        :message="previewError"
         type="error"
         show-icon
       />
+      <Skeleton v-else-if="preview.loading.value || localized.loading.value" active />
       <iframe
-        v-if="preview.data.value?.html"
+        v-else-if="previewHtml"
         class="h-[52vh] w-full rounded-md border border-border bg-white"
         sandbox=""
-        :srcdoc="preview.data.value.html"
+        :srcdoc="previewHtml"
         :title="$t('content-editor.preview')"
       ></iframe>
     </template>

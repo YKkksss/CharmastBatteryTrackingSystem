@@ -46,6 +46,7 @@ export interface ScanLayoutSample {
 interface TemplatePreview {
   html: string;
   layout_sample: ScanLayoutSample;
+  locales?: string[];
 }
 
 export type BrandTemplateOperation = 'activate' | 'content' | 'delete';
@@ -159,11 +160,13 @@ export const brandPageTemplateApi = {
     layout: ScanPageLayout,
     signal: AbortSignal,
     sampleQrId?: string,
+    locale?: string,
+    templateId?: string,
   ) {
     return requestClient.post<TemplatePreview>(
       `${base(brand)}/preview`,
-      { layout, sample_qr_id: sampleQrId },
-      { signal, showErrorMessage: false },
+      { layout, sample_qr_id: sampleQrId, template_id: templateId },
+      { params: { locale }, signal, showErrorMessage: false },
     );
   },
   history(brand: string, templateId: string, signal: AbortSignal) {
@@ -177,11 +180,12 @@ export const brandPageTemplateApi = {
     revisionId: string,
     signal: AbortSignal,
     sampleQrId?: string,
+    locale?: string,
   ) {
     return requestClient.post<TemplatePreview>(
       `${base(brand)}/revisions/${encodeURIComponent(revisionId)}/preview`,
       { sample_qr_id: sampleQrId },
-      { signal, showErrorMessage: false },
+      { params: { locale }, signal, showErrorMessage: false },
     );
   },
   restore(

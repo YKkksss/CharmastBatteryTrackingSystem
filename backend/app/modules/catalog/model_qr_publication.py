@@ -139,7 +139,12 @@ def publish_model_qr(
     approved = {**payload["approved"], "qr_token": row["token"]}
     if not row["route_allowed"] or approved["public_url"] != row["url"]:
         raise PublicationError("PUBLICATION_ROUTE_INVALID")
-    if approved["locale"] not in PUBLICATION_LOCALES or approved["required_languages"] != [approved["locale"]]:
+    source_locale = approved["locale"]
+    languages = approved["required_languages"]
+    translations = approved.get("translations") or {}
+    expected = {source_locale, *translations}
+    if (not expected <= PUBLICATION_LOCALES or set(languages) != expected or len(languages) != len(expected)
+            or (translations and "en" not in expected)):
         raise PublicationError("PUBLICATION_LANGUAGE_UNAVAILABLE")
     sources = model_qr_files(connection, row["brand_id"], approved["attachments"], locked=True)
     objects = publication_objects(publication_root, file_root, sources, cos)

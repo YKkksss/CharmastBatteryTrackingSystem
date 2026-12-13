@@ -29,3 +29,11 @@ export const contentLanguageOptions = [
   label: `${nativeName} · ${chineseName}`,
   value,
 }));
+
+export function contentLanguageLabel(locale: string) {
+  return contentLanguageOptions.find(({ value }) => value === locale)?.label ?? locale;
+}
+
+export function scanPreviewLanguageOptions(locales: string[]) {
+  return locales.map((value) => ({ label: contentLanguageLabel(value), value }));
+}

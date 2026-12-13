@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import type { ModelQrComparison, ModelQrRelease } from '#/api/core/model-qr';
 
-import { onScopeDispose, ref, shallowRef } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 
 import { useI18n } from '@vben/locales';
 
@@ -11,6 +11,7 @@ import {
   Input,
   Modal,
   Pagination,
+  Select,
   Skeleton,
   Space,
 } from 'ant-design-vue';
@@ -19,7 +20,9 @@ import { modelQrApi } from '#/api/core/model-qr';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
+import { scanPreviewLanguageOptions } from './content-languages';
 import ModelQrChangeList from './model-qr-change-list.vue';
+import ScanTranslationReviewStatus from './scan-translation-review-status.vue';
 
 const props = defineProps<{
   brandId: string;
@@ -32,7 +35,14 @@ const emit = defineEmits<{ queued: [] }>();
 const { locale } = useI18n();
 const mode = ref<'comparison' | 'history' | 'preview'>();
 const comparison = shallowRef<ModelQrComparison>();
-const preview = shallowRef<{ html: string; version: number }>();
+const preview = shallowRef<{ html: string; locales?: string[]; version: number }>();
+const previewTarget = shallowRef<ModelQrRelease>();
+const previewLocale = ref<string>();
+const previewLanguageOptions = computed(() =>
+  scanPreviewLanguageOptions(
+    (mode.value === 'comparison' ? comparison.value?.locales : preview.value?.locales) ?? [],
+  ),
+);
 const history = shallowRef<ModelQrRelease[]>([]);
 const active = ref<null | string>(null);
 const page = ref(1);
@@ -54,14 +64,16 @@ function close() {
   rollbackTarget.value = undefined;
 }
 
-async function load(nextMode: 'comparison' | 'history', nextPage = 1) {
+async function load(nextMode: 'comparison' | 'history', nextPage = 1, language?: string) {
+  const changingLanguage = nextMode === 'comparison' && mode.value === nextMode;
   request?.abort();
   const controller = new AbortController();
   request = controller;
   mode.value = nextMode;
   loading.value = true;
   error.value = '';
-  comparison.value = undefined;
+  if (!changingLanguage) comparison.value = undefined;
+  previewLocale.value = language;
   preview.value = undefined;
   rollbackTarget.value = undefined;
   try {
@@ -71,6 +83,7 @@ async function load(nextMode: 'comparison' | 'history', nextPage = 1) {
         props.modelId,
         props.qrId,
         controller.signal,
+        language,
       );
     } else {
       const list = await modelQrApi.history(
@@ -93,11 +106,14 @@ async function load(nextMode: 'comparison' | 'history', nextPage = 1) {
   }
 }
 
-async function previewRelease(release: ModelQrRelease) {
+async function previewRelease(release: ModelQrRelease, language?: string) {
   request?.abort();
   const controller = new AbortController();
   request = controller;
   mode.value = 'preview';
+  if (previewTarget.value?.id !== release.id) preview.value = undefined;
+  previewTarget.value = release;
+  previewLocale.value = language;
   loading.value = true;
   error.value = '';
   try {
@@ -107,6 +123,7 @@ async function previewRelease(release: ModelQrRelease) {
       props.qrId,
       release.id,
       controller.signal,
+      language,
     );
   } catch (failure) {
     if (!controller.signal.aborted)
@@ -114,6 +131,11 @@ async function previewRelease(release: ModelQrRelease) {
   } finally {
     if (request === controller) loading.value = false;
   }
+}
+
+function selectPreviewLocale(value?: string) {
+  if (mode.value === 'comparison') void load('comparison', 1, value);
+  else if (previewTarget.value) void previewRelease(previewTarget.value, value);
 }
 
 function selectRollback(release: ModelQrRelease) {
@@ -190,19 +212,31 @@ async function rollback() {
 </Button>
         <span v-if="preview">V{{ preview.version }}</span>
       </div>
+      <Select
+        v-if="mode !== 'history' && previewLanguageOptions.length > 1"
+        :value="previewLocale"
+        :aria-label="$t('scan-translations.previewLanguage')"
+        :disabled="loading"
+        :options="previewLanguageOptions"
+        :placeholder="$t('scan-translations.previewLanguage')"
+        class="w-48"
+        allow-clear
+        @update:value="selectPreviewLocale(typeof $event === 'string' ? $event : undefined)"
+      />
       <Skeleton v-if="loading" active />
       <iframe
-        v-else-if="mode === 'preview' && preview"
+        v-else-if="mode === 'preview' && preview && !error"
         :srcdoc="preview.html"
         :title="$t('publication.preview')"
         sandbox="allow-same-origin"
         class="h-[65vh] w-full rounded border border-border"
       ></iframe>
       <div
-        v-else-if="mode === 'comparison' && comparison"
+        v-else-if="mode === 'comparison' && comparison && !error"
         class="grid gap-3 sm:grid-cols-2"
       >
         <section class="min-w-0 sm:col-span-2">
+          <ScanTranslationReviewStatus :progress="comparison.translation_progress" />
           <h3>{{ $t('model-qr.fieldChanges') }}</h3>
           <ModelQrChangeList :changes="comparison.changes" />
         </section>

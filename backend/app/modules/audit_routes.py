@@ -39,8 +39,10 @@ BUSINESS_ACTIONS = [
     "batch_content_update", "product_template_create", "product_template_update", "model_template_bind",
     "brand_scan_template_update", "brand_scan_template_submit", "brand_scan_template_approved", "brand_scan_template_returned",
     "brand_scan_template_restore", "brand_scan_template_create",
+    "brand_scan_template_translation_queue", "brand_scan_template_translation_edit",
     "model_qr_create", "model_qr_content_update", "model_qr_submit", "model_qr_approved", "model_qr_returned",
     "model_qr_publish", "model_qr_publication_retry", "model_qr_rollback", "model_qr_delete", "model_qr_withdraw",
+    "model_qr_translation_queue", "model_qr_translation_edit",
     "model_qr_export_request", "model_qr_export", "model_qr_download",
     "model_qr_withdraw_submit", "model_qr_withdraw_approved", "model_qr_withdraw_returned",
 ]

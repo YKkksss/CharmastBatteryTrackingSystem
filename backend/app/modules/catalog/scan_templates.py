@@ -39,7 +39,7 @@ async def list_scan_template_revisions(connection, brand_id: UUID, template_id: 
 async def scan_template_revision(connection, brand_id: UUID, revision_id: UUID) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
-            SELECT id, template_id, revision_number, status, layout
+            SELECT id, template_id, revision_number, status, layout, translations
             FROM public.brand_scan_template_revisions WHERE brand_id = %s AND id = %s
         """, (brand_id, revision_id))
         revision = await cursor.fetchone()

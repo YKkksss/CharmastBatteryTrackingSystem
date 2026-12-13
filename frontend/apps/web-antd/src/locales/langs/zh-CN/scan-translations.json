@@ -1,0 +1,54 @@
+{
+  "actions": "操作",
+  "cannotClear": "已有译文需要填写内容后才能保存。",
+  "category": {
+    "all": "全部页面区域",
+    "content": "扫码页资料",
+    "layout": "页面标题和排版文案",
+    "ui": "页面公共文案"
+  },
+  "checkUpdatedSource": "原文已有修改。请按当前原文检查译文。",
+  "filter": "全部翻译状态",
+  "failedCount": "{failed} 种翻译失败",
+  "generate": "生成或更新译文",
+  "keepTranslation": "沿用此译文",
+  "incompleteCount": "{incomplete} 种待补齐",
+  "missingOnly": "只看缺失译文",
+  "noMatches": "没有符合条件的字段。",
+  "origin": {
+    "automatic": "机器翻译",
+    "manual": "人工译文",
+    "source": "原文"
+  },
+  "past": {
+    "automatic": "上一版机器翻译",
+    "manual": "上一版人工译文"
+  },
+  "preview": "预览",
+  "previewLanguage": "预览语言",
+  "progress": "进度",
+  "proofread": "校对",
+  "readyCount": "已就绪 {ready} / {total} 种语言",
+  "reason": "处理结果",
+  "retry": "重试",
+  "reviewProgress": "送审版本翻译进度",
+  "save": "保存人工译文",
+  "saved": "人工译文已保存",
+  "saveSource": "请先保存页面或模板草稿，再生成、预览或校对译文。",
+  "search": "查找字段、原文或译文",
+  "startFailed": "无法启动翻译任务",
+  "staleCount": "{count} 项原文有更新",
+  "status": {
+    "failed": "失败",
+    "missing": "待翻译",
+    "partial": "部分完成",
+    "queued": "排队中",
+    "ready": "已就绪",
+    "running": "翻译中",
+    "source": "原文",
+    "stale": "原文有更新"
+  },
+  "tab": "翻译",
+  "target": "目标语言",
+  "translation": "译文"
+}

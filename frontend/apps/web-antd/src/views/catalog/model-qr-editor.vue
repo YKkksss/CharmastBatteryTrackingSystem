@@ -223,6 +223,7 @@ defineExpose({ open });
     :qr-readonly="readonly"
     :qr-review-pending="reviewPending"
     @saved="onDraftSaved"
+    @translations-changed="emit('saved')"
   >
     <template #qr-details="{ version }">
       <template v-if="qr">

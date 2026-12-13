@@ -137,7 +137,7 @@ export interface ContentInput {
   content: ProductContent;
   inherit_current_layout?: boolean;
   layout?: ScanPageLayout;
-  locale: 'en' | 'zh-CN';
+  locale: string;
 }
 export interface ContentDraft extends ContentInput {
   attachments: BatchAttachment[];

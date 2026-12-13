@@ -35,6 +35,7 @@ import { useCatalogLoad } from '#/views/catalog/catalog-state';
 import ScanPageLayoutFields from '#/views/catalog/scan-page-layout-fields.vue';
 import { scanPageSections } from '#/views/catalog/scan-page-layout-options';
 import ScanTemplateImpact from '#/views/catalog/scan-template-impact.vue';
+import ScanTranslationPanel from '#/views/catalog/scan-translation-panel.vue';
 
 import BrandPageTemplateHistory from './brand-page-template-history.vue';
 import BrandPageTemplatePreview from './brand-page-template-preview.vue';
@@ -85,6 +86,23 @@ const dirty = computed(
 const busy = ref(false);
 const error = ref('');
 const showHistory = ref(false);
+const showTranslations = ref(false);
+const translationLocale = ref<string>();
+const translationLocales = ref<string[]>([]);
+const translationRefresh = ref(0);
+const translationTarget = computed(() =>
+  selected.value?.draft != null && view.value === 'draft'
+    ? { brandId: brandId.value, templateId: selected.value.id }
+    : undefined,
+);
+watch([selectedId, view], () => {
+  showTranslations.value = false;
+  translationLocale.value = undefined;
+  translationLocales.value = [];
+});
+watch(dirty, (value) => {
+  if (value) translationLocale.value = undefined;
+});
 const canEdit = computed(
   () => props.brand.status === 'active' && allows('brand.draft.edit'),
 );
@@ -231,9 +249,11 @@ const options = computed(() =>
   })),
 );
 const activePreview = computed(() =>
-  active.value
-    ? { label: optionLabel(active.value), layout: active.value.active ?? {} }
-    : undefined,
+  active.value?.active_revision_id
+    ? { label: optionLabel(active.value), revisionId: active.value.active_revision_id }
+    : active.value
+      ? { label: optionLabel(active.value), layout: active.value.active ?? {} }
+      : undefined,
 );
 const previewLabel = computed(() => {
   const item = selected.value;
@@ -248,10 +268,16 @@ const previewLabel = computed(() => {
   }
   return templateName(item);
 });
-const selectedPreview = computed(() => ({
-  label: previewLabel.value,
-  layout: draft.value,
-}));
+const selectedPreview = computed(() => {
+  const label = previewLabel.value;
+  const item = selected.value;
+  const revisionId = view.value === 'active' ? item?.active_revision_id
+    : view.value === 'approved' ? item?.approved_revision_id
+    : undefined;
+  return revisionId && !dirty.value
+    ? { label, revisionId }
+    : { label, layout: draft.value, templateId: dirty.value ? undefined : translationTarget.value?.templateId };
+});
 
 function setView(next: LayoutView) {
   view.value = next;
@@ -705,13 +731,47 @@ function reload() {
         }}
       </Button>
     </div>
-    <div v-if="creating || selected" class="template-layout grid min-w-0 gap-4">
+    <div v-if="translationTarget" class="mb-3 flex shrink-0 flex-wrap gap-2">
+      <Button
+        :aria-pressed="!showTranslations"
+        :type="showTranslations ? 'default' : 'primary'"
+        size="small"
+        @click="showTranslations = false"
+      >
+        {{ $t('scan-template.pageLayout') }}
+      </Button>
+      <Button
+        :aria-pressed="showTranslations"
+        :type="showTranslations ? 'primary' : 'default'"
+        size="small"
+        @click="showTranslations = true"
+      >
+        {{ $t('scan-translations.tab') }}
+      </Button>
+    </div>
+    <div
+      v-if="creating || selected"
+      class="template-layout grid min-w-0 gap-4"
+      :class="{ 'template-layout-translations': showTranslations }"
+    >
       <Card
-        :title="$t('scan-template.brandDefaultLayout')"
+        :title="$t(showTranslations ? 'scan-translations.tab' : 'scan-template.brandDefaultLayout')"
         class="template-fields min-w-0"
         size="small"
       >
+        <ScanTranslationPanel
+          v-if="translationTarget && selected && showTranslations"
+          :key="translationTarget.templateId"
+          :blocked="dirty"
+          :readonly="!canEditLayout || selected.is_active || busy"
+          :target="translationTarget"
+          :version="selected.version"
+          @changed="translationRefresh++"
+          @preview="translationLocale = $event"
+          @ready="translationLocales = $event"
+        />
         <ScanPageLayoutFields
+          v-else
           :key="selectedId ?? 'new'"
           v-model="draft"
           :sections="sections"
@@ -729,8 +789,12 @@ function reload() {
           :enabled="visible"
           :selected="selectedPreview"
           :active="activePreview"
+          :locales="translationLocales.length ? translationLocales : undefined"
+          :selected-locale="translationLocale"
+          :revision-key="translationRefresh"
           inline
           @sample="layoutSample = $event"
+          @select-locale="translationLocale = $event"
         />
       </Card>
     </div>
@@ -887,6 +951,10 @@ function reload() {
 @container brand-template (min-width: 700px) {
   .template-layout {
     grid-template-columns: 360px minmax(0, 1fr);
+  }
+
+  .template-layout-translations {
+    grid-template-columns: minmax(360px, 1.2fr) minmax(0, 1fr);
   }
 }
 

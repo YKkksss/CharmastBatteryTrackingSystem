@@ -1,0 +1,54 @@
+{
+  "actions": "Actions",
+  "cannotClear": "Enter a translation before saving this field.",
+  "category": {
+    "all": "All page sections",
+    "content": "Scan page content",
+    "layout": "Page titles and layout copy",
+    "ui": "Shared page labels"
+  },
+  "checkUpdatedSource": "The source text has changed. Check the translation against the current source.",
+  "filter": "All translation statuses",
+  "failedCount": "{failed} languages failed",
+  "generate": "Generate or update translations",
+  "keepTranslation": "Keep this translation",
+  "incompleteCount": "{incomplete} languages incomplete",
+  "missingOnly": "Missing translations only",
+  "noMatches": "No matching fields.",
+  "origin": {
+    "automatic": "Machine translation",
+    "manual": "Manual translation",
+    "source": "Source"
+  },
+  "past": {
+    "automatic": "Previous machine translation",
+    "manual": "Previous manual translation"
+  },
+  "preview": "Preview",
+  "previewLanguage": "Preview language",
+  "progress": "Progress",
+  "proofread": "Proofread",
+  "readyCount": "{ready} of {total} languages ready",
+  "reason": "Result",
+  "retry": "Retry",
+  "reviewProgress": "Translation progress at submission",
+  "save": "Save manual translations",
+  "saved": "Manual translations saved",
+  "saveSource": "Save the page or template draft before generating, previewing or proofreading translations.",
+  "search": "Find fields, source text or translations",
+  "startFailed": "Could not start the translation job",
+  "staleCount": "{count} source fields updated",
+  "status": {
+    "failed": "Failed",
+    "missing": "Needs translation",
+    "partial": "Partially complete",
+    "queued": "Queued",
+    "ready": "Ready",
+    "running": "Translating",
+    "source": "Source",
+    "stale": "Source updated"
+  },
+  "tab": "Translations",
+  "target": "Target language",
+  "translation": "Translation"
+}

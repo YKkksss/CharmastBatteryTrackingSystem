@@ -38,6 +38,8 @@ class AliyunMTSettings:
     region: str = "cn-hangzhou"
     credential_file: Path | None = None
     credential_target: str = "PBDMPS/AliyunMT/dev"
+    croatian_model_dir: Path | None = None
+    croatian_source_model_dir: Path | None = None
 
     @property
     def endpoint(self) -> str:
@@ -232,7 +234,11 @@ def read_aliyun_mt_settings(env: Mapping[str, str]) -> AliyunMTSettings:
     if region not in ALIYUN_MT_ENDPOINTS:
         raise ConfigurationError("PBDMPS_ALIYUN_MT_REGION 需为 cn-hangzhou 或 ap-southeast-1。")
     credential_file = env.get("PBDMPS_ALIYUN_MT_CREDENTIAL_FILE", "").strip()
-    return AliyunMTSettings(region, Path(credential_file) if credential_file else None)
+    croatian_model = env.get("PBDMPS_TRANSLATION_CROATIAN_MODEL_DIR", "").strip()
+    croatian_source_model = env.get("PBDMPS_TRANSLATION_CROATIAN_SOURCE_MODEL_DIR", "").strip()
+    return AliyunMTSettings(region, Path(credential_file) if credential_file else None,
+                            croatian_model_dir=Path(croatian_model) if croatian_model else None,
+                            croatian_source_model_dir=Path(croatian_source_model) if croatian_source_model else None)
 
 
 def read_settings(env: Mapping[str, str]) -> Settings:

@@ -6,10 +6,13 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from app.config import PUBLICATION_LOCALES
+from app.modules.catalog import publication_verification
 from app.modules.catalog.product_content import visible_files
 from app.modules.catalog.publication_page import BRAND_HOSTS, project_for_page, render_page
 from app.modules.catalog.publication_store import (
     RELEASE_LAYOUT, ModelQrReleaseRoute, PublicationError, ReleaseRoute, attachment_name, encoded_json, prepare_release,
+    prepare_restored_release,
 )
 from app.modules.catalog.scan_layout import ScanTitleLayout
 
@@ -407,3 +410,44 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
     (previous_release / "index.html").write_bytes(b"corrupt")
     with pytest.raises(PublicationError, match="PUBLICATION_RELEASE_MISMATCH"):
         prepare_release(tmp_path, route, previous_id, approved_page(), {}, None)
+
+
+def test_model_qr_publishes_verifies_and_restores_all_language_files(tmp_path, monkeypatch):
+    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    languages = sorted(PUBLICATION_LOCALES)
+    approved = {
+        **approved_page("zh-CN"), "qr_token": route.token, "required_languages": languages,
+        "translations": {locale: {"layout": {"h1": f"{locale} sample"}} for locale in languages},
+    }
+    approved["translations"]["fr"]["ui_labels"] = {
+        "brand_website": '<Accueil "test">', "field_labels": {"rated_voltage": "Tension nominale"},
+    }
+    release_id = uuid4()
+    release, manifest_hash = prepare_release(tmp_path, route, release_id, approved, {}, None)
+    assert (release / "index.html").read_bytes() == (release / "en.html").read_bytes()
+    assert (release / "index.html").read_text(encoding="utf-8").startswith('<!doctype html>\n<html lang="en" data-available-languages=')
+    for locale in languages:
+        page = (release / f"{locale}.html").read_text(encoding="utf-8")
+        assert f'<html lang="{locale}"' in page
+        assert f"<h1>{locale} sample</h1>" in page
+        assert f'?qr={route.token}&amp;lang=es' in page
+    french = (release / "fr.html").read_text(encoding="utf-8")
+    assert "&lt;Accueil &quot;test&quot;&gt;" in french and "Tension nominale" in french
+    assert "<Accueil" not in french
+
+    requests = []
+    monkeypatch.setattr(publication_verification, "verify_response", lambda route, path, *args, **kwargs: requests.append(path))
+    verified = publication_verification.verify_release(route, release, approved, manifest_hash)
+    assert verified["languages"] == languages
+    assert requests == [route.page_path(), *(route.page_path(locale) for locale in languages)]
+    restored, restored_hash = prepare_restored_release(tmp_path, route, uuid4(), release_id, manifest_hash, approved, {})
+    assert restored_hash != manifest_hash
+    for name in ["index.html", *(f"{locale}.html" for locale in languages)]:
+        assert (restored / name).read_bytes() == (release / name).read_bytes()
+
+    broken = loads((release / "manifest.json").read_bytes())
+    del broken["pages"]["fr.html"]
+    data = encoded_json(broken)
+    (release / "manifest.json").write_bytes(data)
+    with pytest.raises(PublicationError, match="PUBLICATION_RELEASE_MISMATCH"):
+        publication_verification.verify_release(route, release, approved, sha256(data).hexdigest())

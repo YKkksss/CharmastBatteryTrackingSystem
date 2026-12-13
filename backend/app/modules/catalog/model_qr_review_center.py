@@ -10,8 +10,7 @@ from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_connection
 from app.modules.catalog.entry_repository import add_search, page_result
 from app.modules.catalog.entry_schemas import PageQuery
-from app.modules.catalog.model_qr_diff import compare_qr_snapshots
-from app.modules.catalog.model_qr_history import read_release, snapshot_html
+from app.modules.catalog.model_qr_history import read_release, snapshot_comparison, snapshot_html, snapshot_locales
 from app.responses import success
 
 
@@ -146,7 +145,7 @@ async def get_model_qr_reviews(request: Request, query: Annotated[ModelQrReviewQ
 
 
 @router.get(f"{REVIEWS}/{{review_id}}")
-async def get_model_qr_review(request: Request, review_id: UUID, session: ReviewReader):
+async def get_model_qr_review(request: Request, review_id: UUID, session: ReviewReader, locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         async with connection.cursor(row_factory=dict_row) as cursor:
@@ -158,15 +157,19 @@ async def get_model_qr_review(request: Request, review_id: UUID, session: Review
         current = await base_release(connection, row, proposed)
     brand_id = row["brand_id"]
     detail = review_view(row, session, request.app.state.settings.publication_review_required)
-    current_html = snapshot_html(current, brand_id) if current else None
+    current_html = snapshot_html(current, brand_id, locale) if current else None
     if detail["review_kind"] == "withdrawal":
-        detail.update(current_html=current_html, protection_reasons=proposed["protection_reasons"])
+        detail.update(current_html=current_html, protection_reasons=proposed["protection_reasons"],
+                      locales=snapshot_locales(current) if current else [])
     else:
         detail["comparison"] = {
             "current_html": current_html,
-            "proposed_html": snapshot_html(proposed, brand_id),
+            "proposed_html": snapshot_html(proposed, brand_id, locale),
             "current_version": current["version"] if current else None,
             "proposed_version": proposed["version"],
-            "changes": compare_qr_snapshots(current, proposed),
+            "changes": snapshot_comparison(current, proposed, locale),
+            "locales": snapshot_locales(proposed),
+            "translation_progress": proposed["approved"].get("translation_progress", []),
         }
+        detail["locales"] = snapshot_locales(proposed)
     return success(request, detail)

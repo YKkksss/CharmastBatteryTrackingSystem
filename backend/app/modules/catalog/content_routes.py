@@ -270,7 +270,7 @@ async def adopt_batch_layout(connection, brand_id: UUID, batch: dict, row: dict,
 
 async def render_scan_preview(
     connection, brand_id: UUID, document: dict, locale: str, attachments: list[dict],
-    overrides: dict | None = None, *, model_preview: bool = False, layout: dict | None = None,
+    overrides: dict | None = None, *, model_preview: bool = False, layout: dict | None = None, localize=None,
 ) -> str:
     profile_row = await load_profile(connection, brand_id)
     profile = profile_view(profile_row)
@@ -292,6 +292,9 @@ async def render_scan_preview(
                 "draft_preview": True,
                 "basic_info": basics, "attachments": files,
                 "page_content": project_for_page(document, basics, identity, locale, draft_preview=True, layout=layout)}
+    if localize is not None:
+        approved["translation_source_content"] = project_for_page(document, basics, identity, locale, layout=layout)
+        approved = await localize(approved)
     return render_page(approved, assets, model_preview=model_preview).decode()
 
 

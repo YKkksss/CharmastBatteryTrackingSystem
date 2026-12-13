@@ -103,6 +103,7 @@ def verify_release(
     if sha256(manifest_bytes).hexdigest() != manifest_hash:
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
     manifest = json.loads(manifest_bytes)
+    layout = release_layout(release)
     probe = {"probe_token": probe_token} if probe_token is not None else {}
 
     def verify(path: str, resource: dict, media_type: str, size: int, digest: str) -> None:
@@ -111,13 +112,15 @@ def verify_release(
     pages = {route.page_path(): "index.html"}
     for locale in approved["required_languages"]:
         name = f"{locale}.html"
-        if name in manifest["pages"]:
-            pages[route.page_path(locale)] = name
+        if name not in manifest["pages"]:
+            if layout == 1 and locale == "en":
+                continue
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+        pages[route.page_path(locale)] = name
     for path, name in pages.items():
         resource = {"kind": "language", "language": name.removesuffix(".html")} if name != "index.html" else {"kind": "page"}
         verify(path, resource, "text/html", (release / name).stat().st_size, manifest["pages"][name])
 
-    layout = release_layout(release)
     stored = [item for item in approved["attachments"] if not item.get("external_url")]
     for item in stored:
         name = attachment_name(item, Path(item["sha256"]), layout)

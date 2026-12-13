@@ -15,7 +15,10 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from app.config import DEFAULT_FILE_CAPACITY_BYTES, DEFAULT_MAX_ATTACHMENT_BYTES, CosSettings, FileMonitorSettings, get_settings
+from app.config import (
+    DEFAULT_FILE_CAPACITY_BYTES, DEFAULT_MAX_ATTACHMENT_BYTES, AliyunMTSettings, CosSettings, FileMonitorSettings,
+    get_settings,
+)
 from app.modules.catalog.bulk_exchange_runs import EXCHANGE_JOB, expire_exchange_files
 from app.modules.catalog.bulk_exchange_worker import run_exchange
 from app.modules.catalog.model_qr_publication import (
@@ -32,6 +35,9 @@ from app.modules.catalog.qr_tasks import QrExportFailure, audit_export, build_qr
 from app.modules.files.health import NOTIFICATION_JOB, check_file_health, deliver_file_health
 from app.modules.files.storage import UPLOAD_JOB
 from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
+from app.modules.translation.aliyun_mt import AliyunMTError
+from app.modules.translation.engine import TRANSLATION_JOB
+from app.modules.translation.translate_worker import run_translation
 
 
 WORKER_LOCK = 708213002
@@ -167,6 +173,14 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
         if connection.closed:
             raise
         retry = attempts < max_attempts
+        error_code = type(error).__name__
+        if isinstance(error, PublicationError):
+            error_code = error.code
+        elif isinstance(error, AliyunMTError):
+            error_code = error.code
+            retry = retry and error.code in {
+                "timeout", "rate_limited", "request_failed", "service_error", "provider_translation_failed",
+            }
         connection.execute("""
             UPDATE public.background_jobs SET state = %s, last_error = %s,
                 available_at = now() + %s * interval '1 second',
@@ -174,7 +188,7 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
             WHERE id = %s
         """, (
             "queued" if retry else "failed",
-            error.code if isinstance(error, PublicationError) else type(error).__name__,
+            error_code,
             min(60, 2 ** attempts), retry, job_id,
         ))
     return True
@@ -185,9 +199,11 @@ def serve(
     verify_port: int = 443, verify_ca_file: Path | None = None, cos: CosSettings | None = None,
     file_monitor: FileMonitorSettings = FileMonitorSettings(), file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES,
     max_attachment_bytes: int = DEFAULT_MAX_ATTACHMENT_BYTES,
+    aliyun_mt: AliyunMTSettings = AliyunMTSettings(),
 ) -> None:
     handlers = dict(HANDLERS)
     handlers[EXCHANGE_JOB] = partial(run_exchange, dsn=dsn, max_bytes=max_attachment_bytes)
+    handlers[TRANSLATION_JOB] = partial(run_translation, dsn=dsn, settings=aliyun_mt)
     if file_root is not None:
         handlers[UPLOAD_JOB] = partial(verify_file_upload, root=file_root)
         handlers[MODEL_QR_EXPORT_JOB] = partial(
@@ -259,7 +275,7 @@ def main() -> int:
             serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root,
                   verify_port=settings.publication_verify_port, verify_ca_file=settings.publication_verify_ca_file,
                   cos=settings.cos, file_monitor=settings.file_monitor, file_capacity_bytes=settings.file_capacity_bytes,
-                  max_attachment_bytes=settings.max_attachment_bytes)
+                  max_attachment_bytes=settings.max_attachment_bytes, aliyun_mt=settings.aliyun_mt)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":

@@ -10,6 +10,7 @@ import {
   Input,
   message,
   Modal,
+  Select,
   Skeleton,
   TabPane,
   Tabs,
@@ -22,7 +23,9 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from './catalog-state';
+import { scanPreviewLanguageOptions } from './content-languages';
 import ModelQrChangeList from './model-qr-change-list.vue';
+import ScanTranslationReviewStatus from './scan-translation-review-status.vue';
 
 const props = defineProps<{ reviewId: string }>();
 const emit = defineEmits<{ close: []; updated: [] }>();
@@ -44,6 +47,27 @@ const publicationInProgress = computed(
     review.value?.publication_status === 'publishing' ||
     review.value?.publication_status === 'withdrawing',
 );
+const previewLocale = ref<string>();
+const activeReviewTab = ref('changes');
+const previewLanguageOptions = computed(() => {
+  const record = review.value;
+  return scanPreviewLanguageOptions(
+    record?.review_kind === 'content'
+      ? (record.locales ?? record.comparison.locales ?? [])
+      : [],
+  );
+});
+const localizedPreview = useCatalogLoad(
+  computed(() => previewLocale.value
+    ? { locale: previewLocale.value, id: props.reviewId }
+    : undefined),
+  ({ id, locale }, signal) => modelQrReviewApi.detail(id, signal, locale),
+);
+const comparison = computed(() => {
+  const localized = localizedPreview.data.value;
+  if (localized?.review_kind === 'content') return localized.comparison;
+  return review.value?.review_kind === 'content' ? review.value.comparison : undefined;
+});
 const dismiss = useDialogDismiss({
   close: () => emit('close'),
   isBusy: () => Boolean(saving.value),
@@ -184,44 +208,76 @@ async function decide(decision: BatchReviewDecision) {
           show-icon
           type="error"
         />
-        <Tabs v-if="review.review_kind === 'content'">
-          <TabPane key="changes" :tab="$t('reviews.differences')">
-            <ModelQrChangeList :changes="review.comparison.changes" />
-          </TabPane>
-          <TabPane key="preview" :tab="$t('scan-template.compareRelease')">
-            <div class="grid gap-3 sm:grid-cols-2">
-              <section class="min-w-0">
-                <h3>
-                  {{ $t('reviews.baselineRelease') }}
-                  <template v-if="review.comparison.current_version">
-                    · V{{ review.comparison.current_version }}
-</template>
-                </h3>
-                <iframe
-                  v-if="review.comparison.current_html"
-                  :srcdoc="review.comparison.current_html"
-                  :title="$t('reviews.baselineRelease')"
-                  sandbox="allow-same-origin"
-                  class="h-[52vh] w-full rounded border border-border"
-                ></iframe>
-                <p v-else>{{ $t('scan-template.noRelease') }}</p>
-              </section>
-              <section class="min-w-0">
-                <h3>
-                  {{ $t('scan-template.reviewRelease') }} · V{{
-                    review.comparison.proposed_version
-                  }}
-                </h3>
-                <iframe
-                  :srcdoc="review.comparison.proposed_html"
-                  :title="$t('scan-template.reviewRelease')"
-                  sandbox="allow-same-origin"
-                  class="h-[52vh] w-full rounded border border-border"
-                ></iframe>
-              </section>
-            </div>
-          </TabPane>
-        </Tabs>
+        <template v-if="review.review_kind === 'content'">
+          <ScanTranslationReviewStatus
+            :progress="review.comparison.translation_progress"
+          />
+          <div v-if="previewLanguageOptions.length > 1">
+            <Select
+              v-model:value="previewLocale"
+              :aria-label="$t('scan-translations.previewLanguage')"
+              :options="previewLanguageOptions"
+              :placeholder="$t('scan-translations.previewLanguage')"
+              class="mb-3 w-48"
+              allow-clear
+            />
+            <Alert
+              v-if="localizedPreview.error.value"
+              :message="localizedPreview.error.value"
+              class="mb-3"
+              type="error"
+              show-icon
+            >
+              <template #action>
+                <Button size="small" @click="localizedPreview.reload">
+                  {{ $t('catalog.reload') }}
+                </Button>
+              </template>
+            </Alert>
+          </div>
+          <Skeleton v-if="localizedPreview.loading.value" active />
+          <Tabs
+            v-else-if="comparison && !localizedPreview.error.value"
+            v-model:active-key="activeReviewTab"
+          >
+            <TabPane key="changes" :tab="$t('reviews.differences')">
+              <ModelQrChangeList :changes="comparison.changes" />
+            </TabPane>
+            <TabPane key="preview" :tab="$t('scan-template.compareRelease')">
+              <div class="grid gap-3 sm:grid-cols-2">
+                <section class="min-w-0">
+                  <h3>
+                    {{ $t('reviews.baselineRelease') }}
+                    <template v-if="comparison.current_version">
+                      · V{{ comparison.current_version }}
+                    </template>
+                  </h3>
+                  <iframe
+                    v-if="comparison.current_html"
+                    :srcdoc="comparison.current_html"
+                    :title="$t('reviews.baselineRelease')"
+                    sandbox="allow-same-origin"
+                    class="h-[52vh] w-full rounded border border-border"
+                  ></iframe>
+                  <p v-else>{{ $t('scan-template.noRelease') }}</p>
+                </section>
+                <section class="min-w-0">
+                  <h3>
+                    {{ $t('scan-template.reviewRelease') }} · V{{
+                      comparison.proposed_version
+                    }}
+                  </h3>
+                  <iframe
+                    :srcdoc="comparison.proposed_html"
+                    :title="$t('scan-template.reviewRelease')"
+                    sandbox="allow-same-origin"
+                    class="h-[52vh] w-full rounded border border-border"
+                  ></iframe>
+                </section>
+              </div>
+            </TabPane>
+          </Tabs>
+        </template>
         <template v-else>
           <Alert
             v-if="review.status === 'pending'"
