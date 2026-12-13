@@ -53,6 +53,7 @@ export function useCatalogEditor() {
   async function persist<T>(
     commit: () => Promise<T>,
     success: (result: T) => void,
+    onFailure?: (reason: unknown) => void,
   ) {
     if (saving.value || stale.value) return;
     saving.value = true;
@@ -65,6 +66,7 @@ export function useCatalogEditor() {
       error.value = stale.value
         ? $t('catalog.stale')
         : getApiMessage(reason, $t('catalog.saveFailed'));
+      onFailure?.(reason);
       return;
     } finally {
       saving.value = false;

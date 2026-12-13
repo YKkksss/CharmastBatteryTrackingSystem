@@ -27,8 +27,11 @@ from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.batch_publication_routes import router as batch_publication_router
 from app.modules.catalog.batch_review_routes import router as batch_review_router
 from app.modules.catalog.bulk_routes import router as bulk_router
+from app.modules.catalog.bulk_exchange_routes import router as bulk_exchange_router
 from app.modules.catalog.content_routes import router as content_router
 from app.modules.catalog.model_qr_routes import router as model_qr_router
+from app.modules.catalog.model_qr_history import router as model_qr_history_router
+from app.modules.catalog.model_qr_review_center import router as model_qr_review_center_router
 from app.modules.catalog.qr_routes import router as qr_router
 from app.modules.catalog.entry_routes import router as entry_router
 from app.modules.catalog.model_import_routes import router as model_import_router
@@ -36,6 +39,7 @@ from app.modules.catalog.quick_model_import_routes import router as quick_model_
 from app.modules.catalog.publication_history_routes import router as publication_history_router
 from app.modules.catalog.logos import router as logo_router
 from app.modules.catalog.routes import router as catalog_router
+from app.modules.catalog.scan_template_routes import review_router as scan_template_review_router
 from app.modules.files.routes import router as files_router
 
 
@@ -138,16 +142,20 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(member_router)
     app.include_router(audit_router)
     app.include_router(catalog_router)
+    app.include_router(scan_template_review_router)
     app.include_router(entry_router)
     app.include_router(model_import_router)
     app.include_router(quick_model_import_router)
     app.include_router(content_router)
     app.include_router(model_qr_router)
+    app.include_router(model_qr_history_router)
+    app.include_router(model_qr_review_center_router)
     app.include_router(batch_link_router)
     app.include_router(batch_publication_router)
     app.include_router(batch_review_router)
     app.include_router(publication_history_router)
     app.include_router(bulk_router)
+    app.include_router(bulk_exchange_router)
     app.include_router(qr_router)
     app.include_router(logo_router)
     app.include_router(files_router)

@@ -33,17 +33,19 @@ async def update_file(connection, file_id: UUID, body: UpdateFile, expected: int
     if file["trashed_at"] is not None:
         raise file_not_found()
     before = await read_file(connection, file_id)
-    if body.category_id is not None:
-        await validate_category(connection, body.category_id)
+    category_id = await validate_category(connection, body.category_id) if "category_id" in body.model_fields_set else before["category_id"]
+    owner_brand_id = body.owner_brand_id if "owner_brand_id" in body.model_fields_set else file["owner_brand_id"]
+    if body.owner_brand_id is not None:
+        await read_brand_status(connection, body.owner_brand_id)
     if body.model_ids is not None:
-        ids = await validate_models(connection, file["owner_brand_id"], body.model_ids)
+        ids = await validate_models(connection, body.model_ids)
         await set_file_models(connection, file_id, ids)
     await connection.execute("""
         UPDATE public.library_files SET display_name = COALESCE(%s, display_name),
-            category_id = COALESCE(%s, category_id), lock_version = lock_version + 1 WHERE id = %s
-    """, (body.display_name, body.category_id, file_id))
+            category_id = %s, owner_brand_id = %s, lock_version = lock_version + 1 WHERE id = %s
+    """, (body.display_name, category_id, owner_brand_id, file_id))
     after = await read_file(connection, file_id)
-    keys = ("display_name", "category_id", "models")
+    keys = ("display_name", "category_id", "owner_brand_id", "models")
     await write_brand_audit(
         connection, request_id, session, file["owner_brand_id"], action="file_update", object_kind="library_files",
         object_id=file_id, changes={"before": {key: before[key] for key in keys}, "after": {key: after[key] for key in keys}},
@@ -159,17 +161,17 @@ async def get_grants(connection, file_id: UUID, version_id: UUID) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT g.id, g.brand_id, w.internal_name AS brand_name, g.basis, g.reason, g.granted_at
-            FROM public.file_brand_grants g JOIN public.brand_workspaces w ON w.id = g.brand_id
-            JOIN public.file_versions v ON v.id = g.file_version_id
+            FROM public.file_versions v
             JOIN public.library_files f ON f.id = v.file_id
-            WHERE v.file_id = %s AND v.id = %s AND g.revoked_at IS NULL
-              AND f.trashed_at IS NULL AND v.trashed_at IS NULL
+            LEFT JOIN public.file_brand_grants g ON g.file_version_id = v.id AND g.revoked_at IS NULL
+            LEFT JOIN public.brand_workspaces w ON w.id = g.brand_id
+            WHERE v.file_id = %s AND v.id = %s AND f.trashed_at IS NULL AND v.trashed_at IS NULL
             ORDER BY g.basis DESC, w.internal_name, g.id
         """, (file_id, version_id))
         items = await cursor.fetchall()
     if not items:
         raise file_not_found()
-    return {"items": items}
+    return {"items": [item for item in items if item["id"] is not None]}
 
 
 async def authorize_brand(

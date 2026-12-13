@@ -187,11 +187,6 @@ function selectModel(values: string[]) {
   applySearch();
 }
 
-function brandChanged() {
-  form.model = undefined;
-  applySearch();
-}
-
 function openFile(file: LibraryFile) {
   void router.push({
     name: 'FileLibraryDetail',
@@ -330,7 +325,7 @@ function refreshOptions() {
           allow-clear
           show-search
           option-filter-prop="label"
-          @change="brandChanged"
+          @change="applySearch"
         />
         <Select
           v-if="!inTrash"
@@ -342,11 +337,10 @@ function refreshOptions() {
           allow-clear
           show-search
           option-filter-prop="label"
-          @change="brandChanged"
+          @change="applySearch"
         />
         <FileModelSelect
           :model-value="form.model ? [form.model] : []"
-          :brand="form.applicableBrand || form.brand"
           class="w-44"
           @update:model-value="selectModel"
         />
@@ -520,8 +514,6 @@ function refreshOptions() {
       v-if="canUpload && !inTrash"
       v-model:open="showUpload"
       :brands="allowedBrands"
-      :categories="categories.data.value?.items ?? []"
-      :initial-brand="filters.brand"
       @saved="reload"
     />
     <FileCategoriesDialog

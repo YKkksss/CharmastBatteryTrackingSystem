@@ -1,8 +1,6 @@
 <script lang="ts" setup>
 import type { UploadProps } from 'ant-design-vue';
 
-import type { FileCategory } from '#/api/core/files';
-
 import type { UploadItem, UploadRequest } from './upload-queue';
 
 import {
@@ -31,31 +29,51 @@ import {
   UploadDragger,
 } from 'ant-design-vue';
 
+import { getBrandOptionsApi } from '#/api/core/brands';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
+import { useCatalogLoad } from '../catalog/catalog-state';
+import FileModelSelect from './file-model-select.vue';
 import {
   acceptedFiles,
   clearReuseOptions,
   createUploadItem,
   runUploadQueue,
 } from './upload-queue';
-import FileModelSelect from './file-model-select.vue';
 
 const props = defineProps<{
-  brands: { label: string; value: string }[];
-  categories: FileCategory[];
-  initialBrand?: string;
+  brands?: { label: string; value: string }[];
   imageOnly?: boolean;
-  targetFile?: { category_id: string; id: string; owner_brand_id: string };
+  targetFile?: { id: string };
 }>();
 const emit = defineEmits<{ saved: [] }>();
 const opened = defineModel<boolean>('open', { required: true });
 const items = ref<UploadItem[]>([]);
 const rejected = ref<string[]>([]);
 const controller = shallowRef<AbortController>();
-const defaults = reactive<{ brand?: string; category?: string }>({});
+const labels = reactive<{ brand?: string; models: string[] }>({ models: [] });
 const running = computed(() => Boolean(controller.value));
+const brandQuery = useCatalogLoad(
+  computed(
+    () => (opened.value && !props.targetFile && !props.brands) || undefined,
+  ),
+  async (_, signal) => {
+    const brands = [];
+    for (let page = 1; ; page += 1) {
+      const result = await getBrandOptionsApi(page, signal);
+      brands.push(...result.items);
+      if (!result.items.length || brands.length >= result.total) return brands;
+    }
+  },
+);
+const brandOptions = computed(
+  () =>
+    props.brands ??
+    (brandQuery.data.value ?? [])
+      .filter((brand) => brand.status === 'active')
+      .map((brand) => ({ label: brand.internal_name, value: brand.id })),
+);
 const accepted = computed(() =>
   props.imageOnly
     ? acceptedFiles
@@ -63,12 +81,6 @@ const accepted = computed(() =>
         .filter((value) => value !== '.pdf')
         .join(',')
     : acceptedFiles,
-);
-const categories = computed(() =>
-  props.categories.map((category) => ({
-    label: category.display_name,
-    value: category.id,
-  })),
 );
 const pending = computed(() =>
   items.value.filter((item) => item.stage !== 'saved'),
@@ -78,16 +90,6 @@ const requests = computed(() =>
     const request = uploadRequest(item);
     return request ? [request] : [];
   }),
-);
-const missingMetadata = computed(
-  () =>
-    !props.targetFile &&
-    pending.value.some(
-      (item) =>
-        !(item.brand ?? defaults.brand) ||
-        !(item.category ?? defaults.category) ||
-        !item.name.trim(),
-    ),
 );
 const dismiss = useDialogDismiss({
   isDirty: () => pending.value.length > 0,
@@ -112,18 +114,13 @@ watch(opened, (value) => {
   }
   items.value = [];
   rejected.value = [];
-  defaults.brand = value ? props.initialBrand : undefined;
-  defaults.category = undefined;
+  labels.brand = undefined;
+  labels.models = [];
 });
 watch(
-  () => defaults.brand,
+  () => labels.brand,
   () => {
-    for (const item of pending.value) {
-      if (!item.brand) {
-        item.modelIds = undefined;
-        clearReuseOptions(item);
-      }
-    }
+    for (const item of pending.value) clearReuseOptions(item);
   },
 );
 onBeforeUnmount(() => controller.value?.abort());
@@ -150,37 +147,18 @@ const selectFile: UploadProps['beforeUpload'] = (source) => {
   return false;
 };
 
-function setBrand(item: UploadItem, brand: string | undefined) {
-  const previousBrand = item.brand ?? defaults.brand;
-  item.brand = brand;
-  if ((brand ?? defaults.brand) !== previousBrand) {
-    item.modelIds = undefined;
-    clearReuseOptions(item);
-  }
-}
-
 function removeItem(id: string) {
   items.value = items.value.filter((item) => item.id !== id);
 }
 
-function uploadRequest(item: UploadItem): UploadRequest | undefined {
+function uploadRequest(item: UploadItem): undefined | UploadRequest {
   if (props.targetFile)
     return {
-      brand: props.targetFile.owner_brand_id,
-      category: props.targetFile.category_id,
       item,
       targetFileId: props.targetFile.id,
     };
-  const brand = item.brand ?? defaults.brand;
-  const category = item.category ?? defaults.category;
-  if (
-    !brand ||
-    !category ||
-    !item.name.trim() ||
-    (item.reuseOptions.length && !item.distinct && !item.reuseVersion)
-  )
-    return;
-  return { brand, category, item };
+  if (item.reuseOptions.length && !item.distinct && !item.reuseVersion) return;
+  return { brand: labels.brand, item, modelIds: labels.models };
 }
 
 async function submit(work: UploadRequest[]) {
@@ -219,6 +197,28 @@ function retry(item: UploadItem) {
     @cancel="dismiss"
   >
     <div class="grid gap-4">
+      <Form
+        v-if="opened && !targetFile"
+        layout="vertical"
+        :disabled="running"
+        class="dialog-form-fields sm:grid-cols-2"
+      >
+        <FormItem :label="$t('files.optionalBrand')" html-for="upload-brand">
+          <Select
+            id="upload-brand"
+            v-model:value="labels.brand"
+            :options="brandOptions"
+            :loading="brandQuery.loading.value"
+            :not-found-content="brandQuery.error.value || undefined"
+            option-filter-prop="label"
+            allow-clear
+            show-search
+          />
+        </FormItem>
+        <FormItem :label="$t('files.optionalModels')">
+          <FileModelSelect v-model="labels.models" multiple />
+        </FormItem>
+      </Form>
       <UploadDragger
         :accept="accepted"
         class="focus-within:ring-2 focus-within:ring-ring"
@@ -258,163 +258,72 @@ function retry(item: UploadItem) {
         closable
         @close="rejected = []"
       />
-      <Form
-        v-if="items.length"
-        layout="vertical"
-        :disabled="running"
-        class="grid gap-4"
-      >
-        <section
-          v-if="!targetFile && pending.length > 1"
-          class="rounded-lg border border-border px-5 py-4"
+      <section aria-labelledby="upload-file-list-title">
+        <h3 id="upload-file-list-title" class="mb-2 text-sm font-medium">
+          {{ $t('files.selectedFiles') }}
+        </h3>
+        <Form
+          layout="vertical"
+          :disabled="running"
+          class="min-h-[100px] max-h-[200px] overflow-y-auto rounded-lg border border-border"
         >
-          <p class="mb-3 text-sm text-muted-foreground">
-            {{ $t('files.defaultsHint') }}
-          </p>
-          <div class="dialog-form-fields sm:grid-cols-2">
-            <FormItem
-              :label="$t('files.defaultBrand')"
-              html-for="upload-default-brand"
-            >
-              <Select
-                id="upload-default-brand"
-                v-model:value="defaults.brand"
-                :options="brands"
-                option-filter-prop="label"
-                allow-clear
-                show-search
-              />
-            </FormItem>
-            <FormItem
-              :label="$t('files.defaultCategory')"
-              html-for="upload-default-category"
-            >
-              <Select
-                id="upload-default-category"
-                v-model:value="defaults.category"
-                :options="categories"
-                option-filter-prop="label"
-                allow-clear
-                show-search
-              />
-            </FormItem>
-          </div>
-        </section>
-        <section
-          v-for="item in items"
-          :key="item.id"
-          class="grid min-w-0 gap-4 rounded-lg border border-border px-5 py-4"
-        >
-          <div class="flex items-start justify-between gap-3">
-            <h3 class="min-w-0 break-all font-medium">
-              {{ item.source.name }}
-            </h3>
-            <div class="flex shrink-0 items-center gap-1">
-              <Tag
-                :color="
-                  item.stage === 'saved'
-                    ? 'green'
-                    : item.error
-                      ? 'red'
-                      : undefined
-                "
-                role="status"
-              >
-                {{
-                  item.error
-                    ? $t('files.needsAttention')
-                    : $t(stages[item.stage])
-                }}
-              </Tag>
-              <Button
-                v-if="item.error"
-                size="small"
-                :disabled="running || !uploadRequest(item)"
-                @click="retry(item)"
-                ><template #icon
-                  ><RotateCw aria-hidden="true" class="size-4"
-                /></template>
-                {{ $t('files.retry') }}
-              </Button>
-              <Button
-                v-if="item.stage !== 'saved'"
-                size="small"
-                type="text"
-                :disabled="running"
-                @click="removeItem(item.id)"
-                ><template #icon
-                  ><Trash2 aria-hidden="true" class="size-4"
-                /></template>
-                {{ $t('files.remove') }}
-              </Button>
-            </div>
-          </div>
-          <div
-            v-if="item.stage !== 'saved'"
-            class="dialog-form-fields sm:grid-cols-2"
+          <p
+            v-if="!items.length"
+            class="px-4 py-3 text-sm text-muted-foreground"
           >
+            {{ $t('files.noSelectedFiles') }}
+          </p>
+          <section
+            v-for="item in items"
+            :key="item.id"
+            class="grid min-w-0 gap-2 px-4 py-3 [&:not(:last-child)]:border-b [&:not(:last-child)]:border-border"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <h3 class="min-w-0 break-all font-medium">
+                {{ item.source.name }}
+              </h3>
+              <div class="flex shrink-0 items-center gap-1">
+                <Tag
+                  :color="
+                    item.stage === 'saved'
+                      ? 'green'
+                      : item.error
+                        ? 'red'
+                        : undefined
+                  "
+                  role="status"
+                >
+                  {{
+                    item.error
+                      ? $t('files.needsAttention')
+                      : $t(stages[item.stage])
+                  }}
+                </Tag>
+                <Button
+                  v-if="item.error"
+                  size="small"
+                  :disabled="running || !uploadRequest(item)"
+                  @click="retry(item)"
+                  ><template #icon
+                    ><RotateCw aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('files.retry') }}
+                </Button>
+                <Button
+                  v-if="item.stage !== 'saved'"
+                  size="small"
+                  type="text"
+                  :disabled="running"
+                  @click="removeItem(item.id)"
+                  ><template #icon
+                    ><Trash2 aria-hidden="true" class="size-4"
+                  /></template>
+                  {{ $t('files.remove') }}
+                </Button>
+              </div>
+            </div>
             <FormItem
-              v-if="!targetFile"
-              :label="$t('files.brand')"
-              :html-for="`upload-brand-${item.id}`"
-              required
-            >
-              <Select
-                :id="`upload-brand-${item.id}`"
-                :value="item.brand ?? defaults.brand"
-                :options="brands"
-                option-filter-prop="label"
-                allow-clear
-                show-search
-                @update:value="
-                  (brand) =>
-                    setBrand(
-                      item,
-                      typeof brand === 'string' ? brand : undefined,
-                    )
-                "
-              />
-            </FormItem>
-            <FormItem
-              v-if="!targetFile"
-              :label="$t('files.category')"
-              :html-for="`upload-category-${item.id}`"
-              required
-            >
-              <Select
-                :id="`upload-category-${item.id}`"
-                :value="item.category ?? defaults.category"
-                :options="categories"
-                option-filter-prop="label"
-                allow-clear
-                show-search
-                @update:value="
-                  (category) =>
-                    (item.category =
-                      typeof category === 'string' ? category : undefined)
-                "
-              />
-            </FormItem>
-            <FormItem
-              v-if="!targetFile"
-              :label="$t('files.displayName')"
-              :html-for="`upload-name-${item.id}`"
-              required
-            >
-              <Input
-                :id="`upload-name-${item.id}`"
-                v-model:value="item.name"
-                :maxlength="160"
-              />
-            </FormItem>
-            <FormItem v-if="!targetFile" :label="$t('files.models')">
-              <FileModelSelect
-                v-model="item.modelIds"
-                :brand="item.brand ?? defaults.brand"
-                multiple
-              />
-            </FormItem>
-            <FormItem
+              v-if="targetFile && item.stage !== 'saved'"
               :label="$t('files.versionLabel')"
               :html-for="`upload-version-${item.id}`"
             >
@@ -424,45 +333,48 @@ function retry(item: UploadItem) {
                 :maxlength="80"
               />
             </FormItem>
-          </div>
-          <Progress
-            v-if="item.stage === 'transferring'"
-            :percent="item.progress"
-            size="small"
-          />
-          <div
-            v-if="item.session?.sha256"
-            class="grid gap-2 text-xs text-muted-foreground"
-          >
-            <p class="break-all font-mono">SHA-256 {{ item.session.sha256 }}</p>
-            <p v-if="item.reused">{{ $t('files.savedWithReuse') }}</p>
-          </div>
-          <Alert
-            v-if="item.error"
-            :message="item.error"
-            show-icon
-            type="warning"
-          />
-          <div v-if="!targetFile && item.stage !== 'saved'" class="grid gap-2">
-            <Checkbox v-model:checked="item.distinct">{{
-              $t('files.createDistinct')
-            }}</Checkbox>
-            <Select
-              v-if="item.reuseOptions.length && !item.distinct"
-              v-model:value="item.reuseVersion"
-              :aria-label="$t('files.reuseChoice')"
-              :placeholder="$t('files.reuseChoice')"
-              :options="item.reuseOptions"
+            <Progress
+              v-if="item.stage === 'transferring'"
+              :percent="item.progress"
+              size="small"
             />
-          </div>
-        </section>
-      </Form>
-      <Alert
-        v-if="missingMetadata"
-        :message="$t('files.missingMetadata')"
-        show-icon
-        type="info"
-      />
+            <div
+              v-if="item.session?.sha256"
+              class="grid gap-2 text-xs text-muted-foreground"
+            >
+              <p class="break-all font-mono">
+                SHA-256 {{ item.session.sha256 }}
+              </p>
+              <p v-if="item.reused">{{ $t('files.savedWithReuse') }}</p>
+            </div>
+            <Alert
+              v-if="item.error"
+              :message="item.error"
+              show-icon
+              type="warning"
+            />
+            <div
+              v-if="
+                !targetFile &&
+                item.stage !== 'saved' &&
+                item.reuseOptions.length
+              "
+              class="grid gap-2"
+            >
+              <Checkbox v-model:checked="item.distinct">{{
+                $t('files.createDistinct')
+              }}</Checkbox>
+              <Select
+                v-if="item.reuseOptions.length && !item.distinct"
+                v-model:value="item.reuseVersion"
+                :aria-label="$t('files.reuseChoice')"
+                :placeholder="$t('files.reuseChoice')"
+                :options="item.reuseOptions"
+              />
+            </div>
+          </section>
+        </Form>
+      </section>
     </div>
     <template #footer>
       <div class="flex flex-wrap items-center justify-between gap-3 text-left">

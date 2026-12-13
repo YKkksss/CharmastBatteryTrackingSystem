@@ -1,0 +1,138 @@
+import json
+import ssl
+from collections import Counter
+from datetime import datetime, timezone
+from hashlib import sha256
+from time import monotonic
+from uuid import uuid4
+from zipfile import ZipFile
+
+import pytest
+
+from app.modules.catalog import model_qr_sampling
+from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, write_model_export_files
+from app.modules.catalog.publication_verification import OnlineVerificationError
+from app.modules.catalog.qr_tasks import QrExportFailure
+
+
+def export_row(*, brand_id=None, model_id=None, published=True):
+    model_id = model_id or uuid4()
+    token = uuid4().hex
+    host = "service.example.co"
+    path = f"/battery-info/m-{model_id.hex}"
+    url = f"https://{host}{path}?qr={token}"
+    return {
+        "id": uuid4(), "brand_id": brand_id or uuid4(), "model_id": model_id, "brand": "品牌台账",
+        "brand_code": "brand", "model": "型号台账", "host": host, "path": path, "url": url, "token": token,
+        "published_at": datetime.now(timezone.utc) if published else None, "publication_id": uuid4() if published else None,
+        "published_version": 3 if published else None, "release_version": "3" if published else None,
+        "release_url": url, "release_brand_code": "brand", "release_token": token, "route_allowed": True,
+        "published_identity": {"brand_name": "公开品牌", "model": "已发布型号"}, "manifest_sha256": None,
+    }
+
+
+def prepare_sample(monkeypatch, folder, row):
+    release = folder / row["publication_id"].hex
+    release.mkdir()
+    html = "<html>公开品牌 已发布型号</html>".encode()
+    digest = sha256(html).hexdigest()
+    manifest = json.dumps({
+        "confirmation_id": str(row["publication_id"]), "host": row["host"], "path": row["path"],
+        "pages": {"index.html": digest},
+    }).encode()
+    row["manifest_sha256"] = sha256(manifest).hexdigest()
+    (release / "manifest.json").write_bytes(manifest)
+    (release / "index.html").write_bytes(html)
+    monkeypatch.setattr(model_qr_sampling, "current_release", lambda root, route: release)
+    return release, len(html), digest
+
+
+def test_batch_sampling_covers_brands_and_prefers_different_models():
+    first_brand, other_brand, model = uuid4(), uuid4(), uuid4()
+    same = [export_row(brand_id=first_brand, model_id=model) for _ in range(10)]
+    other_model = export_row(brand_id=first_brand)
+    second_brand = [export_row(brand_id=other_brand, model_id=model) for _ in range(3)]
+    pending = export_row(published=False)
+    rows = [*same, other_model, *second_brand, pending]
+    assert model_qr_sampling.model_qr_sample_ids(rows) == {
+        same[0]["id"], other_model["id"], second_brand[0]["id"], second_brand[1]["id"],
+    }
+    assert model_qr_sampling.model_qr_sample_ids([same[0], pending]) == {same[0]["id"]}
+
+
+def test_export_pins_keep_legacy_packages_and_bind_new_publication_version():
+    row = export_row()
+    pin = model_export_pin(row)
+    old_pin = {key: pin[key] for key in ("qr_id", "brand_id", "url")}
+    assert model_export_selection_current([row], [pin])
+    assert model_export_selection_current([row], [old_pin])
+    assert not model_export_selection_current([row], [{**old_pin, "token": row["token"]}])
+    row["publication_id"] = uuid4()
+    assert not model_export_selection_current([row], [pin])
+    assert model_export_selection_current([row], [old_pin])
+    assert not model_export_selection_current([], [old_pin])
+    draft = export_row(published=False)
+    draft_pin = model_export_pin(draft)
+    draft["route_allowed"] = False
+    assert model_export_selection_current([draft], [draft_pin])
+
+
+@pytest.mark.parametrize("outcome", ["passed", "failed"])
+def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
+    monkeypatch, tmp_path, outcome,
+):
+    published, pending = export_row(), export_row(published=False)
+    _, expected_size, expected_hash = prepare_sample(monkeypatch, tmp_path, published)
+    calls = []
+
+    def verify(route, path, resource, media_type, size, digest, *, port, tls, deadline):
+        assert (route.host, path, port) == (published["host"], published["url"].removeprefix(f'https://{route.host}'), 9443)
+        assert (media_type, size, digest) == ("text/html", expected_size, expected_hash)
+        assert resource["qr_id"] == str(published["id"])
+        assert resource["publication_id"] == str(published["publication_id"])
+        assert isinstance(tls, ssl.SSLContext) and deadline > monotonic()
+        calls.append(path)
+        if outcome == "failed":
+            raise OnlineVerificationError("PUBLICATION_ONLINE_HTTP_STATUS", resource, 302)
+
+    monkeypatch.setattr(model_qr_sampling, "verify_response", verify)
+    delivery = tmp_path / "delivery"
+    delivery.mkdir()
+    options = {"publication_root": tmp_path, "verify_port": 9443, "verify_ca_file": None}
+    payload = {"test_only": True, "purpose": "preprint"}
+    if outcome == "failed":
+        with pytest.raises(QrExportFailure) as failure:
+            write_model_export_files(delivery, [published, pending], payload, **options)
+        assert failure.value.code == "PUBLICATION_ONLINE_HTTP_STATUS"
+        items = failure.value.items
+        assert items[0]["sample_http_status"] == 302
+        assert not (delivery / "manifest.csv").exists()
+    else:
+        items = write_model_export_files(delivery, [published, pending], payload, **options)
+        with ZipFile(delivery / "qr-export.zip") as package:
+            assert json.loads(package.read("verification.json")) == items
+        assert items[0]["sample_http_status"] == 200
+        assert items[0]["page_sha256"] == expected_hash
+    assert len(calls) == 1
+    assert Counter(item["sample_status"] for item in items) == {outcome: 1, "pending_publication": 1}
+    assert items[0]["published_identity"] == {"brand_name": "公开品牌", "model": "已发布型号"}
+    assert (items[0]["brand"], items[0]["model"]) == ("公开品牌", "已发布型号")
+    assert items[0]["manifest_sha256"] == published["manifest_sha256"]
+    assert all(item["png_status"] == item["svg_status"] == "passed" for item in items)
+
+
+def test_model_qr_snapshot_mismatch_stops_before_network(monkeypatch, tmp_path):
+    row = export_row()
+    release, _, _ = prepare_sample(monkeypatch, tmp_path, row)
+    monkeypatch.setattr(model_qr_sampling, "verify_response", lambda *args, **kwargs: pytest.fail("不应访问 HTTPS"))
+    (release / "manifest.json").write_text("{}", encoding="utf-8")
+    result = model_qr_sampling.model_qr_sample_result(
+        row, publication_root=tmp_path, port=443, tls=ssl.create_default_context(), deadline=monotonic() + 1,
+    )
+    assert result["sample_status"] == "failed"
+    assert result["online_error"] == "PUBLICATION_RELEASE_MISMATCH"
+    row["release_url"] = f'{row["url"]}&unexpected=yes'
+    result = model_qr_sampling.model_qr_sample_result(
+        row, publication_root=tmp_path, port=443, tls=ssl.create_default_context(), deadline=monotonic() + 1,
+    )
+    assert result["online_error"] == "QR_PUBLICATION_MISSING"

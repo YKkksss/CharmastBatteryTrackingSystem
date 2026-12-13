@@ -8,7 +8,7 @@ from psycopg.errors import ForeignKeyViolation
 from test_batch_links import audit_count, brand_row
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create, sample
-from test_file_library import FILES, config, pdf_bytes, png_bytes, ready_upload, register
+from test_file_library import FILES, config, idempotency, pdf_bytes, png_bytes, ready_upload, register
 from test_staff_authentication import database_dsn, run
 
 
@@ -101,7 +101,7 @@ def test_batch_attachment_updates_never_change_other_drafts_or_file_versions(dat
 
 def test_file_attachment_requires_the_exact_active_brand_grant(database_dsn, tmp_path):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, actor):
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
             owner = (await brand_row(client, "charmast"))["id"]
             target = (await brand_row(client, "veger"))["id"]
             entry, target_path = await create_batch(client, target, "ATTACH-GRANT")
@@ -109,20 +109,13 @@ def test_file_attachment_requires_the_exact_active_brand_grant(database_dsn, tmp
             record = await upload_file(client, database_dsn, tmp_path, owner, "跨品牌.pdf", "application/pdf", pdf_bytes())
             item = attachment(record, "授权报告")
             version_path = f'{FILES}/{record["file"]["id"]}/versions'
-            assert (await client.get(version_path, params={"use_brand_id": target})).json()["data"]["total"] == 0
+            options = (await client.get(version_path, params={"use_brand_id": target})).json()["data"]["items"]
+            assert [option["id"] for option in options] == [item["file_version_id"]]
             assert (await put_attachments(client, path, 1, [item], expected=409))["code"] == "FILE_GRANT_REQUIRED"
             wrong_path = f"{BRANDS}/{owner}/batches/{entry['id']}/draft/attachments"
             assert (await client.get(wrong_path)).status_code == 404
-            with psycopg.connect(database_dsn) as connection:
-                grant_id = connection.execute("""
-                    INSERT INTO public.file_brand_grants
-                        (brand_id, file_version_id, basis, granted_by, reason)
-                    VALUES (%s, %s, 'admin_confirmed', %s, '跨批次验收')
-                    RETURNING id
-                """, (target, item["file_version_id"], actor)).fetchone()[0]
-            options = (await client.get(version_path, params={"use_brand_id": target})).json()["data"]["items"]
-            assert [(option["id"], option["grant_id"]) for option in options] == [(item["file_version_id"], str(grant_id))]
-            item["grant_id"] = str(grant_id)
+            grant_id = options[0]["grant_id"]
+            item["grant_id"] = grant_id
             saved = await put_attachments(client, path, 1, [item])
             assert saved["attachments"][0]["available"] is True
             with pytest.raises(ForeignKeyViolation), psycopg.connect(database_dsn) as connection:
@@ -138,6 +131,44 @@ def test_file_attachment_requires_the_exact_active_brand_grant(database_dsn, tmp
             removed = await put_attachments(client, path, 2, [])
             assert removed["attachments"] == []
             assert (await client.get(version_path)).json()["data"]["total"] == 1
+
+    run(check())
+
+
+def test_library_upload_without_labels_stays_available_after_tagging(database_dsn, tmp_path):
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+            label_brand = (await brand_row(client, "charmast"))["id"]
+            using_brand = (await brand_row(client, "veger"))["id"]
+            _, label_model, label_variant = await sample(client, f"{BRANDS}/{label_brand}")
+            upload = await ready_upload(client, database_dsn, tmp_path, "通用说明书.pdf", "application/pdf", pdf_bytes())
+            response = await client.post(FILES, json={"upload_id": upload["id"]}, headers=idempotency())
+            assert response.status_code == 201, response.text
+            record = response.json()["data"]
+            assert record["file"]["owner_brand_id"] is None
+            assert record["file"]["models"] == []
+            assert record["file"]["display_name"] == "通用说明书.pdf"
+            file_id = record["file"]["id"]
+            file_path = f"{FILES}/{file_id}"
+            events = (await client.get("/api/v1/audit-events", params={"object_id": file_id})).json()["data"]["items"]
+            assert [(event["action"], event["brand_id"]) for event in events] == [("file_create", None)]
+
+            etag = (await client.get(file_path)).headers["ETag"]
+            tagged = await client.patch(file_path, json={
+                "owner_brand_id": using_brand, "model_ids": [label_model["id"]],
+            }, headers={"If-Match": etag})
+            assert tagged.status_code == 200, tagged.text
+            assert tagged.json()["data"]["owner_brand_id"] == using_brand
+            assert [model["id"] for model in tagged.json()["data"]["models"]] == [label_model["id"]]
+            matches = await client.get(FILES, params={"owner_brand_id": using_brand, "model_id": label_model["id"]})
+            assert [item["id"] for item in matches.json()["data"]["items"]] == [file_id]
+            for brand, variant_id in ((label_brand, label_variant["id"]), (using_brand, None)):
+                _, batch_path = await create_batch(client, brand, "SHARED-FILE", variant_id)
+                version = (await client.get(f"{file_path}/versions", params={"use_brand_id": brand})).json()["data"]["items"][0]
+                saved = await put_attachments(client, f"{batch_path}/draft/attachments", 1, [
+                    {**attachment(record, "通用说明书"), "grant_id": version["grant_id"]},
+                ])
+                assert saved["attachments"][0]["file_id"] == file_id
 
     run(check())
 

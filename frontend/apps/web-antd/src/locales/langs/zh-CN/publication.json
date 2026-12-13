@@ -67,6 +67,7 @@
     "DOMAIN_NOT_VERIFIED": "固定地址的正式域名或 HTTPS 证书未通过有效核验。",
     "IDENTITY_REQUIRED": "请补齐公开品牌名称、型号、颜色和批次身份。",
     "BASIC_INFO_REQUIRED": "请填写至少一项可展示的真实电池基本资料。",
+    "REQUIRED_FIELD_MISSING": "请填写「{section}」中公开时必填的「{field}」。",
     "LANGUAGES_NOT_APPROVED": "部署配置尚未登记该品牌经甲方确认的首发语言。",
     "LANGUAGE_CONTENT_MISSING": "缺少以下首发语言的资料：{languages}",
     "ATTACHMENT_UNAVAILABLE": "附件「{name}」的版本或授权当前不可用。"

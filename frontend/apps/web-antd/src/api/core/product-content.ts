@@ -1,3 +1,4 @@
+import type { ScanPageLayout } from './brand-page-template';
 import type {
   BatchBasicInfo,
   CatalogBatch,
@@ -8,7 +9,34 @@ import type { BatchAttachment, BatchAttachmentInput } from './files';
 
 import { requestClient } from '#/api/request';
 
-export type FieldKind = 'date' | 'https' | 'text' | 'textarea';
+export type FieldKind = 'date' | 'https' | 'month' | 'text' | 'textarea';
+export type CustomFieldKind =
+  | 'image'
+  | 'list'
+  | 'measurement'
+  | 'table'
+  | FieldKind;
+export const measuredFields = [
+  'approximate_weight',
+  'rated_capacity',
+  'nominal_energy',
+  'rated_voltage',
+] as const;
+export type MeasuredField = (typeof measuredFields)[number];
+export interface MeasurementValue {
+  number: string;
+  unit: string;
+}
+export interface ImageValue {
+  slot_key: string;
+}
+export interface ListValue {
+  items: { id: string; value: string; visible: boolean }[];
+}
+export interface TableValue {
+  columns: { id: string; label: string }[];
+  rows: ContentRow[];
+}
 export interface Labelled {
   en: string;
   key: string;
@@ -35,13 +63,16 @@ export interface ContentValue {
 }
 export interface ContentRow {
   id: string;
+  image_slot_key?: string;
   values: Record<string, string>;
   visible: boolean;
 }
-export interface CustomValue extends ContentValue {
+export interface CustomValue {
   id: string;
-  kind: FieldKind;
+  kind: CustomFieldKind;
   label: string;
+  value: ImageValue | ListValue | MeasurementValue | string | TableValue;
+  visible: boolean;
 }
 export interface ContentSection {
   custom: CustomValue[];
@@ -58,24 +89,65 @@ export interface CustomSection {
 }
 export interface ProductContent {
   basic_hidden: string[];
+  basic_measurements?: Partial<Record<MeasuredField, MeasurementValue>>;
   custom_sections: CustomSection[];
   order: string[];
   removed_sections?: string[];
   sections: Record<string, ContentSection>;
 }
+
+export function hasCustomFieldValue(field: CustomValue) {
+  const { value } = field;
+  if (typeof value === 'string') return !!value.trim();
+  if ('slot_key' in value) return !!value.slot_key;
+  if ('number' in value) return !!(value.number.trim() || value.unit.trim());
+  if ('items' in value) return value.items.length > 0;
+  return value.columns.length > 0 || value.rows.length > 0;
+}
+
+export function contentImageSections(content?: Partial<ProductContent>) {
+  const slots = new Map<string, string>();
+  function register(section: string, fields: CustomValue[]) {
+    for (const { value } of fields) {
+      if (typeof value !== 'string' && 'slot_key' in value) {
+        slots.set(value.slot_key, section);
+      }
+    }
+  }
+  for (const [key, section] of Object.entries(content?.sections ?? {})) {
+    register(key, section.custom ?? []);
+    for (const rows of Object.values(section.groups)) {
+      for (const { image_slot_key: slot } of rows) {
+        if (slot) slots.set(slot, key);
+      }
+    }
+  }
+  for (const section of content?.custom_sections ?? []) {
+    register(section.id, section.fields);
+  }
+  return slots;
+}
+
+export function contentImageSlots(content: ProductContent) {
+  return new Set(contentImageSections(content).keys());
+}
 export interface ContentInput {
   attachments: BatchAttachmentInput[];
   basic_info: BatchBasicInfo;
   content: ProductContent;
+  inherit_current_layout?: boolean;
+  layout?: ScanPageLayout;
   locale: 'en' | 'zh-CN';
 }
 export interface ContentDraft extends ContentInput {
   attachments: BatchAttachment[];
+  inherited_layout?: ScanPageLayout;
   revision_id: string;
   version: number;
 }
 export interface BatchContentDraft extends ContentDraft {
   batch: CatalogBatch;
+  can_adopt_layout?: boolean;
 }
 
 export interface ModelContentDraft extends ContentDraft {
@@ -220,6 +292,9 @@ export const contentApi = {
     const path = batch
       ? `${batchPath(brand, batch)}-preview`
       : `${brandPath(brand)}/product-template-preview`;
-    return requestClient.post<{ html: string }>(path, input, { signal });
+    return requestClient.post<{
+      html: string;
+      inherited_layout?: ScanPageLayout;
+    }>(path, input, { signal });
   },
 };

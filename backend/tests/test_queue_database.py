@@ -10,6 +10,7 @@ from uuid import uuid4
 import psycopg
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
+from psycopg.types.json import Jsonb
 
 from app.migrate import MIGRATIONS, migrate
 from app.worker import HANDLERS, IdempotencyConflict, acquire_worker, enqueue_job, run_one, serve
@@ -102,6 +103,88 @@ class QueueDatabaseTest(unittest.TestCase):
         assert {row[1] for row in workspaces} == {"charmast", "vrurc", "veger", "orfeika", "coowisty", "viyisi"}
         assert all(row[3:] == ("active", 1) for row in workspaces)
         assert next(row[:3] for row in workspaces if row[1] == "veger") == (existing, "veger", "已设置的名称")
+
+    def test_named_scan_templates_migration_preserves_review_history_and_qr_identity(self):
+        migration_name = "0042_named_brand_scan_templates.sql"
+        with tempfile.TemporaryDirectory() as directory:
+            for migration in sorted(MIGRATIONS.glob("*.sql")):
+                if migration.name < migration_name:
+                    Path(directory, migration.name).write_bytes(migration.read_bytes())
+            migrate(self.dsn, Path(directory))
+
+        brand_id, domain_id, host = self.connection.execute("""
+            SELECT b.id, d.id, d.host FROM public.brand_workspaces b
+            JOIN public.brand_domains d ON b.id = d.brand_id WHERE b.code = 'charmast'
+        """).fetchone()
+        editor_id, reviewer_id = [row[0] for row in self.connection.execute("""
+            INSERT INTO public.app_users (username, display_name, role, status)
+            VALUES ('legacy-template-editor', '原模板编辑人', 'editor', 'invited'),
+                   ('legacy-template-approver', '原模板审批人', 'admin', 'invited')
+            RETURNING id
+        """)]
+        approved_layout = {"h1": "迁移前的生效样式"}
+        pending_layout = {"h1": "迁移时仍在审核的样式"}
+        approved_id, decided_at = self.connection.execute("""
+            INSERT INTO public.brand_scan_template_revisions
+                (brand_id, layout, status, participants, submitted_by, decided_by, decided_at, revision_number)
+            VALUES (%s, %s, 'approved', ARRAY[%s], %s, %s, now(), 1) RETURNING id, decided_at
+        """, (brand_id, Jsonb(approved_layout), editor_id, editor_id, reviewer_id)).fetchone()
+        pending_id = self.connection.execute("""
+            INSERT INTO public.brand_scan_template_revisions
+                (brand_id, layout, participants, submitted_by, revision_number,
+                 restored_from_revision_id, restored_by, restored_at)
+            VALUES (%s, %s, ARRAY[%s], %s, 2, %s, %s, now()) RETURNING id
+        """, (brand_id, Jsonb(pending_layout), editor_id, editor_id, approved_id, editor_id)).fetchone()[0]
+        self.connection.execute("""
+            INSERT INTO public.brand_scan_templates
+                (brand_id, draft, draft_editors, version, active_revision_id,
+                 draft_restored_from_revision_id, draft_restored_by, draft_restored_at)
+            VALUES (%s, %s, ARRAY[%s], 9, %s, %s, %s, now())
+        """, (brand_id, Jsonb(pending_layout), editor_id, approved_id, approved_id, editor_id))
+
+        model_id = self.connection.execute("""
+            INSERT INTO public.product_models (brand_id, model_key, brand_model, updated_by)
+            VALUES (%s, 'pre-migration', '迁移前的型号', %s) RETURNING id
+        """, (brand_id, editor_id)).fetchone()[0]
+        path, token = f"/battery-info/m-{model_id.hex}", uuid4().hex
+        url = f"https://{host}{path}?qr={token}"
+        qr_id = self.connection.execute("""
+            INSERT INTO public.model_qr_codes
+                (brand_id, model_id, domain_id, host, path, token, url, created_by, request_key, template_revision_id)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'pre-migration', %s) RETURNING id
+        """, (brand_id, model_id, domain_id, host, path, token, url, editor_id, approved_id)).fetchone()[0]
+        self.connection.execute("""
+            INSERT INTO public.model_qr_pages (qr_id, source_data, source_locale, updated_by, layout)
+            VALUES (%s, '{}'::jsonb, 'en', %s, %s)
+        """, (qr_id, editor_id, Jsonb(approved_layout)))
+
+        assert migration_name in migrate(self.dsn)
+        template_id, active_revision_id = self.connection.execute("""
+            SELECT legacy_template_id, active_revision_id FROM public.brand_scan_templates WHERE brand_id = %s
+        """, (brand_id,)).fetchone()
+        assert active_revision_id == approved_id
+        assert self.connection.execute("""
+            SELECT name, version, draft, draft_editors, draft_restored_from_revision_id, is_default
+            FROM public.named_brand_scan_templates WHERE brand_id = %s ORDER BY is_default
+        """, (brand_id,)).fetchall() == [
+            ("原品牌模板", 9, pending_layout, [editor_id], approved_id, False),
+            ("默认模板", 1, None, [], None, True),
+        ]
+        assert self.connection.execute("""
+            SELECT id, revision_number, layout, effective_at, restored_from_revision_id
+            FROM public.brand_scan_template_revisions WHERE brand_id = %s AND template_id = %s
+            ORDER BY revision_number
+        """, (brand_id, template_id)).fetchall() == [
+            (approved_id, 1, approved_layout, decided_at, None), (pending_id, 2, pending_layout, None, approved_id),
+        ]
+        assert self.connection.execute("""
+            SELECT revision_id, operation, status, activate_on_approval, participants, decided_by
+            FROM public.brand_scan_template_reviews WHERE brand_id = %s AND template_id = %s AND id = %s
+        """, (brand_id, template_id, pending_id)).fetchone() == (pending_id, "content", "pending", True, [editor_id], None)
+        assert self.connection.execute("""
+            SELECT q.url, q.template_revision_id, p.layout FROM public.model_qr_codes q
+            JOIN public.model_qr_pages p ON q.id = p.qr_id WHERE q.id = %s
+        """, (qr_id,)).fetchone() == (url, approved_id, approved_layout)
 
     def test_username_migration_preserves_accounts_sessions_and_audit(self):
         with tempfile.TemporaryDirectory() as directory:

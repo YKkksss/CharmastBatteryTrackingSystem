@@ -1,0 +1,76 @@
+{
+  "title": "批量资料导入导出",
+  "importTab": "导入资料",
+  "exportTab": "导出资料",
+  "runsTab": "任务记录",
+  "datasetLabel": "资料范围",
+  "dataset": {
+    "products": "型号资料",
+    "batches": "批次资料",
+    "full": "完整资料",
+    "links": "固定链接"
+  },
+  "format": "文件格式",
+  "modeLabel": "写入方式",
+  "mode": {
+    "create_drafts": "新建草稿",
+    "update_drafts": "更新草稿"
+  },
+  "importHelp": "按模板填入品牌和各项资料。系统逐行预检查，全部通过后才可确认写入草稿。",
+  "exportHelp": "留空的条件不限范围，导出完成后可在任务记录下载。",
+  "downloadTemplate": "下载空白模板",
+  "downloadExample": "下载示例",
+  "chooseFile": "点击选择或拖入资料文件",
+  "fileHelp": "支持 {extension} 文件，单个文件最大 32 MiB",
+  "badExtension": "请选择 {extension} 文件。",
+  "badFileSize": "请选择非空的资料文件，大小不能超过 32 MiB。",
+  "removeFile": "移除所选文件",
+  "allStatuses": "全部状态",
+  "filter": {
+    "active": "在用",
+    "archived": "归档",
+    "draft": "草稿",
+    "published": "已公开"
+  },
+  "task": "任务",
+  "status": "状态",
+  "progress": "进度",
+  "created": "发起时间",
+  "details": "查看详情",
+  "close": "关闭",
+  "precheck": "开始预检查",
+  "startExport": "创建导出任务",
+  "backToRuns": "返回任务记录",
+  "total": "总行数 {count}",
+  "valid": "可导入 {count}",
+  "duplicates": "重复 {count}",
+  "invalid": "错误 {count}",
+  "processed": "已处理 {count}",
+  "state": {
+    "pending": "排队中",
+    "validating": "预检查中",
+    "ready": "待确认",
+    "invalid": "预检查未通过",
+    "executing": "执行中",
+    "succeeded": "已完成",
+    "failed": "执行失败"
+  },
+  "operation": {
+    "import": "导入",
+    "export": "导出"
+  },
+  "outcome": {
+    "duplicate": "重复",
+    "invalid": "错误"
+  },
+  "readyHelp": "所有记录均通过预检查。确认后将整批写入草稿。",
+  "invalidHelp": "请按错误清单修正原文件并重新预检查。",
+  "confirm": "确认写入草稿",
+  "sheet": "工作表",
+  "row": "行号",
+  "issue": "字段与原因",
+  "downloadFailed": "文件下载失败，请重新加载任务并重试。",
+  "downloadErrors": "下载错误清单",
+  "downloadData": "下载资料",
+  "expires": "有效期至 {time}"
+}

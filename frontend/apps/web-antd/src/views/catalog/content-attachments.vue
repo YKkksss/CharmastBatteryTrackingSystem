@@ -29,20 +29,23 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { attachmentContentUrl, libraryApi } from '#/api/core/files';
+import { attachmentContentUrl } from '#/api/core/files';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import UploadDialog from '#/views/files/upload-dialog.vue';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
 import ExternalAttachmentDialog from './external-attachment-dialog.vue';
-import { useCatalogLoad } from './catalog-state';
-import { belongsToContentRole } from './content-attachment-role';
+import {
+  attachmentFromLibrary,
+  belongsToContentRole,
+} from './content-attachment-role';
 
 const props = defineProps<{
   brandId: string;
-  brandName: string;
+  contentOnly?: boolean;
   disabled: boolean;
+  excludedSlots?: ReadonlySet<string>;
   role: ContentAttachmentRole;
 }>();
 const attachments = defineModel<BatchAttachment[]>({ required: true });
@@ -54,12 +57,12 @@ const addingExternal = ref(false);
 const pickerVersion = ref(0);
 const error = ref('');
 const replacing = ref<string>();
-const categories = useCatalogLoad(
-  computed(() => (uploading.value ? props.brandId : undefined)),
-  (_brand, signal) => libraryApi.categories(signal),
-);
 const items = computed(() =>
-  attachments.value.filter((item) => belongsToContentRole(item, props.role)),
+  attachments.value.filter(
+    (item) =>
+      !props.excludedSlots?.has(item.slot_key) &&
+      belongsToContentRole(item, props.role),
+  ),
 );
 
 function openPicker(slot?: string) {
@@ -91,22 +94,7 @@ function select(file: LibraryFile, version: AuthorizedFileVersion) {
     error.value = $t('content-editor.fileLimit');
     return;
   }
-  const item: BatchAttachment = {
-    available: true,
-    role: props.role,
-    category_name: file.category_name,
-    description: previous?.description ?? '',
-    display_name: previous?.display_name ?? file.display_name,
-    file_id: file.id,
-    file_version_id: version.id,
-    grant_id: version.grant_id,
-    media_type: version.media_type,
-    original_filename: version.original_filename,
-    slot_key: previous?.slot_key ?? crypto.randomUUID(),
-    version_label: version.version_label,
-    version_no: version.version_no,
-    visible: previous?.visible ?? true,
-  };
+  const item = attachmentFromLibrary(file, version, props.role, previous);
   attachments.value = previous
     ? attachments.value.map((entry) =>
         entry.slot_key === previous.slot_key ? item : entry,
@@ -192,6 +180,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           </Space>
           <Space v-if="!disabled" wrap>
             <Button
+              v-if="!contentOnly"
               size="small"
               :aria-label="$t('content-editor.moveUp')"
               :title="$t('content-editor.moveUp')"
@@ -201,6 +190,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
                 ><ArrowUp aria-hidden="true" class="size-4" /></template
             ></Button>
             <Button
+              v-if="!contentOnly"
               size="small"
               :aria-label="$t('content-editor.moveDown')"
               :title="$t('content-editor.moveDown')"
@@ -243,9 +233,9 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           <FormItem :label="$t('attachments.description')">
             <Input v-model:value="item.description" :maxlength="500" />
           </FormItem>
-          <Checkbox v-model:checked="item.visible">{{
-            $t('content-editor.visible')
-          }}</Checkbox>
+          <Checkbox v-if="!contentOnly" v-model:checked="item.visible">
+            {{ $t('content-editor.visible') }}
+          </Checkbox>
         </Form>
       </div>
     </div>
@@ -289,9 +279,6 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
     v-if="allows('file.upload')"
     v-model:open="uploading"
     :z-index="1160"
-    :brands="[{ label: brandName, value: brandId }]"
-    :categories="categories.data.value?.items ?? []"
-    :initial-brand="brandId"
     :image-only="role === 'product_image' || role === 'symbol'"
     @saved="
       pickerVersion++;

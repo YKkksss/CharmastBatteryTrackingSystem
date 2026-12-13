@@ -25,13 +25,10 @@ interface ReuseCandidate {
 }
 
 export interface UploadItem {
-  brand?: string;
-  category?: string;
   distinct: boolean;
   error: string;
   id: string;
   mediaType: string;
-  modelIds?: string[];
   name: string;
   progress: number;
   replay?: { key: string; payload: string };
@@ -53,9 +50,9 @@ export interface UploadItem {
 }
 
 export interface UploadRequest {
-  brand: string;
-  category: string;
+  brand?: string;
   item: UploadItem;
+  modelIds?: string[];
   targetFileId?: string;
 }
 
@@ -70,7 +67,7 @@ export function createUploadItem(source: File): UploadItem | undefined {
     error: '',
     id: crypto.randomUUID(),
     mediaType,
-    name: (source.name.replace(/\.[^.]+$/, '') || source.name).slice(0, 160),
+    name: source.name.trim().slice(0, 160),
     progress: 0,
     reuseOptions: [],
     reused: false,
@@ -169,7 +166,7 @@ function recordFailure(item: UploadItem, error: unknown) {
 }
 
 async function uploadAndSave(
-  { brand, category, item, targetFileId }: UploadRequest,
+  { brand, item, modelIds, targetFileId }: UploadRequest,
   signal: AbortSignal,
 ) {
   item.error = '';
@@ -178,13 +175,12 @@ async function uploadAndSave(
     if (!session || signal.aborted) return false;
     item.stage = 'saving';
     const payload = {
-      category_id: category,
       display_name: item.name.trim(),
       duplicate_action: item.distinct
         ? ('create_distinct' as const)
         : ('return_existing' as const),
       owner_brand_id: brand,
-      model_ids: item.modelIds?.length ? item.modelIds : undefined,
+      model_ids: modelIds?.length ? modelIds : undefined,
       reuse_file_version_id: item.distinct ? undefined : item.reuseVersion,
       upload_id: session.id,
       version_label: item.version.trim() || undefined,

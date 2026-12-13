@@ -6,24 +6,20 @@ import type { ModelQr } from '#/api/core/model-qr';
 import { computed, ref, useTemplateRef, watch } from 'vue';
 
 import { Download, Eye, Plus, RotateCw, SquarePen, Trash2 } from '@vben/icons';
-import {
-  Alert,
-  Button,
-  Popconfirm,
-  Table,
-  Tag,
-} from 'ant-design-vue';
+
+import { Alert, Button, Popconfirm, Table, Tag } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
-import CatalogPagination from './catalog-pagination.vue';
 import { useCatalogEditor } from './catalog-editor-state';
+import CatalogPagination from './catalog-pagination.vue';
 import { displayTime, useCatalogLoad } from './catalog-state';
 import ModelQrEditor from './model-qr-editor.vue';
 import ModelQrPreview from './model-qr-preview.vue';
+import ModelQrWithdrawal from './model-qr-withdrawal.vue';
 import { useModelQrExport } from './use-model-qr-export';
 
 const props = defineProps<{
@@ -40,7 +36,8 @@ const canCreate = computed(() => props.canEdit && allows('model.qr.create'));
 const canEditPage = computed(() => props.canEdit && allows('model.qr.edit'));
 const canSubmit = computed(() => props.canEdit && allows('model.qr.submit'));
 const canOpenEditor = computed(
-  () => canEditPage.value || canSubmit.value || (props.canEdit && isAdmin.value),
+  () =>
+    canEditPage.value || canSubmit.value || (props.canEdit && isAdmin.value),
 );
 const editor = useTemplateRef('editor');
 const preview = useTemplateRef('preview');
@@ -57,12 +54,16 @@ const {
 } = useCatalogLoad(listKey, ([brand, model, current, size], signal) =>
   modelQrApi.list(brand, model, current, size, signal),
 );
-const { error, idempotencyKey, persist, reset, saving } =
-  useCatalogEditor();
+const { error, idempotencyKey, persist, reset, saving } = useCatalogEditor();
 const canExport = computed(() => allows('qr.export.bulk'));
-const { clearSelection, rowSelection } = usePageRowSelection(() => data.value?.items);
-const { exportSelected, exporting, exportError } = useModelQrExport();
-const selectedIds = computed(() => (rowSelection.value.selectedRowKeys ?? []).map(String));
+const { clearSelection, rowSelection } = usePageRowSelection(
+  () => data.value?.items,
+);
+const { exportSelected, exporting, exportError, exportRunId } =
+  useModelQrExport();
+const selectedIds = computed(() =>
+  (rowSelection.value.selectedRowKeys ?? []).map(String),
+);
 const columns = computed<TableColumnsType<ModelQr>>(() => [
   { title: $t('model-qr.qr'), key: 'qr', width: 82 },
   { title: $t('model-qr.address'), key: 'url' },
@@ -111,7 +112,13 @@ async function exportRows() {
 }
 
 async function removeRow(qr: ModelQr) {
-  if (!props.canEdit || !isAdmin.value || qr.status === 'publishing' || qr.review_status === 'pending') return;
+  if (
+    !props.canEdit ||
+    !isAdmin.value ||
+    qr.status === 'publishing' ||
+    qr.review_status === 'pending'
+  )
+    return;
   await persist(
     () => modelQrApi.remove(props.brandId, props.modelId, qr),
     () => {
@@ -150,7 +157,21 @@ function paginate(current: number, size: number) {
 
 <template>
   <section class="overflow-hidden rounded-lg border border-border bg-card">
-    <header class="flex justify-end gap-2 p-3">
+    <header class="flex flex-wrap justify-end gap-2 p-3">
+      <Button
+        v-if="canExport && exportRunId"
+        :href="
+          $router.resolve({
+            name: 'CatalogQrExport',
+            params: { jobId: exportRunId },
+            query: { brand: brandCode, from: 'models' },
+          }).href
+        "
+        rel="noopener"
+        target="_blank"
+      >
+        {{ $t('qr.viewRun') }}
+      </Button>
       <Button
         v-if="canExport && selectedIds.length"
         :loading="exporting"
@@ -211,17 +232,27 @@ function paginate(current: number, size: number) {
         >
           {{
             $t(
-              record.review_status === 'pending'
-                ? 'model-qr.pendingReview'
-                : record.review_status === 'returned'
-                  ? 'model-qr.returned'
-                  : record.status === 'published' && record.unpublished_changes
-                    ? 'model-qr.hasChanges'
-                    : 'model-qr.status.' + record.status,
+              record.withdrawal_review_status === 'pending'
+                ? 'model-qr.withdrawalPending'
+                : record.withdrawal_job_status === 'failed'
+                  ? 'model-qr.withdrawalFailed'
+                  : ['queued', 'running'].includes(record.withdrawal_job_status)
+                    ? 'model-qr.withdrawing'
+                    : record.review_status === 'pending'
+                      ? 'model-qr.pendingReview'
+                      : record.review_status === 'returned'
+                        ? 'model-qr.returned'
+                        : record.status === 'published' &&
+                            record.unpublished_changes
+                          ? 'model-qr.hasChanges'
+                          : `model-qr.status.${record.status}`,
             )
           }}
         </Tag>
-        <time v-else-if="column.key === 'created_at'" :datetime="record.created_at">
+        <time
+          v-else-if="column.key === 'created_at'"
+          :datetime="record.created_at"
+        >
           {{ displayTime(record.created_at) }}
         </time>
         <div
@@ -247,17 +278,35 @@ function paginate(current: number, size: number) {
             <template #icon><SquarePen class="size-4" /></template>
             {{ $t('model-qr.edit') }}
           </Button>
+          <ModelQrWithdrawal
+            v-if="record.withdrawal_can_request"
+            :brand-id="brandId"
+            :model-id="modelId"
+            :qr="record as ModelQr"
+            :disabled="saving"
+            compact
+            @requested="reload"
+            @refresh="reload"
+          />
           <Popconfirm
-            v-if="canEdit && isAdmin"
+            v-else-if="canEdit && isAdmin && !record.withdrawal_required"
             :title="$t('model-qr.deleteConfirm')"
-            :disabled="saving || record.status === 'publishing' || record.review_status === 'pending'"
+            :disabled="
+              saving ||
+              record.status === 'publishing' ||
+              record.review_status === 'pending'
+            "
             @confirm="removeRow(record as ModelQr)"
           >
             <Button
               type="link"
               size="small"
               class="!p-0"
-              :disabled="saving || record.status === 'publishing' || record.review_status === 'pending'"
+              :disabled="
+                saving ||
+                record.status === 'publishing' ||
+                record.review_status === 'pending'
+              "
               danger
             >
               <template #icon><Trash2 class="size-4" /></template>

@@ -13,6 +13,7 @@ import { displayTime } from './catalog-state';
 
 defineProps<{
   brandName: string;
+  contentOnly?: boolean;
   identityDisabled: boolean;
   visibilityDisabled: boolean;
   model: CatalogModel;
@@ -63,6 +64,7 @@ function changeVisibility(key: string, visible: boolean) {
           @update:value="names = { ...names, [field.key]: $event }"
         />
         <Checkbox
+          v-if="!contentOnly"
           :disabled="visibilityDisabled"
           :aria-label="
             $t('content-editor.fieldVisibility', { field: $t(field.label) })
@@ -77,6 +79,7 @@ function changeVisibility(key: string, visible: boolean) {
       <FormItem :label="$t('catalog.brand')">
         <ReadonlyValue :label="$t('catalog.brand')" :value="brandName" />
         <Checkbox
+          v-if="!contentOnly"
           :disabled="visibilityDisabled"
           :aria-label="
             $t('content-editor.fieldVisibility', { field: $t('catalog.brand') })

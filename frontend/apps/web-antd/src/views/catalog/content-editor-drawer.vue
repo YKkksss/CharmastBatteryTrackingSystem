@@ -1,5 +1,14 @@
 <script lang="ts" setup>
+import type {
+  ScanPageLayout,
+  ScanPageTitles,
+} from '#/api/core/brand-page-template';
 import type { BatchAttachment } from '#/api/core/files';
+import type {
+  MissingScanField,
+  ModelQrContentInput,
+  ModelQrImportPreview,
+} from '#/api/core/model-qr';
 import type {
   BatchContentDraft,
   ContentInput,
@@ -46,6 +55,7 @@ import { useElementSize } from '@vueuse/core';
 import {
   Alert,
   Button,
+  Checkbox,
   Form,
   FormItem,
   Input,
@@ -53,6 +63,8 @@ import {
   Select,
   Skeleton,
   Space,
+  TabPane,
+  Tabs,
   Tag,
   theme,
   Tooltip,
@@ -60,7 +72,11 @@ import {
 
 import { getBrandOptionApi } from '#/api/core/brands';
 import { modelQrApi } from '#/api/core/model-qr';
-import { contentApi } from '#/api/core/product-content';
+import {
+  contentApi,
+  contentImageSlots,
+  hasCustomFieldValue,
+} from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
@@ -76,6 +92,16 @@ import {
 import { contentLanguageOptions } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
 import ModelIdentificationFields from './model-identification-fields.vue';
+import {
+  effectiveQrLayout,
+  mergeBatchLayout,
+  updateBatchLayout,
+  updateQrLayout,
+} from './qr-page-arrangement';
+import ScanContentExchange from './scan-content-exchange.vue';
+import ScanPageLayoutFields from './scan-page-layout-fields.vue';
+import { scanPageSections } from './scan-page-layout-options';
+import ScanPageTitleFields from './scan-page-title-fields.vue';
 
 interface TargetBrand {
   brandCode: string;
@@ -103,6 +129,13 @@ const { locale } = useI18n();
 const { token } = theme.useToken();
 const target = shallowRef<Target>();
 const selectedSection = ref('basic');
+const qrTab = ref('content');
+const pageLayout = ref<ScanPageLayout>({});
+const qrTitles = ref<ScanPageTitles>({});
+const inheritedLayout = ref<ScanPageLayout>({});
+const previewInheritedLayout = ref<ScanPageLayout>();
+const canAdoptLayout = ref(false);
+const adoptLayout = ref(false);
 const templateName = ref('');
 const templateDescription = ref('');
 const templateFieldsId = useId();
@@ -123,6 +156,7 @@ const previewError = ref('');
 const previewLoading = ref(false);
 const previewRefresh = ref(0);
 const previewContainer = useTemplateRef('previewContainer');
+const workspace = useTemplateRef('workspace');
 const frame = useTemplateRef('frame');
 const { width, height } = useElementSize(previewContainer);
 const viewport = computed(() => (mode.value === 'mobile' ? 390 : 1440));
@@ -175,11 +209,55 @@ const resources = useCatalogLoad(target, async (record, signal) => {
   };
 });
 const layout = computed(() => resources.data.value?.layout);
-const payload = computed<ContentInput | undefined>(() => {
+const hasLayoutTab = computed(() => target.value?.mode !== 'template');
+const currentInheritedLayout = computed(() =>
+  adoptLayout.value
+    ? (previewInheritedLayout.value ?? inheritedLayout.value)
+    : inheritedLayout.value,
+);
+const layoutSections = computed(() =>
+  scanPageSections(
+    layout.value,
+    locale.value,
+    form.value,
+    target.value?.mode === 'qr' ? 'qr' : undefined,
+  ),
+);
+const currentPageLayout = computed(() => {
+  if (!form.value) return {};
+  if (target.value?.mode === 'batch') {
+    return effectiveQrLayout(
+      form.value,
+      mergeBatchLayout(currentInheritedLayout.value, pageLayout.value),
+      true,
+    );
+  }
+  return effectiveQrLayout(form.value, pageLayout.value);
+});
+const titleOverrides = computed<ScanPageTitles>({
+  get: () =>
+    target.value?.mode === 'qr' ? qrTitles.value : pickTitles(pageLayout.value),
+  set: (next) => {
+    if (target.value?.mode === 'qr') qrTitles.value = next;
+    else
+      pageLayout.value = {
+        ...pageLayout.value,
+        h1: next.h1,
+        title: next.title,
+      };
+  },
+});
+const payload = computed<ModelQrContentInput | undefined>(() => {
   if (!form.value) return undefined;
   const { attachments, ...data } = form.value;
   return {
     ...data,
+    ...(hasLayoutTab.value && { layout: pageLayout.value }),
+    ...(target.value?.mode === 'qr' && { title_overrides: qrTitles.value }),
+    ...(target.value?.mode === 'batch' &&
+      adoptLayout.value && {
+        inherit_current_layout: true,
+      }),
     attachments: attachments.map(
       ({
         description,
@@ -263,6 +341,9 @@ const editorDisabled = computed(() =>
 const contentDisabled = computed(
   () => editorDisabled.value || !canEditContent.value,
 );
+const qrActionsBlocked = computed(
+  () => changed.value || saving.value || stale.value || resources.loading.value,
+);
 const previewModelIdentity = computed<ModelNames | undefined>(() => {
   const initial = initialModelIdentity.value;
   const edited = modelIdentityChange.value;
@@ -326,6 +407,7 @@ const nav = computed(() => {
   return entries;
 });
 const sectionMoveActions = computed(() => {
+  if (target.value?.mode === 'qr') return [];
   const order = form.value?.content.order ?? [];
   const index = order.indexOf(selectedSection.value);
   return [
@@ -401,6 +483,9 @@ function completeContent(
   return {
     sections,
     custom_sections: custom,
+    ...(loaded?.basic_measurements && {
+      basic_measurements: loaded.basic_measurements,
+    }),
     basic_hidden: loaded?.basic_hidden ?? [],
     removed_sections: [...removed],
     order: [
@@ -420,6 +505,7 @@ watch(resources.data, (value) => {
   const loaded = value.loaded;
   const draft = loaded?.draft;
   version.value = draft?.version ?? 0;
+  if (loaded) loadPageLayout(loaded.draft);
   batch.value = loaded?.mode === 'batch' ? loaded.draft.batch : undefined;
   if (loaded?.mode === 'model') {
     loadModelContent(loaded.draft);
@@ -457,7 +543,7 @@ watch(
     previewError.value = '';
     const timer = setTimeout(async () => {
       try {
-        let result: { html: string };
+        let result: { html: string; inherited_layout?: ScanPageLayout };
         if (record.mode === 'qr') {
           result = props.qrReviewPending
             ? await modelQrApi.savedPreview(
@@ -495,6 +581,7 @@ watch(
         }
         if (!controller.signal.aborted) {
           scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
+          previewInheritedLayout.value = result.inherited_layout;
           html.value = result.html;
         }
       } catch (reason) {
@@ -546,6 +633,13 @@ function clear() {
   hasSavedModelContent.value = false;
   template.value = undefined;
   form.value = undefined;
+  qrTab.value = 'content';
+  pageLayout.value = {};
+  qrTitles.value = {};
+  inheritedLayout.value = {};
+  previewInheritedLayout.value = undefined;
+  canAdoptLayout.value = false;
+  adoptLayout.value = false;
   version.value = 0;
   baseline.value = '';
   html.value = '';
@@ -586,6 +680,38 @@ function loadModelContent(draft: ModelContentDraft) {
   modelNames.value = { brand_model, factory_model };
   initialModelIdentity.value = { brand_model, factory_model, version };
   hasSavedModelContent.value = draft.has_saved_content;
+}
+
+function pickTitles(layout?: ScanPageLayout): ScanPageTitles {
+  return { h1: layout?.h1, title: layout?.title };
+}
+
+function loadPageLayout(draft: {
+  can_adopt_layout?: boolean;
+  inherited_layout?: ScanPageLayout;
+  layout?: ScanPageLayout;
+  title_overrides?: ScanPageTitles;
+}) {
+  pageLayout.value = draft.layout ?? {};
+  qrTitles.value = draft.title_overrides ?? pickTitles(draft.layout);
+  inheritedLayout.value = draft.inherited_layout ?? {};
+  previewInheritedLayout.value = undefined;
+  canAdoptLayout.value = draft.can_adopt_layout ?? false;
+  adoptLayout.value = false;
+}
+
+function updatePageLayout(next: ScanPageLayout) {
+  if (!form.value || contentDisabled.value) return;
+  if (target.value?.mode === 'qr') {
+    pageLayout.value = updateQrLayout(form.value, pageLayout.value, next);
+  } else if (target.value?.mode === 'batch') {
+    pageLayout.value = updateBatchLayout(
+      form.value,
+      currentInheritedLayout.value,
+      pageLayout.value,
+      next,
+    );
+  }
 }
 
 function moveSection(offset: number, event: MouseEvent) {
@@ -654,18 +780,35 @@ function confirmSectionRemoval(key: string) {
       if (current?.content !== content || contentDisabled.value) return;
       const position = content.order.indexOf(key);
       if (position === -1) return;
+      const previousImageSlots = contentImageSlots(content);
       if (layout.value?.sections.some((item) => item.key === key)) {
         content.removed_sections = [...(content.removed_sections ?? []), key];
         delete content.sections[key];
         if (role) {
           current.attachments = current.attachments.filter(
-            (item) => !belongsToContentRole(item, role),
+            (item) =>
+              previousImageSlots.has(item.slot_key) ||
+              !belongsToContentRole(item, role),
           );
         }
       } else {
         content.custom_sections = content.custom_sections.filter(
           (item) => item.id !== key,
         );
+      }
+      const remainingImageSlots = contentImageSlots(content);
+      current.attachments = current.attachments.filter(
+        (item) =>
+          !previousImageSlots.has(item.slot_key) ||
+          remainingImageSlots.has(item.slot_key),
+      );
+      if (pageLayout.value.required_fields?.[key]) {
+        const requiredFields = { ...pageLayout.value.required_fields };
+        delete requiredFields[key];
+        pageLayout.value = {
+          ...pageLayout.value,
+          required_fields: requiredFields,
+        };
       }
       content.order.splice(position, 1);
       if (
@@ -688,6 +831,69 @@ async function loadLatest(force = false) {
   if (force || !changed.value || (await confirmDiscard())) resources.reload();
 }
 
+async function focusRequiredField(field: MissingScanField) {
+  qrTab.value = 'content';
+  const summarySources: Record<string, [string, string]> = {
+    battery_category: ['basic', 'battery_category'],
+    chemistry: ['basic', 'chemistry'],
+    manufacturer_name: ['manufacturer', 'name'],
+    model: ['basic', 'model'],
+    product_name: ['basic', 'product_name'],
+  };
+  const source =
+    field.section === 'summary' ? summarySources[field.key] : undefined;
+  selectedSection.value =
+    source?.[0] ??
+    (field.section === 'specifications' &&
+    [
+      'approximate_weight',
+      'rated_capacity',
+      'nominal_energy',
+      'rated_voltage',
+    ].includes(field.key)
+      ? 'basic'
+      : field.section);
+  await nextTick();
+  const input = workspace.value?.querySelector<HTMLElement>(
+    `[data-content-field="${CSS.escape(source?.[1] ?? field.key)}"]`,
+  );
+  input?.scrollIntoView({ block: 'center' });
+  (
+    input?.querySelector<HTMLElement>(
+      'input:not([disabled]), textarea:not([disabled]), button:not([disabled])',
+    ) ?? input
+  )?.focus({ preventScroll: true });
+}
+
+function describeRequiredField(field: MissingScanField) {
+  const section = layoutSections.value.find(({ key }) => key === field.section);
+  const item = [
+    ...(section?.fields ?? []),
+    ...(section?.summaryIdentity ?? []),
+    ...(section?.summaryMetadata ?? []),
+  ].find(({ key }) => key === field.key);
+  return `${section?.label || field.section_label} / ${item?.label || field.label}`;
+}
+
+function applyImportedContent(draft: ModelQrImportPreview) {
+  if (target.value?.mode !== 'qr' || !layout.value || contentDisabled.value)
+    return;
+  form.value = {
+    attachments: draft.attachments,
+    basic_info: draft.basic_info,
+    content: completeContent(layout.value, draft.content),
+    locale: draft.locale,
+  };
+  pageLayout.value = draft.layout ?? {};
+  qrTitles.value = draft.title_overrides ?? pickTitles(draft.layout);
+  qrTab.value = 'content';
+  selectedSection.value = nav.value.some(
+    ({ key }) => key === selectedSection.value,
+  )
+    ? selectedSection.value
+    : 'summary';
+}
+
 async function save() {
   const record = target.value;
   const input = payload.value;
@@ -707,7 +913,7 @@ async function save() {
     [
       ...Object.values(input.content.sections).flatMap((item) => item.custom),
       ...input.content.custom_sections.flatMap((item) => item.fields),
-    ].some((item) => item.value.trim() && !item.label.trim())
+    ].some((item) => hasCustomFieldValue(item) && !item.label.trim())
   ) {
     error.value = $t('content-editor.requiredSection');
     return;
@@ -723,6 +929,7 @@ async function save() {
           input,
         );
         version.value = result.version;
+        loadPageLayout(result);
       } else if (record.mode === 'batch') {
         const result = await contentApi.saveBatch(
           record.brandId,
@@ -732,6 +939,7 @@ async function save() {
         );
         version.value = result.version;
         batch.value = result.batch;
+        loadPageLayout(result);
       } else if (record.mode === 'model') {
         const result = await contentApi.saveModel(
           record.brandId,
@@ -747,6 +955,7 @@ async function save() {
         );
         version.value = result.version;
         loadModelContent(result);
+        loadPageLayout(result);
       } else {
         const templateInput = {
           ...input,
@@ -794,6 +1003,8 @@ defineExpose({
   clear,
   close: closeWithoutDiscard,
   confirmDiscard,
+  describeRequiredField,
+  focusRequiredField,
   open,
   reload: loadLatest,
   updateModel,
@@ -815,6 +1026,7 @@ defineExpose({
             contentClass: '!overflow-hidden !p-0',
             zIndex: 1000,
             confirmText: $t('catalog.saveDraft'),
+            showCancelButton: target?.mode !== 'qr',
             showConfirmButton: !editorDisabled && !!form,
             submitting: saving,
             title: $t(
@@ -841,6 +1053,7 @@ defineExpose({
     <Skeleton v-else-if="!form || !layout || !target" class="p-6" active />
     <div
       v-else
+      ref="workspace"
       class="content-workspace h-full min-h-0"
       :class="{ 'rounded-lg border border-border': embedded }"
     >
@@ -865,6 +1078,16 @@ defineExpose({
             <Tag v-if="changed" color="orange">{{
               $t('content-editor.unsaved')
             }}</Tag>
+            <ScanContentExchange
+              v-if="target.mode === 'qr'"
+              :key="target.id"
+              :brand-id="target.brandId"
+              :model-id="target.modelId"
+              :qr-id="target.id"
+              :changed="changed"
+              :import-disabled="contentDisabled"
+              @imported="applyImportedContent"
+            />
           </div>
           <slot
             v-if="target.mode === 'model'"
@@ -873,9 +1096,8 @@ defineExpose({
           ></slot>
           <slot
             v-if="target.mode === 'qr'"
-            name="qr-actions"
+            name="qr-details"
             :version="version"
-            :blocked="changed || saving || stale || resources.loading.value"
           ></slot>
           <Form
             v-if="target.mode === 'template'"
@@ -947,132 +1169,188 @@ defineExpose({
             ></template
           >
         </Alert>
-        <div class="content-fields-layout grid items-start gap-4 p-5">
-          <nav
-            class="content-navigation grid gap-1"
-            :aria-label="$t('content-editor.sectionNavigation')"
+        <component
+          :is="hasLayoutTab ? Tabs : 'div'"
+          v-bind="hasLayoutTab ? { activeKey: qrTab } : {}"
+          :class="{ 'qr-editor-tabs': hasLayoutTab }"
+          @update:active-key="qrTab = String($event)"
+        >
+          <component
+            :is="hasLayoutTab ? TabPane : 'div'"
+            key="content"
+            v-bind="hasLayoutTab ? { tab: $t('content-editor.qrContent') } : {}"
           >
             <div
-              v-for="item in nav"
-              :key="item.key"
-              class="content-navigation-item relative min-w-0 max-w-full rounded-md"
-              :class="{
-                'content-navigation-item-sortable':
-                  item.number &&
-                  selectedSection === item.key &&
-                  !contentDisabled,
-                'bg-primary/10': selectedSection === item.key,
-                'hover:bg-muted': selectedSection !== item.key,
-              }"
+              class="content-fields-layout grid items-start gap-4"
+              :class="hasLayoutTab ? 'pb-5' : 'p-5'"
             >
-              <button
-                type="button"
-                :aria-current="
-                  selectedSection === item.key ? 'true' : undefined
-                "
-                class="content-navigation-label flex w-full items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
-                :class="{
-                  'font-semibold text-primary': selectedSection === item.key,
-                }"
-                @click="selectedSection = item.key"
+              <nav
+                class="content-navigation grid gap-1"
+                :aria-label="$t('content-editor.sectionNavigation')"
               >
-                <span v-if="item.number" class="w-5 shrink-0 tabular-nums">{{
-                  item.number
-                }}</span>
-                <span class="min-w-0 break-words">
-                  {{ item.label }}
-                  <span
-                    v-if="item.visible === false"
-                    class="ml-1 text-xs text-muted-foreground"
-                    >{{ $t('content-editor.hidden') }}</span
-                  >
-                </span>
-              </button>
-              <div
-                v-if="
-                  selectedSection === item.key &&
-                  item.number &&
-                  !contentDisabled
-                "
-                class="absolute end-1.5 top-1/2 flex -translate-y-1/2 gap-0.5"
-              >
-                <Tooltip
-                  v-for="action in sectionMoveActions"
-                  :key="action.offset"
-                  :title="action.label"
-                  :trigger="['hover', 'focus']"
+                <div
+                  v-for="item in nav"
+                  :key="item.key"
+                  class="content-navigation-item relative min-w-0 max-w-full rounded-md"
+                  :class="{
+                    'content-navigation-item-sortable':
+                      target.mode !== 'qr' &&
+                      item.number &&
+                      selectedSection === item.key &&
+                      !contentDisabled,
+                    'content-navigation-item-removable':
+                      target.mode === 'qr' &&
+                      item.number &&
+                      selectedSection === item.key &&
+                      !contentDisabled,
+                    'bg-primary/10': selectedSection === item.key,
+                    'hover:bg-muted': selectedSection !== item.key,
+                  }"
                 >
                   <button
                     type="button"
-                    :aria-label="action.label"
-                    :aria-disabled="action.disabled || undefined"
-                    class="inline-flex size-6 items-center justify-center rounded text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                    :class="
-                      action.disabled
-                        ? 'cursor-not-allowed opacity-45'
-                        : 'hover:bg-primary/15'
+                    :aria-current="
+                      selectedSection === item.key ? 'true' : undefined
                     "
-                    @click="moveSection(action.offset, $event)"
+                    class="content-navigation-label flex w-full items-baseline gap-2 rounded-md px-3 py-2 text-left text-sm"
+                    :class="{
+                      'font-semibold text-primary':
+                        selectedSection === item.key,
+                    }"
+                    @click="selectedSection = item.key"
                   >
-                    <component
-                      :is="action.icon"
-                      aria-hidden="true"
-                      class="size-4"
-                    />
+                    <span
+                      v-if="item.number"
+                      class="w-5 shrink-0 tabular-nums"
+                      >{{ item.number }}</span
+                    >
+                    <span class="min-w-0 break-words">
+                      {{ item.label }}
+                      <span
+                        v-if="item.visible === false"
+                        class="ml-1 text-xs text-muted-foreground"
+                        >{{ $t('content-editor.hidden') }}</span
+                      >
+                    </span>
                   </button>
-                </Tooltip>
-                <Tooltip
-                  :title="$t('content-editor.removeSection')"
-                  :trigger="['hover', 'focus']"
+                  <div
+                    v-if="
+                      selectedSection === item.key &&
+                      item.number &&
+                      !contentDisabled
+                    "
+                    class="absolute end-1.5 top-1/2 flex -translate-y-1/2 gap-0.5"
+                  >
+                    <Tooltip
+                      v-for="action in sectionMoveActions"
+                      :key="action.offset"
+                      :title="action.label"
+                      :trigger="['hover', 'focus']"
+                    >
+                      <button
+                        type="button"
+                        :aria-label="action.label"
+                        :aria-disabled="action.disabled || undefined"
+                        class="inline-flex size-6 items-center justify-center rounded text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                        :class="
+                          action.disabled
+                            ? 'cursor-not-allowed opacity-45'
+                            : 'hover:bg-primary/15'
+                        "
+                        @click="moveSection(action.offset, $event)"
+                      >
+                        <component
+                          :is="action.icon"
+                          aria-hidden="true"
+                          class="size-4"
+                        />
+                      </button>
+                    </Tooltip>
+                    <Tooltip
+                      :title="$t('content-editor.removeSection')"
+                      :trigger="['hover', 'focus']"
+                    >
+                      <button
+                        type="button"
+                        :aria-label="$t('content-editor.removeSection')"
+                        class="inline-flex size-6 items-center justify-center rounded text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive"
+                        @click="confirmSectionRemoval(item.key)"
+                      >
+                        <SquareMinus aria-hidden="true" class="size-4" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                </div>
+                <Button
+                  v-if="!contentDisabled"
+                  size="small"
+                  class="mt-2"
+                  :disabled="form.content.custom_sections.length >= 20"
+                  @click="addSection"
+                  ><template #icon
+                    ><Plus aria-hidden="true" class="size-4" /></template
+                  >{{ $t('content-editor.addSection') }}</Button
                 >
-                  <button
-                    type="button"
-                    :aria-label="$t('content-editor.removeSection')"
-                    class="inline-flex size-6 items-center justify-center rounded text-destructive hover:bg-destructive/10 focus-visible:outline-2 focus-visible:outline-destructive"
-                    @click="confirmSectionRemoval(item.key)"
-                  >
-                    <SquareMinus aria-hidden="true" class="size-4" />
-                  </button>
-                </Tooltip>
+              </nav>
+              <div class="min-w-0 space-y-3">
+                <ModelIdentificationFields
+                  v-if="model && modelNames && selectedSection === 'basic'"
+                  v-model:names="modelNames"
+                  v-model:hidden="form.content.basic_hidden"
+                  :brand-name="
+                    resources.data.value?.publicBrandName ?? target.brandCode
+                  "
+                  :identity-disabled="editorDisabled || !canEditIdentity"
+                  :visibility-disabled="contentDisabled"
+                  :model="model"
+                />
+                <ContentSectionForm
+                  v-model="form.content"
+                  v-model:attachments="form.attachments"
+                  :active="selectedSection"
+                  :basic="form.basic_info"
+                  :brand-id="target.brandId"
+                  :content-only="target.mode === 'qr'"
+                  :disabled="contentDisabled"
+                  :attachments-disabled="contentDisabled || !canEditAttachments"
+                  :identity="editorIdentity"
+                  :layout="layout"
+                />
               </div>
             </div>
-            <Button
-              v-if="!contentDisabled"
-              size="small"
-              class="mt-2"
-              :disabled="form.content.custom_sections.length >= 20"
-              @click="addSection"
-              ><template #icon
-                ><Plus aria-hidden="true" class="size-4" /></template
-              >{{ $t('content-editor.addSection') }}</Button
-            >
-          </nav>
-          <div class="min-w-0 space-y-3">
-            <ModelIdentificationFields
-              v-if="model && modelNames && selectedSection === 'basic'"
-              v-model:names="modelNames"
-              v-model:hidden="form.content.basic_hidden"
-              :brand-name="
-                resources.data.value?.publicBrandName ?? target.brandCode
+          </component>
+          <TabPane
+            v-if="hasLayoutTab"
+            key="layout"
+            :tab="$t('scan-template.pageLayout')"
+          >
+            <Checkbox
+              v-if="
+                target.mode === 'batch' && canAdoptLayout && !contentDisabled
               "
-              :identity-disabled="editorDisabled || !canEditIdentity"
-              :visibility-disabled="contentDisabled"
-              :model="model"
-            />
-            <ContentSectionForm
-              v-model="form.content"
-              v-model:attachments="form.attachments"
-              :active="selectedSection"
-              :basic="form.basic_info"
-              :brand-id="target.brandId"
-              :brand-name="target.brandName"
+              v-model:checked="adoptLayout"
+              class="mb-4"
+            >
+              {{ $t('scan-template.adoptCurrentLayout') }}
+            </Checkbox>
+            <Form layout="vertical" :disabled="contentDisabled">
+              <ScanPageTitleFields
+                v-model="titleOverrides"
+                :disabled="contentDisabled"
+                :inherited="currentInheritedLayout"
+                :qr="target.mode === 'qr'"
+              />
+            </Form>
+            <ScanPageLayoutFields
+              v-if="target.mode !== 'model'"
+              :model-value="currentPageLayout"
               :disabled="contentDisabled"
-              :attachments-disabled="contentDisabled || !canEditAttachments"
-              :identity="editorIdentity"
-              :layout="layout"
+              :sections="layoutSections"
+              hide-titles
+              @update:model-value="updatePageLayout"
             />
-          </div>
-        </div>
+          </TabPane>
+        </component>
       </div>
       <aside
         class="content-preview flex min-h-0 min-w-0 flex-col border-l border-border bg-muted/45"
@@ -1164,6 +1442,12 @@ defineExpose({
       </Button>
     </div>
     <template #prepend-footer>
+      <slot
+        v-if="target?.mode === 'qr' && form"
+        name="qr-before-save"
+        :version="version"
+        :blocked="qrActionsBlocked"
+      ></slot>
       <Button
         v-if="batch"
         :disabled="saving || (changed && editorDisabled)"
@@ -1173,6 +1457,14 @@ defineExpose({
       >
     </template>
     <template #confirmIcon><Save aria-hidden="true" class="size-4" /></template>
+    <template #append-footer>
+      <slot
+        v-if="target?.mode === 'qr' && form"
+        name="qr-after-save"
+        :version="version"
+        :blocked="qrActionsBlocked"
+      ></slot>
+    </template>
   </component>
 </template>
 
@@ -1191,12 +1483,18 @@ defineExpose({
 .content-fields-layout {
   grid-template-columns: minmax(178px, 213px) minmax(0, 1fr);
 }
+.qr-editor-tabs {
+  padding-inline: 1.25rem;
+}
 .content-navigation {
   position: sticky;
   top: 1rem;
 }
 .content-navigation-item-sortable .content-navigation-label {
   padding-inline-end: 5.5rem;
+}
+.content-navigation-item-removable .content-navigation-label {
+  padding-inline-end: 2.25rem;
 }
 @container (max-width: 1050px) {
   .content-editor-embedded .content-fields-layout {

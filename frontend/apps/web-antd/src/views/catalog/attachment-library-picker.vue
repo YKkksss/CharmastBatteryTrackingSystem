@@ -276,7 +276,6 @@ function acceptAll() {
         />
         <FileModelSelect
           v-model="models"
-          :brand="brandId"
           class="w-40"
           @update:model-value="applySearch"
         />

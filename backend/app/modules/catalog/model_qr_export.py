@@ -1,15 +1,20 @@
 import csv
 import json
 import shutil
+import ssl
+from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from psycopg.rows import dict_row
 from segno import DataOverflowError
 
+from app.modules.catalog.model_qr_sampling import has_publication, model_qr_sample_ids, model_qr_sample_result, publication_identity
+from app.modules.catalog.publication_verification import VERIFY_SECONDS
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, verify_qr
 from app.modules.catalog.qr_tasks import (
     QrExportFailure, actor_current, artifact_prefix, audit_export, collect_artifacts, csv_value, export_folder, export_root,
@@ -18,17 +23,52 @@ from app.modules.catalog.qr_workbook import MODEL_COLUMNS, write_qr_workbook
 
 
 MODEL_EXPORT_ROWS = """
-    SELECT q.id, q.url, q.brand_id, w.internal_name AS brand, m.brand_model AS model
+    SELECT q.id, q.url, q.brand_id, q.model_id, q.host, q.path, q.token,
+           q.published_at, q.published_version, q.published_release_id AS publication_id,
+           w.internal_name AS brand, w.code AS brand_code, m.brand_model AS model,
+           (w.status = 'active' AND m.status = 'active'
+                AND d.state = 'verified' AND d.tls_expires_at > CURRENT_TIMESTAMP) AS route_allowed,
+           p.result->>'manifest_hash' AS manifest_sha256, p.payload->>'version' AS release_version,
+           p.payload #>> '{approved,public_url}' AS release_url,
+           p.payload #>> '{approved,qr_token}' AS release_token,
+           p.payload #>> '{approved,brand_code}' AS release_brand_code,
+           p.payload #> '{approved,identity}' AS published_identity
     FROM public.model_qr_codes q
     JOIN public.product_models m ON m.brand_id = q.brand_id AND m.id = q.model_id
     JOIN public.brand_workspaces w ON w.id = q.brand_id
+    JOIN public.brand_domains d ON d.id = q.domain_id AND d.brand_id = q.brand_id AND d.host = q.host
+    LEFT JOIN public.background_jobs p ON p.id = q.published_release_id AND p.kind = 'model_qr.publish'
+        AND p.state = 'succeeded' AND p.result->>'status' = 'verified' AND p.payload->>'qr_id' = q.id::text
     WHERE q.id = ANY(%s::uuid[]) AND q.deleted_at IS NULL AND m.deleted_at IS NULL AND w.deleted_at IS NULL
+        AND NOT EXISTS (
+            SELECT 1 FROM public.model_qr_withdrawal_reviews r WHERE r.qr_id = q.id AND r.status = 'pending'
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM public.background_jobs j WHERE j.id = q.job_id
+                AND j.kind = 'model_qr.withdraw' AND j.state IN ('queued', 'running')
+        )
     ORDER BY q.id
 """
 
 
 def model_export_pin(row: dict) -> dict:
-    return {"qr_id": str(row["id"]), "brand_id": str(row["brand_id"]), "url": row["url"]}
+    return {
+        "qr_id": str(row["id"]), "brand_id": str(row["brand_id"]), "url": row["url"],
+        "model_id": str(row["model_id"]), "token": row["token"],
+        "publication_id": str(row["publication_id"]) if row["publication_id"] else None,
+        "published_version": row["published_version"], "manifest_sha256": row["manifest_sha256"],
+        "route_allowed": row["route_allowed"] if has_publication(row) else None,
+    }
+
+
+def model_export_selection_current(rows: list[dict], pins: list[dict]) -> bool:
+    if len(rows) != len(pins):
+        return False
+    old_fields = {"qr_id", "brand_id", "url"}
+    return all(
+        pin == current or (pin.keys() == old_fields and pin == {field: current[field] for field in old_fields})
+        for current, pin in zip(map(model_export_pin, rows), pins, strict=True)
+    )
 
 
 async def select_model_export_rows(connection, ids: list[UUID]) -> list[dict]:
@@ -38,17 +78,31 @@ async def select_model_export_rows(connection, ids: list[UUID]) -> list[dict]:
 
 
 def current_model_export_rows(connection, payload: dict, *, lock: bool = False) -> list[dict]:
-    locking = " FOR UPDATE OF q FOR SHARE OF m, w" if lock else ""
+    locking = " FOR SHARE OF m, w, d" if lock else ""
     with connection.cursor(row_factory=dict_row) as cursor:
+        if lock:
+            cursor.execute("SELECT id FROM public.model_qr_codes WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",
+                           (payload["qr_ids"],))
         cursor.execute(MODEL_EXPORT_ROWS + locking, (payload["qr_ids"],))
         rows = cursor.fetchall()
-    if [model_export_pin(row) for row in rows] != payload["pins"]:
+    if not model_export_selection_current(rows, payload["pins"]):
         raise QrExportFailure("QR_SELECTION_CHANGED")
     return rows
 
 
-def write_model_export_files(directory: Path, rows: list[dict], payload: dict) -> list[dict]:
+def write_model_export_files(
+    directory: Path, rows: list[dict], payload: dict, *,
+    publication_root: Path | None, verify_port: int, verify_ca_file: Path | None,
+) -> list[dict]:
     items = []
+    samples = model_qr_sample_ids(rows)
+    tls = None
+    if samples:
+        try:
+            tls = ssl.create_default_context(cafile=str(verify_ca_file) if verify_ca_file else None)
+        except OSError:
+            pass
+    exported_at = datetime.now(timezone.utc).isoformat()
     prefix = artifact_prefix(payload)
     csv_path = directory / "manifest.csv"
     workbook_path = directory / "manifest.xlsx"
@@ -56,9 +110,19 @@ def write_model_export_files(directory: Path, rows: list[dict], payload: dict) -
     with ZipFile(directory / "qr-export.zip", "w", ZIP_DEFLATED) as archive:
         for row in rows:
             stem = f'{prefix}qr-{row["id"].hex}'
+            identity = publication_identity(row)
+            published = has_publication(row)
             item = {
-                "qr_id": str(row["id"]), "brand": row["brand"], "model": row["model"], "url": row["url"],
-                "sample_status": "pending_publication",
+                "qr_id": str(row["id"]), "brand_id": str(row["brand_id"]), "model_id": str(row["model_id"]),
+                "token": row["token"], "url": row["url"], "exported_at": exported_at,
+                "purpose": payload.get("purpose", "preprint"), "test_only": payload["test_only"],
+                "brand": identity["brand_name"] if identity else row["brand"],
+                "model": identity["model"] if identity else row["model"],
+                "publication_id": str(row["publication_id"]) if row["publication_id"] else None,
+                "published_version": row["published_version"], "published_identity": identity,
+                "manifest_sha256": row["manifest_sha256"],
+                "sample_status": "not_sampled" if published else "pending_publication",
+                "sample_note": "QR_PUBLICATION_NOT_SAMPLED" if published else "QR_PUBLICATION_PENDING",
             }
             try:
                 images = encode_qr(row["url"])
@@ -81,6 +145,15 @@ def write_model_export_files(directory: Path, rows: list[dict], payload: dict) -
                 archive.writestr(name, image)
             items.append(item)
 
+        deadline = monotonic() + VERIFY_SECONDS
+        for row, item in zip(rows, items, strict=True):
+            if row["id"] in samples:
+                item.update(model_qr_sample_result(
+                    row, publication_root=publication_root, port=verify_port, tls=tls, deadline=deadline,
+                ))
+        if failure := next((item["online_error"] for item in items if item["sample_status"] == "failed"), None):
+            raise QrExportFailure(failure, items)
+
         with csv_path.open("w", encoding="utf-8-sig", newline="") as output:
             writer = csv.writer(output)
             writer.writerow([title for title, _width in MODEL_COLUMNS])
@@ -95,7 +168,10 @@ def write_model_export_files(directory: Path, rows: list[dict], payload: dict) -
     return items
 
 
-def build_model_qr_export(connection, job_id: UUID, payload: dict, *, root: Path, test_only: bool) -> dict:
+def build_model_qr_export(
+    connection, job_id: UUID, payload: dict, *, root: Path, test_only: bool,
+    publication_root: Path | None = None, verify_port: int = 443, verify_ca_file: Path | None = None,
+) -> dict:
     if payload["test_only"] != test_only:
         raise QrExportFailure("QR_ENVIRONMENT_MISMATCH")
     if not actor_current(connection, payload):
@@ -106,16 +182,22 @@ def build_model_qr_export(connection, job_id: UUID, payload: dict, *, root: Path
     with TemporaryDirectory(prefix=".qr-", dir=parent) as working:
         directory = Path(working) / "delivery"
         directory.mkdir(mode=0o700)
-        items = write_model_export_files(directory, rows, payload)
+        items = write_model_export_files(
+            directory, rows, payload, publication_root=publication_root, verify_port=verify_port, verify_ca_file=verify_ca_file,
+        )
         if not actor_current(connection, payload, lock=True):
             raise QrExportFailure("QR_ACCESS_CHANGED")
-        current_model_export_rows(connection, payload, lock=True)
+        latest_pin = {**payload, "pins": [model_export_pin(row) for row in rows]}
+        try:
+            current_model_export_rows(connection, latest_pin, lock=True)
+        except QrExportFailure as error:
+            raise QrExportFailure(error.code, items) from error
         connection.execute("""
             UPDATE public.model_qr_codes SET last_verified_at = clock_timestamp()
             WHERE id = ANY(%s::uuid[])
         """, (payload["qr_ids"],))
         label = f"{artifact_prefix(payload)}qr-{job_id.hex}"
-        artifacts = collect_artifacts(directory, ["qr-export.zip", "manifest.csv", "manifest.xlsx"], label)
+        artifacts = collect_artifacts(directory, ["qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"], label)
         final = export_folder(root, job_id)
         if final.exists():
             shutil.rmtree(final)

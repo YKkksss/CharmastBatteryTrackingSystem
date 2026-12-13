@@ -4,11 +4,14 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 
+from app.modules.catalog.product_content import visible_files
 from app.modules.catalog.publication_page import BRAND_HOSTS, project_for_page, render_page
 from app.modules.catalog.publication_store import (
-    RELEASE_LAYOUT, PublicationError, ReleaseRoute, attachment_name, encoded_json, prepare_release,
+    RELEASE_LAYOUT, ModelQrReleaseRoute, PublicationError, ReleaseRoute, attachment_name, encoded_json, prepare_release,
 )
+from app.modules.catalog.scan_layout import ScanTitleLayout
 
 
 def approved_page(locale="en"):
@@ -59,6 +62,47 @@ def test_consumer_language_and_empty_attachment_section():
     assert '额定电压' in html and '基本信息' in html
     assert 'href="#documents"' not in html and 'id="documents"' not in html
     assert 'unapproved.example' not in html
+
+
+def test_layout_title_fields_render_from_the_public_snapshot(tmp_path):
+    approved = approved_page("zh-CN")
+    approved["title_format"] = 1
+    approved["identity"]["model"] = "<PB100> {{batch_code}}"
+    approved["identity"]["factory_model"] = "Internal ID"
+    approved["layout"] = {
+        "h1": "资料 {{ battery_model }} · {{factory_model}}",
+        "title": "{{product_name}} · {{batch_code}} · {{manufacture_month}}",
+        "hidden_fields": {"basic": ["factory_model"]},
+    }
+    approved["page_content"] = project_for_page(
+        {"product_content": {}}, approved["basic_info"], approved["identity"], "zh-CN", layout=approved["layout"],
+    )
+    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
+    for html in (render_page(approved, {}, model_preview=True).decode(), (release / "index.html").read_text(encoding="utf-8")):
+        assert "<h1>资料 &lt;PB100&gt; {{batch_code}} · —</h1>" in html
+        assert "<title>Battery pack &lt;12 Wh&gt; · 0001 · 2026年12月 · charmast</title>" in html
+        assert "Internal ID" not in html
+
+
+def test_layout_title_fields_preserve_absent_values_and_legacy_literals(tmp_path):
+    approved = approved_page()
+    del approved["identity"]["batch_code"]
+    approved["layout"] = {"h1": "Information {{batch_code}}", "title": "Old {{unknown}}"}
+
+    current = render_page(approved, {}).decode()
+    assert "<h1>Information —</h1>" in current
+    assert "<title>Old {{unknown}} · charmast</title>" in current
+
+    legacy = render_page(approved, {}, dynamic_titles=False).decode()
+    assert "<h1>Information {{batch_code}}</h1>" in legacy
+    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
+    assert (release / "index.html").read_text(encoding="utf-8") == legacy
+
+    assert ScanTitleLayout(h1="{{ battery_model }}").h1 == "{{ battery_model }}"
+    with pytest.raises(ValidationError, match="未支持"):
+        ScanTitleLayout(title="{{unknown}}")
 
 
 @pytest.mark.parametrize("model_preview", [False, True])
@@ -193,6 +237,121 @@ def test_attachment_name_tracks_visible_reference_and_exact_file_version():
     assert attachment_name(item, content, 2) == f"{slot.hex}-{content.name}.pdf"
 
 
+def test_qr_layout_uses_same_presentation_in_preview_and_static_release(tmp_path):
+    approved = approved_page()
+    token = uuid4().hex
+    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", token)
+    approved["qr_token"] = token
+    approved["page_content"] = project_for_page({"product_content": {
+        "order": ["manufacturer", "basic", "specifications"],
+        "removed_sections": ["representative"],
+    }}, approved["basic_info"], approved["identity"], "en")
+    baseline = render_page(approved, {})
+    approved["layout"] = {"variant": "brand_default"}
+    assert render_page(approved, {}) == baseline
+
+    approved["layout"] = {
+        "variant": "single_column", "h1": "New <H1>", "title": "Other <title>",
+        "home_url": "https://example.test/support",
+        "colors": {"heading": "#123ABC", "table_background": "#FFEEDD", "section_heading": "invalid color"},
+        "field_order": {"basic": ["battery_category", "product_name"]},
+    }
+    release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
+    preview = render_page(approved, {}, model_preview=True).decode()
+    html = (release / "index.html").read_text(encoding="utf-8")
+    for page in (preview, html):
+        assert 'data-page-layout="single_column"' in page
+        assert "--page-heading:#123ABC" in page and "--page-table-background:#FFEEDD" in page
+        assert "invalid color" not in page
+        assert "<h1>New &lt;H1&gt;</h1>" in page and "<title>Other &lt;title&gt; · charmast</title>" in page
+        assert 'href="https://example.test/support"' in page
+        assert page.index('id="manufacturer"') < page.index('id="basic"')
+        assert 'id="representative"' not in page
+        basic = page.split('id="basic"', 1)[1].split("</section>", 1)[0]
+        assert basic.index("<dt>Battery category</dt>") < basic.index("<dt>Battery name</dt>")
+    assert f'href="?qr={token}&amp;lang=de"' in html
+    assert (release / "en.html").read_bytes() == (release / "index.html").read_bytes()
+    approved["layout"]["home_visible"] = False
+    hidden_home = render_page(approved, {"logo": "/logo.png"}).decode()
+    assert 'href="https://example.test/support"' not in hidden_home
+    assert '<a href="https://charmast.com/"><img src="/logo.png"' in hidden_home
+
+
+@pytest.mark.parametrize("preview", [False, True])
+def test_qr_renders_ordered_structured_fields_symbol_rows_and_collapsed_reports(preview):
+    approved = approved_page()
+    list_field, table_field, image_field = map(str, (uuid4(), uuid4(), uuid4()))
+    first_row, second_row, hidden_row = map(str, (uuid4(), uuid4(), uuid4()))
+    visible_symbol, hidden_symbol, custom_image = map(str, (uuid4(), uuid4(), uuid4()))
+    column = str(uuid4())
+    document = {"product_content": {"sections": {
+        "summary": {"fields": {
+            "heading": {"value": "External heading"}, "subtitle": {"value": "Visible subtitle"},
+        }},
+        "specifications": {"custom": [
+            {"id": list_field, "label": "Charging modes", "kind": "list", "value": {"items": [
+                {"id": first_row, "value": "Mode <first>"},
+                {"id": second_row, "value": "Mode second"},
+                {"id": hidden_row, "value": "Private mode"},
+            ]}},
+            {"id": table_field, "label": "Storage conditions", "kind": "table", "value": {
+                "columns": [{"id": column, "label": "Temperature"}],
+                "rows": [{"id": str(uuid4()), "values": {column: "20 °C"}}],
+            }},
+            {"id": image_field, "label": "Custom battery photo", "kind": "image", "value": {"slot_key": custom_image}},
+        ]},
+        "waste": {"groups": {"symbols": [
+            {"id": str(uuid4()), "values": {"symbol": "CE", "name": "CE label"}, "image_slot_key": visible_symbol},
+            {"id": str(uuid4()), "values": {"symbol": "Secret label"}, "image_slot_key": hidden_symbol, "visible": False},
+        ]}},
+        "reports": {"groups": {"links": [
+            {"id": str(uuid4()), "values": {
+                "category": "UL 2054", "name": "External report", "url": "https://example.test/report",
+                "version": "V3",
+            }},
+        ]}},
+    }}}
+    approved["layout"] = {
+        "field_order": {"summary": ["subtitle", "heading", "batch_code", "model"],
+                        "specifications": ["rated_voltage", list_field, "rated_capacity", table_field, image_field]},
+        "row_order": {f"specifications.{list_field}": [second_row, first_row]},
+        "hidden_rows": {f"specifications.{list_field}": [hidden_row]},
+    }
+    attachments = [
+        {"slot_key": slot, "display_name": name, "description": "", "media_type": "image/png", "role": "symbol"}
+        for slot, name in [(visible_symbol, "CE image"), (hidden_symbol, "Private image"), (custom_image, "Battery image")]
+    ]
+    attachments.append({
+        "slot_key": "report", "display_name": "Library report", "description": "Report details",
+        "media_type": "application/pdf", "role": "report", "category_name": "UL 2054", "category_id": str(uuid4()),
+        "version_label": "V2",
+    })
+    approved["attachments"] = visible_files(document, attachments, approved["layout"])
+    approved["page_content"] = project_for_page(
+        document, approved["basic_info"], approved["identity"], "en", draft_preview=preview, layout=approved["layout"],
+    )
+    assets = {
+        visible_symbol: "/ce.png", hidden_symbol: "/private.png", custom_image: "/battery.png", "report": "/report.pdf",
+    }
+    html = render_page(approved, assets, model_preview=preview).decode()
+    summary = html.split('<div class="hero-main">', 1)[1].split('</div></div></div>', 1)[0]
+    assert summary.index("Visible subtitle") < summary.index("<h1>External heading")
+    assert summary.index("Batch number") < summary.index("Brand model")
+    specs = html.split('id="specifications"', 1)[1].split("</section>", 1)[0]
+    assert specs.index("Rated voltage") < specs.index("Charging modes") < specs.index("Rated capacity")
+    assert specs.index("Mode second") < specs.index("Mode &lt;first&gt;")
+    assert '<th scope="col">Temperature</th>' in specs and "<td>20 °C</td>" in specs
+    assert specs.count('src="/battery.png"') == 1
+    assert '<td><img class="symbol-image" src="/ce.png" alt="CE label"' in html
+    assert html.count('src="/ce.png"') == 1
+    assert all(value not in html for value in ("Private mode", "Secret label", "/private.png"))
+    reports = html.split('id="documents"', 1)[1].split("</section>", 1)[0]
+    assert reports.count('<details class="report-group"><summary>UL 2054</summary>') == 1
+    assert "Library report" in reports and "External report" in reports and "Report details" in reports
+    assert 'download="Library report.pdf"' in reports
+    assert "PDF · V2" in reports and "HTTPS · V3" in reports
+
+
 @pytest.mark.parametrize("segments", [
     ("k9x2m4q7d5tw", "a8c3f6h2w9kp"),
     ("m-" + "a" * 32, "b-" + "b" * 32),
@@ -215,7 +374,7 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
         release, sha256(version_two).hexdigest(),
     )
 
-    for legacy_version in (3, 4, 5):
+    for legacy_version in (3, 4, 5, 6, 7):
         old_layout["layout_version"] = legacy_version
         previous_html = f"<!doctype html><html lang='zh-CN'>Prepared layout {legacy_version}</html>".encode()
         for name in old_layout["pages"]:

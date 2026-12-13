@@ -51,13 +51,12 @@ import {
   updateBrandSettingsApi,
   uploadBrandProfileLogo,
 } from '#/api/core/brands';
-import { externalFileUrl, fileContentUrl, libraryApi } from '#/api/core/files';
+import { externalFileUrl, fileContentUrl } from '#/api/core/files';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import AttachmentLibraryPicker from '#/views/catalog/attachment-library-picker.vue';
-import { useCatalogLoad } from '#/views/catalog/catalog-state';
 import UploadDialog from '#/views/files/upload-dialog.vue';
 
 const props = defineProps<{
@@ -94,10 +93,6 @@ type AssetChoice = BrandLibraryAsset & { preview: string };
 const libraryLogo = shallowRef<AssetChoice | null>();
 const libraryFavicon = shallowRef<AssetChoice | null>();
 const assetError = ref('');
-const categories = useCatalogLoad(
-  computed(() => uploadingAsset.value),
-  (_asset, signal) => libraryApi.categories(signal),
-);
 const logoChange = shallowRef<null | {
   input: BrandLogoInput;
   name: string;
@@ -425,6 +420,10 @@ function selectAsset(file: LibraryFile, version: AuthorizedFileVersion) {
   if (!canSave.value || !choosingAsset.value) return;
   if (!version.media_type.startsWith('image/')) {
     assetError.value = $t('files.brandAssetImage');
+    return;
+  }
+  if (!version.grant_id) {
+    assetError.value = $t('attachments.noEligibleFiles');
     return;
   }
   const choice = {
@@ -849,9 +848,6 @@ defineExpose({
       v-if="workspace && allows('file.upload')"
       v-model:open="assetUploadOpen"
       :z-index="1160"
-      :brands="[{ label: workspace.internal_name, value: workspace.id }]"
-      :categories="categories.data.value?.items ?? []"
-      :initial-brand="workspace.id"
       image-only
       @saved="assetUploaded"
     />

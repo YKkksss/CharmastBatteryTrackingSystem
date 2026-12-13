@@ -3,6 +3,7 @@ from uuid import UUID
 from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_info_view
 from app.modules.catalog.product_content import SECTIONS
+from app.modules.catalog.scan_layout import ScanPageLayout
 
 
 MISSING = object()
@@ -22,10 +23,18 @@ BUSINESS_METADATA = frozenset({
     "count", "delivery", "draft_revision_id", "error", "file_version_id", "host", "job_id", "manufacture_month",
     "path", "purpose", "reused_blob", "route_id", "source_model_id", "source_row", "test_only", "variant_count",
     "bulk_run_id", "revision_id", "before_revision_id", "published_revision_id", "publication_id", "snapshot_id",
-    "review_id", "rollback_source_id", "target_generation",
+    "review_id", "rollback_source_id", "target_generation", "template_revision_id",
+    "submitted_by", "submitted_name", "decided_by", "decided_name", "review_status",
+    "model_id", "model_name", "batch_code", "qr_token", "revision_number",
+    "restored_from_revision_id", "restored_from_revision_number",
+    "template_id", "template_name", "operation", "activate_on_approval",
     "sample_id", "resource_kind", "http_status", "used_bytes", "capacity_bytes", "threshold_percent",
 })
 SECURITY_METADATA = frozenset({"method", "route", "missing_permissions", "missing_pages"})
+SCAN_LAYOUT_FIELDS = frozenset({
+    *ScanPageLayout.model_fields, *SECTIONS, "section_order", "hidden_sections", "heading", "section_heading",
+    "table_header_background", "table_header_text", "table_border", "table_background",
+})
 RUN_FIELDS = frozenset({
     "total", "valid", "invalid", "processed", "created", "filename", "sheet", "file_name", "sheet_name",
     "source_row", "row", "cell",
@@ -159,6 +168,8 @@ async def audit_detail(cursor, event, *, security):
     data = event["changes"]
     action = event["action"]
     fields = MEMBER_FIELDS if security else ENTRY_FIELDS
+    if action in {"brand_scan_template_create", "brand_scan_template_update", "brand_scan_template_restore"}:
+        fields = SCAN_LAYOUT_FIELDS
     root = ("attachments",) if action == "batch_attachment_update" else ()
     if action == "model_template_bind":
         data = {**data, **{
@@ -179,6 +190,11 @@ async def audit_detail(cursor, event, *, security):
     changes = list(changes_between(before, after, root))
     if not security and (revision_pair := await revision_changes(cursor, event)):
         changes.extend(changes_between(*revision_pair))
+    if action == "model_qr_content_update":
+        for name, allowed in (("layout", SCAN_LAYOUT_FIELDS), ("attachments", ENTRY_FIELDS)):
+            values = data.get(name, {})
+            changes.extend(changes_between(projected(values.get("before", MISSING), allowed),
+                           projected(values.get("after", MISSING), allowed), (name,)))
     metadata = projected(data, SECURITY_METADATA if security else BUSINESS_METADATA)
     if security and isinstance(metadata.get("missing_permissions"), list):
         metadata["missing_permissions"] = permission_labels(metadata["missing_permissions"])

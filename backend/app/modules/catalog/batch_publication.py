@@ -23,9 +23,10 @@ from app.modules.catalog.entry_content import BASIC_FIELDS, basic_fields
 from app.modules.catalog.entry_repository import BATCH, fetch_entry
 from app.modules.catalog.identity import production_host
 from app.modules.catalog.entry_schemas import EntryInput
-from app.modules.catalog.product_content import visible_files
-from app.modules.catalog.publication_page import project_for_page
+from app.modules.catalog.product_content import missing_required_fields, visible_files
+from app.modules.catalog.publication_page import project_for_page, scan_layout_title_values
 from app.modules.catalog.publication_queue import enqueue_publication, publication_progress
+from app.modules.catalog.scan_title_inheritance import batch_scan_page
 
 
 class ConfirmPublication(EntryInput):
@@ -163,12 +164,13 @@ async def collect_preview(
     profile = await load_profile(connection, brand_id)
     theme = profile_view(profile)
     batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
+    document, layout = batch_scan_page(draft["source_data"])
     route = target["current_route"]
     domain = await bound_domain(connection, brand_id, route, locked=locked) if route else None
     files = await publication_files(connection, brand_id, draft["id"], settings.file_root, locked=locked)
     assets = await publication_files(connection, brand_id, profile["revision_id"], settings.file_root, locked=locked)
-    files = [*visible_files(draft["source_data"], files), *assets]
-    basic_info = visible_basic_info(draft["source_data"])
+    files = [*visible_files(document, files, layout), *assets]
+    basic_info = visible_basic_info(document)
     required_languages = settings.emergency_publication_languages.get(profile["code"], ())
     locale = draft["source_locale"]
     blockers = []
@@ -212,11 +214,21 @@ async def collect_preview(
                                                        "logo_width", "logo_href") if name in theme},
         "locale": locale, "required_languages": list(required_languages), "basic_info": basic_info, "attachments": files,
     }
-    page_content = project_for_page(draft["source_data"], basic_info, {
+    if layout:
+        review_data["layout"] = layout
+        review_data["title_format"] = 1
+        review_data["identity"]["factory_model"] = batch["factory_model"]
+        blockers.extend(
+            {"code": "REQUIRED_FIELD_MISSING", **field}
+            for field in missing_required_fields(document, basic_info, review_data["identity"], locale, layout, files)
+        )
+    page_content = project_for_page(document, basic_info, {
         **review_data["identity"], "factory_model": batch["factory_model"],
-    }, locale)
+    }, locale, layout=layout)
     if page_content is not None:
         review_data["page_content"] = page_content
+    if titles := scan_layout_title_values(review_data):
+        review_data["layout_titles"] = titles
     preview_digest = digest(review_data).hex()
     confirmation = await confirmation_row(connection, brand_id, batch_id)
     return {

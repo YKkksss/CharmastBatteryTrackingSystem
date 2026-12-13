@@ -1,6 +1,43 @@
 {
   "title": "Review Centre",
-  "subtitle": "View batch submissions, review decisions and publication progress across brands.",
+  "subtitle": "View submissions, review decisions and publication progress across brands.",
+  "batchTab": "Batch reviews",
+  "modelQrTab": "Model QR reviews",
+  "modelQrDetail": "Model QR review details",
+  "modelQrFilterPlaceholder": "Search brand, model, QR identifier or submitter",
+  "modelQrOperation": {
+    "content": "Publish scan page",
+    "withdrawal": "Withdraw QR code"
+  },
+  "baselineRelease": "Public version at submission",
+  "approveWithdrawal": "Approve withdrawal",
+  "withdrawalReason": "Withdrawal request reason",
+  "withdrawalProtectionTitle": "Protection basis",
+  "withdrawalProtection": {
+    "downloaded": "QR image downloaded",
+    "exported": "Exported",
+    "published": "Previously live"
+  },
+  "withdrawalHint": "Approval takes the QR page offline and retains its fixed address and publication history.",
+  "withdrawing": "Withdrawing",
+  "withdrawn": "Withdrawn",
+  "withdrawalFailed": "Withdrawal failed",
+  "templateTab": "Brand scan page templates",
+  "templateDetail": "Brand scan page template review",
+  "templateName": "Template name",
+  "templateFilterPlaceholder": "Search brand, template or submitter",
+  "templateDecisionReason": "Review note (required when returning)",
+  "templateOperation": {
+    "content": "Review template content",
+    "contentAndActivate": "Review and activate template",
+    "activate": "Activate template",
+    "delete": "Delete template"
+  },
+  "templateImpact": {
+    "content": "If approved, the template can be selected in Brand Management.",
+    "activate": "Once approved and activated, this template applies to new batch pages and QR pages for {brand}.",
+    "delete": "If approved, the template will leave the selection list and its history will be retained."
+  },
   "detail": "Batch review details",
   "back": "Back to Review Centre",
   "empty": "No review records",

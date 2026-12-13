@@ -9,6 +9,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useVbenModal } from '@vben/common-ui';
 import {
   Copy,
+  Download,
   Eraser,
   Eye,
   Plus,
@@ -39,6 +40,7 @@ import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
+import BulkExchangeDialog from './bulk-exchange-dialog.vue';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
@@ -71,6 +73,8 @@ const editor = useTemplateRef('editor');
 const modelDetails = useTemplateRef('modelDetails');
 const modelImport = useTemplateRef('modelImport');
 const modelQuickImport = useTemplateRef('modelQuickImport');
+const bulkExchange = useTemplateRef('bulkExchange');
+watch(accountId, () => bulkExchange.value?.close());
 const workspace = useCatalogBrand('CatalogModels', { allowAllBrands: true });
 const { brand, brandError, brandLoading, brands, modelCreationBrandOptions } =
   workspace;
@@ -397,6 +401,10 @@ async function confirmDelete() {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
+      <Button aria-haspopup="dialog" @click="bulkExchange?.open()">
+        <template #icon><Download aria-hidden="true" class="size-4" /></template>
+        {{ $t('bulk-exchange.title') }}
+      </Button>
       <Button v-if="canImport" @click="modelQuickImport?.open()">{{
         $t('model-quick-import.title')
       }}</Button>
@@ -584,6 +592,13 @@ async function confirmDelete() {
         @change="(current, size) => navigate(search, status, current, size)"
       />
     </div>
+    <BulkExchangeDialog
+      ref="bulkExchange"
+      :brand-id="brand?.id"
+      :brand-options="workspace.brandOptions.value"
+      :can-import="allows('model.import') || allows('batch.import')"
+      @imported="reload"
+    />
     <IdentityEditor
       v-if="canCreate"
       :key="brand?.id"

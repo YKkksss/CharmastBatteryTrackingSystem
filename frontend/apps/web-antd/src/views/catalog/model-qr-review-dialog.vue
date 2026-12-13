@@ -1,0 +1,285 @@
+<script lang="ts" setup>
+import type { BatchReviewDecision } from '#/api/core/batch-reviews';
+
+import { computed, ref, watch } from 'vue';
+
+import {
+  Alert,
+  Button,
+  FormItem,
+  Input,
+  message,
+  Modal,
+  Skeleton,
+  TabPane,
+  Tabs,
+  Tag,
+} from 'ant-design-vue';
+
+import { modelQrReviewApi } from '#/api/core/model-qr-reviews';
+import { getApiMessage, getHttpStatus } from '#/api/request';
+import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+import { $t } from '#/locales';
+
+import { displayTime, useCatalogLoad } from './catalog-state';
+import ModelQrChangeList from './model-qr-change-list.vue';
+
+const props = defineProps<{ reviewId: string }>();
+const emit = defineEmits<{ close: []; updated: [] }>();
+const {
+  data: review,
+  error,
+  loading,
+  reload,
+} = useCatalogLoad(
+  computed(() => props.reviewId),
+  modelQrReviewApi.detail,
+);
+const note = ref('');
+const saving = ref<BatchReviewDecision>();
+const actionError = ref('');
+const issue = computed(() => actionError.value || error.value);
+const publicationInProgress = computed(
+  () =>
+    review.value?.publication_status === 'publishing' ||
+    review.value?.publication_status === 'withdrawing',
+);
+const dismiss = useDialogDismiss({
+  close: () => emit('close'),
+  isBusy: () => Boolean(saving.value),
+  isDirty: () => Boolean(note.value.trim()),
+});
+
+watch(
+  [publicationInProgress, loading, error],
+  ([publishing, busy, failure], previous, cleanup) => {
+    if (!publishing && previous[0]) emit('updated');
+    if (!publishing || busy || failure) return;
+    const timer = window.setTimeout(reload, 3000);
+    cleanup(() => window.clearTimeout(timer));
+  },
+);
+
+async function decide(decision: BatchReviewDecision) {
+  const record = review.value;
+  const reason = note.value.trim();
+  if (
+    loading.value ||
+    saving.value ||
+    !record?.can_decide ||
+    (decision === 'return' && !reason)
+  )
+    return;
+  saving.value = decision;
+  actionError.value = '';
+  try {
+    await modelQrReviewApi.decide(record, decision, reason);
+    note.value = '';
+    message.success(
+      $t(decision === 'return' ? 'reviews.returned' : 'reviews.approved'),
+    );
+    emit('updated');
+    reload();
+  } catch (cause) {
+    actionError.value = getApiMessage(cause, $t('catalog.saveFailed'));
+    if ([403, 404, 409, 412].includes(getHttpStatus(cause) ?? 0)) {
+      emit('updated');
+      reload();
+    }
+  } finally {
+    saving.value = undefined;
+  }
+}
+</script>
+
+<template>
+  <Modal
+    :open="true"
+    :title="$t('reviews.modelQrDetail')"
+    width="min(96vw, 1240px)"
+    :closable="!saving"
+    :keyboard="!saving"
+    :mask-closable="false"
+    @cancel="dismiss"
+  >
+    <div class="max-h-[75vh] space-y-4 overflow-y-auto px-1 py-3">
+      <Alert v-if="issue" :message="issue" show-icon type="error">
+        <template v-if="error" #action>
+          <Button size="small" @click="reload">
+{{
+            $t('catalog.reload')
+          }}
+</Button>
+        </template>
+      </Alert>
+      <Skeleton v-if="loading && !review" active />
+      <template v-if="review">
+        <dl
+          class="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2"
+        >
+          <dt>{{ $t('catalog.brandModel') }}</dt>
+          <dd class="m-0">{{ review.brand_name }} · {{ review.model_name }}</dd>
+          <dt>{{ $t('model-qr.address') }}</dt>
+          <dd class="m-0 break-all">{{ review.url }}</dd>
+          <dt>{{ $t('reviews.kind') }}</dt>
+          <dd class="m-0">
+            {{ $t(`reviews.modelQrOperation.${review.review_kind}`) }}
+          </dd>
+          <dt>{{ $t('reviews.reviewStatus') }}</dt>
+          <dd class="m-0">
+            <Tag
+              :color="
+                review.status === 'pending'
+                  ? 'processing'
+                  : review.status === 'approved'
+                    ? 'success'
+                    : 'warning'
+              "
+            >
+              {{ $t(`reviews.${review.status}`) }}
+            </Tag>
+            <span v-if="review.publication_status">{{
+              $t(`reviews.${review.publication_status}`)
+            }}</span>
+          </dd>
+          <dt>{{ $t('reviews.submittedBy') }}</dt>
+          <dd class="m-0">
+            {{ review.submitted_name }} · {{ displayTime(review.submitted_at) }}
+          </dd>
+          <template v-if="review.decided_at">
+            <dt>{{ $t('reviews.decidedBy') }}</dt>
+            <dd class="m-0">
+              {{ review.decided_name }} · {{ displayTime(review.decided_at) }}
+            </dd>
+          </template>
+          <template v-if="review.reason">
+            <dt>{{ $t('reviews.decisionReason') }}</dt>
+            <dd class="m-0 whitespace-pre-wrap break-words">
+              {{ review.reason }}
+            </dd>
+          </template>
+          <template v-if="review.request_reason">
+            <dt>{{ $t('reviews.withdrawalReason') }}</dt>
+            <dd class="m-0 whitespace-pre-wrap break-words">
+              {{ review.request_reason }}
+            </dd>
+          </template>
+          <template
+            v-if="
+              review.review_kind === 'withdrawal' &&
+              review.protection_reasons.length
+            "
+          >
+            <dt>{{ $t('reviews.withdrawalProtectionTitle') }}</dt>
+            <dd class="m-0">
+              <Tag v-for="item in review.protection_reasons" :key="item">
+                {{ $t(`reviews.withdrawalProtection.${item}`) }}
+              </Tag>
+            </dd>
+          </template>
+        </dl>
+        <Alert
+          v-if="review.publication_error"
+          :message="review.publication_error"
+          show-icon
+          type="error"
+        />
+        <Tabs v-if="review.review_kind === 'content'">
+          <TabPane key="changes" :tab="$t('reviews.differences')">
+            <ModelQrChangeList :changes="review.comparison.changes" />
+          </TabPane>
+          <TabPane key="preview" :tab="$t('scan-template.compareRelease')">
+            <div class="grid gap-3 sm:grid-cols-2">
+              <section class="min-w-0">
+                <h3>
+                  {{ $t('reviews.baselineRelease') }}
+                  <template v-if="review.comparison.current_version">
+                    · V{{ review.comparison.current_version }}
+</template>
+                </h3>
+                <iframe
+                  v-if="review.comparison.current_html"
+                  :srcdoc="review.comparison.current_html"
+                  :title="$t('reviews.baselineRelease')"
+                  sandbox="allow-same-origin"
+                  class="h-[52vh] w-full rounded border border-border"
+                ></iframe>
+                <p v-else>{{ $t('scan-template.noRelease') }}</p>
+              </section>
+              <section class="min-w-0">
+                <h3>
+                  {{ $t('scan-template.reviewRelease') }} · V{{
+                    review.comparison.proposed_version
+                  }}
+                </h3>
+                <iframe
+                  :srcdoc="review.comparison.proposed_html"
+                  :title="$t('scan-template.reviewRelease')"
+                  sandbox="allow-same-origin"
+                  class="h-[52vh] w-full rounded border border-border"
+                ></iframe>
+              </section>
+            </div>
+          </TabPane>
+        </Tabs>
+        <template v-else>
+          <Alert
+            v-if="review.status === 'pending'"
+            :message="$t('reviews.withdrawalHint')"
+            show-icon
+            type="warning"
+          />
+          <iframe
+            v-if="review.current_html"
+            :srcdoc="review.current_html"
+            :title="$t('reviews.baselineRelease')"
+            sandbox="allow-same-origin"
+            class="h-[42vh] w-full rounded border border-border"
+          ></iframe>
+        </template>
+        <FormItem
+          v-if="review.can_decide"
+          class="!mb-0"
+          :label="$t('reviews.templateDecisionReason')"
+        >
+          <Input.TextArea
+            v-model:value="note"
+            :aria-label="$t('reviews.templateDecisionReason')"
+            :disabled="Boolean(saving)"
+            :maxlength="500"
+            :rows="2"
+          />
+        </FormItem>
+      </template>
+    </div>
+    <template #footer>
+      <Button :disabled="Boolean(saving)" @click="dismiss">
+        {{ $t('reviews.close') }}
+      </Button>
+      <template v-if="review?.can_decide">
+        <Button
+          :disabled="loading || Boolean(saving) || !note.trim()"
+          :loading="saving === 'return'"
+          @click="decide('return')"
+        >
+          {{ $t('reviews.return') }}
+        </Button>
+        <Button
+          :danger="review.review_kind === 'withdrawal'"
+          :disabled="loading || Boolean(saving)"
+          :loading="saving === 'approve'"
+          type="primary"
+          @click="decide('approve')"
+        >
+          {{
+            $t(
+              review.review_kind === 'withdrawal'
+                ? 'reviews.approveWithdrawal'
+                : 'reviews.approve',
+            )
+          }}
+        </Button>
+      </template>
+    </template>
+  </Modal>
+</template>

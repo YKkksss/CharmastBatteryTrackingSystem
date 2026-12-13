@@ -143,6 +143,7 @@ async def insert_entry_subject(connection, brand_id: UUID, kind: str, owner_id: 
 async def create_entry_subject(
     connection, brand_id: UUID, kind: str, owner_id: UUID, actor_id: UUID,
     source: dict | None, basic_info: dict[str, str | None] | None = None,
+    *, model_id: UUID | None = None,
 ) -> None:
     subject = await insert_entry_subject(connection, brand_id, kind, owner_id)
     empty = {"summary": {}, "theme": {}, "blocks": [], "fields": [], "attachments": []}
@@ -151,6 +152,10 @@ async def create_entry_subject(
     document = snapshot.get("source_data", empty)
     if basic_info is not None:
         document = with_basic_info(document, basic_info, replace=False)
+    if kind == "batch" and model_id is not None:
+        from app.modules.catalog.scan_title_inheritance import pin_batch_scan_layout, with_scan_layout
+
+        document = await pin_batch_scan_layout(connection, brand_id, model_id, with_scan_layout(document, {}))
     await append_entry_revision(
         connection, brand_id, subject, actor_id, document, snapshot.get("source_locale", "en"),
         version=1, previous_id=None, schema_version=snapshot.get("schema_version", 1),

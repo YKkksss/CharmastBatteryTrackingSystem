@@ -2,7 +2,7 @@ from collections import Counter
 from copy import deepcopy
 
 from app.modules.catalog.model_import_parser import field_key
-from app.modules.catalog.product_content import CAPACITY, SECTIONS, form_from_document
+from app.modules.catalog.product_content import CAPACITY, SECTIONS, STRUCTURED_TYPES, form_from_document
 
 
 def merge_custom_fields(defaults: list[dict], excel: list[dict]) -> list[dict]:
@@ -15,7 +15,7 @@ def merge_custom_fields(defaults: list[dict], excel: list[dict]) -> list[dict]:
             continue
         label = field_key(item["label"])
         target = targets.get(label) if excel_counts[label] == 1 and label else None
-        if target is None:
+        if target is None or target.get("kind") in STRUCTURED_TYPES:
             merged.append(item)
         else:
             target["value"] = item["value"]
@@ -27,6 +27,8 @@ def apply_import_template(row: dict, snapshot: dict) -> dict:
     basic_info = {key: value for key, value in row["basic_info"].items() if value.strip()}
     excel = row["content"]
     merged = deepcopy(template["content"])
+    if measurements := merged.get("basic_measurements"):
+        merged["basic_measurements"] = {key: value for key, value in measurements.items() if key not in basic_info}
     sections = merged.setdefault("sections", {})
     warnings = list(row.get("warnings", []))
     filled_sections = {"basic"} if basic_info else set()

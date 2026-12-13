@@ -1,5 +1,6 @@
 from base64 import b64encode
 from functools import lru_cache
+from hashlib import sha256
 from io import BytesIO
 
 import resvg_py
@@ -67,3 +68,17 @@ def verify_qr(file_format: str, image: bytes, expected_url: str) -> int:
     ):
         raise QrDecodeError(file_format)
     return int(version)
+
+
+def verify_generated_qr(url: str) -> dict[str, str | int]:
+    images = encode_qr(url)
+    png_version = verify_qr("png", images["png"], url)
+    svg_version = verify_qr("svg", images["svg"], url)
+    if png_version != svg_version:
+        raise QrDecodeError("svg")
+    return {
+        "image_standard": QR_IMAGE_STANDARD,
+        "qr_version": png_version,
+        "png_sha256": sha256(images["png"]).hexdigest(),
+        "svg_sha256": sha256(images["svg"]).hexdigest(),
+    }

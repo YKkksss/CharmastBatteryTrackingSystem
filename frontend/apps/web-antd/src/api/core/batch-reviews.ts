@@ -31,6 +31,7 @@ export type ReviewSnapshot = Pick<
   | 'brand_theme'
   | 'draft_version'
   | 'identity'
+  | 'layout_titles'
   | 'locale'
   | 'page_content'
   | 'public_url'

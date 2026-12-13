@@ -1,7 +1,12 @@
 {
   "address": "固定地址",
   "approveReview": "审批通过",
+  "afterChange": "送审值",
+  "beforeChange": "当前公开值",
   "bulkExport": "批量导出二维码",
+  "changeField": "项目",
+  "changeNotDisplayed": "未显示",
+  "changeSection": "栏目",
   "create": "新建二维码",
   "createdAt": "创建时间",
   "deleteConfirm": "删除后，此二维码的固定地址停止访问。",
@@ -15,19 +20,25 @@
     "succeeded": "已导出"
   },
   "exportStatusLabel": "导出状态",
+  "fieldChanges": "变更清单",
+  "generationVerified": "生成时独立解码通过",
   "hasChanges": "修改待发布",
   "lastVerified": "最近核验操作",
   "link": "打开公开页",
+  "noFieldChanges": "无字段变更",
   "pageActions": "扫码页操作",
   "pageStatus": "扫码页状态",
   "pendingReview": "待审批",
   "preview": "预览",
+  "previewImage": "型号二维码",
   "publish": "确认发布",
   "publishConfirm": "发布当前保存的扫码页资料？",
   "qr": "二维码",
   "qrAddress": "二维码地址",
   "returnReview": "退回修改",
   "returned": "已退回",
+  "retryPublication": "重试发布",
+  "retryPublicationConfirm": "重新发布这次已审批的版本？",
   "reviewReason": "审批说明（退回时必填）",
   "savePublishConfirm": "保存并发布当前扫码页资料？",
   "status": {
@@ -37,5 +48,12 @@
     "publishing": "发布中"
   },
   "submitReview": "提交审批",
-  "title": "二维码管理"
+  "title": "二维码管理",
+  "requestWithdrawal": "申请撤下",
+  "withdrawalFailed": "撤下执行失败",
+  "withdrawalNotice": "另一名管理员审批通过后，系统会停止这个地址的公开访问，并保留二维码和发布历史记录。",
+  "withdrawalPending": "撤下待审核",
+  "withdrawalReason": "撤下原因（必填）",
+  "withdrawalReturned": "撤下申请已退回",
+  "withdrawing": "撤下处理中"
 }

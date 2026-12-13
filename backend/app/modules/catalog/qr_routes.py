@@ -1,4 +1,5 @@
 from asyncio import to_thread
+from collections import Counter
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -16,7 +17,7 @@ from app.modules.catalog.batch_links import reserve_batch_link
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_idempotency_key, write_brand_audit
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
 from app.modules.catalog.identity import canonical_public_host
-from app.modules.catalog.model_qr_export import model_export_pin, select_model_export_rows
+from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, select_model_export_rows
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD
 from app.modules.catalog.qr_links import (
     MAX_QR_BATCHES, MODEL_QR_EXPORT_JOB, QR_JOB, RETENTION_DAYS, add_link_previews, list_links, public_link, qr_export_permission,
@@ -177,6 +178,20 @@ def authorize_qr_export(session: StaffSession, delivery: str, purpose: str) -> N
     check_permissions(session, qr_export_permission(delivery))
 
 
+async def audit_export_request(connection, run_id: UUID, payload: dict, session: StaffSession) -> None:
+    action = "model_qr_export_request" if "qr_ids" in payload else "batch_qr_export_request"
+    brand_counts = Counter(pin["brand_id"] for pin in payload["pins"])
+    for brand_id, count in brand_counts.items():
+        await write_brand_audit(
+            connection, payload["request_id"], session, UUID(brand_id),
+            action=action, object_kind="qr_export", object_id=run_id,
+            changes={
+                "count": count, "delivery": payload["delivery"], "purpose": payload["purpose"],
+                "test_only": payload["test_only"],
+            },
+        )
+
+
 async def queue_model_export(request: Request, body: ModelQrExportInput, session: StaffSession) -> UUID:
     check_permissions(session, "qr.export.bulk")
     request_key = require_idempotency_key(request, "二维码导出")
@@ -196,6 +211,9 @@ async def queue_model_export(request: Request, body: ModelQrExportInput, session
                 raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔二维码导出。")
             return run_id
 
+        await connection.execute("""
+            SELECT id FROM public.model_qr_codes WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE
+        """, (qr_ids,))
         rows = await select_model_export_rows(connection, qr_ids)
         if len(rows) != len(qr_ids):
             raise ApiError(404, "RESOURCE_NOT_FOUND", "所选二维码中有记录已无法访问。")
@@ -209,15 +227,10 @@ async def queue_model_export(request: Request, body: ModelQrExportInput, session
             VALUES (%s, %s, %s) RETURNING id
         """, (MODEL_QR_EXPORT_JOB, Jsonb(payload), job_key))
         run_id = (await created.fetchone())[0]
-        locked = await connection.execute("""
-            SELECT q.id FROM public.model_qr_codes q
-            WHERE q.id = ANY(%s::uuid[]) AND q.deleted_at IS NULL ORDER BY q.id FOR UPDATE
-        """, (qr_ids,))
-        if len(await locked.fetchall()) != len(qr_ids):
-            raise ApiError(404, "RESOURCE_NOT_FOUND", "所选二维码中有记录已无法访问。")
         await connection.execute("""
             UPDATE public.model_qr_codes SET export_job_id = %s WHERE id = ANY(%s::uuid[])
         """, (run_id, qr_ids))
+        await audit_export_request(connection, run_id, payload, session)
         await connection.execute("NOTIFY pbdmps_jobs")
     return run_id
 
@@ -279,6 +292,7 @@ async def create_qr_export(request: Request, body: QrExportInput | ModelQrExport
                 VALUES (%s, %s, %s) RETURNING id
             """, (QR_JOB, Jsonb(payload), job_key))
             run_id = (await created.fetchone())[0]
+            await audit_export_request(connection, run_id, payload, session)
             await connection.execute("NOTIFY pbdmps_jobs")
     response = success(request, {"resource_id": run_id}, status_code=202)
     response.headers["Location"] = f"/api/v1{EXPORTS}/{run_id}"
@@ -291,6 +305,12 @@ async def owned_run(connection, run_id: UUID, session: StaffSession) -> dict:
             SELECT id, state, attempts, last_error, payload, created_at, finished_at, result->'artifacts' AS artifacts,
                    result->>'image_standard' AS image_standard,
                    COALESCE(jsonb_array_length(result->'items'), 0) AS processed,
+                   (SELECT COALESCE(jsonb_object_agg(sample_status, count), '{}')
+                    FROM (
+                        SELECT item->>'sample_status' AS sample_status, count(*) AS count
+                        FROM jsonb_array_elements(result->'items') AS item
+                        WHERE item->>'sample_status' IS NOT NULL GROUP BY 1
+                    ) counts) AS sample_summary,
                    finished_at + %s * interval '1 day' AS expires_at,
                    COALESCE(finished_at + %s * interval '1 day' <= CURRENT_TIMESTAMP, false) AS expired
             FROM public.background_jobs
@@ -311,9 +331,13 @@ async def owned_run(connection, run_id: UUID, session: StaffSession) -> dict:
 async def get_qr_export(request: Request, run_id: UUID, session: Staff):
     async with brand_connection(request) as connection:
         job = await owned_run(connection, run_id, session)
-    payload = job.pop("payload")
-    outdated = obsolete_qr_artifact(job, payload)
-    if job["expired"] or job["state"] != "succeeded" or outdated:
+        payload = job.pop("payload")
+        reason = "QR_IMAGE_STANDARD_CHANGED" if obsolete_qr_artifact(job, payload) else None
+        if reason is None and job["state"] == "succeeded" and not job["expired"] and "qr_ids" in payload:
+            rows = await select_model_export_rows(connection, [UUID(qr_id) for qr_id in payload["qr_ids"]])
+            if not model_export_selection_current(rows, payload["pins"]):
+                reason = "QR_SELECTION_CHANGED"
+    if job["expired"] or job["state"] != "succeeded" or reason:
         job["artifacts"] = []
     return success(request, {
         **job, "batch_ids": payload.get("batch_ids", []),
@@ -321,7 +345,7 @@ async def get_qr_export(request: Request, run_id: UUID, session: Staff):
         "total": len(payload.get("qr_ids", payload.get("batch_ids", []))),
         "delivery": payload["delivery"], "test_only": payload["test_only"],
         "purpose": payload.get("purpose", "publication"), "confirmed_hosts": payload.get("confirmed_hosts"),
-        "requires_regeneration": outdated,
+        "requires_regeneration": reason is not None, "regeneration_reason": reason,
     })
 
 
@@ -354,7 +378,9 @@ async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQ
 
 @router.get(f"{RUN}/qr-artifacts/{{artifact_id}}")
 async def download_qr_artifact(
-    request: Request, run_id: UUID, artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv", "manifest.xlsx"], session: Staff,
+    request: Request, run_id: UUID,
+    artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"],
+    session: Staff,
     preview: bool = False,
 ):
     if preview and artifact_id != "batch.png":
@@ -375,8 +401,8 @@ async def download_qr_artifact(
         purpose = payload.get("purpose", "publication")
         if "qr_ids" in payload:
             rows = await select_model_export_rows(connection, [UUID(qr_id) for qr_id in payload["qr_ids"]])
-            if [model_export_pin(row) for row in rows] != payload["pins"]:
-                raise ApiError(409, "QR_SELECTION_CHANGED", "二维码已变化，请重新导出。")
+            if not model_export_selection_current(rows, payload["pins"]):
+                raise ApiError(409, "QR_SELECTION_CHANGED", "二维码归属或公开版本已变化，请重新导出。")
             action = "model_qr_download"
         else:
             rows = await selected_links(connection, [UUID(batch_id) for batch_id in payload["batch_ids"]])

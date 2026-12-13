@@ -47,6 +47,19 @@ async def delete_model(
             return ApiError(409, "MODEL_DELETE_PROTECTED", message, details=details)
 
         await cursor.execute("""
+            SELECT count(*) AS qr_count FROM public.model_qr_codes
+            WHERE brand_id = %s AND model_id = %s AND deleted_at IS NULL
+        """, (brand_id, model_id))
+        qr_count = (await cursor.fetchone())["qr_count"]
+        if qr_count:
+            details = {"blocker": "model_qr", "qr_count": qr_count}
+            await write_brand_audit(
+                connection, request_id, session, brand_id, action="model_delete", object_kind=MODEL.table,
+                object_id=model_id, changes=details, outcome="blocked",
+            )
+            return ApiError(409, "MODEL_DELETE_PROTECTED", "该型号仍有二维码，请先在二维码管理中删除或完成撤下。", details=details)
+
+        await cursor.execute("""
             UPDATE public.model_variants
             SET status = 'archived', updated_by = %s, updated_at = clock_timestamp(), lock_version = lock_version + 1
             WHERE brand_id = %s AND model_id = %s AND status <> 'archived'

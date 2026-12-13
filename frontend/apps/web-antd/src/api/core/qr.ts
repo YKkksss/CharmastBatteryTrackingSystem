@@ -63,7 +63,9 @@ type QrArtifactId =
   | 'batch.png'
   | 'batch.svg'
   | 'manifest.csv'
-  | 'qr-export.zip';
+  | 'manifest.xlsx'
+  | 'qr-export.zip'
+  | 'verification.json';
 
 interface QrArtifact {
   byte_size: number;
@@ -85,21 +87,34 @@ export interface QrExportRun {
   last_error: null | string;
   processed: number;
   purpose: QrPurpose;
+  qr_ids?: string[];
+  regeneration_reason?: null | string;
+  requires_regeneration?: boolean;
   state: 'failed' | 'queued' | 'running' | 'succeeded';
   test_only: boolean;
   total: number;
 }
 
+export type QrSampleStatus =
+  | 'failed'
+  | 'not_sampled'
+  | 'passed'
+  | 'pending_publication';
+
 export interface QrItem {
   batch_code?: string;
-  batch_id: string;
+  batch_id?: string;
   brand?: string;
   color?: string;
   error?: string;
   model?: string;
   online_error?: string;
   png_status?: 'failed' | 'passed';
-  sample_status?: 'failed' | 'not_sampled' | 'passed' | 'pending_publication';
+  qr_id?: string;
+  sample_http_status?: null | number;
+  sample_note?: null | string;
+  sample_status?: QrSampleStatus;
+  sample_verified_at?: null | string;
   svg_status?: 'failed' | 'passed';
   url?: string;
 }
@@ -152,7 +167,12 @@ export const qrApi = {
   },
   items(
     id: string,
-    params: { page: number; page_size: number },
+    params: {
+      decode_status?: 'failed' | 'passed';
+      page: number;
+      page_size: number;
+      sample_status?: QrSampleStatus;
+    },
     signal: AbortSignal,
   ) {
     return requestClient.get<CatalogPage<QrItem>>(runPath(id) + '/qr-items', {

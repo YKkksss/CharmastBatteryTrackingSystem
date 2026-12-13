@@ -1,0 +1,76 @@
+{
+  "title": "Bulk data import and export",
+  "importTab": "Import data",
+  "exportTab": "Export data",
+  "runsTab": "Task history",
+  "datasetLabel": "Dataset",
+  "dataset": {
+    "products": "Product models",
+    "batches": "Batches",
+    "full": "Full dataset",
+    "links": "Permanent links"
+  },
+  "format": "File format",
+  "modeLabel": "Write mode",
+  "mode": {
+    "create_drafts": "Create drafts",
+    "update_drafts": "Update drafts"
+  },
+  "importHelp": "Enter brand and record details using the template. All rows must pass validation before you can write drafts.",
+  "exportHelp": "Blank filters match all values. Download the completed export in Task history.",
+  "downloadTemplate": "Download template",
+  "downloadExample": "Download example",
+  "chooseFile": "Click to select a file or drag it here",
+  "fileHelp": "Select a {extension} file up to 32 MiB",
+  "badExtension": "Select a {extension} file.",
+  "badFileSize": "Choose a nonempty file no larger than 32 MiB.",
+  "removeFile": "Remove selected file",
+  "allStatuses": "All statuses",
+  "filter": {
+    "active": "Active",
+    "archived": "Archived",
+    "draft": "Draft",
+    "published": "Published"
+  },
+  "task": "Task",
+  "status": "Status",
+  "progress": "Progress",
+  "created": "Started",
+  "details": "View details",
+  "close": "Close",
+  "precheck": "Start validation",
+  "startExport": "Create export task",
+  "backToRuns": "Back to task history",
+  "total": "Total rows {count}",
+  "valid": "Valid {count}",
+  "duplicates": "Duplicates {count}",
+  "invalid": "Errors {count}",
+  "processed": "Processed {count}",
+  "state": {
+    "pending": "Queued",
+    "validating": "Validating",
+    "ready": "Awaiting confirmation",
+    "invalid": "Validation failed",
+    "executing": "Running",
+    "succeeded": "Completed",
+    "failed": "Task failed"
+  },
+  "operation": {
+    "import": "Import",
+    "export": "Export"
+  },
+  "outcome": {
+    "duplicate": "Duplicate",
+    "invalid": "Error"
+  },
+  "readyHelp": "All rows passed validation. Confirm to write the entire file as drafts.",
+  "invalidHelp": "Use the error report to correct the original file, then validate it again.",
+  "confirm": "Confirm and write drafts",
+  "sheet": "Worksheet",
+  "row": "Row",
+  "issue": "Field and issue",
+  "downloadFailed": "File download failed. Reload the task and try again.",
+  "downloadErrors": "Download error report",
+  "downloadData": "Download data",
+  "expires": "Available until {time}"
+}

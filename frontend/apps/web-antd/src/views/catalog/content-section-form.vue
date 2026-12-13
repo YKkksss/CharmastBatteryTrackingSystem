@@ -5,9 +5,12 @@ import type {
   ContentLayout,
   ContentRow,
   ContentSection,
+  CustomFieldKind,
   CustomSection,
   CustomValue,
   Labelled,
+  MeasuredField,
+  MeasurementValue,
   ProductContent,
 } from '#/api/core/product-content';
 
@@ -23,10 +26,16 @@ import {
   Form,
   FormItem,
   Input,
+  Modal,
   Select,
   Space,
 } from 'ant-design-vue';
 
+import {
+  contentImageSlots,
+  hasCustomFieldValue,
+  measuredFields,
+} from '#/api/core/product-content';
 import { $t } from '#/locales';
 
 import ReadonlyValue from '#/components/readonly-value.vue';
@@ -34,13 +43,15 @@ import ReadonlyValue from '#/components/readonly-value.vue';
 import BasicInfoFields from './basic-info-fields.vue';
 import { contentAttachmentRole } from './content-attachment-role';
 import ContentAttachments from './content-attachments.vue';
+import ContentImageField from './content-image-field.vue';
+import CustomContentValue from './custom-content-value.vue';
 
 const props = defineProps<{
   active: string;
   attachmentsDisabled: boolean;
   basic: BatchBasicInfo;
   brandId: string;
-  brandName: string;
+  contentOnly?: boolean;
   disabled: boolean;
   identity?: Record<string, string>;
   layout: ContentLayout;
@@ -76,8 +87,28 @@ const customFields = computed(
   () => section.value?.custom ?? customSection.value?.fields ?? [],
 );
 const role = computed(() => contentAttachmentRole[props.active]);
+const boundImages = computed(() => contentImageSlots(content.value));
+const legacySymbolImages = computed(() =>
+  attachments.value.filter(
+    (item) =>
+      item.role === 'symbol' &&
+      item.media_type?.startsWith('image/') &&
+      !boundImages.value.has(item.slot_key),
+  ),
+);
+const allKinds: CustomFieldKind[] = [
+  'text',
+  'textarea',
+  'https',
+  'measurement',
+  'date',
+  'month',
+  'image',
+  'list',
+  'table',
+];
 const fieldKinds = computed(() =>
-  ['text', 'textarea', 'https', 'date'].map((value) => ({
+  allKinds.map((value) => ({
     label: $t(`content-editor.${value}`),
     value,
   })),
@@ -103,6 +134,68 @@ function orderedMove<T>(items: T[], index: number, offset: number) {
 function hideBasic(key: string, hidden: boolean) {
   const keys = content.value.basic_hidden.filter((item) => item !== key);
   content.value.basic_hidden = hidden ? [...keys, key] : keys;
+}
+
+function editMeasurement(key: MeasuredField, value: MeasurementValue) {
+  content.value.basic_measurements ??= {};
+  content.value.basic_measurements[key] = value;
+  props.basic[key] =
+    value.number.trim() && value.unit.trim()
+      ? `${value.number.trim()} ${value.unit.trim()}`
+      : '';
+}
+
+function removeImage(slot?: string) {
+  if (slot)
+    attachments.value = attachments.value.filter(
+      (item) => item.slot_key !== slot,
+    );
+}
+
+function removeRow(group: ContentRow[], index: number) {
+  removeImage(group[index]?.image_slot_key);
+  group.splice(index, 1);
+}
+
+function resetFieldValue(field: CustomValue) {
+  if (typeof field.value !== 'string' && 'slot_key' in field.value) {
+    removeImage(field.value.slot_key);
+  }
+  field.value = '';
+}
+
+function confirmFieldChange(prompt: string, action: () => void) {
+  Modal.confirm({
+    title: $t(`content-editor.${prompt}`),
+    okText: $t('content-editor.confirmRemoveSection'),
+    cancelText: $t('catalog.cancel'),
+    zIndex: 1170,
+    onOk: action,
+  });
+}
+
+function changeKind(field: CustomValue, kind: CustomFieldKind) {
+  if (field.kind === kind) return;
+  const action = () => {
+    resetFieldValue(field);
+    field.kind = kind;
+  };
+  if (hasCustomFieldValue(field))
+    confirmFieldChange('changeFieldTypePrompt', action);
+  else action();
+}
+
+function removeField(field: CustomValue) {
+  const fields = customFields.value;
+  const action = () => {
+    const index = fields.indexOf(field);
+    if (index < 0) return;
+    resetFieldValue(field);
+    fields.splice(index, 1);
+  };
+  if (hasCustomFieldValue(field))
+    confirmFieldChange('removeFieldPrompt', action);
+  else action();
 }
 
 function addRow(group: ContentRow[]) {
@@ -135,19 +228,26 @@ function addField(block: ContentSection | CustomSection) {
             @blur="titleInput = undefined"
             @update:value="editTitle"
           />
-          <Checkbox v-model:checked="selected.visible" class="mt-2">{{
-            $t('content-editor.visible')
-          }}</Checkbox>
+          <Checkbox
+            v-if="!contentOnly"
+            v-model:checked="selected.visible"
+            class="mt-2"
+          >
+            {{ $t('content-editor.visible') }}
+          </Checkbox>
         </FormItem>
         <template v-if="descriptor && section">
           <template v-if="active === 'basic'">
             <BasicInfoFields
               id-prefix="scan-content"
+              :measurements="content.basic_measurements"
               :values="basic"
               @change="(key, value) => (basic[key] = value)"
+              @measure="editMeasurement"
             >
               <template #field-extra="{ field }">
                 <Checkbox
+                  v-if="!contentOnly"
                   :checked="!content.basic_hidden.includes(field)"
                   class="mt-2"
                   @update:checked="hideBasic(field, !$event)"
@@ -163,6 +263,7 @@ function addField(block: ContentSection | CustomSection) {
                 <FormItem
                   v-for="item in layout.identity"
                   :key="item.key"
+                  :data-content-field="item.key"
                   :label="label(item)"
                 >
                   <ReadonlyValue
@@ -170,6 +271,7 @@ function addField(block: ContentSection | CustomSection) {
                     :value="identity[item.key]"
                   />
                   <Checkbox
+                    v-if="!contentOnly"
                     :checked="!content.basic_hidden.includes(item.key)"
                     class="mt-2"
                     @update:checked="hideBasic(item.key, !$event)"
@@ -179,12 +281,26 @@ function addField(block: ContentSection | CustomSection) {
               </div>
             </fieldset>
           </template>
-          <Alert
-            v-if="active === 'specifications'"
-            show-icon
-            type="info"
-            :message="$t('content-editor.inheritedSpecifications')"
-          />
+          <template v-if="active === 'specifications'">
+            <Alert
+              show-icon
+              type="info"
+              :message="$t('content-editor.inheritedSpecifications')"
+            />
+            <div class="dialog-form-fields sm:grid-cols-2">
+              <FormItem
+                v-for="key in measuredFields"
+                :key="key"
+                :data-content-field="key"
+                :label="$t(`catalog.${key}`)"
+              >
+                <ReadonlyValue
+                  :label="$t(`catalog.${key}`)"
+                  :value="basic[key]"
+                />
+              </FormItem>
+            </div>
+          </template>
           <div
             v-if="descriptor.fields.length"
             class="dialog-form-fields sm:grid-cols-2"
@@ -192,6 +308,7 @@ function addField(block: ContentSection | CustomSection) {
             <template v-for="entry in descriptor.fields" :key="entry.key">
               <FormItem
                 :label="label(entry)"
+                :data-content-field="entry.key"
                 :class="{ 'sm:col-span-2': entry.kind === 'textarea' }"
               >
                 <Input.TextArea
@@ -203,14 +320,18 @@ function addField(block: ContentSection | CustomSection) {
                 <Input
                   v-else-if="section.fields[entry.key]"
                   v-model:value="section.fields[entry.key]!.value"
-                  :type="entry.kind === 'date' ? 'date' : 'text'"
+                  :type="
+                    entry.kind === 'date' || entry.kind === 'month'
+                      ? entry.kind
+                      : 'text'
+                  "
                   :placeholder="
                     entry.kind === 'https' ? httpsPlaceholder : undefined
                   "
                   :maxlength="6000"
                 />
                 <Checkbox
-                  v-if="section.fields[entry.key]"
+                  v-if="!contentOnly && section.fields[entry.key]"
                   v-model:checked="section.fields[entry.key]!.visible"
                   class="mt-2"
                   >{{ $t('content-editor.visible') }}</Checkbox
@@ -274,14 +395,29 @@ function addField(block: ContentSection | CustomSection) {
                   :maxlength="6000"
                 />
               </FormItem>
-              <div
-                class="content-field-wide flex flex-wrap items-center justify-between gap-2"
+              <FormItem
+                v-if="active === 'waste' && group.key === 'symbols'"
+                class="content-field-wide"
+                :label="$t('content-editor.symbol')"
               >
-                <Checkbox v-model:checked="row.visible">{{
-                  $t('content-editor.visible')
-                }}</Checkbox>
+                <ContentImageField
+                  v-model="row.image_slot_key"
+                  v-model:attachments="attachments"
+                  :brand-id="brandId"
+                  :disabled="attachmentsDisabled || disabled"
+                  :legacy-images="legacySymbolImages"
+                />
+              </FormItem>
+              <div
+                class="content-field-wide flex flex-wrap items-center gap-2"
+                :class="contentOnly ? 'justify-end' : 'justify-between'"
+              >
+                <Checkbox v-if="!contentOnly" v-model:checked="row.visible">
+                  {{ $t('content-editor.visible') }}
+                </Checkbox>
                 <Space wrap>
                   <Button
+                    v-if="!contentOnly"
                     size="small"
                     :aria-label="$t('content-editor.moveUp')"
                     :title="$t('content-editor.moveUp')"
@@ -291,6 +427,7 @@ function addField(block: ContentSection | CustomSection) {
                       ><ArrowUp aria-hidden="true" class="size-4" /></template
                   ></Button>
                   <Button
+                    v-if="!contentOnly"
                     size="small"
                     :aria-label="$t('content-editor.moveDown')"
                     :title="$t('content-editor.moveDown')"
@@ -302,7 +439,7 @@ function addField(block: ContentSection | CustomSection) {
                   <Button
                     size="small"
                     danger
-                    @click="section.groups[group.key]!.splice(index, 1)"
+                    @click="removeRow(section.groups[group.key]!, index)"
                     ><template #icon
                       ><Trash2 aria-hidden="true" class="size-4" /></template
                     >{{ $t('content-editor.remove') }}</Button
@@ -319,7 +456,8 @@ function addField(block: ContentSection | CustomSection) {
       :key="role"
       v-model="attachments"
       :brand-id="brandId"
-      :brand-name="brandName"
+      :content-only="contentOnly"
+      :excluded-slots="boundImages"
       :role="role"
       :disabled="attachmentsDisabled"
     />
@@ -342,6 +480,7 @@ function addField(block: ContentSection | CustomSection) {
         <div
           v-for="(field, index) in customFields"
           :key="field.id"
+          :data-content-field="field.id"
           class="content-field-card"
         >
           <Form
@@ -363,41 +502,41 @@ function addField(block: ContentSection | CustomSection) {
               :html-for="`custom-${field.id}-kind`"
               ><Select
                 :id="`custom-${field.id}-kind`"
-                v-model:value="field.kind"
+                :value="field.kind"
                 :options="fieldKinds"
                 class="w-full"
+                @update:value="changeKind(field, $event as CustomFieldKind)"
             /></FormItem>
             <FormItem
               :label="$t('content-editor.fieldValue')"
-              :html-for="`custom-${field.id}-value`"
+              :html-for="
+                ['image', 'list', 'table'].includes(field.kind)
+                  ? undefined
+                  : `custom-${field.id}-value`
+              "
               class="content-field-wide"
             >
-              <Input.TextArea
-                v-if="field.kind === 'textarea'"
+              <CustomContentValue
+                v-model="field.value"
+                v-model:attachments="attachments"
                 :id="`custom-${field.id}-value`"
-                v-model:value="field.value"
-                :rows="3"
-                :maxlength="6000"
-              />
-              <Input
-                v-else
-                :id="`custom-${field.id}-value`"
-                v-model:value="field.value"
-                :type="field.kind === 'date' ? 'date' : 'text'"
-                :placeholder="
-                  field.kind === 'https' ? httpsPlaceholder : undefined
-                "
-                :maxlength="6000"
+                :kind="field.kind"
+                :brand-id="brandId"
+                :disabled="disabled"
+                :attachments-disabled="attachmentsDisabled"
+                :content-only="contentOnly"
               />
             </FormItem>
             <div
-              class="content-field-wide flex flex-wrap items-center justify-between gap-2"
+              class="content-field-wide flex flex-wrap items-center gap-2"
+              :class="contentOnly ? 'justify-end' : 'justify-between'"
             >
-              <Checkbox v-model:checked="field.visible">{{
-                $t('content-editor.visible')
-              }}</Checkbox>
+              <Checkbox v-if="!contentOnly" v-model:checked="field.visible">
+                {{ $t('content-editor.visible') }}
+              </Checkbox>
               <Space wrap>
                 <Button
+                  v-if="!contentOnly"
                   size="small"
                   :aria-label="$t('content-editor.moveUp')"
                   :title="$t('content-editor.moveUp')"
@@ -407,6 +546,7 @@ function addField(block: ContentSection | CustomSection) {
                     ><ArrowUp aria-hidden="true" class="size-4" /></template
                 ></Button>
                 <Button
+                  v-if="!contentOnly"
                   size="small"
                   :aria-label="$t('content-editor.moveDown')"
                   :title="$t('content-editor.moveDown')"
@@ -415,10 +555,7 @@ function addField(block: ContentSection | CustomSection) {
                   ><template #icon
                     ><ArrowDown aria-hidden="true" class="size-4" /></template
                 ></Button>
-                <Button
-                  size="small"
-                  danger
-                  @click="customFields.splice(index, 1)"
+                <Button size="small" danger @click="removeField(field)"
                   ><template #icon
                     ><Trash2 aria-hidden="true" class="size-4" /></template
                   >{{ $t('content-editor.remove') }}</Button

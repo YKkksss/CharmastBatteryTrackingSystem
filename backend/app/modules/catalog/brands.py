@@ -44,6 +44,7 @@ BRAND_DELETE_BLOCKERS = {
     "legacy_address": "该品牌已登记历史地址，必须保留原地址和批次归属。",
     "reserved_address": "该品牌已有固定批次地址，必须保留原地址和批次归属。",
     "verified_domain": "该品牌已有通过验证的域名，必须保留原网站绑定。",
+    "model_qr": "该品牌仍有型号二维码，请先在二维码管理中删除或完成撤下。",
 }
 
 
@@ -229,6 +230,9 @@ async def delete_brand(connection, brand_id: UUID, expected: int, session, reque
         await cursor.execute("""
             WITH target(brand_id) AS (VALUES (%s::uuid))
             SELECT CASE
+                WHEN EXISTS (
+                    SELECT 1 FROM public.model_qr_codes q WHERE q.brand_id = target.brand_id AND q.deleted_at IS NULL
+                ) THEN 'model_qr'
                 WHEN EXISTS (
                     SELECT 1 FROM public.content_subjects s
                     WHERE s.brand_id = target.brand_id AND s.subject_kind = 'brand_template'

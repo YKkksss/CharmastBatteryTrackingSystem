@@ -187,6 +187,8 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert response.status_code == 202, response.text
             job = response.json()["data"]["resource_id"]
             assert (await client.post(EXPORTS, headers=key, json=body)).json()["data"]["resource_id"] == job
+            assert audit_count(database_dsn, brand["id"], "batch_qr_export_request") == 1
+            assert audit_count(database_dsn, brand["id"], "batch_qr_export") == 0
             assert (await client.get(f"{RUNS}/{job}/qr-artifacts/qr-export.zip")).status_code == 404
             yield_worker()
             progress = (await client.get(f"{EXPORTS}/{job}")).json()["data"]

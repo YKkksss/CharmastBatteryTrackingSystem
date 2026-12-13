@@ -76,7 +76,7 @@ const routes: RouteRecordRaw[] = [
     path: '/manage/jobs/:jobId',
     component: () => import('#/views/catalog/qr-export-run.vue'),
     meta: {
-      authority: ['page.links'],
+      authority: ['page.links', 'page.models'],
       activePath: '/manage/links',
       hideInMenu: true,
       title: $t('qr.runTitle'),

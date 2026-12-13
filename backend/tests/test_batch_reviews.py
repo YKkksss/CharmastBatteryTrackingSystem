@@ -38,6 +38,20 @@ async def decide(client, review_id, **payload):
     return await client.post(f"{REVIEWS}/{review_id}/decision", json=payload)
 
 
+async def review_audit_records(client, object_id, *actions):
+    records = []
+    for action in actions:
+        response = await client.get("/api/v1/audit-events", params={"object_id": object_id, "action": action})
+        assert response.status_code == 200, response.text
+        for event in response.json()["data"]["items"]:
+            detail = await client.get(f"/api/v1/audit-events/{event['id']}")
+            assert detail.status_code == 200, detail.text
+            record = detail.json()["data"]
+            assert record["review"] == event["review"]
+            records.append(record)
+    return records
+
+
 async def initialize_batch(admin, database_dsn):
     brand = await brand_row(admin, "charmast")
     _, _, variant = await sample(admin, f"{BRANDS}/{brand['id']}")
@@ -101,6 +115,18 @@ def test_formal_review_freezes_material_blocks_self_review_and_decides_once(data
             assert sorted(response.status_code for response in responses) == [200, 409], [item.text for item in responses]
             approved = next(response.json()["data"] for response in responses if response.status_code == 200)
             assert approved["status"] == "approved" and approved["publication"]["job"]["state"] == "queued"
+            sent, accepted = await review_audit_records(
+                approver, batch["id"], "batch_review_submit", "batch_review_approve",
+            )
+            assert sent["review"]["stage"] == "submitted" and accepted["review"]["stage"] == "approved"
+            for event in (sent, accepted):
+                assert event["metadata"]["review_id"] == identifier
+                assert event["metadata"]["submitted_by"] == editor_id
+                assert event["review"]["submitted_name"] == sent["actor"]["name"]
+                assert event["review"]["model_name"] == preview["identity"]["model"]
+                assert event["review"]["batch_code"] == "REVIEW-QA"
+            assert accepted["metadata"]["decided_by"] == approved["decided_by"] == accepted["actor"]["id"]
+            assert accepted["metadata"]["decided_name"] == approved["decided_name"]
             with psycopg.connect(database_dsn) as database:
                 record = database.execute("""
                     SELECT c.review_data, c.publication_job_id FROM public.emergency_publication_confirmations c
@@ -120,7 +146,7 @@ def test_return_reopens_draft_and_retains_participants_on_resubmission(database_
                            publication_review_required=True)
         async with catalog_users(database_dsn, settings) as (creator, editor, editor_id), AsyncExitStack() as stack:
             approver = await other_admin(creator, creator._transport, stack, "review-returner")
-            _, _, path = await initialize_batch(creator, database_dsn)
+            _, original_batch, path = await initialize_batch(creator, database_dsn)
             original = await read_preview(editor, path)
             created = await send_review(editor, path, original)
             assert created.status_code == 201, created.text
@@ -129,6 +155,10 @@ def test_return_reopens_draft_and_retains_participants_on_resubmission(database_
             returned = await decide(approver, review_id, decision="return", reason="请复核额定电压")
             assert returned.status_code == 200, returned.text
             assert returned.json()["data"]["decision_reason"] == "请复核额定电压"
+            event, = await review_audit_records(approver, original_batch["id"], "batch_review_return")
+            assert event["review"]["stage"] == "returned"
+            assert event["metadata"]["review_id"] == review_id and event["metadata"]["submitted_by"] == editor_id
+            assert event["metadata"]["decided_by"] == event["actor"]["id"] and event["reason"] == "请复核额定电压"
             batch = await creator.get(path)
             assert batch.json()["data"]["draft_state"] == "returned"
             changed = await creator.patch(path, headers={"If-Match": batch.headers["ETag"]}, json={

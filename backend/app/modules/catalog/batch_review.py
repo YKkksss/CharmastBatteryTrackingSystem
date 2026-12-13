@@ -19,6 +19,7 @@ from app.modules.catalog.batch_review_lock import ensure_batch_review_editable, 
 from app.modules.catalog.brand_support import match_version, validate_display_text, write_brand_audit
 from app.modules.catalog.entry_repository import resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
+from app.modules.catalog.review_audit import review_audit_data
 
 
 ReviewStatus = Literal["pending", "approved", "returned"]
@@ -255,10 +256,14 @@ async def submit_batch_review(
         Jsonb(participants), session.user_id, session.display_name, key, request_hash,
     ))
     review_id = (await saved.fetchone())[0]
+    identity = preview["identity"]
     await write_brand_audit(
         connection, request_id, session, brand_id, action="batch_review_submit", object_kind="production_batches",
-        object_id=batch_id, changes={"review_id": review_id, "draft_revision_id": preview["draft_revision_id"],
-                                     "after": {"review_status": "pending"}},
+        object_id=batch_id, changes={
+            **review_audit_data(review_id, "pending", session.user_id, session.display_name),
+            "model_id": identity["model_id"], "model_name": identity["model"], "batch_code": identity["batch_code"],
+            "draft_revision_id": preview["draft_revision_id"],
+        },
     )
     return review_id, True
 
@@ -307,9 +312,12 @@ async def decide_batch_review(
             decided_at = clock_timestamp(), decision_reason = %s, confirmation_id = %s
         WHERE id = %s AND status = 'pending'
     """, (status, session.user_id, session.display_name, body.reason, confirmation_id, review_id))
+    identity = row["review_data"]["identity"]
     await write_brand_audit(
         connection, request_id, session, brand_id, action=f"batch_review_{body.decision}", object_kind="production_batches",
-        object_id=batch_id, reason=body.reason, changes={"review_id": review_id, "confirmation_id": confirmation_id,
-                                                        "before": {"review_status": "pending"},
-                                                        "after": {"review_status": status}},
+        object_id=batch_id, reason=body.reason, changes={
+            **review_audit_data(review_id, status, row["submitted_by"], row["submitted_name"], reviewer=session),
+            "model_id": identity["model_id"], "model_name": identity["model"], "batch_code": identity["batch_code"],
+            "confirmation_id": confirmation_id,
+        },
     )

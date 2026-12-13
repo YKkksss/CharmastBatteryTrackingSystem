@@ -118,13 +118,14 @@ const detail = useCatalogLoad(
   readAudit,
 );
 const brands = useCatalogLoad(
-  computed(() => (!security.value ? true : undefined)),
+  computed(() => (security.value ? undefined : true)),
   async (_enabled, signal) => {
     const items = [];
     for (let next = 1; ; next += 1) {
       const result = await getBrandOptionsApi(next, signal);
       items.push(...result.items);
-      if (!result.items.length || items.length >= result.total) return items;
+      if (result.items.length === 0 || items.length >= result.total)
+        return items;
     }
   },
 );
@@ -168,58 +169,7 @@ function choices(group: string, keys: string[]) {
   return keys.map((value) => ({ value, label: label(group, value) }));
 }
 const actions = computed(() =>
-  choices(
-    'actions',
-    security.value
-      ? [
-          'login',
-          'login_failed',
-          'logout',
-          'password_change',
-          'member_create',
-          'member_permissions_update',
-          'member_access_update',
-          'member_password_reset',
-          'permission_denied',
-        ]
-      : [
-          'brand_create',
-          'brand_update',
-          'brand_profile_update',
-          'brand_delete',
-          'model_create',
-          'model_update',
-          'model_copy',
-          'model_default_basics_update',
-          'model_content_update',
-          'model_template_bind',
-          'product_template_create',
-          'product_template_update',
-          'batch_content_update',
-          'variant_create',
-          'variant_update',
-          'variant_delete',
-          'batch_create',
-          'batch_update',
-          'batch_attachment_update',
-          'batch_review_submit',
-          'batch_review_approve',
-          'batch_review_return',
-          'batch_publication_rollback_request',
-          'batch_publication_confirm',
-          'batch_publication_activate',
-          'batch_publication_verify',
-          'batch_publication_retry',
-          'batch_delete_test',
-          'bulk_import_confirm',
-          'batch_route_reserve',
-          'batch_legacy_route_register',
-          'batch_qr_export',
-          'batch_qr_download',
-          'file_create',
-          'file_reuse',
-        ],
-  ),
+  choices('actions', listing.value?.available_actions ?? []),
 );
 const kinds = computed(() =>
   choices(
@@ -233,12 +183,15 @@ const kinds = computed(() =>
           'model_variants',
           'production_batches',
           'model_default',
+          'brand_scan_template',
+          'model_qr_codes',
           'product_content_templates',
           'bulk_runs',
           'batch_routes',
           'legacy_qr_routes',
           'qr_export',
           'library_files',
+          'file_categories',
         ],
   ),
 );
@@ -263,6 +216,30 @@ function brandName(brandId: null | string) {
   );
 }
 
+function actionText(record: AuditRecord) {
+  const review = record.review;
+  if (!review) return label('actions', record.action);
+  const target = [
+    label('objects', record.object.kind),
+    review.operation
+      ? $t(
+          `reviews.templateOperation.${review.activate_on_approval ? 'contentAndActivate' : review.operation}`,
+        )
+      : undefined,
+    review.template_name,
+    review.model_name,
+    review.batch_code || review.qr_token,
+    review.revision_number ? `V${review.revision_number}` : undefined,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  return $t(`audit.review.${review.stage}`, {
+    actor: record.actor.name,
+    submitter: review.submitted_name,
+    target,
+  });
+}
+
 function selectScope(value: number | string) {
   scheduleSearch.cancel();
   void router.push({
@@ -283,7 +260,10 @@ function changeLabel(path: string[]) {
   );
   if (visibleParts.length > 1 && visibleParts.at(-1) === 'value')
     visibleParts.pop();
-  return visibleParts.map(fieldLabel).join(' / ') || $t('audit.value');
+  return (
+    visibleParts.map((part) => fieldLabel(part)).join(' / ') ||
+    $t('audit.value')
+  );
 }
 
 function formatValue(value: AuditValue, field?: string): string {
@@ -302,7 +282,9 @@ function formatValue(value: AuditValue, field?: string): string {
   if (typeof value === 'string') {
     if (
       field &&
-      ['locale', 'role', 'status', 'usage_class'].includes(field) &&
+      ['locale', 'review_status', 'role', 'status', 'usage_class'].includes(
+        field,
+      ) &&
       $te(`audit.values.${value}`)
     )
       return $t(`audit.values.${value}`);
@@ -445,7 +427,7 @@ function reload() {
                     ? []
                     : [{ key: 'brand', value: brandName(event.brand_id) }]),
                   { key: 'operator', value: event.actor.name },
-                  { key: 'action', value: label('actions', event.action) },
+                  { key: 'action', value: actionText(event) },
                   {
                     key: 'object',
                     value: `${label('objects', event.object.kind)} · ${event.object.id}`,
@@ -658,7 +640,7 @@ function reload() {
               query: route.query,
             }"
           >
-            {{ label('actions', record.action) }}
+            {{ actionText(record as AuditRecord) }}
           </RouterLink>
           <Tag
             v-else-if="column.key === 'outcome'"

@@ -1,0 +1,12 @@
+.scan-review-submit:not(:disabled) {
+  color: #102719;
+  background-color: hsl(var(--success));
+}
+.scan-review-submit:not(:disabled):hover,
+.scan-review-submit:not(:disabled):active {
+  color: #102719;
+  background-color: color-mix(in srgb, hsl(var(--success)), #102719 12%);
+}
+.scan-review-submit:not(:disabled):focus-visible {
+  outline-color: hsl(var(--success));
+}

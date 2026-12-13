@@ -237,6 +237,16 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
                 assert session["user"] == user
                 assert set(session["capabilities"]) == {"catalog.read", "team.manage", *ALL_OPERATIONS, *ALL_PAGES}
                 assert set(session["pages"]) == ALL_PAGES
+                logins = await second.get("/api/v1/audit-events", params={"scope": "security", "action": "login"})
+                assert logins.status_code == 200, logins.text
+                login_records = logins.json()["data"]
+                assert "login" in login_records["available_actions"] and login_records["total"] == 2
+                assert all(
+                    row["actor"] == {"id": str(user_id), "name": "测试管理员", "kind": "employee"}
+                    and row["outcome"] == "success" and row["occurred_at"]
+                    for row in login_records["items"]
+                )
+                assert (await second.get("/api/v1/audit-events", params={"action": "login"})).json()["data"]["total"] == 0
                 with psycopg.connect(database_dsn) as verification:
                     rows = verification.execute(
                         "SELECT token_digest, expires_at - created_at FROM user_sessions"

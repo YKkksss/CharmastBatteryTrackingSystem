@@ -19,6 +19,8 @@ from app.modules.catalog.entry_content import adopted_source, append_entry_revis
 from app.modules.catalog.entry_repository import MODEL, add_search, fetch_entry, page_result, read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.product_content import ContentForm, apply_form, file_section, form_from_document
+from app.modules.catalog.scan_templates import active_scan_template
+from app.modules.catalog.scan_title_inheritance import model_scan_layout, with_scan_layout
 
 
 TEMPLATES = """
@@ -100,16 +102,19 @@ async def model_content_source(connection, brand_id: UUID, model: dict, row: dic
 
 async def model_content_view(connection, brand_id: UUID, model: dict, row: dict) -> dict:
     values, source = await model_content_source(connection, brand_id, model, row)
+    _, inherited = await active_scan_template(connection, brand_id)
     return {
         **await draft_content(connection, brand_id, values),
         "model": model, "revision_id": row["id"], "source": source,
         "has_saved_content": "product_content" in row["source_data"],
+        "layout": model_scan_layout(row["source_data"]), "inherited_layout": inherited,
     }
 
 
 async def append_content(
     connection, brand_id: UUID, row: dict, body: ContentEdit, actor_id: UUID, *, adopted: bool, force: bool = False,
-    batch_session: StaffSession | None = None, max_bytes: int | None = None,
+    batch_session: StaffSession | None = None, max_bytes: int | None = None, layout: dict | None = None,
+    base_document: dict | None = None,
 ) -> tuple[UUID, bool]:
     old_document = row["source_data"]
     current = await list_revision_refs(connection, brand_id, row["id"]) if row["id"] else []
@@ -125,7 +130,10 @@ async def append_content(
     if batch_session is not None and [attachment_fields(item) for item in current] != [attachment_fields(item) for item in resolved]:
         await lock_permissions(connection, batch_session, "batch.attachments.edit")
     manifest = jsonable_encoder(resolved)
-    document = {**apply_form(old_document, body), "attachments": manifest}
+    document = with_scan_layout(
+        {**apply_form(old_document if base_document is None else base_document, body), "attachments": manifest},
+        layout,
+    )
     if not force and document == old_document and body.locale == row["source_locale"]:
         return row["id"], False
     revision_id = await append_entry_revision(

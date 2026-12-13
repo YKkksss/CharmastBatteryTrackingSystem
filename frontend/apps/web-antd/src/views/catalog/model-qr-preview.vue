@@ -4,15 +4,18 @@ import type { ModelQr } from '#/api/core/model-qr';
 import { computed, shallowRef } from 'vue';
 
 import { Download } from '@vben/icons';
-import { Alert, Button, Modal } from 'ant-design-vue';
+
+import { Alert, Button, Modal, Tag } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
 import { $t } from '#/locales';
 
-import { useCatalogLoad } from './catalog-state';
+import { displayTime, useCatalogLoad } from './catalog-state';
 
-type PreviewQr = Pick<ModelQr, 'id' | 'token' | 'url'> &
-  Partial<Pick<ModelQr, 'image_url' | 'published_at'>>;
+type PreviewQr = Partial<
+    Pick<ModelQr, 'generation_verification' | 'image_url' | 'published_at'>
+  > &
+  Pick<ModelQr, 'id' | 'token' | 'url'>;
 
 const selected = shallowRef<{
   brandId: string;
@@ -22,13 +25,29 @@ const selected = shallowRef<{
 const preview = useCatalogLoad(selected, ({ brandId, modelId, qr }, signal) =>
   modelQrApi.savedPreview(brandId, modelId, qr.id, signal),
 );
+const verificationKey = computed(() => {
+  const row = selected.value;
+  return row?.qr.generation_verification === undefined ? row : undefined;
+});
+const evidence = useCatalogLoad(
+  verificationKey,
+  ({ brandId, modelId, qr }, signal) =>
+    modelQrApi.image(brandId, modelId, qr.id, signal),
+);
 const image = computed(() => {
   const row = selected.value;
   return (
-    row?.qr.image_url ||
-    (row && modelQrApi.thumbnail(row.brandId, row.modelId, row.qr.id))
+    row &&
+    (row.qr.image_url ||
+      evidence.data.value?.image_url ||
+      modelQrApi.thumbnail(row.brandId, row.modelId, row.qr.id))
   );
 });
+const verification = computed(
+  () =>
+    selected.value?.qr.generation_verification ??
+    evidence.data.value?.generation_verification,
+);
 
 function open(brandId: string, modelId: string, qr: PreviewQr) {
   selected.value = { brandId, modelId, qr };
@@ -59,10 +78,21 @@ defineExpose({ open });
           v-if="image"
           class="aspect-square h-auto max-w-full bg-white [image-rendering:pixelated]"
           :src="image"
-          :alt="$t('qr.previewAlt')"
+          :alt="$t('model-qr.previewImage')"
           width="240"
           height="240"
         />
+        <div
+          v-if="verification"
+          class="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground"
+        >
+          <Tag class="m-0" color="success">
+            {{ $t('model-qr.generationVerified') }}
+          </Tag>
+          <time :datetime="verification.verified_at">
+            {{ displayTime(verification.verified_at) }}
+          </time>
+        </div>
         <div class="flex max-w-full items-center justify-center gap-2">
           <Button
             v-for="format in ['png', 'svg'] as const"

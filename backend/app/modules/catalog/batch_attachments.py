@@ -121,13 +121,14 @@ async def resolve_refs(
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute("""
             SELECT v.id AS file_version_id, g.id AS grant_id, f.category_id, v.version_label, b.media_type,
-                   v.file_id, b.byte_size
+                   v.file_id, b.byte_size, c.display_name AS category_name
             FROM unnest(%s::uuid[], %s::uuid[]) AS requested(version_id, grant_id)
             JOIN public.file_brand_grants g ON g.brand_id = %s AND g.file_version_id = requested.version_id
                 AND g.id = requested.grant_id AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
             JOIN public.file_versions v ON v.id = g.file_version_id AND v.trashed_at IS NULL
             JOIN public.library_files f ON f.id = v.file_id AND f.trashed_at IS NULL
             JOIN public.file_blobs b ON b.id = v.blob_id AND b.state = 'ready'
+            LEFT JOIN public.file_categories c ON c.id = f.category_id
             ORDER BY v.id, g.id
             FOR SHARE OF g, v, f, b
         """, (
@@ -171,7 +172,7 @@ async def resolve_refs(
             "category_id": info["category_id"], "version_label": info["version_label"],
         })
         if preview:
-            result[-1].update(file_id=info["file_id"], media_type=media_type)
+            result[-1].update(file_id=info["file_id"], media_type=media_type, category_name=info.get("category_name"))
     return result
 
 

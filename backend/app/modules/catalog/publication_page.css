@@ -568,6 +568,10 @@ a {
   gap: 8px;
 }
 
+.hero-intro-ordered > :is(.category, .category-chip) {
+  justify-self: start;
+}
+
 .category,
 .category-chip {
   display: inline-flex;
@@ -2101,6 +2105,12 @@ tbody tr:nth-child(even) td {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.specification-fields {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
 .metrics {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2156,6 +2166,59 @@ tbody tr:nth-child(even) td {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+.report-groups {
+  display: grid;
+  gap: 10px;
+}
+
+.report-group {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: min(12px, var(--corner));
+  background: var(--surface);
+}
+
+.report-group > summary {
+  padding: 12px 14px;
+  color: var(--link);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font: 700 .9rem/1.4 var(--heading-font);
+}
+
+.report-group > .attachments {
+  padding: 0 12px 12px;
+}
+
+.fields .structured-field {
+  grid-column: 1 / -1;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.structured-field .group-list {
+  margin: 0;
+}
+
+.structured-field table {
+  min-width: 22rem;
+}
+
+.inline-field-image {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  max-height: 15rem;
+  object-fit: contain;
+}
+
+.symbol-image {
+  display: block;
+  width: auto;
+  max-width: min(100%, 5rem);
+  max-height: 3rem;
+  object-fit: contain;
 }
 
 :is([data-brand="vrurc"], [data-brand="veger"], [data-brand="orfeika"], [data-brand="viyisi"]) .attachments {

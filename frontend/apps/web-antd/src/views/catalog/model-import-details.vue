@@ -45,12 +45,33 @@ function fieldLabel(definition: Labelled | undefined, fallback: string) {
   return locale.value === 'zh-CN' ? definition.zh : definition.en;
 }
 
+function customFieldText({ value }: CustomValue) {
+  if (typeof value === 'string') return value;
+  if ('number' in value) return [value.number, value.unit].join(' ').trim();
+  if ('slot_key' in value) {
+    return (
+      props.item.attachments?.find(
+        ({ slot_key }) => slot_key === value.slot_key,
+      )?.display_name ?? ''
+    );
+  }
+  if ('items' in value) return value.items.map((item) => item.value).join('\n');
+  return [
+    value.columns.map(({ label }) => label),
+    ...value.rows.map(({ values }) =>
+      value.columns.map(({ id }) => values[id]),
+    ),
+  ]
+    .map((cells) => cells.join(' · '))
+    .join('\n');
+}
+
 function customFields(fields: CustomValue[], hidden: boolean): ImportedField[] {
   return fields.map((field) => ({
     hidden: hidden || field.visible === false,
     key: field.id,
     label: field.label,
-    value: field.value,
+    value: customFieldText(field),
   }));
 }
 

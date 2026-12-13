@@ -31,6 +31,7 @@ ARTIFACT_TYPES = {
     "qr-export.zip": "application/zip",
     "manifest.csv": "text/csv",
     "manifest.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "verification.json": "application/json",
 }
 CSV_COLUMNS = (
     "brand", "model", "color", "manufacture_month", "batch_code", "batch_id", "url",

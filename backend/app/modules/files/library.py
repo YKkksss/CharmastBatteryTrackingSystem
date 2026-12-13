@@ -1,5 +1,6 @@
 import json
 from hashlib import sha256
+from pathlib import PurePath
 from uuid import UUID
 
 from psycopg.rows import dict_row
@@ -12,7 +13,7 @@ from app.modules.auth.permissions import lock_permissions
 from app.modules.catalog.brand_support import lock_brand_admin, write_brand_audit
 from app.modules.catalog.entry_repository import read_brand_status
 from app.modules.catalog.entry_schemas import PaginationQuery
-from app.modules.files.schemas import CategoryQuery, CreateFile, CreateVersion, FileQuery, VersionQuery
+from app.modules.files.schemas import FILE_DISPLAY_NAME_LIMIT, CategoryQuery, CreateFile, CreateVersion, FileQuery, VersionQuery
 from app.modules.files.storage import FILE_LIBRARY_LOCK, FORMATS, record_blob, storage_key
 from app.modules.files.uploads import (
     check_expiry, find_upload, library_size, request_digest, storage_unavailable, upload_conflict,
@@ -40,14 +41,16 @@ SUMMARY_FIELDS = """
 SUMMARY_ROWS = f"""
     FROM public.library_files f
     JOIN public.file_categories category ON category.id = f.category_id
-    JOIN public.brand_workspaces w ON w.id = f.owner_brand_id
+    LEFT JOIN public.brand_workspaces w ON w.id = f.owner_brand_id
+    CROSS JOIN (SELECT %s::uuid AS id) target_brand
     JOIN LATERAL (
         SELECT {VER_COLUMNS}, g.id AS grant_id
         {VER_ROWS}
-        JOIN public.file_brand_grants g ON g.file_version_id = v.id
-          AND g.brand_id = COALESCE(%s::uuid, f.owner_brand_id)
+        LEFT JOIN public.file_brand_grants g ON g.file_version_id = v.id
+          AND g.brand_id = COALESCE(target_brand.id, f.owner_brand_id)
           AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
         WHERE v.file_id = f.id AND v.trashed_at IS NULL
+          AND (target_brand.id IS NULL OR g.id IS NOT NULL)
         ORDER BY v.version_no DESC LIMIT 1
     ) selected ON true
 """
@@ -151,13 +154,12 @@ async def registered_result(connection, file_id: UUID, version_id: UUID, reused:
     item = await read_file(connection, file_id)
     version, _ = await read_version(connection, file_id, version_id)
     result = await connection.execute("""
-        SELECT id FROM public.file_brand_grants WHERE brand_id = %s AND file_version_id = %s
+        SELECT id FROM public.file_brand_grants WHERE file_version_id = %s
         AND revoked_at IS NULL AND revocation_requested_at IS NULL
-    """, (item["owner_brand_id"], version_id))
+        ORDER BY (brand_id = %s) DESC NULLS LAST, brand_id LIMIT 1
+    """, (version_id, item["owner_brand_id"]))
     grant = await result.fetchone()
-    if grant is None:
-        raise ApiError(409, "FILE_GRANT_REQUIRED", "该文件版本没有有效的品牌授权。")
-    return {"file": item, "version": version, "grant_id": grant[0], "reused_blob": reused}
+    return {"file": item, "version": version, "grant_id": grant[0] if grant else None, "reused_blob": reused}
 
 
 async def create_library_file(
@@ -172,15 +174,17 @@ async def create_library_file(
     if previous is not None:
         return previous, False
     upload = await ready_registration_upload(connection, session, body.upload_id)
-    await read_brand_status(connection, body.owner_brand_id, write=True)
-    await validate_category(connection, body.category_id)
-    model_ids = await validate_models(connection, body.owner_brand_id, body.model_ids)
+    if body.owner_brand_id is not None:
+        await read_brand_status(connection, body.owner_brand_id)
+    category_id = await validate_category(connection, body.category_id)
+    model_ids = await validate_models(connection, body.model_ids)
+    display_name = body.display_name or default_display_name(upload["original_filename"])
 
     blob_id, reused = await ensure_file_blob(connection, body.upload_id, upload, settings)
     existing = None
     if body.duplicate_action == "return_existing" and (reused or body.reuse_file_version_id):
-        existing = await find_duplicate(connection, body.owner_brand_id, blob_id, body.reuse_file_version_id)
-    file_id, version_id = existing or await insert_file(connection, body, upload, session, blob_id)
+        existing = await find_duplicate(connection, body, blob_id, category_id, model_ids)
+    file_id, version_id = existing or await insert_file(connection, body, display_name, category_id, upload, session, blob_id)
     created = existing is None
     if created and model_ids:
         await set_file_models(connection, file_id, model_ids)
@@ -188,7 +192,7 @@ async def create_library_file(
     changes = {"file_version_id": version_id, "reused_blob": reused}
     if created:
         changes["after"] = {
-            "display_name": body.display_name, "category_id": body.category_id,
+            "display_name": display_name, "category_id": category_id, "owner_brand_id": body.owner_brand_id,
             "original_filename": upload["original_filename"], "media_type": upload["media_type"],
             "byte_size": upload["declared_byte_size"], "file_version_id": version_id, "model_ids": model_ids,
         }
@@ -198,6 +202,15 @@ async def create_library_file(
         changes=changes,
     )
     return result, created
+
+
+def default_display_name(filename: str) -> str:
+    if len(filename) <= FILE_DISPLAY_NAME_LIMIT:
+        return filename
+    extension = PurePath(filename).suffix
+    if len(extension) < FILE_DISPLAY_NAME_LIMIT:
+        return filename[:FILE_DISPLAY_NAME_LIMIT - len(extension)].rstrip() + extension
+    return filename[:FILE_DISPLAY_NAME_LIMIT].rstrip()
 
 
 async def replay_registration(connection, session: StaffSession, key: str, request_hash: bytes) -> dict | None:
@@ -221,23 +234,26 @@ async def ready_registration_upload(connection, session: StaffSession, upload_id
     return upload
 
 
-async def validate_category(connection, category_id: UUID) -> None:
+async def validate_category(connection, category_id: UUID | None) -> UUID:
     category = await connection.execute("""
-        SELECT id FROM public.file_categories WHERE id = %s AND active FOR SHARE
-    """, (category_id,))
-    if await category.fetchone() is None:
+        SELECT id FROM public.file_categories
+        WHERE (%s::uuid IS NULL AND code = 'other') OR (id = %s AND active) FOR SHARE
+    """, (category_id, category_id))
+    row = await category.fetchone()
+    if row is None:
         raise ApiError(422, "FILE_CATEGORY_UNAVAILABLE", "请选择有效的文件分类。")
+    return row[0]
 
 
-async def validate_models(connection, brand_id: UUID, model_ids: list[UUID]) -> list[UUID]:
+async def validate_models(connection, model_ids: list[UUID]) -> list[UUID]:
     ids = list(dict.fromkeys(model_ids))
     if ids:
         result = await connection.execute("""
             SELECT id FROM public.product_models
-            WHERE brand_id = %s AND id = ANY(%s::uuid[]) AND deleted_at IS NULL FOR SHARE
-        """, (brand_id, ids))
+            WHERE id = ANY(%s::uuid[]) AND deleted_at IS NULL FOR SHARE
+        """, (ids,))
         if len(await result.fetchall()) != len(ids):
-            raise ApiError(422, "FILE_MODEL_UNAVAILABLE", "请选择文件所属品牌下仍存在的型号。")
+            raise ApiError(422, "FILE_MODEL_UNAVAILABLE", "请选择仍存在的型号。")
     return ids
 
 
@@ -281,7 +297,7 @@ async def create_library_version(
     )
     version_no = (await version_row.fetchone())[0] + 1
     blob_id, reused = await ensure_file_blob(connection, body.upload_id, upload, settings)
-    version_id = await insert_version(connection, file_id, file[0], version_no, body.version_label, upload, session, blob_id)
+    version_id = await insert_version(connection, file_id, version_no, body.version_label, upload, session, blob_id)
     await connection.execute("UPDATE public.library_files SET lock_version = lock_version + 1 WHERE id = %s", (file_id,))
     result = await consume_registration(connection, body.upload_id, key, request_hash, file_id, version_id, reused)
     await write_brand_audit(
@@ -319,22 +335,29 @@ async def ensure_file_blob(connection, upload_id: UUID, upload: dict, settings: 
 
 
 async def find_duplicate(
-    connection, brand_id: UUID, blob_id: UUID, selected: UUID | None,
+    connection, body: CreateFile, blob_id: UUID, category_id: UUID, model_ids: list[UUID],
 ) -> tuple[UUID, UUID] | None:
+    selected = body.reuse_file_version_id
     candidates = await connection.execute("""
-        SELECT f.id, v.id, f.display_name, v.original_filename, v.version_no FROM public.file_versions v
+        SELECT f.id, v.id, f.display_name, v.original_filename, v.version_no, f.category_id,
+            ARRAY(SELECT fm.model_id FROM public.library_file_models fm
+                JOIN public.product_models m ON m.id = fm.model_id AND m.deleted_at IS NULL
+                WHERE fm.file_id = f.id) AS model_ids
+        FROM public.file_versions v
         JOIN public.library_files f ON f.id = v.file_id
-        JOIN public.file_brand_grants g ON g.file_version_id = v.id AND g.brand_id = f.owner_brand_id
-        WHERE f.owner_brand_id = %s AND v.blob_id = %s AND f.trashed_at IS NULL AND v.trashed_at IS NULL
-          AND g.revoked_at IS NULL AND g.revocation_requested_at IS NULL
-          AND (%s::uuid IS NULL OR v.id = %s)
+        WHERE v.blob_id = %s AND f.trashed_at IS NULL AND v.trashed_at IS NULL
+          AND CASE WHEN %s::uuid IS NULL THEN f.owner_brand_id IS NOT DISTINCT FROM %s::uuid ELSE v.id = %s END
         ORDER BY f.id, v.id LIMIT 21
-    """, (brand_id, blob_id, selected, selected))
+    """, (blob_id, selected, body.owner_brand_id, selected))
     matches = await candidates.fetchall()
     if selected and not matches:
-        raise ApiError(409, "FILE_REUSE_CONFLICT", "所选文件版本内容不符或已不适用于该品牌。")
-    if len(matches) > 1:
-        raise ApiError(409, "FILE_DUPLICATE_AMBIGUOUS", "同品牌有多条相同内容，请从文件库选择已有版本，或明确另建记录。", details={
+        raise ApiError(409, "FILE_REUSE_CONFLICT", "所选文件版本内容不符或已不可用。")
+    mismatched_labels = len(matches) == 1 and (matches[0][5] != category_id or set(matches[0][6]) != set(model_ids))
+    if not selected and (len(matches) > 1 or mismatched_labels):
+        message = "发现多条同内容文件，请选择复用已有版本或另建记录。"
+        if mismatched_labels:
+            message = "同内容文件的分类或型号标签与本次填写不同，请选择复用已有版本或另建记录。"
+        raise ApiError(409, "FILE_DUPLICATE_AMBIGUOUS", message, details={
             "candidates": [{
                 "file_id": item[0], "file_version_id": item[1], "display_name": item[2],
                 "original_filename": item[3], "version_no": item[4],
@@ -344,27 +367,24 @@ async def find_duplicate(
     return (matches[0][0], matches[0][1]) if matches else None
 
 
-async def insert_file(connection, body: CreateFile, upload: dict, session: StaffSession, blob_id: UUID) -> tuple[UUID, UUID]:
+async def insert_file(
+    connection, body: CreateFile, display_name: str, category_id: UUID, upload: dict, session: StaffSession, blob_id: UUID,
+) -> tuple[UUID, UUID]:
     file_row = await connection.execute("""
         INSERT INTO public.library_files (owner_brand_id, category_id, display_name, created_by)
         VALUES (%s, %s, %s, %s) RETURNING id
-    """, (body.owner_brand_id, body.category_id, body.display_name, session.user_id))
+    """, (body.owner_brand_id, category_id, display_name, session.user_id))
     file_id = (await file_row.fetchone())[0]
-    version_id = await insert_version(connection, file_id, body.owner_brand_id, 1, body.version_label, upload, session, blob_id)
+    version_id = await insert_version(connection, file_id, 1, body.version_label, upload, session, blob_id)
     return file_id, version_id
 
 
 async def insert_version(
-    connection, file_id: UUID, brand_id: UUID, number: int, label: str | None,
+    connection, file_id: UUID, number: int, label: str | None,
     upload: dict, session: StaffSession, blob_id: UUID,
 ) -> UUID:
     created = await connection.execute("""
         INSERT INTO public.file_versions (file_id, version_no, version_label, blob_id, original_filename, uploaded_by)
         VALUES (%s, %s, %s, %s, %s, %s) RETURNING id
     """, (file_id, number, label, blob_id, upload["original_filename"], session.user_id))
-    version_id = (await created.fetchone())[0]
-    await connection.execute("""
-        INSERT INTO public.file_brand_grants (brand_id, file_version_id, granted_by)
-        VALUES (%s, %s, %s)
-    """, (brand_id, version_id, session.user_id))
-    return version_id
+    return (await created.fetchone())[0]

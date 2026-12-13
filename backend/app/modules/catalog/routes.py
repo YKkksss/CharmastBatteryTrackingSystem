@@ -24,6 +24,7 @@ from app.modules.catalog.brand_support import (
 from app.modules.catalog.brands import (
     BRAND_COLUMNS, BRAND_RELATIONS, BrandCreate, BrandPatch, create_brand, delete_brand, find_brand, update_brand,
 )
+from app.modules.catalog.scan_template_routes import router as scan_template_router
 from app.responses import success
 
 
@@ -167,3 +168,4 @@ async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfil
 
 
 router.include_router(brand_settings_router)
+router.include_router(scan_template_router)

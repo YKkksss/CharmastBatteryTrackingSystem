@@ -1,6 +1,43 @@
 {
   "title": "审核中心",
-  "subtitle": "查看各品牌的批次送审记录、审核决定及线上发布进度。",
+  "subtitle": "查看各品牌的送审记录、审核结果和发布进度。",
+  "batchTab": "批次审核",
+  "modelQrTab": "型号二维码审核",
+  "modelQrDetail": "型号二维码审核详情",
+  "modelQrFilterPlaceholder": "搜索品牌、型号、二维码标识或提交人",
+  "modelQrOperation": {
+    "content": "扫码页发布",
+    "withdrawal": "撤下二维码"
+  },
+  "baselineRelease": "送审时的公开版",
+  "approveWithdrawal": "批准撤下",
+  "withdrawalReason": "撤下申请原因",
+  "withdrawalProtectionTitle": "保护依据",
+  "withdrawalProtection": {
+    "downloaded": "已下载码图",
+    "exported": "已导出",
+    "published": "曾公开发布"
+  },
+  "withdrawalHint": "批准后系统会撤下此二维码的公开页面，并保留固定地址和发布历史。",
+  "withdrawing": "正在撤下",
+  "withdrawn": "已撤下",
+  "withdrawalFailed": "撤下失败",
+  "templateTab": "品牌扫码页模板",
+  "templateDetail": "品牌扫码页模板审核",
+  "templateName": "模板名称",
+  "templateFilterPlaceholder": "搜索品牌、模板或提交人",
+  "templateDecisionReason": "审核说明（退回时必填）",
+  "templateOperation": {
+    "content": "审核模板内容",
+    "contentAndActivate": "审核内容并启用",
+    "activate": "启用模板",
+    "delete": "删除模板"
+  },
+  "templateImpact": {
+    "content": "通过后，模板可在品牌管理中选用。",
+    "activate": "通过并启用后，{brand} 新建的批次和二维码页面将采用此模板。",
+    "delete": "通过后，模板将移出可选列表，历史记录继续保留。"
+  },
   "detail": "批次审核详情",
   "back": "返回审核中心",
   "empty": "暂无审核记录",

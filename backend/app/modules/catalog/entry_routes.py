@@ -134,7 +134,7 @@ async def get_models(request: Request, brand_id: UUID, query: Annotated[NamedQue
     return await read_list(request, MODEL, brand_id, query)
 
 
-@router.get("/catalog/models", dependencies=[Depends(require_page("page.models"))])
+@router.get("/catalog/models", dependencies=[Depends(require_page("page.models", "page.files"))])
 async def get_catalog_models(request: Request, query: Annotated[NamedQuery, Query()]):
     async with brand_connection(request) as connection:
         data = await list_models(connection, query)

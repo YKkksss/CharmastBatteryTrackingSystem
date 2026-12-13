@@ -77,7 +77,8 @@ const brandKey = computed(() => paramText(route.query.brand));
 const page = computed(() => pageIn(route.query.page));
 const pageSize = computed(() => pageSizeIn(route.query.page_size));
 const selectedIds = ref<string[]>([]);
-const { exportError, exporting, exportSelected } = useModelQrExport();
+const { exportError, exporting, exportRunId, exportSelected } =
+  useModelQrExport();
 
 const brandOptions = computed(() => [
   { label: $t('catalog.allBrands'), value: '' },
@@ -307,6 +308,20 @@ async function exportCodes() {
     @retry="workspace.reloadBrands"
   >
     <template #actions>
+      <Button
+        v-if="canExport && exportRunId"
+        :href="
+          router.resolve({
+            name: 'CatalogQrExport',
+            params: { jobId: exportRunId },
+            query: route.query,
+          }).href
+        "
+        rel="noopener"
+        target="_blank"
+      >
+        {{ $t('qr.viewRun') }}
+      </Button>
       <Button
         v-if="canExport && selectedIds.length"
         :loading="exporting"

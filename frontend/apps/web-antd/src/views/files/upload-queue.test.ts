@@ -28,12 +28,12 @@ vi.mock('#/locales', () => ({ $t: (key: string) => key }));
 const api = vi.mocked(libraryApi);
 const sessions = new Map<string, UploadSession>();
 
-function request(name: string, brand = 'brand-a', category = 'category-a') {
+function request(name: string, brand?: string, modelIds?: string[]) {
   const item = createUploadItem(
     new File(['sample'], name, { type: 'image/png' }),
   );
   if (!item) throw new Error('测试文件无法进入队列');
-  return { brand, category, item };
+  return { brand, item, modelIds };
 }
 
 function session(id: string) {
@@ -91,10 +91,36 @@ describe('文件库上传队列', () => {
     expect(api.addVersion.mock.calls[0]).toEqual(api.addVersion.mock.calls[1]);
   });
 
+  it('保留本地文件名，允许无标签或只填型号标签', async () => {
+    const work = [
+      request('untagged.png'),
+      request('model.png', undefined, ['model-b']),
+    ];
+    await expect(
+      runUploadQueue(work, new AbortController().signal),
+    ).resolves.toBe(2);
+    const payloads = api.create.mock.calls.map(([payload]) => payload);
+    expect(payloads).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: 'untagged.png',
+          model_ids: undefined,
+          owner_brand_id: undefined,
+        }),
+        expect.objectContaining({
+          display_name: 'model.png',
+          model_ids: ['model-b'],
+          owner_brand_id: undefined,
+        }),
+      ]),
+    );
+    expect(payloads.every((payload) => !payload.category_id)).toBe(true);
+  });
+
   it('限制并行传输数量，并可在会话限额内连续完成六个文件', async () => {
     const work = [
       request('one.png'),
-      request('two.png', 'brand-b', 'category-b'),
+      request('two.png', 'brand-b', ['model-c']),
       request('three.png'),
       request('four.png'),
       request('five.png'),
@@ -115,8 +141,8 @@ describe('文件库上传队列', () => {
     expect(sessions.size).toBe(0);
     expect(api.create.mock.calls.map(([payload]) => payload)).toContainEqual(
       expect.objectContaining({
-        category_id: 'category-b',
-        display_name: 'two',
+        display_name: 'two.png',
+        model_ids: ['model-c'],
         owner_brand_id: 'brand-b',
         upload_id: 'two.png',
       }),

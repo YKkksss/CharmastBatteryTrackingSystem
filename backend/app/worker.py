@@ -15,7 +15,9 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
-from app.config import DEFAULT_FILE_CAPACITY_BYTES, CosSettings, FileMonitorSettings, get_settings
+from app.config import DEFAULT_FILE_CAPACITY_BYTES, DEFAULT_MAX_ATTACHMENT_BYTES, CosSettings, FileMonitorSettings, get_settings
+from app.modules.catalog.bulk_exchange_runs import EXCHANGE_JOB, expire_exchange_files
+from app.modules.catalog.bulk_exchange_worker import run_exchange
 from app.modules.catalog.model_qr_publication import (
     MODEL_QR_PUBLISH, MODEL_QR_WITHDRAW, model_qr_audit, publish_model_qr, recover_model_qr, withdraw_model_qr,
 )
@@ -150,7 +152,8 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
             """, (error.code, Jsonb({"verification": error.result}), job_id))
             changes = {**error.result, "code": error.code}
             if kind == MODEL_QR_PUBLISH:
-                model_qr_audit(connection, job_id, UUID(payload["qr_id"]), "model_qr_publish", "failure", changes)
+                action = "model_qr_rollback" if payload.get("rollback") else "model_qr_publish"
+                model_qr_audit(connection, job_id, UUID(payload["qr_id"]), action, "failure", changes)
             else:
                 publication_audit(connection, job_id, "batch_publication_verify", "failure", changes)
     except QrExportFailure as error:
@@ -181,12 +184,15 @@ def serve(
     dsn: str, stop: Event, *, file_root: Path | None = None, publication_root: Path | None = None,
     verify_port: int = 443, verify_ca_file: Path | None = None, cos: CosSettings | None = None,
     file_monitor: FileMonitorSettings = FileMonitorSettings(), file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES,
+    max_attachment_bytes: int = DEFAULT_MAX_ATTACHMENT_BYTES,
 ) -> None:
     handlers = dict(HANDLERS)
+    handlers[EXCHANGE_JOB] = partial(run_exchange, dsn=dsn, max_bytes=max_attachment_bytes)
     if file_root is not None:
         handlers[UPLOAD_JOB] = partial(verify_file_upload, root=file_root)
         handlers[MODEL_QR_EXPORT_JOB] = partial(
             build_model_qr_export, root=file_root, test_only=verify_port != 443 or verify_ca_file is not None,
+            publication_root=publication_root, verify_port=verify_port, verify_ca_file=verify_ca_file,
         )
     if file_root is not None and publication_root is not None:
         handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root,
@@ -208,11 +214,13 @@ def serve(
                     connection.execute("LISTEN pbdmps_jobs")
                     print("后台任务进程已就绪", flush=True)
                     while not stop.is_set():
-                        if file_root is not None and monotonic() >= next_cleanup:
+                        if monotonic() >= next_cleanup:
                             next_cleanup = monotonic() + 60
                             try:
-                                clean_staged_uploads(connection, file_root, cos=cos)
-                                expire_qr_exports(connection, file_root)
+                                expire_exchange_files(connection)
+                                if file_root is not None:
+                                    clean_staged_uploads(connection, file_root, cos=cos)
+                                    expire_qr_exports(connection, file_root)
                             except OSError:
                                 print("文件暂存目录暂时无法清理", file=sys.stderr, flush=True)
                         if (publication_root is not None and file_monitor.interval_seconds
@@ -250,7 +258,8 @@ def main() -> int:
                 signal.signal(sig, lambda *_: stop.set())
             serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root,
                   verify_port=settings.publication_verify_port, verify_ca_file=settings.publication_verify_ca_file,
-                  cos=settings.cos, file_monitor=settings.file_monitor, file_capacity_bytes=settings.file_capacity_bytes)
+                  cos=settings.cos, file_monitor=settings.file_monitor, file_capacity_bytes=settings.file_capacity_bytes,
+                  max_attachment_bytes=settings.max_attachment_bytes)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":

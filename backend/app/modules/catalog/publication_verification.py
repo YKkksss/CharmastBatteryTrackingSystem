@@ -59,14 +59,14 @@ def verify_response(
             encoding = response.headers.get("Content-Encoding", "identity").lower()
             length = response.headers.get("Content-Length")
             if actual_type != media_type or encoding != "identity" or ((headers_only or length is not None) and length != str(size)):
-                raise OnlineVerificationError("PUBLICATION_ONLINE_CONTENT_MISMATCH", resource)
+                raise OnlineVerificationError("PUBLICATION_ONLINE_CONTENT_MISMATCH", resource, response.status)
             cache_control = {
                 directive.strip().lower()
                 for value in response.headers.get_all("Cache-Control", [])
                 for directive in value.split(",")
             }
             if "no-store" not in cache_control:
-                raise OnlineVerificationError("PUBLICATION_ONLINE_CACHE_POLICY", resource)
+                raise OnlineVerificationError("PUBLICATION_ONLINE_CACHE_POLICY", resource, response.status)
             if headers_only:
                 return
             digest = sha256()
@@ -79,7 +79,7 @@ def verify_response(
                 count += len(chunk)
                 digest.update(chunk)
             if count != size or digest.hexdigest() != expected_hash:
-                raise OnlineVerificationError("PUBLICATION_ONLINE_CONTENT_MISMATCH", resource)
+                raise OnlineVerificationError("PUBLICATION_ONLINE_CONTENT_MISMATCH", resource, response.status)
     except ssl.SSLError as error:
         raise OnlineVerificationError("PUBLICATION_ONLINE_TLS", resource) from error
     except TimeoutError as error:

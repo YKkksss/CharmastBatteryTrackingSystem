@@ -19,6 +19,17 @@ export interface AuditRecord {
   object: { id: string; kind: string };
   occurred_at: string;
   outcome: string;
+  review?: {
+    activate_on_approval?: boolean;
+    batch_code?: string;
+    model_name?: string;
+    operation?: 'activate' | 'content' | 'delete';
+    qr_token?: string;
+    revision_number?: number;
+    stage: 'approved' | 'returned' | 'submitted';
+    submitted_name: string;
+    template_name?: string;
+  };
 }
 
 export interface AuditDifference {
@@ -35,10 +46,9 @@ interface AuditEvent extends AuditRecord {
 }
 
 export function queryAudit(params: CatalogQuery, signal: AbortSignal) {
-  return requestClient.get<CatalogPage<AuditRecord>>('/audit-events', {
-    params,
-    signal,
-  });
+  return requestClient.get<
+    CatalogPage<AuditRecord> & { available_actions: string[] }
+  >('/audit-events', { params, signal });
 }
 
 export function readAudit(

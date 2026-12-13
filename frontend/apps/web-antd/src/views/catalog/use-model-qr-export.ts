@@ -8,7 +8,8 @@ import { $t } from '#/locales';
 export function useModelQrExport() {
   const exporting = ref(false);
   const exportError = ref('');
-  let pending: { id?: string; key: string; selection: string } | undefined;
+  const exportRunId = ref<string>();
+  let pending: undefined | { id?: string; key: string; selection: string };
   let controller: AbortController | undefined;
 
   onScopeDispose(() => controller?.abort());
@@ -31,8 +32,10 @@ export function useModelQrExport() {
     exportError.value = '';
 
     try {
-      request.id ??= (await modelQrApi.createExport(qrIds, request.key, signal))
-        .resource_id;
+      request.id ??= (
+        await modelQrApi.createExport(qrIds, request.key, signal)
+      ).resource_id;
+      exportRunId.value = request.id;
       for (;;) {
         const job = await qrApi.run(request.id, signal);
         if (job.state === 'failed' || job.expired) {
@@ -41,7 +44,9 @@ export function useModelQrExport() {
           return false;
         }
         if (job.state === 'succeeded') {
-          const artifact = job.artifacts.find((item) => item.id === 'qr-export.zip');
+          const artifact = job.artifacts.find(
+            (item) => item.id === 'qr-export.zip',
+          );
           if (!artifact) throw new Error($t('qr.exportFailed'));
           const link = document.createElement('a');
           link.href = qrApi.artifact(job.id, artifact.id);
@@ -54,7 +59,8 @@ export function useModelQrExport() {
         if (signal.aborted) return false;
       }
     } catch (error) {
-      if (!signal.aborted) exportError.value = getApiMessage(error, $t('qr.exportFailed'));
+      if (!signal.aborted)
+        exportError.value = getApiMessage(error, $t('qr.exportFailed'));
       return false;
     } finally {
       exporting.value = false;
@@ -62,5 +68,5 @@ export function useModelQrExport() {
     }
   }
 
-  return { exportError, exportSelected, exporting };
+  return { exportError, exportRunId, exportSelected, exporting };
 }

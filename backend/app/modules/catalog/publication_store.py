@@ -19,7 +19,7 @@ MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
 }
-RELEASE_LAYOUT = 6
+RELEASE_LAYOUT = 8
 
 
 class PublicationError(RuntimeError):
@@ -252,7 +252,7 @@ def prepare_release(
     assets.update({item["slot_key"]: item["external_url"] for item in approved["attachments"]
                    if item.get("external_url")})
     locale = approved["locale"]
-    page = render_page(approved, assets, host=route.host)
+    page = render_page(approved, assets, host=route.host, dynamic_titles=layout >= 8 and approved.get("title_format") == 1)
     page_hash = sha256(page).hexdigest()
     pages = {"index.html": page_hash, f"{locale}.html": page_hash}
     manifest = {

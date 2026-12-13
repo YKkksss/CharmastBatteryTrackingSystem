@@ -1,4 +1,4 @@
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
 from pydantic import BeforeValidator, Field, StringConstraints, model_validator
@@ -33,7 +33,8 @@ class FinishUpload(EntryInput):
     pass
 
 
-FileName = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=160), BeforeValidator(clean_text)]
+FILE_DISPLAY_NAME_LIMIT = 160
+FileName = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=FILE_DISPLAY_NAME_LIMIT), BeforeValidator(clean_text)]
 VersionLabel = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=80), BeforeValidator(clean_text)]
 ModelIds = Annotated[list[UUID], Field(max_length=100)]
 CategoryName = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=120), BeforeValidator(clean_text)]
@@ -42,9 +43,9 @@ SortOrder = Annotated[int, Field(strict=True, ge=0, le=2_147_483_647)]
 
 class CreateFile(EntryInput):
     upload_id: UUID
-    owner_brand_id: UUID
-    category_id: UUID
-    display_name: FileName
+    owner_brand_id: UUID | None = None
+    category_id: UUID | None = None
+    display_name: FileName | None = None
     version_label: VersionLabel | None = None
     model_ids: ModelIds = Field(default_factory=list)
     duplicate_action: Literal["return_existing", "create_distinct"] = "return_existing"
@@ -76,7 +77,9 @@ class VersionQuery(PaginationQuery):
 
 
 class UpdateFile(EntryPatch):
+    nullable_fields: ClassVar[frozenset[str]] = frozenset({"owner_brand_id", "category_id"})
     display_name: FileName | None = None
+    owner_brand_id: UUID | None = None
     category_id: UUID | None = None
     model_ids: ModelIds | None = None
 

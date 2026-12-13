@@ -1,4 +1,5 @@
 import csv
+from contextlib import AsyncExitStack
 from functools import partial
 from io import BytesIO, StringIO
 from uuid import uuid4
@@ -8,10 +9,12 @@ import psycopg
 from openpyxl import load_workbook
 
 from app.modules.catalog.model_qr_export import build_model_qr_export
+from app.modules.catalog.model_qr_publication import MODEL_QR_WITHDRAW, withdraw_model_qr
 from app.modules.catalog.qr_images import verify_qr
 from app.modules.catalog.qr_links import MODEL_QR_EXPORT_JOB
 from app.worker import run_one
-from test_batch_links import brand_row
+from test_batch_links import audit_count, brand_row
+from test_batch_reviews import other_admin
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create
 from test_catalog_operation_permissions import catalog_users
@@ -23,7 +26,8 @@ from test_staff_authentication import database_dsn, run
 
 def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _), AsyncExitStack() as stack:
+            reviewer = await other_admin(client, client._transport, stack, "export-withdraw-reviewer")
             brand = await brand_row(client, "charmast")
             model_path = f"{BRANDS}/{brand['id']}/models"
             model = await create(client, model_path, brand_model="新二维码")
@@ -61,6 +65,12 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
             clash = await client.post(EXPORTS, headers=headers, json={"selection": {"qr_ids": ids[:1]}})
             assert (clash.status_code, clash.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
             assert all(row["export_status"] == "queued" for row in await get_shared())
+            target = f"{base}/{ids[0]}"
+            version = {"If-Match": '"1"'}
+            queued_delete = await client.delete(target, headers=version)
+            assert (queued_delete.status_code, queued_delete.json()["code"]) == (409, "MODEL_QR_JOB_IN_PROGRESS")
+            assert audit_count(database_dsn, brand["id"], "model_qr_export_request") == 1
+            assert audit_count(database_dsn, brand["id"], "model_qr_export") == 0
 
             with psycopg.connect(database_dsn, autocommit=True) as connection:
                 assert run_one(connection, {MODEL_QR_EXPORT_JOB: partial(build_model_qr_export, root=tmp_path, test_only=False)})
@@ -95,8 +105,19 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
                     assert verify_qr("png", archive.read(png), url) == verify_qr("svg", archive.read(svg), url)
                 workbook.close()
 
-            deleted = await client.delete(f"{base}/{ids[0]}", headers={"If-Match": '"1"'})
-            assert deleted.status_code == 200, deleted.text
+            deleted = await client.delete(target, headers=version)
+            assert (deleted.status_code, deleted.json()["code"]) == (409, "MODEL_QR_WITHDRAWAL_REVIEW_REQUIRED")
+            withdraw = f"{target}/withdrawal-reviews"
+            submitted = await client.post(withdraw, headers=version, json={"reason": "撤下已经导出的测试二维码"})
+            assert submitted.status_code == 201, submitted.text
+            pending_export = await client.post(EXPORTS, headers={"Idempotency-Key": uuid4().hex}, json=body)
+            assert pending_export.status_code == 404, pending_export.text
+            decision = await reviewer.post(f"{withdraw}/decision", headers=version, json={
+                "decision": "approve", "expected_review_id": submitted.json()["data"]["withdrawal_review_id"],
+            })
+            assert decision.status_code == 200, decision.text
+            with psycopg.connect(database_dsn, autocommit=True) as connection:
+                assert run_one(connection, {MODEL_QR_WITHDRAW: partial(withdraw_model_qr, publication_root=tmp_path)})
             obsolete = await client.get(f"{artifact_path}/qr-export.zip")
             assert (obsolete.status_code, obsolete.json()["code"]) == (409, "QR_SELECTION_CHANGED")
 

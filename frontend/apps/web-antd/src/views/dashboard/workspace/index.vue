@@ -10,7 +10,7 @@ import {
   useTemplateRef,
   watch,
 } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import { useVbenModal } from '@vben/common-ui';
 import {
@@ -42,17 +42,22 @@ import { brandLogoUrl, deleteBrandApi, getBrandsApi } from '#/api/core/brands';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
-import { $t } from '#/locales';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
+import { $t } from '#/locales';
 
 import { displayTime } from '../../catalog/catalog-state';
+import BrandEditDrawer from './brand-edit-drawer.vue';
 import BrandProfile from './brand-profile.vue';
 
 const userStore = useUserStore();
 const { allows } = useStaffPermissions();
 const route = useRoute();
+const router = useRouter();
 const requestedBrand = computed(() =>
   route.name === 'BrandManagement' ? route.query.brand : undefined,
+);
+const requestedTemplate = computed(() =>
+  route.name === 'BrandManagement' ? route.query.template : undefined,
 );
 const userId = computed(() => userStore.userInfo?.userId);
 const isAdmin = computed(
@@ -64,7 +69,8 @@ const savedBrandId = useSessionStorage(
   { writeDefaults: false },
 );
 const profile = useTemplateRef('profile');
-const profileBrand = shallowRef<BrandWorkspace | null>();
+const editDrawer = useTemplateRef('editDrawer');
+const creatingBrand = ref(false);
 const deleteTarget = shallowRef<BrandWorkspace>();
 const deleting = ref(false);
 const deleteError = ref('');
@@ -81,7 +87,7 @@ const [ProfileModal, profileModalApi] = useVbenModal({
   onConfirm: () => profile.value?.save(),
   onOpened: () => profile.value?.focusForm(),
   onClosed() {
-    profileBrand.value = undefined;
+    creatingBrand.value = false;
     if (profileTrigger?.isConnected && profileTrigger.getClientRects().length) {
       profileTrigger.focus({ preventScroll: true });
     }
@@ -133,14 +139,22 @@ function syncSavedBrand() {
   savedBrandId.value = fallback?.id ?? '';
 }
 
-function openProfile(event: MouseEvent, brand?: BrandWorkspace) {
-  if (brand) selectBrand(brand);
+function openCreate(event: MouseEvent) {
   profileTrigger =
     event.currentTarget instanceof HTMLElement
       ? event.currentTarget
       : undefined;
-  profileBrand.value = brand ?? null;
+  creatingBrand.value = true;
   profileModalApi.open();
+}
+
+function openEdit(event: MouseEvent, brand: BrandWorkspace) {
+  selectBrand(brand);
+  const opener = event.currentTarget;
+  editDrawer.value?.open(
+    brand,
+    opener instanceof HTMLElement ? opener : undefined,
+  );
 }
 
 function openDelete(brand: BrandWorkspace) {
@@ -192,14 +206,27 @@ function saveWorkspace(brand: BrandWorkspace) {
   brands.value = brands.value.some((entry) => entry.id === brand.id)
     ? brands.value.map((entry) => (entry.id === brand.id ? brand : entry))
     : [...brands.value, brand];
-  if (profileBrand.value === null) void focusBrand(brand);
   message.success($t('page.brand.saved'));
+}
+
+function onBrandCreated(brand: BrandWorkspace) {
+  saveWorkspace(brand);
+  void focusBrand(brand);
   void profileModalApi.close();
 }
 
 watch(requestedBrand, (code) => {
   const match = brands.value.find((brand) => brand.code === code);
   if (match) void focusBrand(match);
+});
+
+watch([requestedTemplate, loading], ([id, isLoading]) => {
+  if (typeof id !== 'string' || isLoading) return;
+  const brand = brands.value.find((entry) => entry.id === id);
+  if (!brand) return;
+  void focusBrand(brand);
+  editDrawer.value?.open(brand, undefined, 'template');
+  void router.replace({ query: { ...route.query, template: undefined } });
 });
 
 watch(
@@ -275,7 +302,7 @@ watch(
           v-if="isAdmin && !loading"
           aria-haspopup="dialog"
           type="primary"
-          @click="openProfile($event)"
+          @click="openCreate"
         >
           <template #icon><Plus class="size-4" /></template>
           {{ $t('page.brand.addWorkspace') }}
@@ -424,8 +451,9 @@ watch(
           <div class="flex flex-wrap items-center gap-2">
             <Button
               aria-haspopup="dialog"
+              size="small"
               type="default"
-              @click="openProfile($event, brand)"
+              @click="openEdit($event, brand)"
               ><template #icon
                 ><SquarePen aria-hidden="true" class="size-4"
               /></template>
@@ -441,6 +469,7 @@ watch(
               v-if="isAdmin"
               aria-haspopup="dialog"
               danger
+              size="small"
               @click="openDelete(brand)"
             >
               <template #icon
@@ -497,22 +526,17 @@ watch(
       :cancel-text="profile?.canEdit ? undefined : $t('catalog.closeDetails')"
       :confirm-text="$t('page.brand.save')"
       content-class="px-5 py-5 sm:px-6"
-      :title="
-        profileBrand
-          ? `${profileBrand.internal_name} · ${$t('page.brand.details')}`
-          : $t('page.brand.addWorkspace')
-      "
+      :title="$t('page.brand.addWorkspace')"
     >
       <BrandProfile
-        v-if="profileBrand !== undefined"
-        :key="profileBrand?.id ?? 'new'"
+        v-if="creatingBrand"
         ref="profile"
-        :brand="profileBrand ?? undefined"
-        :can-edit="profileBrand ? allows('brand.draft.edit') : isAdmin"
+        :can-edit="isAdmin"
         :can-manage="isAdmin"
-        @saved="saveWorkspace"
+        @saved="onBrandCreated"
       />
     </ProfileModal>
+    <BrandEditDrawer ref="editDrawer" @saved="saveWorkspace" />
   </StaffPage>
 </template>
 

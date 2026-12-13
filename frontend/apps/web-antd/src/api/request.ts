@@ -15,7 +15,7 @@ interface ApiFailure {
     config?: { showErrorMessage?: boolean };
     data?: {
       code?: unknown;
-      details?: { missing_pages?: unknown; missing_permissions?: unknown };
+      details?: Record<string, unknown>;
       message?: unknown;
     };
     status?: number;
@@ -32,6 +32,12 @@ export function getHttpStatus(error: unknown): number | undefined {
 export function getApiErrorCode(error: unknown): string | undefined {
   const code = (error as ApiFailure | null | undefined)?.response?.data?.code;
   return typeof code === 'string' ? code : undefined;
+}
+
+export function getApiErrorDetails(
+  error: unknown,
+): Record<string, unknown> | undefined {
+  return (error as ApiFailure | null | undefined)?.response?.data?.details;
 }
 
 export function getApiMessage(error: unknown, fallback: string): string {

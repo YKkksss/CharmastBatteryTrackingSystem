@@ -5,30 +5,33 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
-from pydantic import Field
+from pydantic import AfterValidator, Field, ValidationError
 
 from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
-from app.modules.catalog.batch_attachments import resolve_refs
+from app.modules.catalog.batch_attachments import attachment_fields, resolve_refs
 from app.modules.catalog.batch_publication import publication_files
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import (
     brand_connection, lock_brand_admin, match_version, require_brand_admin, require_idempotency_key,
-    require_version, version_response, write_brand_audit,
+    require_version, validate_display_text, version_response, write_brand_audit,
 )
 from app.modules.catalog.content_routes import ContentPreview, Staff, brand_preview_assets, preview_attachment_url, render_scan_preview
 from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.model_qr_repository import (
-    create_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list, qr_view,
-    queue_model_qr_job, update_page,
+    check_withdrawal_idle, create_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
+    qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
-from app.modules.catalog.product_content import apply_form, visible_files
+from app.modules.catalog.product_content import apply_form, content_image_slots, missing_required_fields, visible_files
 from app.modules.catalog.product_templates import ContentEdit
 from app.modules.catalog.publication_page import project_for_page, render_page
 from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, encode_qr_thumbnail, verify_qr
+from app.modules.catalog.review_audit import review_audit_data, review_submitter_name
+from app.modules.catalog.scan_content_exchange import SCAN_CONTENT_EXCHANGE_MAX_BYTES, export_scan_content, import_scan_content
+from app.modules.catalog.scan_layout import ScanPageLayout, ScanTitleLayout
 from app.responses import success
 
 
@@ -42,6 +45,7 @@ SubmitQr = Annotated[StaffSession, Depends(require_permission("model.qr.submit")
 
 
 class ModelQrQuery(PageQuery):
+    q: Annotated[str, Field(max_length=2048), AfterValidator(validate_display_text)] = ""
     brand_id: UUID | None = None
     model_id: UUID | None = None
 
@@ -57,6 +61,26 @@ async def list_all_model_qrs(request: Request, query: Annotated[ModelQrQuery, Qu
 class ModelQrDecision(EntryInput):
     decision: Literal["approve", "return"]
     reason: Annotated[str, Field(max_length=500)] = ""
+    expected_review_id: UUID | None = None
+
+
+class ModelQrWithdrawalRequest(EntryInput):
+    reason: Annotated[str, Field(min_length=1, max_length=500), AfterValidator(validate_display_text)]
+
+
+class ModelQrWithdrawalDecision(ModelQrDecision):
+    reason: Annotated[str, Field(max_length=500), AfterValidator(validate_display_text)] = ""
+    expected_review_id: UUID
+
+
+class ModelQrContentEdit(ContentEdit):
+    layout: ScanPageLayout | None = None
+    title_overrides: ScanTitleLayout | None = None
+
+
+class ModelQrContentPreview(ContentPreview):
+    layout: ScanPageLayout | None = None
+    title_overrides: ScanTitleLayout | None = None
 
 
 def view(request: Request, row: dict, session: StaffSession) -> dict:
@@ -66,6 +90,13 @@ def view(request: Request, row: dict, session: StaffSession) -> dict:
 def check_not_pending(row: dict) -> None:
     if row["review_status"] == "pending":
         raise ApiError(409, "MODEL_QR_REVIEW_PENDING", "当前二维码正在审核，送审资料已冻结。")
+
+
+def check_withdrawal_available(row: dict) -> None:
+    check_not_pending(row)
+    check_withdrawal_idle(row)
+    if row["job_state"] in {"queued", "running"} or row["export_status"] in {"queued", "running"}:
+        raise ApiError(409, "MODEL_QR_JOB_IN_PROGRESS", "请等待当前二维码发布或导出完成。")
 
 
 async def writable_model(connection, brand_id: UUID, model_id: UUID) -> dict:
@@ -94,7 +125,9 @@ async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, sessio
         row, created = await create_qr(connection, brand_id, model, session.user_id, key)
         if created:
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_create",
-                                    object_kind="model_qr_codes", object_id=row["id"], changes={"url": row["url"]})
+                                    object_kind="model_qr_codes", object_id=row["id"], changes={
+                                        "url": row["url"], "template_revision_id": row["template_revision_id"],
+                                    })
     image_url = await run_in_threadpool(encode_qr_preview, row["url"])
     return version_response(request, {**view(request, row, session), "image_url": image_url}, status_code=201 if created else 200)
 
@@ -103,7 +136,10 @@ async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, sessio
 async def get_model_qr_image(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
-    return success(request, {"image_url": await run_in_threadpool(encode_qr_preview, row["url"])})
+    return success(request, {
+        "image_url": await run_in_threadpool(encode_qr_preview, row["url"]),
+        "generation_verification": row["generation_verification"],
+    })
 
 
 @router.get(f"{ITEM}/thumbnail")
@@ -117,12 +153,21 @@ async def get_model_qr_thumbnail(request: Request, brand_id: UUID, model_id: UUI
 
 
 @router.get(f"{ITEM}/download/{{file_format}}")
-async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, file_format: Literal["png", "svg"]):
+async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                            file_format: Literal["png", "svg"], session: Staff):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
     image = await run_in_threadpool(encode_qr, row["url"])
     data = image[file_format]
     await run_in_threadpool(verify_qr, file_format, data, row["url"])
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_permissions(connection, session)
+        row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
+        check_withdrawal_idle(row)
+        await connection.execute("""
+            UPDATE public.model_qr_codes SET first_downloaded_at = clock_timestamp()
+            WHERE id = %s AND first_downloaded_at IS NULL
+        """, (qr_id,))
     media_type = "image/png" if file_format == "png" else "image/svg+xml"
     return Response(data, media_type=media_type, headers={
         "Content-Disposition": f'attachment; filename="qr-{qr_id.hex}.{file_format}"',
@@ -139,7 +184,7 @@ async def get_model_qr_content(request: Request, brand_id: UUID, model_id: UUID,
 
 
 @router.put(f"{ITEM}/content")
-async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: ContentEdit, session: EditQr):
+async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: ModelQrContentEdit, session: EditQr):
     version = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "model.qr.edit")
@@ -147,17 +192,74 @@ async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID,
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
         check_not_pending(row)
+        check_withdrawal_idle(row)
         before = row["source_data"].get("attachments", [])
+        before_layout = row["layout"]
+        layout = None if body.layout is None else body.layout.model_dump(exclude_none=True)
+        titles = None if body.title_overrides is None else body.title_overrides.model_dump(exclude_none=True)
         if await update_page(connection, brand_id, row, body, session.user_id,
-                             max_bytes=request.app.state.settings.max_attachment_bytes):
+                             max_bytes=request.app.state.settings.max_attachment_bytes, layout=layout,
+                             title_overrides=titles):
             row = await one_qr(connection, brand_id, model_id, qr_id)
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_content_update",
                                     object_kind="model_qr_codes", object_id=qr_id, changes={
                                         "version": row["version"],
                                         "attachments": {"before": before, "after": row["source_data"].get("attachments", [])},
+                                        "layout": {"before": before_layout, "after": row["layout"]},
                                     })
         data = await page_view(connection, brand_id, model, row)
     return version_response(request, data)
+
+
+@router.get(f"{ITEM}/content/exchange/{{file_format}}")
+async def export_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                file_format: Literal["csv", "xlsx"]):
+    async with brand_connection(request) as connection, connection.transaction():
+        model = await fetch_entry(connection, MODEL, brand_id, model_id)
+        page = await page_view(connection, brand_id, model, await one_qr(connection, brand_id, model_id, qr_id))
+    payload = {key: page[key] for key in ("locale", "basic_info", "content", "layout")}
+    payload["attachments"] = [attachment_fields(item) for item in page["attachments"]]
+    data = await run_in_threadpool(export_scan_content, jsonable_encoder(payload), file_format)
+    media_type = "text/csv" if file_format == "csv" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(data, media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="scan-page-{qr_id.hex}.{file_format}"',
+        "Cache-Control": "private, no-store",
+    })
+
+
+@router.post(f"{ITEM}/content/exchange/{{file_format}}/preview")
+async def import_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                file_format: Literal["csv", "xlsx"], session: EditQr):
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > SCAN_CONTENT_EXCHANGE_MAX_BYTES:
+            raise ApiError(413, "SCAN_CONTENT_EXCHANGE_TOO_LARGE", "扫码页资料文件超出大小限制。")
+        data.extend(chunk)
+    payload = await run_in_threadpool(import_scan_content, bytes(data), file_format)
+    try:
+        body = ModelQrContentEdit.model_validate(payload)
+    except ValidationError:
+        raise ApiError(422, "SCAN_CONTENT_EXCHANGE_INVALID", "资料的字段类型或排版设置无效。") from None
+    async with brand_connection(request) as connection, connection.transaction():
+        await fetch_entry(connection, MODEL, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id)
+        check_not_pending(row)
+        files = await resolve_refs(
+            connection, brand_id, body.attachments, [], max_bytes=request.app.state.settings.max_attachment_bytes,
+        )
+        document = apply_form({}, body)
+        if content_image_slots(document) - {file["slot_key"] for file in files if file["role"] in {"product_image", "symbol"}}:
+            raise ApiError(422, "SCAN_IMAGE_REFERENCE_INVALID", "导入资料中的图片缺少对应的文件库版本。")
+        hydrated = await page_files(connection, brand_id, {"attachments": files})
+    return success(request, {
+        **body.model_dump(mode="json", exclude={"attachments"}, exclude_none=True),
+        "title_overrides": (
+            body.title_overrides.model_dump(exclude_none=True) if body.title_overrides is not None
+            else qr_title_values(payload.get("layout") or {})
+        ),
+        "attachments": [{key: value for key, value in item.items() if key not in {"storage_key", "sha256", "byte_size"}}
+                        for item in hydrated],
+    })
 
 
 @router.get(f"{ITEM}/preview")
@@ -177,23 +279,30 @@ async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID,
             if logo := approved["brand_theme"]["logo_file_id"]:
                 assets["logo"] = f"/api/v1/brands/{brand_id}/profile-draft/logo-files/{logo}"
             assets.update(brand_preview_assets(approved["attachments"]))
-            html = render_page({**approved, "draft_preview": True}, assets, model_preview=True).decode()
+            html = render_page({**approved, "draft_preview": True}, assets, model_preview=True,
+                               dynamic_titles=approved.get("title_format") == 1).decode()
         else:
             document = model_document(row["source_data"])
             files = await page_files(connection, brand_id, document)
             html = await render_scan_preview(connection, brand_id, document, row["source_locale"],
-                                             [item for item in files if item["available"]], page_identity(model), model_preview=True)
+                                             [item for item in files if item["available"]], page_identity(model),
+                                             model_preview=True, layout=row["layout"])
     return success(request, {"html": html})
 
 
 @router.post(f"{ITEM}/content/preview")
-async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: ContentPreview):
+async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: ModelQrContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
-        await one_qr(connection, brand_id, model_id, qr_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id)
         files = await resolve_refs(connection, brand_id, body.attachments, [], preview=True)
+        layout, _ = await resolve_qr_titles(
+            connection, brand_id, row,
+            None if body.layout is None else body.layout.model_dump(exclude_none=True),
+            None if body.title_overrides is None else body.title_overrides.model_dump(exclude_none=True),
+        )
         html = await render_scan_preview(connection, brand_id, model_document(apply_form({}, body)),
-                                         body.locale, files, page_identity(model), model_preview=True)
+                                         body.locale, files, page_identity(model), model_preview=True, layout=layout)
     return success(request, {"html": html})
 
 
@@ -205,15 +314,19 @@ async def approved_page(connection, brand_id: UUID, model: dict, row: dict, file
     identity = {"brand_name": theme["public_name"] or profile["code"], **page_identity(model)}
     basics = visible_basic_info(document)
     files = await page_files(connection, brand_id, document)
-    files = [file for file in visible_files(document, files) if file["visible"]]
+    files = [file for file in visible_files(document, files, row["layout"]) if file["visible"]]
+    missing = missing_required_fields(document, basics, identity, locale, row["layout"], files)
+    if missing:
+        raise ApiError(422, "SCAN_REQUIRED_FIELDS", "请填写公开时必填的资料。", details={"fields": missing})
     files += await publication_files(connection, brand_id, profile["revision_id"], file_root, locked=True)
     if any(not file["available"] for file in files):
         raise ApiError(409, "FILE_GRANT_REQUIRED", "公开附件中存在已不可用的文件，请先更新扫码页。")
     return {
         "identity": identity, "brand_code": profile["code"], "brand_theme": theme,
         "public_url": row["url"], "locale": locale, "required_languages": [locale], "attachments": files,
-        "basic_info": basics, "page_content": project_for_page(document, basics, identity, locale),
-        "qr_token": row["token"],
+        "basic_info": basics, "page_content": project_for_page(document, basics, identity, locale, layout=row["layout"]),
+        "qr_token": row["token"], "layout": row["layout"], "template_revision_id": row["template_revision_id"],
+        "title_format": 1,
     }, profile["revision_id"]
 
 
@@ -227,6 +340,7 @@ async def publish_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_
         model = await writable_model(connection, brand_id, model_id)
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
+        check_withdrawal_idle(row)
         if row["job_state"] not in {"queued", "running"}:
             approved, brand_revision_id = await approved_page(
                 connection, brand_id, model, row, request.app.state.settings.file_root,
@@ -242,6 +356,48 @@ async def publish_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_
     return version_response(request, view(request, row, session), status_code=202)
 
 
+@router.post(f"{ITEM}/publication-jobs/{{job_id}}/retry", status_code=202)
+async def retry_model_qr_publication(
+    request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, job_id: UUID, session: Admin,
+):
+    key = f"model_qr.publish.retry:{job_id}"
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_brand_admin(connection, session)
+        await writable_model(connection, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
+        result = await connection.execute("""
+            SELECT id FROM public.background_jobs
+            WHERE idempotency_key = %s AND kind = 'model_qr.publish' AND payload->>'qr_id' = %s
+        """, (key, str(qr_id)))
+        if existing := await result.fetchone():
+            retry_id = existing[0]
+        else:
+            check_withdrawal_idle(row)
+            if row["retryable_publication_job_id"] != job_id:
+                raise ApiError(409, "MODEL_QR_PUBLICATION_NOT_RETRYABLE", "请重试当前已通过审核且发布失败的任务。")
+            result = await connection.execute("""
+                SELECT payload, last_error FROM public.background_jobs
+                WHERE id = %s AND state = 'failed' FOR UPDATE
+            """, (job_id,))
+            source = await result.fetchone()
+            if source is None:
+                raise ApiError(409, "MODEL_QR_PUBLICATION_NOT_RETRYABLE", "请重试当前已通过审核且发布失败的任务。")
+            payload, last_error = source
+            retry_id = await queue_model_qr_job(
+                connection, "model_qr.publish", payload, idempotency_key=key,
+            )
+            await connection.execute("UPDATE public.model_qr_codes SET job_id = %s WHERE id = %s", (retry_id, qr_id))
+            await write_brand_audit(
+                connection, request.state.request_id, session, brand_id, action="model_qr_publication_retry",
+                object_kind="model_qr_codes", object_id=qr_id,
+                changes={
+                    "failed_job_id": job_id, "job_id": retry_id, "review_id": row["review_id"],
+                    "version": payload["version"], "last_error": last_error,
+                },
+            )
+    return success(request, {"job_id": retry_id, "failed_job_id": job_id}, status_code=202)
+
+
 @router.delete(ITEM)
 async def delete_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, session: Admin):
     version = require_version(request)
@@ -250,7 +406,9 @@ async def delete_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
         await writable_model(connection, brand_id, model_id)
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
-        check_not_pending(row)
+        check_withdrawal_available(row)
+        if qr_protection_reasons(row):
+            raise ApiError(409, "MODEL_QR_WITHDRAWAL_REVIEW_REQUIRED", "该二维码已公开、导出或下载，请申请撤下审核。")
         job_id = await queue_model_qr_job(connection, "model_qr.withdraw", {"qr_id": qr_id})
         await connection.execute("""
             UPDATE public.model_qr_codes SET deleted_at = now(), job_id = %s WHERE id = %s
@@ -259,6 +417,90 @@ async def delete_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
                                 object_kind="model_qr_codes", object_id=qr_id, changes={"url": row["url"]})
     return success(request, {"id": qr_id})
 
+
+@router.post(f"{ITEM}/withdrawal-reviews", status_code=201)
+async def submit_model_qr_withdrawal(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                   body: ModelQrWithdrawalRequest, session: Admin):
+    version = require_version(request)
+    reason = body.reason.strip()
+    if not reason:
+        raise ApiError(422, "MODEL_QR_WITHDRAWAL_REASON_REQUIRED", "请填写撤下原因。")
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_brand_admin(connection, session)
+        await writable_model(connection, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
+        match_version(version, row["version"])
+        check_withdrawal_available(row)
+        protection_reasons = qr_protection_reasons(row)
+        if not protection_reasons:
+            raise ApiError(409, "MODEL_QR_WITHDRAWAL_REVIEW_NOT_REQUIRED", "未公开、未导出也未下载的二维码可以直接删除。")
+        snapshot = {
+            "base_release_id": row["published_release_id"], "brand_name": row["brand_name"],
+            "model_name": row["model_name"], "url": row["url"], "qr_token": row["token"],
+            "protection_reasons": protection_reasons,
+        }
+        result = await connection.execute("""
+            INSERT INTO public.model_qr_withdrawal_reviews (qr_id, page_version, snapshot, request_reason, submitted_by)
+            VALUES (%s, %s, %s, %s, %s) RETURNING id
+        """, (qr_id, version, Jsonb(jsonable_encoder(snapshot)), reason, session.user_id))
+        review_id = (await result.fetchone())[0]
+        await write_brand_audit(
+            connection, request.state.request_id, session, brand_id, action="model_qr_withdraw_submit",
+            object_kind="model_qr_codes", object_id=qr_id, reason=reason, changes={
+                **snapshot, **review_audit_data(review_id, "pending", session.user_id, session.display_name),
+                "model_id": model_id, "operation": "withdrawal",
+            },
+        )
+        row = await one_qr(connection, brand_id, model_id, qr_id)
+    return version_response(request, view(request, row, session), status_code=201)
+
+
+@router.post(f"{ITEM}/withdrawal-reviews/decision")
+async def decide_model_qr_withdrawal(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                    body: ModelQrWithdrawalDecision, session: Admin):
+    version = require_version(request)
+    reason = body.reason
+    if body.decision == "return" and not reason:
+        raise ApiError(422, "MODEL_QR_WITHDRAWAL_REASON_REQUIRED", "退回时请填写原因。")
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_brand_admin(connection, session)
+        await writable_model(connection, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
+        match_version(version, row["version"])
+        review_id = body.expected_review_id
+        if row["withdrawal_review_status"] != "pending" or row["withdrawal_review_id"] != review_id:
+            raise ApiError(409, "MODEL_QR_WITHDRAWAL_REVIEW_CONFLICT", "当前撤下审核已变更，请重新核对后处理。")
+        if row["withdrawal_submitted_by"] == session.user_id:
+            raise ApiError(403, "MODEL_QR_WITHDRAWAL_SELF_REVIEW", "提交撤下申请的管理员不能审批。")
+        status = "approved" if body.decision == "approve" else "returned"
+        result = await connection.execute("""
+            UPDATE public.model_qr_withdrawal_reviews SET status = %s, decided_by = %s, decided_at = now(), reason = %s
+            WHERE id = %s AND page_version = %s RETURNING snapshot, submitted_by
+        """, (status, session.user_id, reason or None, review_id, version))
+        review = await result.fetchone()
+        if review is None:
+            raise ApiError(409, "MODEL_QR_WITHDRAWAL_REVIEW_CONFLICT", "送审时的扫码页版本已变更。")
+        snapshot, submitted_by = review
+        job_id = None
+        if status == "approved":
+            if snapshot["base_release_id"] != jsonable_encoder(row["published_release_id"]):
+                raise ApiError(409, "MODEL_QR_RELEASE_CONFLICT", "当前公开版本已变更，请重新核对。")
+            job_id = await queue_model_qr_job(connection, "model_qr.withdraw", {
+                "qr_id": qr_id, "withdrawal_review_id": review_id,
+            })
+            await connection.execute("UPDATE public.model_qr_codes SET job_id = %s WHERE id = %s", (job_id, qr_id))
+        submitted_name = await review_submitter_name(
+            connection, "model_qr_codes", qr_id, "model_qr_withdraw_submit", review_id, submitted_by,
+        )
+        await write_brand_audit(
+            connection, request.state.request_id, session, brand_id, action=f"model_qr_withdraw_{status}",
+            object_kind="model_qr_codes", object_id=qr_id, reason=reason or None, changes={
+                **snapshot, **review_audit_data(review_id, status, submitted_by, submitted_name, reviewer=session),
+                "model_id": model_id, "operation": "withdrawal", "job_id": job_id,
+            },
+        )
+        row = await one_qr(connection, brand_id, model_id, qr_id)
+    return version_response(request, view(request, row, session))
 
 
 @router.post(f"{ITEM}/reviews", status_code=201)
@@ -271,6 +513,7 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
         model = await writable_model(connection, brand_id, model_id)
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
+        check_withdrawal_idle(row)
         if row["review_status"] == "pending":
             return version_response(request, view(request, row, session))
         if row["job_state"] in {"queued", "running"}:
@@ -290,14 +533,19 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
         """, (str(qr_id), qr_id))
         participants = set((await result.fetchone())[0]) | {session.user_id}
         snapshot = {"qr_id": qr_id, "approved": approved, "brand_revision_id": brand_revision_id,
-                    "version": version, "formal_review": True}
+                    "version": version, "formal_review": True, "base_release_id": row["published_release_id"]}
         result = await connection.execute("""
             INSERT INTO public.model_qr_reviews (qr_id, page_version, snapshot, participants, submitted_by)
             VALUES (%s, %s, %s, %s, %s) RETURNING id
         """, (qr_id, version, Jsonb(jsonable_encoder(snapshot)), sorted(participants), session.user_id))
         review_id = (await result.fetchone())[0]
-        await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_submit",
-                                object_kind="model_qr_codes", object_id=qr_id, changes={"review_id": review_id})
+        await write_brand_audit(
+            connection, request.state.request_id, session, brand_id, action="model_qr_submit",
+            object_kind="model_qr_codes", object_id=qr_id, changes={
+                **review_audit_data(review_id, "pending", session.user_id, session.display_name),
+                "model_id": model_id, "model_name": approved["identity"]["model"], "qr_token": row["token"],
+            },
+        )
         return version_response(request, view(request, await one_qr(connection, brand_id, model_id, qr_id), session),
                                 status_code=201)
 
@@ -318,18 +566,30 @@ async def decide_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
         match_version(version, row["version"])
         if row["review_status"] != "pending":
             raise ApiError(409, "MODEL_QR_REVIEW_NOT_PENDING", "当前二维码没有等待处理的审核。")
+        if body.expected_review_id is not None and body.expected_review_id != row["review_id"]:
+            raise ApiError(409, "MODEL_QR_REVIEW_CONFLICT", "当前审核轮次已变更，请重新核对后再处理。")
         if session.user_id in row["participants"]:
             raise ApiError(403, "MODEL_QR_SELF_REVIEW", "提交或编辑本轮扫码页的员工不能审批。")
         status = "approved" if body.decision == "approve" else "returned"
+        review_id = row["review_id"]
         result = await connection.execute("""
             UPDATE public.model_qr_reviews SET status = %s, decided_by = %s, decided_at = now(), reason = %s
-            WHERE id = %s RETURNING snapshot
-        """, (status, session.user_id, reason or None, row["review_id"]))
-        snapshot = (await result.fetchone())[0]
+            WHERE id = %s RETURNING snapshot, submitted_by
+        """, (status, session.user_id, reason or None, review_id))
+        snapshot, submitted_by = await result.fetchone()
+        submitted_name = await review_submitter_name(
+            connection, "model_qr_codes", qr_id, "model_qr_submit", review_id, submitted_by,
+        )
         if status == "approved":
-            job_id = await queue_model_qr_job(connection, "model_qr.publish", {**snapshot, "confirmed_by": session.user_id})
+            job_id = await queue_model_qr_job(connection, "model_qr.publish", {
+                **snapshot, "confirmed_by": session.user_id, "review_id": review_id,
+            })
             await connection.execute("UPDATE public.model_qr_codes SET job_id = %s WHERE id = %s", (job_id, qr_id))
-        await write_brand_audit(connection, request.state.request_id, session, brand_id, action=f"model_qr_{status}",
-                                object_kind="model_qr_codes", object_id=qr_id,
-                                changes={"review_id": row["review_id"]}, reason=reason or None)
+        await write_brand_audit(
+            connection, request.state.request_id, session, brand_id, action=f"model_qr_{status}",
+            object_kind="model_qr_codes", object_id=qr_id, reason=reason or None, changes={
+                **review_audit_data(review_id, status, submitted_by, submitted_name, reviewer=session),
+                "model_id": model_id, "model_name": snapshot["approved"]["identity"]["model"], "qr_token": row["token"],
+            },
+        )
         return version_response(request, view(request, await one_qr(connection, brand_id, model_id, qr_id), session))

@@ -28,6 +28,7 @@ MAX_SHEETS = 200
 MAX_SHEET_ROWS = 2_000
 WORKSHEET = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 IMPORT_CELL = re.compile(r"[ABC]([1-9][0-9]*)")
+BULK_CELL = re.compile(r"([A-Z]{1,3})([1-9][0-9]{0,6})")
 CJK = re.compile(r"[\u3400-\u9fff]")
 NUMERIC = re.compile(r"[+-]?\d+(?:\.\d+)?")
 EMAIL = re.compile(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+")
@@ -145,12 +146,15 @@ def cell_text(cell) -> str:
     return "".join(ch for ch in str(value) if ch in "\n\t\r" or category(ch) not in {"Cc", "Cf", "Cs"}).strip()
 
 
-def validate_archive(data: bytes) -> None:
-    if not data or len(data) > MAX_WORKBOOK_BYTES:
-        raise WorkbookImportError("Excel 文件为空或超过 10 MB。")
+def validate_archive(
+    data: bytes, *, max_workbook_bytes: int = MAX_WORKBOOK_BYTES, max_expanded_bytes: int = MAX_EXPANDED_BYTES,
+    bulk_sheet_limits: tuple[int, int] | None = None,
+) -> None:
+    if not data or len(data) > max_workbook_bytes:
+        raise WorkbookImportError(f"Excel 文件为空或超过 {max_workbook_bytes // (1024 * 1024)} MB。")
     with ZipFile(BytesIO(data)) as archive:
         entries = archive.infolist()
-        if len(entries) > MAX_ENTRIES or sum(entry.file_size for entry in entries) > MAX_EXPANDED_BYTES:
+        if len(entries) > MAX_ENTRIES or sum(entry.file_size for entry in entries) > max_expanded_bytes:
             raise WorkbookImportError("Excel 文件展开后过大。")
         names = set()
         for entry in entries:
@@ -164,12 +168,43 @@ def validate_archive(data: bytes) -> None:
             if name.endswith((".xml", ".rels")):
                 root = fromstring(archive.read(entry), forbid_dtd=True)
                 if root.tag == WORKSHEET + "worksheet":
+                    if bulk_sheet_limits is not None:
+                        validate_bulk_sheet(root, *bulk_sheet_limits)
+                        continue
                     for cell in root.iter(WORKSHEET + "c"):
                         coordinate = IMPORT_CELL.fullmatch(cell.get("r", ""))
                         if coordinate and int(coordinate[1]) > MAX_SHEET_ROWS and len(cell):
                             raise WorkbookImportError(f"Excel 前三列的资料行数不能超过 {MAX_SHEET_ROWS} 行。")
         if "xl/workbook.xml" not in names or "[content_types].xml" not in names:
             raise WorkbookImportError("此文件不是有效的 Excel 工作簿。")
+
+
+def validate_bulk_sheet(root, max_rows: int, max_columns: int) -> None:
+    max_column = get_column_letter(max_columns)
+    column_limit = (len(max_column), max_column)
+    dimension = root.find(WORKSHEET + "dimension")
+    if dimension is not None:
+        declared = BULK_CELL.fullmatch(dimension.get("ref", "").split(":")[-1])
+        if declared is None:
+            raise WorkbookImportError("Excel 工作表的行列范围无效。")
+        max_rows = min(max_rows, int(declared[2]))
+        column_limit = min(column_limit, (len(declared[1]), declared[1]))
+    last_row = 0
+    for row in root.iter(WORKSHEET + "row"):
+        row_index = row.get("r", str(last_row + 1))
+        if not re.fullmatch(r"[1-9][0-9]{0,6}", row_index) or not last_row < int(row_index) <= max_rows:
+            raise WorkbookImportError("Excel 工作表行数超过上限。")
+        last_row = int(row_index)
+        cells = row.findall(WORKSHEET + "c")
+        if len(cells) > max_columns:
+            raise WorkbookImportError("Excel 工作表列数超过上限。")
+        for cell in cells:
+            coordinate = cell.get("r")
+            if coordinate is None:
+                continue
+            match = BULK_CELL.fullmatch(coordinate)
+            if match is None or (len(match[1]), match[1]) > column_limit or int(match[2]) != last_row:
+                raise WorkbookImportError("Excel 工作表行列超出范围。")
 
 
 @dataclass

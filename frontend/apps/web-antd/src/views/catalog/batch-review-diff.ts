@@ -8,6 +8,17 @@ interface ReviewField {
   value: string;
 }
 
+export function snapshotSummary(
+  snapshot: Pick<ReviewSnapshot, 'layout_titles' | 'page_content'>,
+) {
+  const titles = snapshot.layout_titles;
+  return {
+    ...snapshot.page_content?.summary,
+    ...(titles?.h1 && { heading: titles.h1 }),
+    ...(titles?.title && { page_title: titles.title }),
+  };
+}
+
 export function snapshotFields(snapshot: null | ReviewSnapshot) {
   const fields = new Map<string, ReviewField>();
   if (!snapshot) return fields;
@@ -71,9 +82,7 @@ export function snapshotFields(snapshot: null | ReviewSnapshot) {
   );
 
   const summary = $t('reviews.summary');
-  for (const [key, value] of Object.entries(
-    snapshot.page_content?.summary ?? {},
-  )) {
+  for (const [key, value] of Object.entries(snapshotSummary(snapshot))) {
     add(`summary/${key}`, summary, $t(`content-editor.summary.${key}`), value);
   }
   for (const field of snapshot.basic_info) {

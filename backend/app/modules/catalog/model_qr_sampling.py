@@ -1,0 +1,116 @@
+import json
+import re
+import ssl
+from datetime import datetime, timezone
+from hashlib import sha256
+from pathlib import Path
+from uuid import UUID
+
+from app.modules.catalog.identity import IdentityInputError, production_host
+from app.modules.catalog.publication_store import ModelQrReleaseRoute, PublicationError, current_release
+from app.modules.catalog.publication_verification import OnlineVerificationError, verify_response
+
+
+def has_publication(row: dict) -> bool:
+    return row["published_at"] is not None or row["publication_id"] is not None
+
+
+def model_qr_sample_ids(rows: list[dict]) -> set[UUID]:
+    published = [row for row in rows if has_publication(row)]
+    if len(published) <= 10:
+        return {row["id"] for row in published}
+    groups: dict[UUID, list[dict]] = {}
+    for row in published:
+        groups.setdefault(row["brand_id"], []).append(row)
+    samples = set()
+    for group in groups.values():
+        first = group[0]
+        samples.add(first["id"])
+        if len(group) > 1:
+            second = next((row for row in group[1:] if row["model_id"] != first["model_id"]), group[1])
+            samples.add(second["id"])
+    return samples
+
+
+def publication_identity(row: dict) -> dict | None:
+    identity = row["published_identity"]
+    if (
+        row["publication_id"] is None
+        or row["published_at"] is None
+        or row["published_version"] is None
+        or row["release_version"] != str(row["published_version"])
+        or row["release_url"] != row["url"]
+        or row["release_token"] != row["token"]
+        or row["release_brand_code"] != row["brand_code"]
+        or not isinstance(identity, dict)
+        or any(not isinstance(identity.get(key), str) or not identity[key] for key in ("brand_name", "model"))
+    ):
+        return None
+    return {key: identity[key] for key in ("brand_name", "model")}
+
+
+def verify_model_qr_page(
+    row: dict, *, publication_root: Path | None, port: int, tls: ssl.SSLContext, deadline: float,
+) -> dict:
+    if (
+        not row["route_allowed"]
+        or not production_host(row["host"])
+        or row["path"] != f'/battery-info/m-{row["model_id"].hex}'
+        or row["url"] != f'https://{row["host"]}{row["path"]}?qr={row["token"]}'
+    ):
+        raise PublicationError("QR_PUBLICATION_DOMAIN_UNVERIFIED")
+    if publication_root is None or publication_identity(row) is None:
+        raise PublicationError("QR_PUBLICATION_MISSING")
+    manifest_hash = row["manifest_sha256"]
+    if not isinstance(manifest_hash, str) or re.fullmatch(r"[a-f0-9]{64}", manifest_hash) is None:
+        raise PublicationError("QR_PUBLICATION_MISSING")
+    route = ModelQrReleaseRoute(row["host"], row["path"], row["token"])
+    try:
+        release = current_release(publication_root, route)
+        if release is None:
+            raise PublicationError("QR_PUBLICATION_MISSING")
+        if release.name != row["publication_id"].hex:
+            raise PublicationError("QR_SELECTION_CHANGED")
+        manifest_bytes = (release / "manifest.json").read_bytes()
+        if sha256(manifest_bytes).hexdigest() != manifest_hash:
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+        manifest = json.loads(manifest_bytes)
+        if (
+            manifest["confirmation_id"] != str(row["publication_id"])
+            or manifest["host"] != row["host"]
+            or manifest["path"] != row["path"]
+        ):
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+        digest = manifest["pages"]["index.html"]
+        size = (release / "index.html").stat().st_size
+        if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None or size <= 0:
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    except IdentityInputError as error:
+        raise PublicationError("QR_PUBLICATION_DOMAIN_UNVERIFIED") from error
+    except OSError as error:
+        raise PublicationError("QR_PUBLICATION_MISSING") from error
+    except (KeyError, TypeError, ValueError) as error:
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH") from error
+    resource = {
+        "kind": "qr_page", "qr_id": str(row["id"]), "brand_id": str(row["brand_id"]),
+        "model_id": str(row["model_id"]), "publication_id": str(row["publication_id"]),
+    }
+    verify_response(route, route.page_path(), resource, "text/html", size, digest, port=port, tls=tls, deadline=deadline)
+    return {"sample_http_status": 200, "page_sha256": digest}
+
+
+def model_qr_sample_result(
+    row: dict, *, publication_root: Path | None, port: int, tls: ssl.SSLContext | None, deadline: float,
+) -> dict:
+    checked_at = datetime.now(timezone.utc).isoformat()
+    try:
+        if tls is None:
+            raise PublicationError("PUBLICATION_ONLINE_TLS")
+        evidence = verify_model_qr_page(row, publication_root=publication_root, port=port, tls=tls, deadline=deadline)
+    except PublicationError as error:
+        details = error.result if isinstance(error, OnlineVerificationError) else {}
+        return {
+            "sample_status": "failed", "sample_note": error.code, "online_error": error.code,
+            "sample_verified_at": checked_at, "sample_http_status": details.get("http_status"),
+        }
+    return {"sample_status": "passed", "sample_note": None, "sample_verified_at": checked_at, **evidence}

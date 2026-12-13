@@ -29,18 +29,18 @@ export interface LibraryFile {
   category_name: string;
   current_version: FileVersion;
   display_name: string;
-  grant_id: string;
+  grant_id: null | string;
   id: string;
   models?: { brand_model: string; id: string }[];
-  owner_brand_id: string;
-  owner_brand_name: string;
+  owner_brand_id: null | string;
+  owner_brand_name: null | string;
   purge_after?: null | string;
   trashed_at?: null | string;
   version: number;
 }
 
 export interface AuthorizedFileVersion extends FileVersion {
-  grant_id: string;
+  grant_id: null | string;
 }
 
 export interface BatchAttachmentInput {
@@ -98,11 +98,11 @@ export interface UploadSession {
 }
 
 interface CreateLibraryFile {
-  category_id: string;
+  category_id?: null | string;
   display_name: string;
   duplicate_action: 'create_distinct' | 'return_existing';
   model_ids?: string[];
-  owner_brand_id: string;
+  owner_brand_id?: null | string;
   reuse_file_version_id?: string;
   upload_id: string;
   version_label?: string;
@@ -110,7 +110,7 @@ interface CreateLibraryFile {
 
 interface RegisteredFile {
   file: LibraryFile;
-  grant_id: string;
+  grant_id: null | string;
   reused_blob: boolean;
   version: FileVersion;
 }
@@ -386,7 +386,12 @@ export const libraryApi = {
   },
   updateFile(
     id: string,
-    body: { category_id: string; display_name: string; model_ids: string[] },
+    body: {
+      category_id: string;
+      display_name: string;
+      model_ids: string[];
+      owner_brand_id?: null | string;
+    },
     version: number,
   ) {
     return requestClient.request<LibraryFile>(filePath(id), {

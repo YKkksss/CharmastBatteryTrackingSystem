@@ -531,7 +531,7 @@ async def insert_entry(
             })
     entry_id = await insert_catalog_row(connection, entry, values)
     await create_entry_subject(
-        connection, brand_id, entry.subject_kind, entry_id, actor, source, basic_info,
+        connection, brand_id, entry.subject_kind, entry_id, actor, source, basic_info, model_id=model_id,
     )
     return entry_id
 

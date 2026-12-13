@@ -28,11 +28,27 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
+    name: 'BrandPageTemplate',
+    path: '/manage/brands/:brandId/templates',
+    redirect: (to) => ({
+      name: 'BrandManagement',
+      query: { ...to.query, template: to.params.brandId },
+    }),
+    meta: {
+      authority: ['page.brands'],
+      hideInBreadcrumb: true,
+      hideInMenu: true,
+      hideInTab: true,
+      title: $t('page.brand.scanTemplate'),
+    },
+  },
+  {
     name: 'BrandManagement',
     path: '/manage/brands',
     component: () => import('#/views/dashboard/workspace/index.vue'),
     meta: {
       authority: ['page.brands'],
+      fullPathKey: false,
       icon: 'lucide:building-2',
       order: 12,
       title: $t('page.brand.workspaceTitle'),

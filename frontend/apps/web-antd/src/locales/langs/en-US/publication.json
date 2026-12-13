@@ -67,6 +67,7 @@
     "DOMAIN_NOT_VERIFIED": "The domain or HTTPS certificate for this route has no valid verification.",
     "IDENTITY_REQUIRED": "Complete the public brand name, model, colour and batch details.",
     "BASIC_INFO_REQUIRED": "Add at least one visible item of actual battery information.",
+    "REQUIRED_FIELD_MISSING": "Enter the required public field {field} in {section}.",
     "LANGUAGES_NOT_APPROVED": "No client-approved launch languages are configured for this brand.",
     "LANGUAGE_CONTENT_MISSING": "Missing content for launch languages: {languages}",
     "ATTACHMENT_UNAVAILABLE": "The version or grant is unavailable for {name}."

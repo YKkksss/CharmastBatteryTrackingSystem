@@ -4,7 +4,7 @@ from functools import partial
 from os import environ, name
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import psycopg
@@ -206,11 +206,16 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
                 expected = {"If-Match": etag}
                 submitted = await client.post(f"{path}/reviews", headers=expected)
                 assert submitted.status_code == 201, submitted.text
+                comparison = await reviewer.get(f"{path}/reviews/comparison")
+                assert comparison.status_code == 200, comparison.text
                 decision = await reviewer.post(f"{path}/reviews/decision", headers=expected, json={"decision": "approve"})
                 assert decision.status_code == 200, decision.text
                 work()
+                return comparison.json()["data"]
 
-            await confirm(await change_voltage("7.31 V"))
+            comparison = await confirm(await change_voltage("7.31 V"))
+            assert comparison["current_html"] is None and "7.31 V" in comparison["proposed_html"]
+            assert any(change["before"] is None and change["after"] == "7.31 V" for change in comparison["changes"])
             first_release = current_release(root, route)
             assert first_release is not None
             assert (route.page_path(), True) in touched
@@ -221,7 +226,10 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
             replacement_version = await change_voltage("9.42 V")
             failures.add(True)
             touched.clear()
-            await confirm(replacement_version)
+            comparison = await confirm(replacement_version)
+            assert "7.31 V" in comparison["current_html"] and "9.42 V" in comparison["proposed_html"]
+            assert any(change["before"] == "7.31 V" and change["after"] == "9.42 V"
+                       for change in comparison["changes"])
             assert touched == [(route.page_path(), True)]
             assert current_release(root, route) == first_release
 
@@ -235,7 +243,39 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
             assert updated_release is not None and updated_release != first_release
             assert "9.42 V" in (updated_release / "index.html").read_text(encoding="utf-8")
 
-            deleted = await client.delete(path, headers={"If-Match": replacement_version})
+            history = f"{path}/publication-history"
+            versions = await client.get(history)
+            assert versions.status_code == 200, versions.text
+            history_data = versions.json()["data"]
+            current_id, old_id = (str(UUID(release.name)) for release in (updated_release, first_release))
+            assert history_data["active_release_id"] == current_id
+            assert [item["id"] for item in history_data["items"]] == [current_id, old_id]
+            old_version = await client.get(f"{history}/{old_id}")
+            assert old_version.status_code == 200, old_version.text
+            assert "7.31 V" in old_version.json()["data"]["html"]
+            body = {"reason": "验证保留的发布版本", "expected_release_id": current_id}
+            rollback_headers = {"Idempotency-Key": uuid4().hex}
+            rolled_back = await reviewer.post(f"{history}/{old_id}/rollback", headers=rollback_headers, json=body)
+            assert rolled_back.status_code == 202, rolled_back.text
+            assert (await reviewer.post(f"{history}/{old_id}/rollback", headers=rollback_headers, json=body)).json()["data"] == rolled_back.json()["data"]
+            work()
+            restored = current_release(root, route)
+            assert restored not in {None, updated_release, first_release}
+            assert (restored / "index.html").read_bytes() == (first_release / "index.html").read_bytes()
+            latest = (await client.get(history)).json()["data"]["items"][0]
+            assert latest["active"] is True and latest["rollback_source_id"] == old_id
+            assert (await client.get(f"{path}/content")).json()["data"]["basic_info"]["rated_voltage"] == "9.42 V"
+
+            expected = {"If-Match": replacement_version}
+            blocked = await client.delete(path, headers=expected)
+            assert blocked.status_code == 409, blocked.text
+            removal = await client.post(f"{path}/withdrawal-reviews", headers=expected,
+                                        json={"reason": "验证受控撤下"})
+            assert removal.status_code == 201, removal.text
+            assert current_release(root, route) == restored
+            review_id = removal.json()["data"]["withdrawal_review_id"]
+            deleted = await reviewer.post(f"{path}/withdrawal-reviews/decision", headers=expected,
+                                          json={"decision": "approve", "expected_review_id": review_id})
             assert deleted.status_code == 200, deleted.text
             work()
             assert current_release(root, route) is None

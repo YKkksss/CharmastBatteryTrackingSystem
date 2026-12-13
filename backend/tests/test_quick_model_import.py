@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from openpyxl import Workbook, load_workbook
 
+from app.modules.catalog import qr_images
 from app.modules.catalog.model_import_parser import WorkbookImportError, parse_model_workbook
 from test_batch_links import brand_row
 from test_brand_configuration import BRANDS, brand_client
@@ -115,6 +116,7 @@ def test_quick_import_resolves_brands_skips_duplicates_and_preserves_qr_drafts(d
             all_qrs = await response_data(await client.get(base))
             assert all_qrs["total"] == 2
             assert all(qr["status"] == "draft" for qr in all_qrs["items"])
+            assert all(qr["generation_verification"]["qr_version"] >= 8 for qr in all_qrs["items"])
             assert {qr["id"] for qr in all_qrs["items"]} == {old["id"], existing_row["qr_id"]}
             page = await response_data(await client.get(f"{base}/{existing_row['qr_id']}/content"))
             assert not page["basic_info"].get("product_name")
@@ -160,5 +162,33 @@ def test_quick_import_resolves_brands_skips_duplicates_and_preserves_qr_drafts(d
             assert left["model_id"] == right["model_id"]
             assert left["qr_url"] != right["qr_url"]
             assert {left["reused_model"], right["reused_model"]} == {True, False}
+
+    run(check())
+
+
+def test_quick_import_rolls_back_models_when_generated_qr_fails(database_dsn, monkeypatch):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            models = f"{BRANDS}/{brand['id']}/models"
+            listing = await preview(client, titled_workbook([
+                ("charmast", "入库前测试甲", "否"),
+                ("charmast", "入库前测试乙", "是"),
+            ]))
+            payload = selection(*listing["items"])
+            headers = {"Idempotency-Key": uuid4().hex}
+
+            def fail_decode(file_format, data, url):
+                raise qr_images.QrDecodeError(file_format)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(qr_images, "verify_qr", fail_decode)
+                failed = await client.post(IMPORT, json=payload, headers=headers)
+            assert failed.status_code == 503
+            assert failed.json()["code"] == "QR_DECODE_FAILED"
+            assert (await response_data(await client.get(models)))["total"] == 0
+
+            saved = await response_data(await client.post(IMPORT, json=payload, headers=headers), 201)
+            assert saved["total"] == 2 and saved["created_qrs"] == 1
 
     run(check())

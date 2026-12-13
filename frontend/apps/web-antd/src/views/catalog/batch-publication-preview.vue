@@ -41,6 +41,7 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
+import { snapshotSummary } from './batch-review-diff';
 import BatchReviewStatusTag from './batch-review-status.vue';
 import CatalogPage from './catalog-page.vue';
 import {
@@ -67,6 +68,7 @@ const {
 } = useCatalogLoad(target, ([brandId, batchId], signal) =>
   publicationApi.preview(brandId, batchId, signal),
 );
+const summary = computed(() => preview.value ? snapshotSummary(preview.value) : {});
 const isAdmin = computed(
   () => user.userInfo?.roles?.includes('admin') === true,
 );
@@ -217,6 +219,12 @@ watch(
 );
 
 function blockerText(blocker: PublicationBlocker) {
+  if (blocker.code === 'REQUIRED_FIELD_MISSING') {
+    return $t('publication.blocker.REQUIRED_FIELD_MISSING', {
+      field: blocker.label,
+      section: blocker.section_label,
+    });
+  }
   if (blocker.code === 'LANGUAGE_CONTENT_MISSING') {
     return $t('publication.blocker.LANGUAGE_CONTENT_MISSING', {
       languages: blocker.languages?.join(', '),
@@ -497,15 +505,14 @@ async function retryBuild() {
                 {{ $t('publication.noBasicInfo') }}
               </p>
             </Card>
-            <template v-if="preview.page_content">
               <Card
-                v-if="Object.keys(preview.page_content.summary).length"
+                v-if="Object.keys(summary).length"
                 size="small"
                 :title="preview.locale === 'zh-CN' ? '顶部摘要' : 'Overview'"
               >
                 <dl class="grid gap-2">
                   <div
-                    v-for="(value, key) in preview.page_content.summary"
+                    v-for="(value, key) in summary"
                     :key="key"
                     class="grid gap-1 py-1 sm:grid-cols-[1fr_2fr]"
                   >
@@ -518,6 +525,7 @@ async function retryBuild() {
                   </div>
                 </dl>
               </Card>
+            <template v-if="preview.page_content">
               <Card
                 v-for="section in preview.page_content.sections.filter(
                   (item) => item.rows.length,
@@ -651,7 +659,7 @@ async function retryBuild() {
                   <ul class="mb-0 list-disc space-y-1 pl-4">
                     <li
                       v-for="blocker in preview.blockers"
-                      :key="blocker.code + (blocker.slot_key ?? '')"
+                      :key="[blocker.code, blocker.slot_key, blocker.section, blocker.key].join('/')"
                     >
                       {{ blockerText(blocker) }}
                     </li>

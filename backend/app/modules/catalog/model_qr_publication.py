@@ -1,3 +1,4 @@
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
@@ -6,7 +7,8 @@ from psycopg.types.json import Jsonb
 
 from app.config import PUBLICATION_LOCALES, CosSettings
 from app.modules.catalog.publication_store import (
-    ModelQrReleaseRoute, PublicationError, current_release, point_to_release, prepare_release, publication_objects,
+    ModelQrReleaseRoute, PublicationError, current_release, point_to_release, prepare_release,
+    prepare_restored_release, publication_objects,
 )
 from app.modules.catalog.publication_verification import OnlineVerificationError, verify_candidate_release, verify_release
 from app.modules.files.storage import FORMATS
@@ -97,6 +99,27 @@ def model_qr_audit(connection, job_id: UUID, qr_id: UUID, action: str, outcome: 
     """, (action, outcome, Jsonb(changes), job_id, qr_id))
 
 
+def restore_model_qr_release(connection, root: Path, route: ModelQrReleaseRoute, row: dict, job_id: UUID,
+                             rollback: dict, approved: dict, objects: dict[str, Path]) -> tuple[Path, str]:
+    if row["published_release_id"] != UUID(rollback["expected_release_id"]):
+        raise PublicationError("MODEL_QR_RELEASE_CONFLICT")
+    source_id = UUID(rollback["source_release_id"])
+    source = connection.execute("""
+        SELECT result->>'manifest_hash' FROM public.background_jobs
+        WHERE id = %s AND kind = 'model_qr.publish' AND payload->>'qr_id' = %s
+            AND state = 'succeeded' AND result->>'status' = 'verified'
+    """, (source_id, str(row["id"]))).fetchone()
+    if source is None:
+        raise PublicationError("MODEL_QR_RELEASE_NOT_FOUND")
+    source_hash = source[0]
+    if source_hash is None:
+        try:
+            source_hash = sha256((route.releases(root) / source_id.hex / "manifest.json").read_bytes()).hexdigest()
+        except OSError as error:
+            raise PublicationError("PUBLICATION_ROLLBACK_SOURCE_INVALID") from error
+    return prepare_restored_release(root, route, job_id, source_id, source_hash, approved, objects)
+
+
 def publish_model_qr(
     connection, job_id: UUID, payload: dict, *, file_root: Path, publication_root: Path,
     verify_port: int = 443, verify_ca_file: Path | None = None, cos: CosSettings | None = None,
@@ -120,13 +143,19 @@ def publish_model_qr(
         raise PublicationError("PUBLICATION_LANGUAGE_UNAVAILABLE")
     sources = model_qr_files(connection, row["brand_id"], approved["attachments"], locked=True)
     objects = publication_objects(publication_root, file_root, sources, cos)
-    logo = connection.execute("""
-        SELECT l.data FROM public.content_revisions r
-        JOIN public.brand_logo_files l ON l.brand_id = r.brand_id AND l.id = r.logo_file_id
-        WHERE r.brand_id = %s AND r.id = %s
-    """, (row["brand_id"], UUID(payload["brand_revision_id"]))).fetchone()
     previous = reconcile_model_qr(publication_root, route, row)
-    release, manifest_hash = prepare_release(publication_root, route, job_id, approved, objects, logo[0] if logo else None)
+    rollback = payload.get("rollback")
+    if rollback:
+        release, manifest_hash = restore_model_qr_release(
+            connection, publication_root, route, row, job_id, rollback, approved, objects,
+        )
+    else:
+        logo = connection.execute("""
+            SELECT l.data FROM public.content_revisions r
+            JOIN public.brand_logo_files l ON l.brand_id = r.brand_id AND l.id = r.logo_file_id
+            WHERE r.brand_id = %s AND r.id = %s
+        """, (row["brand_id"], UUID(payload["brand_revision_id"]))).fetchone()
+        release, manifest_hash = prepare_release(publication_root, route, job_id, approved, objects, logo[0] if logo else None)
     try:
         if payload.get("formal_review"):
             verify_candidate_release(publication_root, route, release, approved, manifest_hash,
@@ -138,8 +167,10 @@ def publish_model_qr(
             SET published_at = CURRENT_TIMESTAMP, published_version = %s, published_release_id = %s
             WHERE id = %s
         """, (payload["version"], job_id, qr_id))
-        model_qr_audit(connection, job_id, qr_id, "model_qr_publish", "success", verification)
-        return {"status": "verified", "verification": verification}
+        action = "model_qr_rollback" if rollback else "model_qr_publish"
+        changes = {**verification, "source_release_id": rollback["source_release_id"]} if rollback else verification
+        model_qr_audit(connection, job_id, qr_id, action, "success", changes)
+        return {"status": "verified", "verification": verification, "manifest_hash": manifest_hash}
     except Exception as error:
         if current_release(publication_root, route) == release.resolve():
             point_to_release(publication_root, route, previous)
@@ -153,13 +184,34 @@ def withdraw_model_qr(connection, job_id: UUID, payload: dict, *, publication_ro
         raise PublicationError("PUBLICATION_STORAGE_UNAVAILABLE")
     qr_id = UUID(payload["qr_id"])
     row = read_model_qr(connection, qr_id, locked=True)
-    if row["job_id"] != job_id or row["deleted_at"] is None:
+    if row["job_id"] != job_id:
+        return {"status": "superseded"}
+    review_id = payload.get("withdrawal_review_id")
+    if review_id:
+        if row["deleted_at"] is not None:
+            return {"status": "superseded"}
+        review = connection.execute("""
+            SELECT snapshot->>'base_release_id', snapshot->>'url' FROM public.model_qr_withdrawal_reviews
+            WHERE id = %s AND qr_id = %s AND status = 'approved'
+        """, (UUID(review_id), qr_id)).fetchone()
+        expected_release = str(row["published_release_id"]) if row["published_release_id"] else None
+        if review is None or review != (expected_release, row["url"]):
+            raise PublicationError("MODEL_QR_WITHDRAWAL_REVIEW_CONFLICT")
+    elif row["deleted_at"] is None:
         return {"status": "superseded"}
     route = ModelQrReleaseRoute(row["host"], row["path"], row["token"])
-    reconcile_model_qr(publication_root, route, row)
-    connection.execute("""
-        UPDATE public.model_qr_codes
-        SET published_at = NULL, published_version = NULL, published_release_id = NULL WHERE id = %s
-    """, (qr_id,))
-    model_qr_audit(connection, job_id, qr_id, "model_qr_withdraw", "success", {})
+    previous = reconcile_model_qr(publication_root, route, row)
+    try:
+        if previous is not None:
+            point_to_release(publication_root, route, None)
+        connection.execute("""
+            UPDATE public.model_qr_codes
+            SET deleted_at = COALESCE(deleted_at, CURRENT_TIMESTAMP),
+                published_at = NULL, published_version = NULL, published_release_id = NULL WHERE id = %s
+        """, (qr_id,))
+        model_qr_audit(connection, job_id, qr_id, "model_qr_withdraw", "success", {"review_id": review_id} if review_id else {})
+    except Exception:
+        if previous is not None:
+            point_to_release(publication_root, route, previous)
+        raise
     return {"status": "withdrawn"}

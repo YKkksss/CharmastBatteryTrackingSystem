@@ -123,6 +123,14 @@ def test_library_persists_private_pdf_and_images_with_stable_version_addresses(d
 
             assert saved[1]["version"]["id"] != saved[2]["version"]["id"]
             duplicate = await ready_upload(client, database_dsn, tmp_path, "报告副本.pdf", "application/pdf", pdf_bytes())
+            label_choice = await client.post(FILES, json={
+                "upload_id": duplicate["id"], "owner_brand_id": first["id"],
+            }, headers=idempotency())
+            assert label_choice.status_code == 409
+            assert label_choice.json()["code"] == "FILE_DUPLICATE_AMBIGUOUS"
+            assert [item["file_version_id"] for item in label_choice.json()["details"]["candidates"]] == [
+                saved[0]["version"]["id"],
+            ]
             status, reused = await register(client, duplicate, first["id"], category, label="同品牌报告")
             assert status == 200 and reused["reused_blob"] and reused["version"]["id"] == saved[0]["version"]["id"]
             another = await ready_upload(client, database_dsn, tmp_path, "报告独立条目.pdf", "application/pdf", pdf_bytes())
@@ -149,7 +157,11 @@ def test_library_persists_private_pdf_and_images_with_stable_version_addresses(d
             assert separate["file"]["id"] != saved[0]["file"]["id"]
 
             by_scope = await client.get(FILES, params={"use_brand_id": second["id"], "format": "pdf"})
-            assert [item["id"] for item in by_scope.json()["data"]["items"]] == [separate["file"]["id"]]
+            scoped_items = {item["id"]: item for item in by_scope.json()["data"]["items"]}
+            assert set(scoped_items) == {
+                separate["file"]["id"], distinct["file"]["id"], reused["file"]["id"],
+            }
+            assert scoped_items[reused["file"]["id"]]["grant_id"] != reused["grant_id"]
             same_name = await client.get(FILES, params={"q": "电池外观.png", "owner_brand_id": first["id"]})
             assert same_name.json()["data"]["total"] == 2
             partial_id = await client.get(FILES, params={"q": saved[1]["file"]["id"][8:18].upper()})

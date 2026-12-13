@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from app.errors import ApiError
 from app.modules.auth.permissions import lock_permissions, require_page
@@ -25,6 +25,12 @@ from app.modules.catalog.product_templates import (
     product_template_view, update_product_template,
 )
 from app.modules.catalog.publication_page import IDENTITY_KEYS, project_for_page, render_page
+from app.modules.catalog.scan_layout import BrandScanLayout, ScanTitleLayout, apply_default_sections, page_layout
+from app.modules.catalog.scan_templates import active_scan_template
+from app.modules.catalog.scan_title_inheritance import (
+    batch_can_adopt_layout, batch_scan_page, effective_scan_layout, inherited_batch_layout,
+    model_scan_layout, pin_batch_scan_layout, saved_scan_layout,
+)
 from app.responses import success
 
 
@@ -61,6 +67,7 @@ class ModelIdentityEdit(ModelIdentityValues):
 class ModelContentEdit(ContentEdit):
     model_identity: ModelIdentityEdit | None = None
     save_content: bool = True
+    layout: ScanTitleLayout | None = None
 
     @model_validator(mode="after")
     def require_changes(self):
@@ -71,10 +78,21 @@ class ModelContentEdit(ContentEdit):
 
 class ModelContentPreview(ContentPreview):
     model_identity: ModelIdentityValues | None = None
+    layout: ScanTitleLayout | None = None
+
+
+class BatchContentEdit(ContentEdit):
+    layout: BrandScanLayout | None = None
+    inherit_current_layout: StrictBool = False
+
+
+class BatchContentPreview(ContentPreview):
+    layout: BrandScanLayout | None = None
+    inherit_current_layout: StrictBool = False
 
 
 @router.get("/catalog/content-layout", dependencies=[
-    Depends(require_page("page.models", "page.batches", "page.templates", "page.links")),
+    Depends(require_page("page.brands", "page.models", "page.batches", "page.templates", "page.links")),
 ])
 async def get_content_layout(request: Request):
     return success(request, {"sections": LAYOUT, "identity": IDENTITY})
@@ -175,6 +193,7 @@ async def put_model_content(request: Request, brand_id: UUID, model_id: UUID, bo
                 connection, brand_id, row, body, session.user_id,
                 adopted=True, force=row["adopted_revision_id"] != row["id"],
                 max_bytes=request.app.state.settings.max_attachment_bytes,
+                layout=body.layout.model_dump(exclude_none=True) if body.layout is not None else None,
             )
             if changed:
                 if identity is None or model["version"] == identity.version:
@@ -197,12 +216,12 @@ async def get_batch_content(request: Request, brand_id: UUID, batch_id: UUID):
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
         row = await draft_for_attachments(connection, brand_id, batch_id)
-        data = {**await draft_content(connection, brand_id, row), "batch": batch}
+        data = await batch_content_view(connection, brand_id, batch, row)
     return version_response(request, data)
 
 
 @router.put(f"{BATCH_PATH}/draft/content", dependencies=[Depends(require_page("page.batches"))])
-async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, body: ContentEdit, session: Staff):
+async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, body: BatchContentEdit, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
         await ensure_batch_review_editable(connection, brand_id, batch_id)
@@ -213,9 +232,11 @@ async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, bo
             raise ApiError(409, "STATE_CONFLICT", "当前批次资料只读。")
         row = await draft_for_attachments(connection, brand_id, batch_id, locked=True)
         match_version(expected, row["draft_version"])
+        document = await adopt_batch_layout(connection, brand_id, batch, row, body.inherit_current_layout)
         revision_id, changed = await append_content(
             connection, brand_id, row, body, session.user_id, adopted=False, batch_session=session,
             max_bytes=request.app.state.settings.max_attachment_bytes,
+            layout=body.layout.model_dump(exclude_none=True) if body.layout is not None else None, base_document=document,
         )
         if changed:
             await connection.execute("""
@@ -227,13 +248,29 @@ async def put_batch_content(request: Request, brand_id: UUID, batch_id: UUID, bo
                                     changes={"before_revision_id": row["id"], "revision_id": revision_id})
             row = await draft_for_attachments(connection, brand_id, batch_id)
             batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
-        data = {**await draft_content(connection, brand_id, row), "batch": batch}
+        data = await batch_content_view(connection, brand_id, batch, row)
     return version_response(request, data)
+
+
+async def batch_content_view(connection, brand_id: UUID, batch: dict, row: dict) -> dict:
+    document = row["source_data"]
+    return {
+        **await draft_content(connection, brand_id, row), "batch": batch,
+        "layout": saved_scan_layout(document), "inherited_layout": inherited_batch_layout(document),
+        "can_adopt_layout": batch_can_adopt_layout(document),
+    }
+
+
+async def adopt_batch_layout(connection, brand_id: UUID, batch: dict, row: dict, adopt: bool) -> dict:
+    document = row["source_data"]
+    if adopt and batch_can_adopt_layout(document):
+        return await pin_batch_scan_layout(connection, brand_id, batch["model_id"], document)
+    return document
 
 
 async def render_scan_preview(
     connection, brand_id: UUID, document: dict, locale: str, attachments: list[dict],
-    overrides: dict | None = None, *, model_preview: bool = False,
+    overrides: dict | None = None, *, model_preview: bool = False, layout: dict | None = None,
 ) -> str:
     profile_row = await load_profile(connection, brand_id)
     profile = profile_view(profile_row)
@@ -245,15 +282,16 @@ async def render_scan_preview(
     basics = visible_basic_info(document)
     default_file_name = "附件" if locale == "zh-CN" else "Attachment"
     files = [{**item, "slot_key": str(item["slot_key"]), "display_name": item["display_name"] or default_file_name}
-             for item in visible_files(document, attachments) if item["visible"]]
+             for item in visible_files(document, attachments, layout) if item["visible"]]
     assets = {item["slot_key"]: preview_attachment_url(item) for item in files}
     if profile["logo_file_id"]:
         assets["logo"] = f'/api/v1/brands/{brand_id}/profile-draft/logo-files/{profile["logo_file_id"]}'
     assets.update(brand_preview_assets(await list_revision_refs(connection, brand_id, profile_row["revision_id"])))
     approved = {"identity": identity, "brand_code": profile_row["code"], "brand_theme": profile, "locale": locale,
+                "layout": layout,
                 "draft_preview": True,
                 "basic_info": basics, "attachments": files,
-                "page_content": project_for_page(document, basics, identity, locale, draft_preview=True)}
+                "page_content": project_for_page(document, basics, identity, locale, draft_preview=True, layout=layout)}
     return render_page(approved, assets, model_preview=model_preview).decode()
 
 
@@ -314,23 +352,31 @@ async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id
             "basic_hidden": [*content.get("basic_hidden", []), "color", "batch_code", "manufacture_month"],
         }}
         files = await list_revision_refs(connection, brand_id, source["id"])
+        _, brand_layout = await active_scan_template(connection, brand_id)
+        layout = effective_scan_layout(brand_layout, model_scan_layout(row["source_data"]))
         html = await render_scan_preview(
-            connection, brand_id, document, source["source_locale"],
+            connection, brand_id, apply_default_sections(document, layout), source["source_locale"],
             [item for item in files if item["available"]],
-            {"model": model["brand_model"], "factory_model": model["factory_model"]}, model_preview=True,
+            {"model": model["brand_model"], "factory_model": model["factory_model"]},
+            model_preview=True, layout=page_layout(layout),
         )
     return success(request, {"html": html})
 
 
 @router.post(f"{BATCH_PATH}/draft/content-preview", dependencies=[Depends(require_page("page.batches"))])
-async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UUID, body: ContentPreview):
+async def post_batch_live_preview(request: Request, brand_id: UUID, batch_id: UUID, body: BatchContentPreview):
     async with brand_connection(request) as connection, connection.transaction():
         batch = await fetch_entry(connection, BATCH, brand_id, batch_id)
-        html = await preview_page(connection, brand_id, body, {
+        row = await draft_for_attachments(connection, brand_id, batch_id)
+        base = await adopt_batch_layout(connection, brand_id, batch, row, body.inherit_current_layout)
+        overrides = body.layout.model_dump(exclude_none=True) if body.layout is not None else None
+        document, layout = batch_scan_page(apply_form(base, body), overrides)
+        files = await resolve_refs(connection, brand_id, body.attachments, [], preview=True)
+        html = await render_scan_preview(connection, brand_id, document, body.locale, files, {
             "model": batch["brand_model"], "factory_model": batch["factory_model"], "color": batch["color_name"],
             "batch_code": batch["batch_code"], "manufacture_month": batch["manufacture_month"],
-        })
-    return success(request, {"html": html})
+        }, layout=layout)
+    return success(request, {"html": html, "inherited_layout": inherited_batch_layout(base)})
 
 
 @router.post(f"{MODEL_PATH}/draft/content-preview", dependencies=[Depends(require_page("page.models"))])
@@ -338,9 +384,15 @@ async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UU
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
         identity = {**model, **body.model_identity.model_dump(exclude_unset=True)} if body.model_identity else model
-        html = await preview_page(connection, brand_id, body, {
+        row = await model_content_row(connection, brand_id, model_id)
+        _, brand_layout = await active_scan_template(connection, brand_id)
+        overrides = body.layout.model_dump(exclude_none=True) if body.layout is not None else model_scan_layout(row["source_data"])
+        layout = effective_scan_layout(brand_layout, overrides)
+        files = await resolve_refs(connection, brand_id, body.attachments, [], preview=True)
+        document = apply_default_sections(apply_form({}, body), layout)
+        html = await render_scan_preview(connection, brand_id, document, body.locale, files, {
             "model": identity["brand_model"], "factory_model": identity["factory_model"],
-        })
+        }, layout=page_layout(layout))
     return success(request, {"html": html})
 
 

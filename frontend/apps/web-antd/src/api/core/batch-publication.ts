@@ -4,7 +4,11 @@ import { requestClient } from '#/api/request';
 
 export interface PublicationBlocker {
   code: string;
+  key?: string;
+  label?: string;
   languages?: string[];
+  section?: string;
+  section_label?: string;
   slot_key?: string;
 }
 
@@ -85,6 +89,7 @@ export interface PublicationPreview {
     model: string;
     usage_class: 'production' | 'test';
   };
+  layout_titles?: { h1?: string; title?: string };
   locale: string;
   page_content?: {
     sections: {
