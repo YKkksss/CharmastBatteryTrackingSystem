@@ -1,8 +1,6 @@
-import ctypes
 import json
 import logging
 from contextlib import contextmanager
-from ctypes import wintypes
 from functools import lru_cache
 
 from qcloud_cos import CosClientError, CosConfig, CosS3Client, CosServiceError
@@ -10,40 +8,7 @@ from requests.exceptions import RequestException
 from urllib3.exceptions import HTTPError
 
 from app.config import CosSettings
-
-
-class WindowsCredential(ctypes.Structure):
-    _fields_ = [
-        ("flags", wintypes.DWORD),
-        ("kind", wintypes.DWORD),
-        ("target", wintypes.LPWSTR),
-        ("description", wintypes.LPWSTR),
-        ("last_written", wintypes.FILETIME),
-        ("blob_size", wintypes.DWORD),
-        ("blob", ctypes.c_void_p),
-        ("persist", wintypes.DWORD),
-        ("attribute_count", wintypes.DWORD),
-        ("attributes", ctypes.c_void_p),
-        ("target_alias", wintypes.LPWSTR),
-        ("user", wintypes.LPWSTR),
-    ]
-
-
-def windows_credentials(target: str) -> tuple[str | None, str]:
-    api = ctypes.WinDLL("Advapi32.dll", use_last_error=True)
-    credential = ctypes.POINTER(WindowsCredential)()
-    api.CredReadW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.POINTER(type(credential))]
-    api.CredReadW.restype = wintypes.BOOL
-    api.CredFree.argtypes = [ctypes.c_void_p]
-    api.CredFree.restype = None
-    if not api.CredReadW(target, 1, 0, ctypes.byref(credential)):
-        raise OSError("无法读取 Windows COS 凭据。")
-    try:
-        value = credential.contents
-        password = ctypes.string_at(value.blob, value.blob_size).decode("utf-16-le").rstrip("\0")
-        return value.user, password
-    finally:
-        api.CredFree(credential)
+from app.credentials import windows_credentials
 
 
 def read_credentials(settings: CosSettings) -> tuple[str, str]:

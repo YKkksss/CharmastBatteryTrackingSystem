@@ -27,6 +27,21 @@ PUBLICATION_LOCALES = frozenset(
     ("bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "ga", "hr", "hu",
      "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "sk", "sl", "sv", "zh-CN"),
 )
+ALIYUN_MT_ENDPOINTS = {
+    "cn-hangzhou": "mt.cn-hangzhou.aliyuncs.com",
+    "ap-southeast-1": "mt.ap-southeast-1.aliyuncs.com",
+}
+
+
+@dataclass(frozen=True)
+class AliyunMTSettings:
+    region: str = "cn-hangzhou"
+    credential_file: Path | None = None
+    credential_target: str = "PBDMPS/AliyunMT/dev"
+
+    @property
+    def endpoint(self) -> str:
+        return ALIYUN_MT_ENDPOINTS[self.region]
 
 
 @dataclass(frozen=True)
@@ -62,6 +77,7 @@ class Settings:
     file_trash_retention_days: int = 30
     file_monitor: FileMonitorSettings = field(default_factory=FileMonitorSettings)
     cos: CosSettings | None = None
+    aliyun_mt: AliyunMTSettings = field(default_factory=AliyunMTSettings)
     emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
     publication_root: Path = DEFAULT_PUBLICATION_ROOT
     publication_verify_port: int = 443
@@ -211,6 +227,14 @@ def read_file_monitor_settings(env: Mapping[str, str]) -> FileMonitorSettings:
     return FileMonitorSettings(int(interval), int(percent), webhook or None)
 
 
+def read_aliyun_mt_settings(env: Mapping[str, str]) -> AliyunMTSettings:
+    region = env.get("PBDMPS_ALIYUN_MT_REGION", "").strip() or "cn-hangzhou"
+    if region not in ALIYUN_MT_ENDPOINTS:
+        raise ConfigurationError("PBDMPS_ALIYUN_MT_REGION 需为 cn-hangzhou 或 ap-southeast-1。")
+    credential_file = env.get("PBDMPS_ALIYUN_MT_CREDENTIAL_FILE", "").strip()
+    return AliyunMTSettings(region, Path(credential_file) if credential_file else None)
+
+
 def read_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("PORT", "3000")
     if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
@@ -255,6 +279,7 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         file_trash_retention_days=int(retention_days),
         file_monitor=read_file_monitor_settings(env),
         cos=cos,
+        aliyun_mt=read_aliyun_mt_settings(env),
         emergency_publication_languages=read_publication_languages(
             env.get("PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES", ""),
         ),

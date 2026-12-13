@@ -8,6 +8,18 @@
 
 批次建档和首发地址生成复用 [catalog/identity.py](./app/modules/catalog/identity.py)。样本、候选判重规则和验证命令见[批次身份与永久地址数据字典](../docs/批次身份与永久地址数据字典.md)。
 
+## 阿里云通用翻译
+
+后端可通过 `app.modules.translation.aliyun_mt.translate` 调用阿里云通用翻译 `TranslateGeneral`。适配器读取项目语言代码，将简体中文的 `zh-CN` 映射为 `zh`，并返回译文和供应商请求编号。单次请求最多传入 5,000 个字符。连接和读取超时分别为 5 秒和 10 秒，由上层翻译任务决定重试。
+
+Windows 本机使用当前用户的普通凭据 `PBDMPS/AliyunMT/dev`，用户名对应 AccessKey ID，密码对应 AccessKey Secret。容器可通过 `PBDMPS_ALIYUN_MT_CREDENTIAL_FILE` 指向服务端只读 JSON 凭据文件，字段为 `AccessKeyId` 和 `AccessKeySecret`。`PBDMPS_ALIYUN_MT_REGION` 默认使用杭州 `cn-hangzhou`，也可配置新加坡 `ap-southeast-1`。调用身份需要 `alimt:TranslateGeneral` 权限。
+
+在 `backend` 目录执行下列命令，用一条固定的示例文本验证中译英。成功时输出译文及请求编号，失败时输出错误分类。该命令直接使用服务端适配器。
+
+```powershell
+.\.venv\Scripts\python.exe -m app.modules.translation.aliyun_mt
+```
+
 ## 本机开发
 
 前期在宿主机运行 FastAPI，数据库由名为 `pbdmps` 的 Docker Compose 项目管理。`docker/.env` 设置 PostgreSQL 密码和宿主机端口，`backend/.env` 的 `DATABASE_URL` 指向同一端口。本机当前数据库地址为 `127.0.0.1:5433`，FastAPI 地址为 `127.0.0.1:3000`。新机器使用 [Docker 环境示例](../docker/.env.example) 和[后端环境示例](./.env.example) 建立这两个文件，设置自己的密码并核对端口。进程环境中的同名配置优先。
