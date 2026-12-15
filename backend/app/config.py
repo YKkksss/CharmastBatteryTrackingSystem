@@ -95,7 +95,8 @@ class Settings:
     file_monitor: FileMonitorSettings = field(default_factory=FileMonitorSettings)
     cos: CosSettings | None = None
     ses_sender: str | None = None
-    mail_system_name: str = "超麦电池追踪系统"
+    ses_credential_file: Path | None = None
+    mail_system_name: str = "乌托邦电池追踪系统"
     email_login: bool = False
     aliyun_mt: AliyunMTSettings = field(default_factory=AliyunMTSettings)
     emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
@@ -375,6 +376,7 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         file_monitor=read_file_monitor_settings(env),
         cos=cos,
         ses_sender=sender,
+        ses_credential_file=Path(env["PBDMPS_SES_CREDENTIAL_FILE"]) if env.get("PBDMPS_SES_CREDENTIAL_FILE") else None,
         email_login=email_login in {"1", "true"},
         aliyun_mt=read_aliyun_mt_settings(env),
         emergency_publication_languages=read_publication_languages(

@@ -33,7 +33,7 @@ def test_ses_template(monkeypatch, action):
         assert payload["Template"]["TemplateID"] == 75310
         assert payload["TriggerType"] == 1
         assert json.loads(payload["Template"]["TemplateData"]) == {
-            "system_name": "超麦电池追踪系统", "action": action.value, "code": "000042", "expire_minutes": "10",
+            "system_name": "乌托邦电池追踪系统", "action": action.value, "code": "000042", "expire_minutes": "10",
         }
         assert action.value in payload["Subject"]
         return SimpleNamespace(MessageId="test-id")

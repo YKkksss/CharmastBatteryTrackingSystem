@@ -314,7 +314,7 @@ def test_import_respects_explicit_brand_errors_and_uses_only_active_fallback(dat
             fallback = await brand_row(client, "veger")
             with psycopg.connect(database_dsn) as connection:
                 connection.execute(
-                    "UPDATE public.brand_workspaces SET internal_name = 'Duplicate Alias' WHERE code IN ('coowisty', 'orfeika')",
+                    "UPDATE public.brand_workspaces SET internal_name = 'Duplicate Alias' WHERE code IN ('veger', 'szutopia')",
                 )
             workbook = product_workbook(None)
             for name, brand in (("空白", None), ("错误", "UNKNOWN_BRAND"), ("歧义", "Duplicate Alias")):

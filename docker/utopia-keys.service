@@ -1,0 +1,13 @@
+[Unit]
+Description=Utopia credentials and runtime directories
+Before=docker.service
+After=local-fs.target
+RequiresMountsFor=/opt/utopia /etc/pbdmps
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/utopia/docker/utopia-init.sh
+RemainAfterExit=yes
+
+[Install]
+RequiredBy=docker.service

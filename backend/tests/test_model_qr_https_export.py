@@ -74,7 +74,7 @@ def test_export_checks_real_https_and_rejects_a_different_page_with_status_200(d
                 assert response.status_code == 201, response.text
                 code = response.json()["data"]
                 assert fullmatch(r"[a-f0-9]{32}", code["token"])
-                assert code["url"] == f'https://{qr_host}/battery-info/m-{UUID(model_id).hex}?qr={code["token"]}'
+                assert code["url"] == f'https://{qr_host}/battery-info/utopia/m-{UUID(model_id).hex}?qr={code["token"]}'
                 return code
 
             async def publish(collection, code, title):

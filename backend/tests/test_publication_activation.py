@@ -132,7 +132,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                 assert ranged.status_code == (206 if expected else 404)
                 if expected:
                     assert ranged.content == expected[:5]
-                assert public.get(asset, headers={"Host": "service.vegerpower.com"}).status_code == 404
+                assert public.get(asset, headers={"Host": "support.vegerpower.com"}).status_code == 404
 
     async def check():
         nonlocal failure_mode
@@ -370,7 +370,7 @@ def test_online_verification_refuses_untrusted_tls():
     port = environ.get("PBDMPS_TEST_PUBLIC_HTTPS_PORT")
     if not port:
         pytest.skip("需要隔离的 HTTPS 联调入口")
-    route = ReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}")
+    route = ReleaseRoute("support.charmast.com", f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}")
     with pytest.raises(publication_verification.OnlineVerificationError, match="PUBLICATION_ONLINE_TLS"):
         publication_verification.verify_response(
             route, route.path, {"kind": "page"}, "text/html", 0, sha256(b"").hexdigest(),

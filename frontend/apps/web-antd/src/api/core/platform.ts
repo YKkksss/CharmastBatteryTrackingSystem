@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { authRequestClient, requestClient } from '#/api/request';
 
 export const defaults = {
-  name: '超麦电池追踪系统',
+  name: '乌托邦电池追踪系统',
   title: '',
   copyright: '',
   logo: '',

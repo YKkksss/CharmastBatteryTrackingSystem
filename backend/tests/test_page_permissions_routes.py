@@ -47,7 +47,7 @@ def test_enabled_staff_can_read_business_pages_across_brands(database_dsn):
                 response = await editor.get(path)
                 assert response.status_code == 200, (path, response.text)
             brands = (await editor.get(BRANDS)).json()["data"]["items"]
-            assert len(brands) == 6
+            assert len(brands) == 3
             for workspace in brands:
                 assert (await editor.get(f"{BRANDS}/{workspace['id']}/profile-draft")).status_code == 200
                 assert (await editor.get(f"{BRANDS}/{workspace['id']}/models")).status_code == 200

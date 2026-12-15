@@ -117,7 +117,7 @@ def test_removed_sections_survive_storage_and_do_not_expose_attachments():
 def test_model_preview_keeps_empty_sections_and_persists_removed_presets(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, _):
-            brand = await brand_row(client, "coowisty")
+            brand = await brand_row(client, "szutopia")
             model_path, _, _ = await sample(client, f"{BRANDS}/{brand['id']}")
             path = f"{model_path}/draft/content"
             payload = {"locale": "en", "basic_info": {}, "attachments": [], "content": {}}

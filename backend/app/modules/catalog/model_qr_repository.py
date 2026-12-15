@@ -210,7 +210,7 @@ async def create_qr(
         raise ApiError(409, "PUBLIC_DOMAIN_REQUIRED", "请先为品牌登记正式扫码子域名。")
     domain_id, host = domain
     token = uuid4().hex
-    path = f"/battery-info/m-{model_id.hex}"
+    path = f"/battery-info/utopia/m-{model_id.hex}"
     url = f"https://{host}{path}?qr={token}"
     try:
         verification = await run_in_threadpool(verify_generated_qr, url)

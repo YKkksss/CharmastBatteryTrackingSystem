@@ -1,0 +1,29 @@
+x-storage: &storage
+  PBDMPS_COS_BUCKET: utopia-1561014453
+  PBDMPS_COS_REGION: eu-frankfurt
+  PBDMPS_COS_CREDENTIAL_FILE: /run/utopia/cos.json
+  PBDMPS_COS_PREFIX: utopia/prod
+
+services:
+  api:
+    environment:
+      <<: *storage
+      FORWARDED_ALLOW_IPS: "127.0.0.1,::1,172.18.0.1"
+      PBDMPS_EMAIL_LOGIN: "1"
+      PBDMPS_SES_FROM: noreply@mail.vegerpower.com
+      PBDMPS_SES_CREDENTIAL_FILE: /run/utopia/ses.json
+    volumes:
+      - /run/utopia-keys/cos.json:/run/utopia/cos.json:ro
+      - /run/utopia-keys/ses.json:/run/utopia/ses.json:ro
+  worker:
+    environment: *storage
+    volumes:
+      - /run/utopia-keys/cos.json:/run/utopia/cos.json:ro
+  public:
+    configs:
+      - source: utopia-real-ip
+        target: /etc/nginx/pbdmps-listeners/real-ip.conf
+
+configs:
+  utopia-real-ip:
+    file: ./utopia-real-ip.conf

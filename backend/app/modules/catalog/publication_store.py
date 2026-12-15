@@ -57,7 +57,7 @@ class ModelQrReleaseRoute(ReleaseRoute):
     token: str
 
     def storage_parts(self) -> tuple[str, ...]:
-        match = re.fullmatch(r"/battery-info/(m-[a-f0-9]{32})", self.path)
+        match = re.fullmatch(r"/battery-info/utopia/(m-[a-f0-9]{32})", self.path)
         if match is None or re.fullmatch(r"[a-f0-9]{32}", self.token) is None or canonical_public_host(self.host) != self.host:
             raise PublicationError("PUBLICATION_ROUTE_INVALID")
         return "model-qr", match[1], self.token

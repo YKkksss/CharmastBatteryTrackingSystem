@@ -424,7 +424,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert session["pages"] == granted_pages
             assert (await editor.get("/api/v1/brands")).status_code == 200
             sites = await editor.get("/api/v1/brand-domains")
-            assert sites.status_code == 200 and sites.json()["data"]["total"] == 6
+            assert sites.status_code == 200 and sites.json()["data"]["total"] == 3
             site = sites.json()["data"]["items"][0]
             site_path = f"/api/v1/brands/{site['brand_id']}/domains/{site['id']}"
             assert (await editor.get(site_path)).status_code == 200

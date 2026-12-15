@@ -13,9 +13,6 @@ ALTER TABLE public.brand_workspaces
 
 INSERT INTO public.brand_workspaces (code, internal_name)
 VALUES ('charmast', 'charmast'),
-       ('vrurc', 'vrurc'),
        ('veger', 'veger'),
-       ('orfeika', 'orfeika'),
-       ('coowisty', 'coowisty'),
-       ('viyisi', 'viyisi')
+       ('szutopia', 'szutopia')
 ON CONFLICT (code) DO NOTHING;

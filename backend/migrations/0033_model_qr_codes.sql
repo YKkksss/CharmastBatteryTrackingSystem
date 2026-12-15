@@ -5,7 +5,7 @@ CREATE TABLE public.model_qr_codes (
     domain_id uuid NOT NULL,
     token text NOT NULL UNIQUE CHECK (token ~ '^[a-f0-9]{32}$'),
     host text NOT NULL,
-    path text NOT NULL CHECK (path = '/battery-info/m-' || replace(model_id::text, '-', '')),
+    path text NOT NULL CHECK (path = '/battery-info/utopia/m-' || replace(model_id::text, '-', '')),
     url text NOT NULL UNIQUE CHECK (url = 'https://' || host || path || '?qr=' || token),
     created_by uuid NOT NULL REFERENCES public.app_users (id),
     request_key text NOT NULL,

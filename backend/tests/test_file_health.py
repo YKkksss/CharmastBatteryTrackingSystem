@@ -21,7 +21,7 @@ def test_file_health_reports_public_attachment_failure_without_downloading_archi
     attachments = release / "files"
     attachments.mkdir(parents=True)
     model_id, token = uuid4().hex, uuid4().hex
-    target = {"host": "scan.example.test", "path": f"/battery-info/m-{model_id}", "kind": "model_qr",
+    target = {"host": "scan.example.test", "path": f"/battery-info/utopia/m-{model_id}", "kind": "model_qr",
               "token": token, "object_id": uuid4(), "release_id": release_id, "manifest_hash": None}
     page = b"published page"
     (release / "index.html").write_bytes(page)

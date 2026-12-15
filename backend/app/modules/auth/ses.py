@@ -16,7 +16,7 @@ from app.credentials import windows_credentials
 from app.modules.files.cos import read_credentials
 
 
-SYSTEM_NAME = "超麦电池追踪系统"
+SYSTEM_NAME = "乌托邦电池追踪系统"
 TEMPLATE_ID = 75310
 EXPIRE_MINUTES = 10
 
@@ -67,7 +67,10 @@ def send_code(settings: Settings, recipient: str, action: EmailAction, code: str
     message.Template = template
     message.TriggerType = 1
     try:
-        identifier, key = read_credentials(settings.cos) if settings.cos else windows_credentials("PBDMPS/COS/dev")
+        source = settings.cos
+        if source and settings.ses_credential_file:
+            source = replace(source, credential_file=settings.ses_credential_file)
+        identifier, key = read_credentials(source) if source else windows_credentials("PBDMPS/COS/dev")
         if not identifier or not key:
             raise OSError
         credential = Credential(identifier, key)

@@ -34,7 +34,7 @@ from test_qr_exports import EXPORTS, RUNS, assert_qr_artwork, assert_qr_workbook
 from test_staff_authentication import database_dsn, run
 
 
-BRAND_CODES = ("charmast", "vrurc", "veger", "coowisty", "orfeika", "viyisi")
+BRAND_CODES = ("charmast", "veger", "szutopia")
 PACKAGE_FILES = ("qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json")
 
 

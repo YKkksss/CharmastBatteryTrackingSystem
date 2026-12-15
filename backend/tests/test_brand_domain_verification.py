@@ -22,7 +22,7 @@ from test_staff_authentication import database_dsn, run
 def test_domain_verification_targets_reject_private_or_nonproduction_hosts():
     for value in (
         '{"charmast":{"service.charmast.test":["8.8.8.8"]}}',
-        '{"charmast":{"service.charmast.com":["127.0.0.1"]}}',
+        '{"charmast":{"support.charmast.com":["127.0.0.1"]}}',
     ):
         with pytest.raises(ConfigurationError):
             read_domain_verification_targets(value)
@@ -130,7 +130,7 @@ def test_domain_routes_and_worker_recheck(database_dsn, monkeypatch):
         async with brand_client(database_dsn) as (admin, _):
             page = (await admin.get("/api/v1/brand-domains")).json()["data"]
             assert {item["brand_code"] for item in page["items"]} == {
-                "charmast", "veger", "orfeika", "vrurc", "viyisi", "coowisty",
+                "charmast", "veger", "szutopia",
             }
             brand = next(item for item in page["items"] if item["brand_code"] == "charmast")
             wrong_brand = next(item for item in page["items"] if item["brand_code"] == "veger")

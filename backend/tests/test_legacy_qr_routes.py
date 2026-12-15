@@ -255,7 +255,7 @@ def test_shared_legacy_path_selectors_block_other_batch_and_cross_brand(database
             assert intruder_view_etag == intruder_etag
             assert intruder_view["legacy_urls"] == []
 
-            other = await brand_row(client, "vrurc")
+            other = await brand_row(client, "szutopia")
             other_path = f"{BRANDS}/{other['id']}"
             _, _, other_variant = await sample(client, other_path)
             other_batch = await add_batch(

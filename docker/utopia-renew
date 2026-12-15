@@ -1,0 +1,1 @@
+19 */6 * * * root /opt/ut-acme/bin/certbot renew -q --deploy-hook "/usr/bin/systemctl reload nginx"

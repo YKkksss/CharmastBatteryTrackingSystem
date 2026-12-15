@@ -116,12 +116,11 @@ FIELD_NAMES_ZH = {
     "approximate_weight": "近似重量", "manufacture_location": "制造地点", "country_of_origin": "原产国",
 }
 HERO_KPI_KEYS = ("rated_capacity", "nominal_energy", "rated_voltage", "approximate_weight")
-HERO_VISUAL_BRANDS = {"charmast", "vrurc", "veger", "coowisty", "viyisi"}
+HERO_VISUAL_BRANDS = {"charmast", "veger", "szutopia"}
 FILE_TYPES = {"application/pdf": "PDF", "image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WebP", "image/gif": "GIF"}
 IDENTITY_KEYS = ("model", "color", "batch_code", "manufacture_month")
 BRAND_HOSTS = {
-    "service.charmast.com": "charmast", "service.vrurcpower.com": "vrurc", "service.vegerpower.com": "veger",
-    "service.orfeika.com": "orfeika", "service.coowisty.com": "coowisty", "service.viyisilife.com": "viyisi",
+    "support.charmast.com": "charmast", "support.vegerpower.com": "veger", "support.szutopia.com": "szutopia",
 }
 BASIC_GROUPS = (
     ("battery-identity", "Battery identity", "电池识别",

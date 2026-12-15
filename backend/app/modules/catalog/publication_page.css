@@ -535,6 +535,107 @@ a {
   font-size: .875rem;
 }
 
+[data-brand="szutopia"] {
+  --canvas: #f5f6f5;
+  --ink: #101313;
+  --muted: #525c5d;
+  --line: #d7dcda;
+  --line-soft: #e2e5e3;
+  --brand-accent: #000;
+  --link: #111;
+  --tint: #e7ece9;
+  --tint-soft: #f7f9f8;
+  --corner: 6px;
+  --btn-radius: 4px;
+}
+
+[data-brand="szutopia"] .brand-emblem {
+  display: none;
+}
+
+[data-brand="szutopia"] .brand-wordmark {
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: 0;
+}
+
+[data-brand="szutopia"] .hero-shell {
+  background: #121515;
+}
+
+[data-brand="szutopia"] .hero {
+  background: transparent;
+  border: none;
+  padding: 12px 0;
+  --ink: #fff;
+  --ink-2: #eef1ef;
+  --muted: #bbc6c3;
+  --line: #424948;
+  --tint-soft: #202523;
+  --surface: #202523;
+  color: #fff;
+}
+
+[data-brand="szutopia"] .hero :is(.category, .category-chip) {
+  background: #d8f4d9;
+  color: #13231a;
+  border: 0;
+}
+
+[data-brand="szutopia"] .hero h1 {
+  font-size: 2.5rem;
+  letter-spacing: 0;
+}
+
+[data-brand="szutopia"] .hero-image-empty {
+  display: none;
+}
+
+[data-brand="szutopia"] .hero-aside:has(.hero-image-empty) .hero-kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+[data-brand="szutopia"] .hero-kpi dd {
+  color: #d8f4d9;
+}
+
+[data-brand="szutopia"] .contents {
+  background: transparent;
+  border: 0;
+  border-top: 2px solid #101313;
+  border-radius: 0;
+  padding: 14px 0;
+}
+
+[data-brand="szutopia"] .contents li {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+[data-brand="szutopia"] .panel h2 {
+  letter-spacing: 0;
+  border-bottom: 1px solid #111;
+  padding-bottom: 16px;
+}
+
+[data-brand="szutopia"] .section-number {
+  background: #101313;
+  color: white;
+  font-family: var(--mono-font);
+  border-radius: 3px;
+}
+
+@media (max-width: 52rem) {
+  [data-brand="szutopia"] .hero h1 {
+    font-size: 1.75rem;
+  }
+
+  [data-brand="szutopia"] .mobile-nav :is(summary, .menu-open, .menu-close) {
+    background: #101313;
+    color: #fff;
+  }
+}
+
 .hero-shell {
   padding-block: 28px;
 }

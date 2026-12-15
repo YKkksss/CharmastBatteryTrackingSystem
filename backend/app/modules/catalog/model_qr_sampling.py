@@ -55,7 +55,7 @@ def verify_model_qr_page(
     if (
         not row["route_allowed"]
         or not production_host(row["host"])
-        or row["path"] != f'/battery-info/m-{row["model_id"].hex}'
+        or row["path"] != f'/battery-info/utopia/m-{row["model_id"].hex}'
         or row["url"] != f'https://{row["host"]}{row["path"]}?qr={row["token"]}'
     ):
         raise PublicationError("QR_PUBLICATION_DOMAIN_UNVERIFIED")

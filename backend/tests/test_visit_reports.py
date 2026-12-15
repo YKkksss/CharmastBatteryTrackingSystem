@@ -70,17 +70,17 @@ def test_staff_report_export_filters_and_coverage(database_dsn, monkeypatch):
             assert response.status_code == 200, response.text
             report = response.json()["data"]
             assert response.headers["cache-control"] == "no-store"
-            assert report["total"] == len(brands) == 6
+            assert report["total"] == len(brands) == 3
             assert len(report["items"]) == 2
             assert report["enabled_at"] == "2026-04-01T03:00:00+00:00"
             assert report["retention_start"] == "2026-04-02"
             assert report["processed_through_at"] == "2026-04-06T04:00:00+00:00"
-            assert report["totals"] == {"pv": 30, "uv": None, "uv_available": False, "coverage": "partial"}
+            assert report["totals"] == {"pv": 18, "uv": None, "uv_available": False, "coverage": "partial"}
             assert [(item["pv"], item["coverage"]) for item in report["trend"]] == [
-                (None, "not_collected"), (0, "complete"), (27, "complete"), (2, "complete"),
+                (None, "not_collected"), (0, "complete"), (15, "complete"), (2, "complete"),
                 (1, "partial"), (None, "partial"), (None, "not_collected"),
             ]
-            assert report["trend"][2]["uv"] == 6
+            assert report["trend"][2]["uv"] == 3
 
             path = f"/api/v1/brands/{brands['charmast']}/analytics/visits"
             params = {**RANGE, "model_id": str(models["charmast"]), "group_by": "source", "to_date": "2026-04-05"}
@@ -118,7 +118,7 @@ def test_staff_report_export_filters_and_coverage(database_dsn, monkeypatch):
                 result = await editor.get(OPTIONS, params={**RANGE, "kind": kind})
                 assert result.status_code == 200, (kind, result.text)
 
-            monkeypatch.setattr(visit_report_routes, "MAX_EXPORT_ROWS", 6)
+            monkeypatch.setattr(visit_report_routes, "MAX_EXPORT_ROWS", len(brands))
             export_params = {**RANGE, "group_by": "brand"}
             download = await editor.post(EXPORT, json={**export_params, "format": "csv"})
             assert download.status_code == 200, download.text
@@ -136,7 +136,7 @@ def test_staff_report_export_filters_and_coverage(database_dsn, monkeypatch):
                 assert list(workbook["维度明细"].values)[1][1:4] == ("charmast", 10, None)
                 workbook.close()
 
-            monkeypatch.setattr(visit_report_routes, "MAX_EXPORT_ROWS", 5)
+            monkeypatch.setattr(visit_report_routes, "MAX_EXPORT_ROWS", len(brands) - 1)
             overflow = await editor.post(EXPORT, json=export_params)
             assert overflow.status_code == 422
             assert overflow.json()["code"] == "ANALYTICS_EXPORT_LIMIT"
@@ -152,7 +152,7 @@ def test_staff_report_export_filters_and_coverage(database_dsn, monkeypatch):
     run(check())
 
 
-def test_visit_report_six_brand_query_capacity(database_dsn):
+def test_visit_report_three_brand_query_capacity(database_dsn):
     async def check():
         async with catalog_users(database_dsn) as (admin, _editor, _user_id):
             with psycopg.connect(database_dsn) as connection:
@@ -171,7 +171,7 @@ def test_visit_report_six_brand_query_capacity(database_dsn):
                         'direct', 'US', 'en', 'chrome', 'desktop', 10, set_bit(B'0'::bit(16384), sample.n, 1)
                     FROM public.brand_workspaces brand
                     CROSS JOIN generate_series('2026-04-02'::date, '2026-04-21'::date, '1 day') day
-                    CROSS JOIN generate_series(1, 1000) sample(n)
+                    CROSS JOIN generate_series(1, 2000) sample(n)
                 """)
                 connection.execute("ANALYZE public.public_visit_daily")
 

@@ -56,7 +56,7 @@ def test_dynamic_layout_orders_only_matching_ids_in_preview_and_release(tmp_path
     assert [f["slot_key"] for f in approved["attachments"]] == [file_slots[1], file_slots[0]]
     approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en", layout=approved["layout"])
     approved["qr_token"] = uuid4().hex
-    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", approved["qr_token"])
+    route = ModelQrReleaseRoute("support.charmast.com", f"/battery-info/utopia/m-{uuid4().hex}", approved["qr_token"])
     release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
     assets = {f["slot_key"]: f["external_url"] for f in approved["attachments"]}
     preview = render_page(approved, assets, model_preview=True).decode()

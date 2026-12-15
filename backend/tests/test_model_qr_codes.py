@@ -105,7 +105,7 @@ def test_model_qrs_keep_their_urls_and_have_independent_drafts(database_dsn, tmp
             second = await generate(uuid4().hex)
             assert (await generate(key))["id"] == first["id"]
             assert first["url"] != second["url"]
-            assert urlsplit(first["url"]).path == f"/battery-info/m-{UUID(model['id']).hex}"
+            assert urlsplit(first["url"]).path == f"/battery-info/utopia/m-{UUID(model['id']).hex}"
             assert parse_qs(urlsplit(first["url"]).query) == {"qr": [first["token"]]}
             assert first["image_url"].startswith("data:image/png;base64,")
             assert verify_qr("png", b64decode(first["image_url"].partition(",")[2]), first["url"]) >= 8

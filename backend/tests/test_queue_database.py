@@ -100,7 +100,7 @@ class QueueDatabaseTest(unittest.TestCase):
         workspaces = self.connection.execute(
             "SELECT id, code, internal_name, status, lock_version FROM public.brand_workspaces"
         ).fetchall()
-        assert {row[1] for row in workspaces} == {"charmast", "vrurc", "veger", "orfeika", "coowisty", "viyisi"}
+        assert {row[1] for row in workspaces} == {"charmast", "veger", "szutopia"}
         assert all(row[3:] == ("active", 1) for row in workspaces)
         assert next(row[:3] for row in workspaces if row[1] == "veger") == (existing, "veger", "已设置的名称")
 
@@ -146,7 +146,7 @@ class QueueDatabaseTest(unittest.TestCase):
             INSERT INTO public.product_models (brand_id, model_key, brand_model, updated_by)
             VALUES (%s, 'pre-migration', '迁移前的型号', %s) RETURNING id
         """, (brand_id, editor_id)).fetchone()[0]
-        path, token = f"/battery-info/m-{model_id.hex}", uuid4().hex
+        path, token = f"/battery-info/utopia/m-{model_id.hex}", uuid4().hex
         url = f"https://{host}{path}?qr={token}"
         qr_id = self.connection.execute("""
             INSERT INTO public.model_qr_codes

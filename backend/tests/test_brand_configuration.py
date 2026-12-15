@@ -22,11 +22,8 @@ from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
 BRANDS = "/api/v1/brands"
 INITIAL = {
     "charmast": ("charmast.com", "#46BDCB"),
-    "vrurc": ("vrurcpower.com", "#2189ff"),
     "veger": ("vegerpower.com", "#0FA0FA"),
-    "orfeika": ("orfeika.com", "#1B489B"),
-    "coowisty": ("coowisty.com", "#df581e"),
-    "viyisi": ("viyisilife.com", "#000000"),
+    "szutopia": ("szutopia.com", "#000000"),
 }
 
 
@@ -105,7 +102,7 @@ def test_initial_brand_data_and_independent_draft_edits(database_dsn):
             for brand in brands:
                 code, brand_id = brand["code"], brand["id"]
                 domain, primary_color = INITIAL[code]
-                assert brand["planned_domain"] == f"service.{domain}"
+                assert brand["planned_domain"] == f"support.{domain}"
                 assert brand["primary_domain"] is None and brand["domain_state"] == "pending"
                 assert brand["public_name"] is None and brand["default_template_subject_id"]
                 assert brand["draft_logo_file_id"] is None
@@ -167,7 +164,7 @@ def test_expand_workspaces_and_keep_logo_private_and_versioned(database_dsn):
             brand = created.json()["data"]
             assert all(brand[key] is None for key in ("primary_domain", "planned_domain", "public_name"))
             all_brands = (await client.get(BRANDS)).json()["data"]
-            assert all_brands["total"] == 7
+            assert all_brands["total"] == 4
             other_id = next(item["id"] for item in all_brands["items"] if item["code"] == "veger")
             draft_path = f"{BRANDS}/{brand['id']}/profile-draft"
             draft = await client.get(draft_path)

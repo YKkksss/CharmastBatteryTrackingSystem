@@ -26,7 +26,7 @@ async def create_code(client, path):
 def test_brand_template_preview_numbers_only_visible_sections_in_display_order(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (editor, _):
-            brand = (await brand_row(editor, "coowisty"))["id"]
+            brand = (await brand_row(editor, "szutopia"))["id"]
             path = f"{BRANDS}/{brand}/scan-template/preview"
 
             async def numbers(layout):
@@ -613,7 +613,7 @@ def test_named_template_revisions_remain_distinct_from_the_active_layout(databas
 def test_category_defaults_on_new_codes_for_all_brands(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (editor, _):
-            for code in ("charmast", "vrurc", "veger", "coowisty", "orfeika", "viyisi"):
+            for code in ("charmast", "veger", "szutopia"):
                 brand = (await brand_row(editor, code))["id"]
                 base = f"{BRANDS}/{brand}"
                 defaults = (await editor.get(f"{base}/scan-template/templates")).json()["data"]["content_defaults"]

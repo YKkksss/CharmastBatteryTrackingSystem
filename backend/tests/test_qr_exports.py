@@ -85,7 +85,7 @@ def assert_qr_workbook(archive, items):
 
 
 @pytest.mark.parametrize("domain", [
-    "service.charmast.com", "service.vrurcpower.com", "service.vegerpower.com",
+    "support.charmast.com", "service.vrurcpower.com", "support.vegerpower.com",
     "service.orfeika.com", "service.coowisty.com", "service.viyisilife.com",
 ])
 def test_qr_image_standard_for_short_addresses(domain):
@@ -95,10 +95,10 @@ def test_qr_image_standard_for_short_addresses(domain):
 
 def test_long_address_keeps_original_parameters_and_minimum_fitting_version():
     url = (
-        "https://service.vegerpower.com/battery-info/m-" + "a" * 32
+        "https://support.vegerpower.com/battery-info/utopia/m-" + "a" * 32
         + "/b-" + "b" * 32 + "?batch=0001&source=qr"
     )
-    assert_qr_artwork(encode_qr(url), url, version=11)
+    assert_qr_artwork(encode_qr(url), url, version=12)
     with pytest.raises(segno.DataOverflowError):
         segno.make_qr(url, version=10, error="H")
 
@@ -139,7 +139,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                        emergency_publication_languages={"charmast": ("en",)})
 
     def verify_online(row, pin, **options):
-        assert row["host"] == "service.charmast.com"
+        assert row["host"] == "support.charmast.com"
         assert pin["url"].endswith("?source=qr")
         samples.append(pin["batch_id"])
         return {"sample_http_status": 200, "page_sha256": "a" * 64}

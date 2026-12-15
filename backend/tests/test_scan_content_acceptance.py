@@ -169,7 +169,8 @@ async def create_qr(client, models, model):
 
 
 def assert_fixture_page(html, *, hidden):
-    anchors = ["documents" if section == "reports" else section for section in NUMBERED_SECTIONS]
+    anchors = {"documents" if section in {"reports", "declaration"} else section for section in NUMBERED_SECTIONS}
+    assert html.count('id="documents"') == 1
     assert all(f'id="{anchor}"' in html for anchor in anchors)
     assert "<h1>Sample summary heading</h1>" in html
     for section in ("basic", "specifications"):
@@ -300,6 +301,6 @@ def test_actual_scan_sample_values_match_approved_html(database_dsn, tmp_path, p
                                 if field.get("visible", True) and field["value"].strip())
             for html in (live, review, published):
                 assert all(escape(value.strip()) in html for value in expected), "源表公开字段在页面中不完整"
-                assert all(f'id="{key if key != "reports" else "documents"}"' in html for key in populated)
+                assert all(f'id="{key if key not in ("reports", "declaration") else "documents"}"' in html for key in populated)
 
     run(check())

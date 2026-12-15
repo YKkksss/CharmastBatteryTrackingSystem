@@ -19,7 +19,7 @@ def export_row(*, brand_id=None, model_id=None, published=True):
     model_id = model_id or uuid4()
     token = uuid4().hex
     host = "service.example.co"
-    path = f"/battery-info/m-{model_id.hex}"
+    path = f"/battery-info/utopia/m-{model_id.hex}"
     url = f"https://{host}{path}?qr={token}"
     return {
         "id": uuid4(), "brand_id": brand_id or uuid4(), "model_id": model_id, "brand": "品牌台账",

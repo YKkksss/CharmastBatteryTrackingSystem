@@ -225,7 +225,7 @@ def test_color_and_brand_routes_stay_separated(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, _):
             first_brand = await brand_row(client, "charmast")
-            second_brand = await brand_row(client, "vrurc")
+            second_brand = await brand_row(client, "szutopia")
             first_path = f"{BRANDS}/{first_brand['id']}"
             second_path = f"{BRANDS}/{second_brand['id']}"
             _, first_domain_host = verify_existing_domain(database_dsn, first_brand["id"])

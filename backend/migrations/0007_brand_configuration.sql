@@ -87,12 +87,9 @@ CREATE TEMP TABLE initial_brand_configuration
     (code text PRIMARY KEY, official_url text NOT NULL, host text NOT NULL, color text NOT NULL) ON COMMIT DROP;
 
 INSERT INTO initial_brand_configuration
-VALUES ('charmast', 'https://charmast.com', 'service.charmast.com', '#46BDCB'),
-       ('vrurc', 'https://vrurcpower.com', 'service.vrurcpower.com', '#2189ff'),
-       ('veger', 'https://vegerpower.com', 'service.vegerpower.com', '#0FA0FA'),
-       ('orfeika', 'https://orfeika.com', 'service.orfeika.com', '#1B489B'),
-       ('coowisty', 'https://coowisty.com', 'service.coowisty.com', '#df581e'),
-       ('viyisi', 'https://viyisilife.com', 'service.viyisilife.com', '#000000');
+VALUES ('charmast', 'https://charmast.com', 'support.charmast.com', '#46BDCB'),
+       ('veger', 'https://vegerpower.com', 'support.vegerpower.com', '#0FA0FA'),
+       ('szutopia', 'https://szutopia.com', 'support.szutopia.com', '#000000');
 
 INSERT INTO public.brand_domains (brand_id, host, official_site_url)
 SELECT w.id, c.host, c.official_url

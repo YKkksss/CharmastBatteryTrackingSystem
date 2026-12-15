@@ -106,8 +106,14 @@ def test_published_qr_visits_flow_from_nginx_to_staff_report(database_dsn, tmp_p
                 utime(path, (marker.timestamp(), marker.timestamp()))
                 marker += timedelta(minutes=1)
             with psycopg.connect(database_dsn, autocommit=True) as connection:
-                for _ in range(3):
+                for _ in range(61):
                     collect_visits(connection, collector, publication_root, {}, now=last_minute + timedelta(minutes=2))
+                    processed = connection.execute(
+                        "SELECT processed_through_at FROM public.visit_statistics_settings WHERE singleton"
+                    ).fetchone()[0]
+                    if processed and processed > last_minute:
+                        break
+                assert processed and processed > last_minute
                 assert connection.execute("SELECT sum(pv) FROM public.public_visit_daily").fetchone()[0] == 3
             response = await client.get(VISITS_API, params=date_range)
             assert response.status_code == 200

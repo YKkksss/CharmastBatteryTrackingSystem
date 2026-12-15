@@ -106,7 +106,7 @@ def test_layout_title_fields_render_from_the_public_snapshot(tmp_path):
     approved["page_content"] = project_for_page(
         {"product_content": {}}, approved["basic_info"], approved["identity"], "zh-CN", layout=approved["layout"],
     )
-    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    route = ModelQrReleaseRoute("support.charmast.com", f"/battery-info/utopia/m-{uuid4().hex}", uuid4().hex)
     release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
     for html in (render_page(approved, {}, model_preview=True).decode(), (release / "index.html").read_text(encoding="utf-8")):
         assert "<h1>资料 &lt;PB100&gt; {{batch_code}} · —</h1>" in html
@@ -125,7 +125,7 @@ def test_layout_title_fields_preserve_absent_values_and_legacy_literals(tmp_path
 
     legacy = render_page(approved, {}, dynamic_titles=False).decode()
     assert "<h1>Information {{batch_code}}</h1>" in legacy
-    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    route = ModelQrReleaseRoute("support.charmast.com", f"/battery-info/utopia/m-{uuid4().hex}", uuid4().hex)
     release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
     assert (release / "index.html").read_text(encoding="utf-8") == legacy
 
@@ -275,7 +275,7 @@ def test_attachment_name_tracks_visible_reference_and_exact_file_version():
 def test_qr_layout_uses_same_presentation_in_preview_and_static_release(tmp_path):
     approved = approved_page()
     token = uuid4().hex
-    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", token)
+    route = ModelQrReleaseRoute("support.charmast.com", f"/battery-info/utopia/m-{uuid4().hex}", token)
     approved["qr_token"] = token
     approved["page_content"] = project_for_page({"product_content": {
         "order": ["manufacturer", "basic", "specifications"],
@@ -392,7 +392,7 @@ def test_qr_renders_ordered_structured_fields_symbol_rows_and_collapsed_reports(
     ("m-" + "a" * 32, "b-" + "b" * 32),
 ])
 def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_release(tmp_path, segments):
-    route = ReleaseRoute("service.charmast.com", "/battery-info/" + "/".join(segments))
+    route = ReleaseRoute("support.charmast.com", "/battery-info/" + "/".join(segments))
     assert route.parts() == segments
     assert route.active(tmp_path) == tmp_path.joinpath("hosts", route.host, "battery-info", *segments)
     confirmation = uuid4()
@@ -445,7 +445,7 @@ def test_build_generates_explicit_language_html_and_preserves_prepared_legacy_re
 
 
 def test_model_qr_publishes_verifies_and_restores_all_language_files(tmp_path, monkeypatch):
-    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    route = ModelQrReleaseRoute("support.charmast.com", f"/battery-info/utopia/m-{uuid4().hex}", uuid4().hex)
     languages = sorted(PUBLICATION_LOCALES)
     approved = {
         **approved_page("zh-CN"), "qr_token": route.token, "required_languages": languages,
