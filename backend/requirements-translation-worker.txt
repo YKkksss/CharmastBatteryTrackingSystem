@@ -1,0 +1,8 @@
+ctranslate2==4.9.3
+flatbuffers==26.12.11
+numpy==2.5.5
+onnxruntime==1.32.0
+packaging==26.4
+protobuf==7.37.0
+pyyaml==6.0.4
+sentencepiece==0.2.3

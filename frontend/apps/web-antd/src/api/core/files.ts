@@ -198,6 +198,20 @@ export function attachmentContentUrl(
     : externalFileUrl(item.external_url);
 }
 
+export async function activeFileCategories(signal: AbortSignal) {
+  const options: { label: string; value: string }[] = [];
+  for (let page = 1; ; page++) {
+    const result = await libraryApi.categories(signal, true, page);
+    options.push(
+      ...result.items.map(({ display_name, id }) => ({
+        label: display_name,
+        value: id,
+      })),
+    );
+    if (!result.items.length || options.length >= result.total) return options;
+  }
+}
+
 export const libraryApi = {
   addVersion(
     file: string,

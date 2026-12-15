@@ -126,7 +126,7 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
 
 
 
-def test_link_page_grants_control_model_qr_creation_and_export(database_dsn, tmp_path):
+def test_operation_grants_control_model_qr_creation_and_download(database_dsn, tmp_path):
     async def check():
         async with catalog_users(database_dsn, config(tmp_path)) as (admin, editor, user_id):
             brand = await brand_row(admin, "charmast")
@@ -137,7 +137,7 @@ def test_link_page_grants_control_model_qr_creation_and_export(database_dsn, tmp
             await grant_pages(admin, user_id, ("page.links",))
             assert (await editor.get("/api/v1/model-qr-codes")).status_code == 200
             assert (await editor.get("/api/v1/catalog/content-layout")).status_code == 200
-            assert (await editor.get(model_url)).status_code == 403
+            assert (await editor.get(model_url)).status_code == 200
             assert (await editor.post(qr_url, headers=headers, json={})).status_code == 403
 
             await grant_pages(admin, user_id, ("page.links",), ("model.qr.create", "model.qr.edit", "qr.export.bulk"))
@@ -146,6 +146,8 @@ def test_link_page_grants_control_model_qr_creation_and_export(database_dsn, tmp
             qr = response.json()["data"]
             assert (await editor.get(f"{qr_url}/{qr['id']}/thumbnail")).status_code == 200
             assert (await editor.get(f"{qr_url}/{qr['id']}/content")).status_code == 200
+            download_path = f"{qr_url}/{qr['id']}/download/png"
+            assert (await editor.get(download_path)).status_code == 403
             export = await editor.post(EXPORTS, headers=headers, json={"selection": {"qr_ids": [qr["id"]]}})
             assert export.status_code == 202, export.text
             job_id = export.json()["data"]["resource_id"]
@@ -154,8 +156,9 @@ def test_link_page_grants_control_model_qr_creation_and_export(database_dsn, tmp
             assert (await editor.get(f"{EXPORTS}/{job_id}")).json()["data"]["state"] == "succeeded"
             assert (await editor.get(f"{RUNS}/{job_id}/qr-artifacts/qr-export.zip")).status_code == 200
 
-            await grant_pages(admin, user_id, ("page.models",), ("qr.export.bulk",))
-            assert (await editor.get("/api/v1/model-qr-codes")).status_code == 403
+            await grant_pages(admin, user_id, ("page.links",), ("qr.export.bulk", "qr.export.single"))
+            assert (await editor.get("/api/v1/model-qr-codes")).status_code == 200
+            assert (await editor.get(download_path)).status_code == 200
             new_export = await editor.post(
                 EXPORTS,
                 headers={"Idempotency-Key": uuid4().hex},

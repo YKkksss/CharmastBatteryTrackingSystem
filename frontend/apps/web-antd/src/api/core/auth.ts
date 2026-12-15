@@ -1,11 +1,40 @@
-import { authRequestClient } from '#/api/request';
+import { authRequestClient, requestClient } from '#/api/request';
 
-export interface LoginParams {
-  password: string;
-  username: string;
+export interface LoginQuestion {
+  question: string;
+  left: number;
+  right: number;
+  operator: '+' | '×';
+  public_key?: string;
+}
+
+export type LoginParams =
+  | {
+      username: string;
+      encrypted_password: string;
+      question: string;
+      answer: number;
+    }
+  | { email: string; challenge: string; code: string };
+
+export function getLoginQuestion(purpose: 'password' | 'email' | 'register') {
+  return authRequestClient.post<LoginQuestion>('/auth/question', { purpose });
+}
+
+export function sendLoginEmail(
+  email: string,
+  question: string,
+  answer: number,
+) {
+  return authRequestClient.post<{
+    challenge: string;
+    expires_at: string;
+    resend_after: number;
+  }>('/auth/email-login/request', { email, question, answer });
 }
 
 export interface StaffUser {
+  avatar?: null | string;
   display_name: string;
   id: string;
   role: 'admin' | 'editor';
@@ -25,18 +54,69 @@ export interface StaffSession {
   user: StaffUser;
 }
 
-interface LoginResult {
+export interface LoginResult {
   expires_at: string;
   step: 'authenticated';
   user: StaffUser;
 }
 
 export function loginApi(data: LoginParams) {
-  return authRequestClient.post<LoginResult>('/auth/login', data);
+  return authRequestClient.post<LoginResult>(
+    'code' in data ? '/auth/email-login/verify' : '/auth/login',
+    data,
+  );
 }
 
 export function getSessionApi() {
   return authRequestClient.get<StaffSession>('/auth/session');
+}
+
+export interface PersonalProfile extends StaffUser {
+  created_at: string;
+  email: null | string;
+  sessions: Pick<
+    StaffSession,
+    'created_at' | 'current' | 'expires_at' | 'id' | 'last_seen_at'
+  >[];
+}
+
+export function getPersonalProfile(signal: AbortSignal) {
+  return requestClient.get<PersonalProfile>('/me/profile', {
+    signal,
+    showErrorMessage: false,
+  });
+}
+
+export function revokePersonalSession(id: string) {
+  return requestClient.delete(`/me/sessions/${encodeURIComponent(id)}`);
+}
+
+export async function updateAvatar(file?: File) {
+  return file
+    ? requestClient.put('/me/avatar', await file.arrayBuffer(), {
+        headers: { 'Content-Type': file.type },
+      })
+    : requestClient.delete('/me/avatar');
+}
+
+export function requestEmailBinding(email: string, password?: string) {
+  return requestClient.post<{ challenge: string; resend_after: number }>(
+    '/me/email/request',
+    { email, current_password: password },
+    { showErrorMessage: false },
+  );
+}
+
+export function verifyEmailBinding(
+  email: string,
+  challenge: string,
+  code: string,
+) {
+  return requestClient.post(
+    '/me/email/verify',
+    { email, challenge, code },
+    { showErrorMessage: false },
+  );
 }
 
 export async function changePasswordApi(

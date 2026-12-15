@@ -24,10 +24,14 @@ from app.modules.auth.repository import (
     revoke_session,
 )
 from app.modules.auth.security import COOKIE_TOKEN, cookie_digest, csrf_token, normalize_username, verify_csrf, verify_password
+from app.modules.auth.platform_policy import load_policy
+from app.modules.auth.login_questions import Answer, QuestionRequest, consume_question, decrypt_password, issue_question
+from app.modules.auth.ses import mailbox
 from app.responses import success
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["员工认证"])
+password_router = APIRouter(prefix="/api/v1/auth", tags=["员工认证"])
 SESSION_COOKIE = "pbdmps_session"
 PREAUTH_COOKIE = "pbdmps_preauth"
 COOKIE_PATH = "/api/v1"
@@ -37,21 +41,23 @@ PREAUTH_SECONDS = 15 * 60
 CSRF_SECONDS = 10 * 60
 
 
-class LoginBody(BaseModel):
+class UsernameBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
     username: str = Field(min_length=3, max_length=64)
-    password: str = Field(min_length=1, max_length=1024, repr=False)
+
+    normalize_username_field = field_validator("username")(normalize_username)
+
+
+class LoginBody(Answer):
+    username: str = Field(min_length=3, max_length=254)
+    encrypted_password: str = Field(min_length=124, max_length=5600, repr=False)
 
     @field_validator("username", mode="before")
     @classmethod
     def validate_username(cls, value: object) -> object:
-        return normalize_username(value) if isinstance(value, str) else value
-
-    @field_validator("password")
-    @classmethod
-    def validate_password(cls, value: str) -> str:
-        return validate_password_text(value)
+        if not isinstance(value, str):
+            return value
+        return mailbox(value) if "@" in value else normalize_username(value)
 
 
 def validate_password_text(value: str) -> str:
@@ -217,43 +223,65 @@ async def get_csrf(request: Request) -> Response:
     return response
 
 
-@router.post("/login")
-async def login(request: Request, body: LoginBody) -> Response:
+async def login_context(request: Request) -> tuple[bool, str, bytes | None]:
     origin, secure = auth_context(request, require_header=True)
     session_name, preauth_name = auth_cookie_names(request, secure)
     session_cookie = cookie_value(request, session_name)
     session = await load_session(request, session_cookie)
-    if session is None:
-        require_csrf(request, cookie_value(request, preauth_name), "preauth", origin)
-    else:
-        require_csrf(request, session_cookie, "session", origin)
+    browser = session_cookie if session else cookie_value(request, preauth_name)
+    require_csrf(request, browser, "session" if session else "preauth", origin)
+    return secure, browser, cookie_digest(browser) if session else None
+
+
+@router.post("/question")
+async def question(request: Request, body: QuestionRequest) -> Response:
+    _, browser, _ = await login_context(request)
+    source = request.client.host if request.client else "unknown"
+    async with auth_connection(request) as connection:
+        data = await issue_question(connection, browser, body.purpose, source)
+    return success(request, data)
+
+
+@password_router.post("/login")
+async def login(request: Request, body: LoginBody) -> Response:
+    secure, browser, previous = await login_context(request)
 
     source = request.client.host if request.client else "unknown"
     async with auth_connection(request) as connection:
+        private = await consume_question(connection, browser, "password", body)
+        account = await find_account(connection, body.username)
+        identity = account.username if account else body.username
         await reserve_credential_attempt(
             connection, datetime.now(timezone.utc),
-            f"ip:{cookie_digest(source).hex()}", f"account:{cookie_digest(body.username).hex()}",
+            f"ip:{cookie_digest(source).hex()}", f"account:{cookie_digest(identity).hex()}",
+            account_limit=(await load_policy(connection)).attempts,
         )
-        account = await find_account(connection, body.username)
 
     usable = account is not None and account.role in {"admin", "editor"} and account.status == "active"
     async with password_slots(request):
-        verified = await to_thread(verify_password, body.password, account.password_hash if usable else None)
+        password = decrypt_password(private, body.question, body.encrypted_password)
+        verified = await to_thread(verify_password, password, account.password_hash if usable else None)
     if not usable or not verified:
         request.state.audit_login_account = account
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")
 
-    token = token_urlsafe(32)
     async with auth_connection(request) as connection:
-        created = await create_session(
-            connection, account, cookie_digest(token), SESSION_SECONDS,
-            cookie_digest(session_cookie) if session else None, UUID(request.state.request_id),
-        )
+        return await complete_login(request, connection, account, secure, previous)
+
+
+async def complete_login(request: Request, connection, account, secure: bool, previous: bytes | None) -> Response:
+    session_name, preauth_name = auth_cookie_names(request, secure)
+    token = token_urlsafe(32)
+    rules = await load_policy(connection)
+    duration = rules.session_days * 86400
+    created = await create_session(
+        connection, account, cookie_digest(token), duration, previous, UUID(request.state.request_id), rules.concurrent,
+    )
     if created is None:
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")
     current, expires_at = created
     response = success(request, {"step": "authenticated", "user": current.summary(), "expires_at": expires_at})
-    set_cookie(response, session_name, token, SESSION_SECONDS, secure)
+    set_cookie(response, session_name, token, duration, secure)
     clear_cookie(response, preauth_name, secure)
     return response
 
@@ -261,7 +289,13 @@ async def login(request: Request, body: LoginBody) -> Response:
 @router.get("/session")
 async def get_current_session(request: Request) -> Response:
     session = await require_staff(request)
-    return success(request, session.view())
+    data = session.view()
+    async with auth_connection(request) as connection:
+        result = await connection.execute("SELECT avatar FROM public.app_users WHERE id = %s", (session.user_id,))
+        row = await result.fetchone()
+        if row and row[0]:
+            data["user"]["avatar"] = row[0]
+    return success(request, data)
 
 
 @router.post("/logout", status_code=204)

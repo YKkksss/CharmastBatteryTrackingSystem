@@ -3,7 +3,12 @@ import type { ContentInput } from '#/api/core/product-content';
 
 import { describe, expect, it } from 'vitest';
 
-import { effectiveQrLayout, updateQrLayout } from './qr-page-arrangement';
+import {
+  canFoldQrFields,
+  effectiveQrLayout,
+  updateQrLayout,
+} from './qr-page-arrangement';
+import { changeHiddenItems } from './scan-layout-order';
 
 function legacyQr(): ContentInput {
   return {
@@ -77,7 +82,90 @@ function legacyQr(): ContentInput {
   };
 }
 
+describe('扫码页模板预填内容', () => {
+  it('只折叠指定栏目中未公开的空字段，保留预填内容和明细', () => {
+    const form = legacyQr();
+    const fields = { description: { value: '', visible: false } };
+    const section = form.content.sections.composition;
+    if (!section) throw new Error('缺少成分栏目');
+    section.fields = fields;
+    section.custom.push({
+      id: 'materials',
+      kind: 'text',
+      label: '关键原材料',
+      value: 'Lithium, Graphite, Copper, Nickel',
+      visible: true,
+    });
+    const bound = new Set<string>();
+    expect(canFoldQrFields('composition', form, bound)).toBe(false);
+    section.groups.components = [];
+    expect(canFoldQrFields('composition', form, bound)).toBe(true);
+    expect(effectiveQrLayout(form, {}).hidden_fields?.composition).toEqual([
+      'description',
+    ]);
+    fields.description.visible = true;
+    expect(canFoldQrFields('composition', form, bound)).toBe(false);
+    fields.description.visible = false;
+    fields.description.value = '已有成分说明';
+    expect(canFoldQrFields('composition', form, bound)).toBe(false);
+    const phone = form.content.sections.manufacturer?.fields.phone;
+    if (!phone) throw new Error('缺少制造商电话');
+    phone.value = '';
+    expect(canFoldQrFields('manufacturer', form, bound)).toBe(false);
+  });
+
+  it('废弃物栏目中已有独立符号图片时直接展示', () => {
+    const form = legacyQr();
+    form.content.removed_sections = [];
+    form.content.sections.waste = {
+      custom: [],
+      fields: { symbols: { value: '', visible: false } },
+      groups: { symbols: [] },
+      title: '废物预防与管理',
+      visible: true,
+    };
+    form.attachments = [
+      {
+        slot_key: 'symbol-slot',
+        role: 'symbol',
+        visible: true,
+        display_name: '符号图片',
+        description: '',
+      },
+    ];
+    expect(canFoldQrFields('waste', form, new Set())).toBe(false);
+    expect(canFoldQrFields('waste', form, new Set(['symbol-slot']))).toBe(true);
+  });
+});
+
 describe('二维码排版继承已有扫码页设置', () => {
+  it('栏目内容和页面排版交替切换单个字段时保留其他隐藏项和必填配置', () => {
+    const form = legacyQr();
+    let saved: ReturnType<typeof updateQrLayout> = {
+      hidden_fields: { manufacturer: ['email'] },
+      required_fields: { manufacturer: ['phone'] },
+    };
+    for (const visible of [true, false, true]) {
+      const layout = effectiveQrLayout(form, saved);
+      const manufacturer = changeHiddenItems(
+        layout.hidden_fields?.manufacturer,
+        'phone',
+        visible,
+      );
+      saved = updateQrLayout(form, saved, {
+        ...layout,
+        hidden_fields: { ...layout.hidden_fields, manufacturer },
+      });
+      expect(effectiveQrLayout(form, saved).hidden_fields?.manufacturer).toEqual(
+        visible ? ['email'] : ['email', 'phone'],
+      );
+      expect(saved.required_fields?.manufacturer).toEqual(['phone']);
+      expect(form.content.sections.manufacturer?.fields.phone?.value).toBe(
+        '10001',
+      );
+    }
+  });
+
   it('反映旧版和模板共同决定的显隐，修改配色时保存原有顺序和资料', () => {
     const form = legacyQr();
     const saved: ScanPageLayout = {

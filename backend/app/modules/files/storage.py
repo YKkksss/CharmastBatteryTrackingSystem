@@ -170,7 +170,7 @@ def record_blob(
         with cos_errors():
             try:
                 client.put_object(
-                    **location, Body=source, ContentType=media_type, ContentLength=byte_size,
+                    **location, Body=source, ContentType=media_type, ContentLength=str(byte_size),
                     ContentMD5=base64.b64encode(md5.digest()).decode("ascii"), ForbidOverwrite="true",
                     Metadata={"x-cos-meta-sha256": digest.hex()},
                 )

@@ -13,6 +13,7 @@ from app.modules.catalog.product_content import (
 )
 from app.modules.catalog.publication_page import render_page
 from app.modules.catalog.publication_worker import approved_files
+from legacy_product_template import legacy_template, link_legacy_template, read_legacy_template
 from test_batch_attachments import attachment, upload_file
 from test_batch_delete_and_audit import reserve_address
 from test_batch_links import brand_row, verify_existing_domain
@@ -113,75 +114,52 @@ def test_removed_sections_survive_storage_and_do_not_expose_attachments():
         assert any(item["value"] == "5000 mAh" for item in sections[0]["rows"])
 
 
-def test_template_live_preview_keeps_empty_sections_and_persists_removed_presets(database_dsn):
+def test_model_preview_keeps_empty_sections_and_persists_removed_presets(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, _):
             brand = await brand_row(client, "coowisty")
-            prefix = f"{BRANDS}/{brand['id']}"
+            model_path, _, _ = await sample(client, f"{BRANDS}/{brand['id']}")
+            path = f"{model_path}/draft/content"
             payload = {"locale": "en", "basic_info": {}, "attachments": [], "content": {}}
-            live = await response_data(await client.post(f"{prefix}/product-template-preview", json=payload))
-            assert all(item["en"] in live["html"] for item in LAYOUT if item["key"] != "summary")
-
+            live = await response_data(await client.post(f"{path}-preview", json=payload))
+            assert 'id="manufacturer"' in live["html"]
             payload["content"] = {"removed_sections": ["manufacturer", "reports"]}
             payload["basic_info"]["country_of_origin"] = "Preview origin"
-            live = await response_data(await client.post(f"{prefix}/product-template-preview", json=payload))
+            live = await response_data(await client.post(f"{path}-preview", json=payload))
             assert "Preview origin" in live["html"] and 'id="manufacturer"' not in live["html"]
             payload["attachments"] = [{
                 "slot_key": str(uuid4()), "file_version_id": str(uuid4()), "grant_id": str(uuid4()),
                 "display_name": "Removed report", "role": "report",
             }]
-            template = await response_data(await client.post(
-                f"{prefix}/product-templates", json={**payload, "name": "Template with removed section"},
-                headers={"Idempotency-Key": uuid4().hex},
-            ), 201)
-            saved = await response_data(await client.get(f"{prefix}/product-templates/{template['id']}"))
+            await response_data(await client.put(path, json=payload, headers={"If-Match": '"1"'}))
+            saved = await response_data(await client.get(path))
             assert saved["content"]["removed_sections"] == ["manufacturer", "reports"]
             assert saved["attachments"] == []
 
     run(check())
 
 
-def test_product_template_lists_search_and_paginate_across_brands(database_dsn):
+def test_retired_product_template_routes_are_unavailable(database_dsn):
     async def check():
         async with brand_client(database_dsn) as (client, _):
-            first_brand = await brand_row(client, "charmast")
-            second_brand = await brand_row(client, "veger")
-            catalog = "/api/v1/catalog/product-templates"
-            name = "Shared template name"
-            input_rows = [(first_brand, name, "Alpha"), (second_brand, name, "Beta")]
-            input_rows.extend((first_brand, f"Pagination example {index}", "") for index in range(9))
-            templates = []
-            for brand, template_name, description in input_rows:
-                response = await client.post(
-                    f"{BRANDS}/{brand['id']}/product-templates",
-                    json={**content_form(), "name": template_name, "description": description},
-                    headers={"Idempotency-Key": uuid4().hex},
-                )
-                templates.append(await response_data(response, 201))
-
-            page_one = await response_data(await client.get(catalog, params={"page_size": 10}))
-            page_two = await response_data(await client.get(catalog, params={"page_size": 10, "page": 2}))
-            assert page_one["total"] == page_two["total"] == 11
-            assert len(page_one["items"]) == 10 and len(page_two["items"]) == 1
-            assert [item["id"] for page in (page_one, page_two) for item in page["items"]] == [
-                item["id"] for item in reversed(templates)
-            ]
-            assert (await response_data(await client.get(catalog, params={"q": name})))["total"] == 2
-            matches = await response_data(await client.get(catalog, params={"q": "Beta"}))
-            assert [item["brand_id"] for item in matches["items"]] == [second_brand["id"]]
-            scoped = f"{BRANDS}/{first_brand['id']}/product-templates"
-            matches = await response_data(await client.get(scoped, params={"q": name}))
-            assert [item["id"] for item in matches["items"]] == [templates[0]["id"]]
-            assert (await response_data(await client.get(scoped, params={"q": "Beta"})))["total"] == 0
-            client.cookies.clear()
-            assert (await client.get(catalog)).status_code == 401
+            brand = await brand_row(client, "charmast")
+            prefix = f"{BRANDS}/{brand['id']}"
+            model_path, _, _ = await sample(client, prefix)
+            templates = f"{prefix}/product-templates"
+            detail = f"{templates}/{uuid4()}"
+            for method, path in (
+                ("GET", "/api/v1/catalog/product-templates"), ("GET", templates), ("POST", templates),
+                ("GET", detail), ("PUT", detail), ("GET", f"{prefix}/product-template-options"),
+                ("POST", f"{prefix}/product-template-preview"), ("PUT", f"{model_path}/product-template"),
+            ):
+                assert (await client.request(method, path)).status_code == 404
 
     run(check())
 
 
 def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_dsn, tmp_path):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, actor_id):
             brand = await brand_row(client, "charmast")
             other = await brand_row(client, "veger")
             prefix = f"{BRANDS}/{brand['id']}"
@@ -198,24 +176,20 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert initial["has_saved_content"] is False
             assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/draft/content")).status_code == 404
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
-            assert preview.count('<section class="panel"') == len(NUMBERED_SECTIONS)
-            for number, key in enumerate(NUMBERED_SECTIONS, 1):
-                anchor = "documents" if key == "reports" else key
+            anchors = [key for key in NUMBERED_SECTIONS if key not in {"declaration", "reports"}] + ["documents"]
+            assert preview.count('<section class="panel"') == len(anchors) == 11
+            for number, anchor in enumerate(anchors, 1):
                 assert f'id="{anchor}"><h2><span class="section-number">{number:02d}</span>' in preview
             assert '<dt>Postal code</dt><dd class="field-value">—</dd>' in preview
-            assert '<dt>Warning</dt><dd class="field-value">—</dd>' in preview
+            assert "Keep batteries out of the reach of children." in preview
+            assert "Warning: Do not short-circuit" in preview
             assert '<dt>HTTPS address</dt><dd class="field-value">—</dd>' in preview
 
             photo = await upload_file(client, database_dsn, tmp_path, brand["id"], "battery.png", "image/png", png_bytes("navy"))
             source = content_form()
             source["attachments"] = [{**attachment(photo, "Product photo"), "role": "product_image"}]
-            template = await response_data(await client.post(f"{prefix}/product-templates", json={
-                **source, "name": "Shared model template",
-            }, headers={"Idempotency-Key": uuid4().hex}), 201)
-            template_path = f"{prefix}/product-templates/{template['id']}"
-            linked = await response_data(await client.put(f"{model_path}/product-template", json={
-                "template_id": template["id"],
-            }, headers={"If-Match": '"1"'}))
+            template = await legacy_template(database_dsn, brand["id"], actor_id, source)
+            linked = await link_legacy_template(database_dsn, brand["id"], model["id"], template["id"])
             seeded = await response_data(await client.get(path))
             assert seeded["source"] == "product_template"
             assert seeded["has_saved_content"] is False
@@ -229,8 +203,9 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
                 f'src="{file_link}"', 'download="Product photo.png"',
             ))
             assert all(value not in preview for value in (
-                'id="documents"', 'href="about:srcdoc#documents"', "Hidden material", "Batch number", "Manufactured", "<dt>Colour</dt>",
+                "Hidden material", "Batch number", "Manufactured", "<dt>Colour</dt>",
             ))
+            assert 'id="documents"' in preview and 'href="about:srcdoc#documents"' in preview
             assert (await client.get(f"{BRANDS}/{other['id']}/models/{model['id']}/scan-page-preview")).status_code == 404
             assert await response_data(await client.get(path)) == seeded
             _, old_path = await publication_batch(client, brand, variant, "BEFORE-MODEL-EDIT")
@@ -266,7 +241,7 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert new_batch["content"]["sections"]["manufacturer"]["fields"]["name"]["value"] == "Model supplier"
             assert new_batch["attachments"] == saved["attachments"] == template["attachments"]
             assert await response_data(await client.get(f"{old_path}/draft/content")) == old_batch
-            assert await response_data(await client.get(template_path)) == template
+            assert await read_legacy_template(database_dsn, brand["id"], template["id"]) == template
 
     run(check())
 
@@ -305,18 +280,14 @@ def test_optional_factory_model_survives_edits_and_batch_creation(database_dsn):
 
 def test_model_scan_content_saves_identity_and_draft_atomically(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (client, _):
+        async with brand_client(database_dsn) as (client, actor_id):
             brand = await brand_row(client, "charmast")
             prefix = f"{BRANDS}/{brand['id']}"
             model_path, model, _ = await sample(client, prefix)
             path = f"{model_path}/draft/content"
             source = content_form()
-            template = await response_data(await client.post(f"{prefix}/product-templates", json={
-                **source, "name": "Reusable identity example",
-            }, headers={"Idempotency-Key": uuid4().hex}), 201)
-            linked = await response_data(await client.put(f"{model_path}/product-template", json={
-                "template_id": template["id"],
-            }, headers={"If-Match": f'"{model["version"]}"'}))
+            template = await legacy_template(database_dsn, brand["id"], actor_id, source)
+            linked = await link_legacy_template(database_dsn, brand["id"], model["id"], template["id"])
             seeded = await response_data(await client.get(path))
             headers = {"If-Match": f'"{seeded["version"]}"'}
 
@@ -355,14 +326,12 @@ def test_model_scan_content_saves_identity_and_draft_atomically(database_dsn):
 def test_product_template_versions_and_batch_editor_share_the_public_renderer(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=False, emergency_publication_languages={"charmast": ("en",)})
-        async with brand_client(database_dsn, settings=settings) as (client, _):
+        async with brand_client(database_dsn, settings=settings) as (client, actor_id):
             layout = await response_data(await client.get("/api/v1/catalog/content-layout"))
             assert len(layout["sections"]) == 13
             brand = await brand_row(client, "charmast")
-            other = await brand_row(client, "veger")
             prefix = f"{BRANDS}/{brand['id']}"
             model_path, model, variant = await sample(client, prefix)
-            other_model, _, _ = await sample(client, f"{BRANDS}/{other['id']}")
             photo = await upload_file(client, database_dsn, tmp_path, brand["id"], "battery.png", "image/png", png_bytes("navy"))
             document = await upload_file(client, database_dsn, tmp_path, brand["id"], "report.pdf", "application/pdf", pdf_bytes())
             refs = [{**attachment(photo, "Product image"), "role": "product_image"},
@@ -370,13 +339,8 @@ def test_product_template_versions_and_batch_editor_share_the_public_renderer(da
             source = content_form()
             source["attachments"] = refs
             body = {**source, "name": "Reusable battery", "description": "Initial version"}
-            key = {"Idempotency-Key": uuid4().hex}
-            first_template = await response_data(await client.post(f"{prefix}/product-templates", json=body, headers=key), 201)
-            replay = await response_data(await client.post(f"{prefix}/product-templates", json=body, headers=key), 201)
-            assert replay == first_template
-            selection = {"template_id": first_template["id"]}
-            assert (await client.put(f"{other_model}/product-template", json=selection, headers={"If-Match": '"1"'})).status_code == 404
-            linked = await response_data(await client.put(f"{model_path}/product-template", json=selection, headers={"If-Match": '"1"'}))
+            first_template = await legacy_template(database_dsn, brand["id"], actor_id, body)
+            linked = await link_legacy_template(database_dsn, brand["id"], model["id"], first_template["id"])
             assert linked["product_template_id"] == first_template["id"] and linked["version"] == model["version"] + 1
             defaults = await response_data(await client.get(f"{model_path}/variants/{variant['id']}/batch-defaults"))
             assert defaults["source"]["revision_id"] == first_template["revision_id"]
@@ -390,10 +354,10 @@ def test_product_template_versions_and_batch_editor_share_the_public_renderer(da
             edited = deepcopy(body)
             edited["basic_info"]["rated_capacity"] = "8000 mAh"
             edited["content"]["sections"]["composition"]["groups"]["components"][0]["values"]["name"] = "Nickel"
-            template_path = f"{prefix}/product-templates/{first_template['id']}"
-            second_template = await response_data(await client.put(template_path, json=edited, headers={"If-Match": '"1"'}))
+            second_template = await legacy_template(
+                database_dsn, brand["id"], actor_id, edited, template_id=first_template["id"],
+            )
             assert second_template["version"] == 2
-            assert (await client.put(template_path, json=edited, headers={"If-Match": '"1"'})).status_code == 412
             _, second_path = await publication_batch(client, brand, variant, "TEMPLATE-B")
             second = await response_data(await client.get(f"{second_path}/draft/content"))
             assert second["basic_info"]["rated_capacity"] == "8000 mAh"

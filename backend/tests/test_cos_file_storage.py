@@ -24,7 +24,7 @@ class ObjectStore:
 
     def put_object(self, *, Bucket, Key, Body, ContentLength, ContentMD5, Metadata, ForbidOverwrite, **_):
         data = Body.read()
-        assert len(data) == ContentLength
+        assert str(len(data)) == ContentLength
         assert ContentMD5 == base64.b64encode(hashlib.md5(data, usedforsecurity=False).digest()).decode("ascii")
         assert Metadata["x-cos-meta-sha256"] == hashlib.sha256(data).hexdigest()
         assert ForbidOverwrite == "true"

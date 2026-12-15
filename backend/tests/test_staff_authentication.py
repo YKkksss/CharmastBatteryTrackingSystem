@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import psycopg
+from login_helpers import encrypted_credentials, password_login
 import pytest
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
@@ -86,7 +87,7 @@ def test_previously_set_long_password_can_still_be_verified():
     password = "旧" * 40
     salt = bytes(16)
     saved = f"scrypt-v1${salt.hex()}${password_digest(password, salt).hex()}"
-    assert LoginBody(username=USERNAME, password=password).password == password
+    assert "password" not in LoginBody.model_fields
     assert verify_password(password, saved)
 
 
@@ -128,7 +129,7 @@ def test_production_refuses_http_and_dev_requires_loopback():
     run(check())
 
 
-def test_login_rejects_email_credentials_and_invalid_usernames():
+def test_login_rejects_plaintext_and_invalid_usernames():
     async def check():
         app = create_app(read_settings({"DATABASE_URL": TEST_DATABASE}))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
@@ -139,11 +140,11 @@ def test_login_rejects_email_credentials_and_invalid_usernames():
             assert {field["code"] for field in response.json()["details"]["fields"]} == {"MISSING", "EXTRA_FORBIDDEN"}
             response = await client.post("/api/v1/auth/login", json={**legacy_body, "username": USERNAME})
             assert response.status_code == 422
-            assert response.json()["details"]["fields"] == [{"path": "", "code": "EXTRA_FORBIDDEN"}]
+            assert "wrong" not in response.text
             for username in (legacy_email, "ab", "a" * 65, ".admin", "admin team", "Key", "员工", 123):
                 response = await client.post("/api/v1/auth/login", json={"username": username, "password": "wrong"})
                 assert response.status_code == 422
-                assert response.json()["details"]["fields"][0]["path"] == "/username"
+                assert any(field["path"] == "/username" for field in response.json()["details"]["fields"])
                 assert legacy_email not in response.text
 
     run(check())
@@ -188,6 +189,42 @@ def test_bootstrap_refuses_duplicate_and_records_audit(database_dsn):
         ]
 
 
+def test_encrypted_email_password_and_one_use_questions(database_dsn):
+    password = "t-" + uuid4().hex[:24]
+    uid = bootstrap_administrator(database_dsn, USERNAME, "登录验证", password)
+    with psycopg.connect(database_dsn) as conn:
+        conn.execute("UPDATE app_users SET email = 'employee@example.com' WHERE id = %s", (uid,))
+    app = create_app(replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn))
+    credentials = {"username": "Employee@EXAMPLE.COM", "password": password}
+
+    async def check():
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as first,
+            httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as second,
+        ):
+            for client in (first, second):
+                client.headers["Origin"] = ORIGIN
+                client.headers["X-CSRF-Token"] = (await client.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
+            path = "/api/v1/auth/login"
+            body = await encrypted_credentials(first, credentials)
+            assert password not in str(body)
+            assert (await first.post(path, json=credentials)).status_code == 422
+            assert (await second.post(path, json=body)).status_code == 400
+            assert (await first.post(path, json={**body, "answer": 999})).status_code == 400
+            assert (await first.post(path, json=body)).status_code == 400
+            tampered = await encrypted_credentials(first, credentials)
+            tampered["encrypted_password"] = "!" + tampered["encrypted_password"][1:]
+            assert (await first.post(path, json=tampered)).status_code == 400
+            expired = await encrypted_credentials(first, credentials)
+            with psycopg.connect(database_dsn) as conn:
+                conn.execute("UPDATE login_questions SET expires_at = now()")
+            assert (await first.post(path, json=expired)).status_code == 400
+            assert (await password_login(first, json=credentials)).status_code == 200
+
+    run(check())
+
+
 def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
     password = "t-" + uuid4().hex[:24]
     user_id = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", password)
@@ -211,17 +248,18 @@ def test_login_cookie_csrf_and_independent_session_revocation(database_dsn):
                 credentials = {"username": f"  {USERNAME.upper()} ", "password": password}
                 pre_token = await csrf(first)
                 assert first.cookies.get(PREAUTH_COOKIE)
-                assert (await first.post("/api/v1/auth/login", headers={"Origin": ORIGIN}, json=credentials)).status_code == 403
+                payload = await encrypted_credentials(first, credentials, {"Origin": ORIGIN, "X-CSRF-Token": pre_token})
+                assert (await first.post("/api/v1/auth/login", headers={"Origin": ORIGIN}, json=payload)).status_code == 403
                 assert (await first.post("/api/v1/auth/login", headers={
                     "Origin": "https://other.example.test", "X-CSRF-Token": pre_token,
-                }, json=credentials)).status_code == 403
-                wrong = await first.post("/api/v1/auth/login", headers={
+                }, json=payload)).status_code == 403
+                wrong = await password_login(first, headers={
                     "Origin": ORIGIN, "X-CSRF-Token": pre_token,
                 }, json={"username": USERNAME, "password": "wrong"})
                 assert (wrong.status_code, wrong.json()["code"]) == (401, "INVALID_CREDENTIALS")
                 assert wrong.json()["message"] == "用户名或密码不正确。"
                 for client, token in [(first, pre_token), (second, await csrf(second))]:
-                    response = await client.post("/api/v1/auth/login", headers={
+                    response = await password_login(client, headers={
                         "Origin": ORIGIN, "X-CSRF-Token": token,
                     }, json=credentials)
                     assert response.status_code == 200
@@ -296,7 +334,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
         return {"Origin": ORIGIN, "X-CSRF-Token": response.json()["data"]["csrf_token"]}
 
     async def login(client, username, password):
-        return await client.post("/api/v1/auth/login", headers=await write_headers(client), json={
+        return await password_login(client, headers=await write_headers(client), json={
             "username": username, "password": password,
         })
 
@@ -365,17 +403,18 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert (await second_editor.get(permissions_path)).status_code == 403
             granted = ["variant.create", "batch.create"]
             requested_pages = ["page.brands", "page.models"]
-            granted_pages = sorted([*requested_pages, "page.files"])
+            granted_pages = sorted(ALL_PAGES)
             body = {"version": initial["version"], "permissions": granted, "pages": requested_pages}
             assert (await editor.put(permissions_path, headers=editor_headers, json=body)).status_code == 403
             assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "permissions": ["team.manage"]})).status_code == 422
             assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "pages": ["team.manage"]})).status_code == 422
             updated = await admin.put(permissions_path, headers=admin_headers, json=body)
             assert updated.status_code == 200
-            assert set(updated.json()["data"]["permissions"]) == set(granted)
+            assert updated.json()["data"]["permissions"] == ["variant.create"]
             assert sorted(updated.json()["data"]["pages"]) == granted_pages
+            assert all(item["required"] for item in updated.json()["data"]["available_pages"])
             preserved = await admin.put(permissions_path, headers=admin_headers, json={
-                "version": updated.json()["data"]["version"], "permissions": granted,
+                "version": updated.json()["data"]["version"], "permissions": ["variant.create"],
             })
             assert preserved.json()["data"] == updated.json()["data"]
             assert (await admin.put(permissions_path, headers=admin_headers, json=body)).status_code == 409
@@ -384,6 +423,16 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert session["capabilities"] == ["catalog.read", "variant.create", *granted_pages]
             assert session["pages"] == granted_pages
             assert (await editor.get("/api/v1/brands")).status_code == 200
+            sites = await editor.get("/api/v1/brand-domains")
+            assert sites.status_code == 200 and sites.json()["data"]["total"] == 6
+            site = sites.json()["data"]["items"][0]
+            site_path = f"/api/v1/brands/{site['brand_id']}/domains/{site['id']}"
+            assert (await editor.get(site_path)).status_code == 200
+            assert (await editor.patch(site_path, headers=editor_headers, json={"platform": "shopify"})).status_code == 403
+            assert (await editor.post(f"{site_path}/verify", headers=editor_headers)).status_code == 403
+            assert (await editor.post(f"/api/v1/brands/{site['brand_id']}/domains", headers=editor_headers, json={
+                "host": "service.acceptance-check.com", "platform": "custom", "official_site_url": "https://example.com",
+            })).status_code == 403
             blocked = await editor.post(f"/api/v1/brands/{brand_id}/models", headers={
                 **editor_headers, "Idempotency-Key": uuid4().hex,
             }, json={"brand_model": "不得写入的测试型号"})
@@ -427,7 +476,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
                 ("member_create", admin_id, {"after": {"username": "editor.01", "role": "editor", "status": "active"}}),
                 ("member_permissions_update", admin_id, {
                     "before": {"username": "editor.01", "permissions": sorted(ALL_OPERATIONS), "pages": sorted(ALL_PAGES)},
-                    "after": {"username": "editor.01", "permissions": sorted(granted), "pages": granted_pages},
+                    "after": {"username": "editor.01", "permissions": ["variant.create"], "pages": granted_pages},
                 }),
                 ("password_change", UUID(member["id"]), {}),
                 ("member_access_update", admin_id, {
@@ -475,12 +524,12 @@ def test_local_backends_on_different_ports_keep_independent_sessions(database_ds
             preview_headers = await auth_headers(browser, preview_origin)
             assert browser.cookies.get(PREAUTH_COOKIE)
             assert browser.cookies.get(f"{PREAUTH_COOKIE}_5715")
-            first_login = await browser.post(f"{primary_origin}/api/v1/auth/login", headers=primary_headers, json=credentials)
+            first_login = await password_login(browser, base=primary_origin, headers=primary_headers, json=credentials)
             assert first_login.status_code == 200
             primary_session = (await browser.get(primary_origin + session_path)).json()["data"]["id"]
             assert (await browser.get(preview_origin + session_path)).status_code == 401
 
-            preview_login = await browser.post(f"{preview_origin}/api/v1/auth/login", headers=preview_headers, json=credentials)
+            preview_login = await password_login(browser, base=preview_origin, headers=preview_headers, json=credentials)
             assert preview_login.status_code == 200
             assert browser.cookies.get(SESSION_COOKIE)
             assert browser.cookies.get(f"{SESSION_COOKIE}_5715")
@@ -528,7 +577,7 @@ def test_login_attempt_limit_is_persisted_without_raw_identifiers(database_dsn, 
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
                 csrf = (await client.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
-                result = await client.post("/api/v1/auth/login", headers={
+                result = await password_login(client, headers={
                     "Origin": ORIGIN, "X-CSRF-Token": csrf,
                 }, json={"username": f"  {USERNAME.upper()} ", "password": "wrong"})
                 assert (result.status_code, result.json()["code"]) == (429, "RATE_LIMITED")
@@ -536,4 +585,4 @@ def test_login_attempt_limit_is_persisted_without_raw_identifiers(database_dsn, 
 
     run(check())
     with psycopg.connect(database_dsn) as connection:
-        assert connection.execute("SELECT bucket, attempts FROM auth_login_limits").fetchall() == [(bucket, 6)]
+        assert connection.execute("SELECT bucket, attempts FROM auth_login_limits WHERE bucket NOT LIKE 'question:%'").fetchall() == [(bucket, 6)]

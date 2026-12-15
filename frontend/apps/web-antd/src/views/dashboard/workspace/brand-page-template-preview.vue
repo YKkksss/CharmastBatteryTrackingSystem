@@ -2,6 +2,7 @@
 import type {
   ScanLayoutSample,
   ScanPageLayout,
+  TemplatePreview,
 } from '#/api/core/brand-page-template';
 
 import { computed, ref, watch } from 'vue';
@@ -17,7 +18,11 @@ import { getApiMessage } from '#/api/request';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import CatalogPicker from '#/views/catalog/catalog-picker.vue';
-import { scanPreviewLanguageOptions } from '#/views/catalog/content-languages';
+import {
+  contentLanguageLabel,
+  contentLanguageOptions,
+  scanPreviewLanguageOptions,
+} from '#/views/catalog/content-languages';
 
 type LayoutSource = { label: string; layout: ScanPageLayout; templateId?: string };
 type PreviewSource = LayoutSource | { label: string; revisionId: string };
@@ -67,6 +72,9 @@ const error = ref('');
 const refresh = ref(0);
 const ownLocale = ref<string>();
 const revisionLocales = ref<string[]>([]);
+const languageStatus = ref<
+  Pick<TemplatePreview, 'fallback' | 'rendered_locale' | 'requested_locale'>
+>();
 let scrollTop = 0;
 const { height, width } = useElementSize(previewContainer);
 const viewport = computed(() => (mode.value === 'mobile' ? 390 : 1440));
@@ -94,9 +102,25 @@ const selectedLocale = computed({
 });
 const languageOptions = computed(() =>
   scanPreviewLanguageOptions(
-    (!showActive.value ? props.locales : undefined) ?? revisionLocales.value,
+    sampleId.value
+      ? contentLanguageOptions.flatMap(({ value }) => (value ? [value] : []))
+      : ((!showActive.value ? props.locales : undefined) ?? revisionLocales.value),
   ),
 );
+const languageNotice = computed(() => {
+  const status = languageStatus.value;
+  if (!status?.fallback || !status.requested_locale || !status.rendered_locale)
+    return '';
+  return $t(
+    status.fallback === 'original'
+      ? 'scan-template.previewOriginal'
+      : 'scan-template.previewLocaleFallback',
+    {
+      actual: contentLanguageLabel(status.rendered_locale),
+      requested: contentLanguageLabel(status.requested_locale),
+    },
+  );
+});
 watch(showActive, () => {
   revisionLocales.value = [];
   selectedLocale.value = undefined;
@@ -120,6 +144,7 @@ watch(
     loading.value = Boolean(input);
     if (!input) return;
     error.value = '';
+    languageStatus.value = undefined;
     const controller = new AbortController();
     const { brandId, sampleId, selectedLocale, source } = input;
     const { signal } = controller;
@@ -147,6 +172,11 @@ watch(
           scrollTop = frame.value?.contentDocument?.defaultView?.scrollY ?? 0;
           html.value = result.html;
           revisionLocales.value = result.locales ?? [];
+          languageStatus.value = {
+            fallback: result.fallback,
+            rendered_locale: result.rendered_locale,
+            requested_locale: result.requested_locale,
+          };
           emit('sample', result.layout_sample);
         } catch (error_) {
           if (!signal.aborted)
@@ -271,6 +301,13 @@ function close() {
       />
       <Tag v-else>{{ $t('scan-template.example') }}</Tag>
     </div>
+    <Alert
+      v-if="languageNotice && !error"
+      :message="languageNotice"
+      class="mb-3 shrink-0"
+      type="warning"
+      show-icon
+    />
     <Alert
       v-if="error"
       :message="error"

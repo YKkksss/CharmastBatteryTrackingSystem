@@ -23,6 +23,13 @@
   "fieldChanges": "变更清单",
   "generationVerified": "生成时独立解码通过",
   "hasChanges": "修改待发布",
+  "languageChange": {
+    "added": "新增",
+    "modified": "有变更",
+    "removed": "移除",
+    "unchanged": "无变更"
+  },
+  "languageUnavailable": "此版本未包含所选语言。",
   "lastVerified": "最近核验操作",
   "link": "打开公开页",
   "noFieldChanges": "无字段变更",

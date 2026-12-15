@@ -6,6 +6,7 @@ import type { Ref } from 'vue';
 
 import {
   computed,
+  onActivated,
   onDeactivated,
   onScopeDispose,
   ref,
@@ -44,15 +45,38 @@ export function useCatalogLoad<Key, Data>(
   const error = ref('');
   const loading = ref(false);
   const refresh = ref(0);
+  let active = true;
+  let pending: AbortController | undefined;
+  let resume = false;
+  onDeactivated(() => {
+    active = false;
+    if (pending) {
+      resume = true;
+      pending.abort();
+      loading.value = false;
+    }
+  });
+  onActivated(() => {
+    active = true;
+    if (resume) {
+      resume = false;
+      refresh.value++;
+    }
+  });
 
   watch(
     [key, refresh],
     async ([value], previous, onCleanup) => {
+      if (!active) {
+        resume = true;
+        return;
+      }
       if (previous?.[0] !== value) data.value = undefined;
       error.value = '';
       loading.value = value !== undefined;
       if (value === undefined) return;
       const controller = new AbortController();
+      pending = controller;
       onCleanup(() => controller.abort());
       try {
         const result = await load(value, controller.signal);
@@ -62,6 +86,7 @@ export function useCatalogLoad<Key, Data>(
           error.value = getApiMessage(reason, $t('catalog.loadFailed'));
         }
       } finally {
+        if (pending === controller) pending = undefined;
         if (!controller.signal.aborted) loading.value = false;
       }
     },
@@ -73,11 +98,11 @@ export function useCatalogLoad<Key, Data>(
 
 export function useCatalogBrand(
   section:
+    | 'CatalogAnalytics'
     | 'CatalogBatches'
     | 'CatalogLinks'
-    | 'CatalogModels'
-    | 'CatalogProductTemplates',
-  { allowAllBrands = false } = {},
+    | 'CatalogModels',
+  { allowAllBrands = false, preferSavedBrand = false } = {},
 ) {
   const route = useRoute();
   const router = useRouter();
@@ -110,7 +135,11 @@ export function useCatalogBrand(
           item.code === routeBrand.value || item.id === routeBrand.value,
       );
     }
-    if (allowAllBrands) return undefined;
+    if (allowAllBrands) {
+      return preferSavedBrand
+        ? result.data.value?.find((item) => item.id === selection.value)
+        : undefined;
+    }
     return (
       result.data.value?.find((item) => item.id === selection.value) ??
       result.data.value?.find((item) => item.status === 'active') ??

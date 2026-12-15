@@ -406,7 +406,7 @@ async function retryBuild() {
         ><template #icon
           ><SquareCheckBig aria-hidden="true" class="size-4"
         /></template>
-        {{ $t(formalReview ? 'reviews.apply' : 'publication.confirm') }}
+        {{ $t(formalReview ? (isAdmin ? 'reviews.apply' : 'management-requests.submit') : 'publication.confirm') }}
       </Button>
     </template>
     <div class="grid gap-4">
@@ -787,7 +787,7 @@ async function retryBuild() {
     </div>
     <Modal
       :open="dialog"
-      :title="$t(formalReview ? 'reviews.apply' : 'publication.confirm')"
+      :title="$t(formalReview ? (isAdmin ? 'reviews.apply' : 'management-requests.submit') : 'publication.confirm')"
       width="min(620px, calc(100vw - 32px))"
       :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
       :closable="!reviewing"
@@ -799,7 +799,7 @@ async function retryBuild() {
         icon: h(X, { class: 'size-4' }),
       }"
       :ok-text="
-        $t(formalReview ? 'reviews.apply' : 'publication.confirmAction')
+        $t(formalReview ? (isAdmin ? 'reviews.apply' : 'management-requests.submit') : 'publication.confirmAction')
       "
       :ok-button-props="{
         disabled:

@@ -76,6 +76,7 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
 
     def verify_online(row, pin, **options):
         online_checks.append(pin["url"])
+        return {"sample_http_status": 200}
 
     monkeypatch.setattr(qr_tasks, "verify_online", verify_online)
 

@@ -1,0 +1,41 @@
+{
+  "title": "品牌 SEO 与公开入口",
+  "shortTitle": "SEO 与公开入口",
+  "summary": "查看本品牌当前的页面访问与收录规则，登记 Search Console 接入进度。",
+  "refresh": "核对生效策略",
+  "guide": "查看 Search Console 接入说明",
+  "pageType": "页面类型",
+  "entry": "入口",
+  "access": "访问条件",
+  "indexing": "收录规则",
+  "selectBrand": "请选择可访问的品牌。",
+  "verification": "Search Console 接入记录",
+  "edit": "编辑接入记录",
+  "verifiedHosts": "已通过网站绑定核验的域名",
+  "unbound": "待绑定",
+  "recordedStatus": "登记状态",
+  "property": "已登记资源的域名",
+  "updatedAt": "登记时间",
+  "note": "验证依据",
+  "notePlaceholder": "填写核对日期、结果或内部验收记录编号。",
+  "googleGuide": "打开 Google 官方所有权验证指南",
+  "indexAllowed": "允许收录",
+  "supportAccess": "已启用的支持页面",
+  "status": {
+    "not_started": "未接入",
+    "pending": "待验证",
+    "verified": "已登记验证通过"
+  },
+  "rules": {
+    "scan": { "entry": "消费者扫码页及已发批次旧地址", "access": "已发布的完整地址可匿名访问，新版地址须带有效 qr 参数", "indexing": "禁止收录（noindex）" },
+    "root": { "entry": "域名首页、不完整路径", "access": "返回 HTTP 404", "indexing": "无公开资料目录" },
+    "staff": { "entry": "员工后台、草稿及预览", "access": "员工登录并通过权限校验", "indexing": "禁止收录（noindex）" },
+    "examples": { "entry": "测试示例", "access": "按测试环境和发布状态提供", "indexing": "禁止收录，排除于正式站点地图" },
+    "support": { "entry": "支持中心及公开型号页", "access": "一期未启用", "indexing": "按甲方确认的范围独立设置" }
+  },
+  "steps": {
+    "property": "甲方在 Search Console 中按品牌新增「网域」资源，填写对应已核验的消费者子域名。",
+    "record": "按 Google 提示在权威 DNS 添加验证记录。生效后在 Search Console 点击「验证」，并保留记录。",
+    "inspect": "验证通过后登记域名和核对结果。可用「网址检查」核对完整批次地址的 noindex。一期没有可提交的正式站点地图。"
+  }
+}

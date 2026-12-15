@@ -9,7 +9,11 @@ import { Button, Checkbox } from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
-import { moveLayoutItem, orderedLayoutItems } from './scan-layout-order';
+import {
+  changeHiddenItems,
+  moveLayoutItem,
+  orderedLayoutItems,
+} from './scan-layout-order';
 
 const props = defineProps<{
   disabled?: boolean;
@@ -35,10 +39,7 @@ function move(index: number, offset: number) {
 }
 
 function setVisible(key: string, visible: boolean) {
-  const hidden = new Set(props.hidden);
-  if (visible) hidden.delete(key);
-  else hidden.add(key);
-  emit('update:hidden', [...hidden]);
+  emit('update:hidden', changeHiddenItems(props.hidden, key, visible));
 }
 
 function setRequired(key: string, enabled: boolean) {

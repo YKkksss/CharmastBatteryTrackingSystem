@@ -5,7 +5,9 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "alibabacloud-alimt20181012>=1.5.2,<2",
     "cos-python-sdk-v5>=1.9.46,<2",
+    "cryptography>=46,<51",
     "defusedxml>=0.7,<1",
+    "email-validator>=2.2,<3",
     "fastapi>=0.115,<1",
     "openpyxl>=3.1,<4",
     "pillow>=13,<14",
@@ -14,6 +16,7 @@ dependencies = [
     "python-multipart>=0.0.34,<1",
     "resvg-py>=0.5,<0.6",
     "segno>=1.6,<2",
+    "tencentcloud-sdk-python-ses>=3.1.135,<4",
     "uvicorn>=0.34,<1",
     "zxing-cpp>=3.2,<4",
 ]

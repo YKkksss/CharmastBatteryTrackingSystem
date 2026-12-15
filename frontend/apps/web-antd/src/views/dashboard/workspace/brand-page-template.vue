@@ -10,7 +10,7 @@ import type { BrandWorkspace } from '#/api/core/brands';
 
 import { computed, ref, shallowRef, watch } from 'vue';
 
-import { Plus, RotateCw, Trash2 } from '@vben/icons';
+import { Check, Plus, RotateCw, SquarePen, Trash2 } from '@vben/icons';
 import { useI18n } from '@vben/locales';
 
 import {
@@ -21,6 +21,7 @@ import {
   Input,
   message,
   Modal,
+  Segmented,
   Select,
   Skeleton,
 } from 'ant-design-vue';
@@ -57,7 +58,7 @@ const props = defineProps<{ brand: BrandWorkspace; visible: boolean }>();
 const emit = defineEmits<{ showAssets: [] }>();
 
 const { locale } = useI18n();
-const { allows } = useStaffPermissions();
+const { administrator, allows } = useStaffPermissions();
 const brandId = computed(() => props.brand.id);
 const templates = useCatalogLoad(brandId, brandPageTemplateApi.list);
 const layout = useCatalogLoad(brandId, (_id, signal) =>
@@ -65,7 +66,7 @@ const layout = useCatalogLoad(brandId, (_id, signal) =>
 );
 const layoutSample = shallowRef<ScanLayoutSample>();
 const sections = computed(() =>
-  scanPageSections(layout.data.value, locale.value, layoutSample.value),
+  scanPageSections(layout.data.value, locale.value, layoutSample.value, 'brand'),
 );
 const items = computed(
   () => templates.data.value?.items.filter((item) => !item.is_archived) ?? [],
@@ -79,7 +80,35 @@ const selected = computed(() =>
 const draft = shallowRef<ScanPageLayout>({});
 const view = ref<LayoutView>('draft');
 const pending = computed(() => selected.value?.review?.status === 'pending');
-const originalLayout = computed(() => selected.value?.[view.value] ?? {});
+const originalLayout = computed<ScanPageLayout>(() => {
+  const item = selected.value;
+  if (!item && !creating.value) return {};
+  const source =
+    view.value === 'draft' && item?.is_active
+      ? item.draft ?? item.active
+      : item?.[view.value];
+  const defaults = templates.data.value?.content_defaults;
+  if (!defaults) return source ?? {};
+  const saved = source?.content_defaults;
+  if (!saved) return { ...source, content_defaults: defaults };
+  if (Object.keys(saved).length === 0) return source ?? {};
+  const merged = { ...saved };
+  for (const key of ['specifications', 'safety']) {
+    const section = defaults[key];
+    if (section) merged[key] ??= section;
+  }
+  if (defaults.category) {
+    merged.category = {
+      ...defaults.category,
+      ...saved.category,
+      field_values: {
+        ...defaults.category.field_values,
+        ...saved.category?.field_values,
+      },
+    };
+  }
+  return { ...source, content_defaults: merged };
+});
 const dirty = computed(
   () => JSON.stringify(draft.value) !== JSON.stringify(originalLayout.value),
 );
@@ -106,13 +135,19 @@ watch(dirty, (value) => {
 const canEdit = computed(
   () => props.brand.status === 'active' && allows('brand.draft.edit'),
 );
+const canStartEditing = computed(
+  () => canEdit.value && selected.value?.is_active && view.value === 'active',
+);
 const canEditLayout = computed(
   () =>
     canEdit.value &&
     !pending.value &&
     (creating.value ||
       (selected.value &&
-        (selected.value.draft === null || view.value === 'draft'))),
+        (view.value === 'draft' ||
+          (view.value === 'approved' &&
+            !selected.value.is_active &&
+            selected.value.draft === null)))),
 );
 const canSaveDraft = computed(
   () =>
@@ -149,7 +184,25 @@ const canActivate = computed(() => {
       (approvedDiffersFromActive.value && view.value === 'approved')),
   );
 });
-const availableViews = computed<LayoutView[]>(() => {
+const canDeleteSelected = computed(() => {
+  const item = selected.value;
+  return (
+    canEdit.value &&
+    !busy.value &&
+    !templates.loading.value &&
+    !dirty.value &&
+    item != null &&
+    !item.is_default &&
+    !item.is_active &&
+    !pending.value
+  );
+});
+const deletionProtection = computed(() => {
+  if (selected.value?.is_default) return $t('scan-template.defaultProtected');
+  if (selected.value?.is_active) return $t('scan-template.activeProtected');
+  return undefined;
+});
+const viewOptions = computed(() => {
   const item = selected.value;
   if (!item) return [];
   const result: LayoutView[] = [];
@@ -160,8 +213,15 @@ const availableViews = computed<LayoutView[]>(() => {
   ) {
     result.push('approved');
   }
-  if (item.draft !== null) result.push('draft');
-  return result;
+  if (item.draft !== null || view.value === 'draft') result.push('draft');
+  return result.map((mode) => ({
+    label: $t(
+      mode === 'draft' && pending.value
+        ? 'scan-template.reviewDraftView'
+        : `scan-template.views.${mode}`,
+    ),
+    value: mode,
+  }));
 });
 const preview = shallowRef<{ label: string; revisionId: string }>();
 const dialog = shallowRef<Dialog>();
@@ -243,7 +303,6 @@ function optionLabel(item: NamedBrandPageTemplate) {
 
 const options = computed(() =>
   items.value.map((item) => ({
-    item,
     label: optionLabel(item),
     value: item.id,
   })),
@@ -258,7 +317,8 @@ const activePreview = computed(() =>
 const previewLabel = computed(() => {
   const item = selected.value;
   if (!item) return $t('scan-template.newTemplate');
-  if (dirty.value) return $t('scan-template.draft');
+  if (dirty.value || (view.value === 'draft' && item.draft === null))
+    return $t('scan-template.draft');
   if (view.value === 'active') return optionLabel(item);
   if (view.value === 'draft') {
     const status = pending.value
@@ -282,6 +342,13 @@ const selectedPreview = computed(() => {
 function setView(next: LayoutView) {
   view.value = next;
   draft.value = structuredClone(originalLayout.value);
+}
+
+function selectView(value: number | string) {
+  const next = viewOptions.value.find((option) => option.value === value);
+  if (next && next.value !== view.value) {
+    withDiscardPrompt(() => setView(next.value));
+  }
 }
 
 function openTemplate(item: NamedBrandPageTemplate, preferred?: LayoutView) {
@@ -336,23 +403,13 @@ function startNew() {
   });
 }
 
-function canDelete(item: NamedBrandPageTemplate) {
-  return (
-    canEdit.value &&
-    !busy.value &&
-    !item.is_default &&
-    !item.is_active &&
-    item.review?.status !== 'pending' &&
-    (item.id !== selectedId.value || !dirty.value)
-  );
-}
-
-function requestDelete(item?: NamedBrandPageTemplate) {
-  if (item && canDelete(item)) openDialog({ type: 'delete', target: item });
+function requestDelete() {
+  const item = selected.value;
+  if (item && canDeleteSelected.value) openDialog({ type: 'delete', target: item });
 }
 
 function requestSelectedDeletion(event: KeyboardEvent) {
-  if (event.altKey && event.key === 'Delete') requestDelete(selected.value);
+  if (event.altKey && event.key === 'Delete') requestDelete();
 }
 
 function openDialog(next: Dialog) {
@@ -396,7 +453,7 @@ function updateTemplates(record: NamedBrandPageTemplate) {
     return item;
   });
   if (!updated.some((item) => item.id === record.id)) updated.push(record);
-  templates.data.value = { items: updated };
+  templates.data.value = { ...templates.data.value, items: updated };
 }
 
 async function mutate(
@@ -415,6 +472,8 @@ async function mutate(
     updateTemplates(record);
     if (updateSelection) {
       if (record.is_archived) openActive();
+      else if (preferred === 'draft' && record.draft === null)
+        openTemplate(record, record.approved === null ? undefined : 'approved');
       else openTemplate(record, preferred);
     }
     if (activeChanged) templates.reload();
@@ -610,9 +669,7 @@ function reload() {
           id="brand-template-select"
           :value="selectedId"
           :aria-label="$t('scan-template.templateSelect')"
-          :aria-keyshortcuts="
-            selected && canDelete(selected) ? 'Alt+Delete' : undefined
-          "
+          :aria-keyshortcuts="canDeleteSelected ? 'Alt+Delete' : undefined"
           :disabled="busy || templates.loading.value"
           :options="options"
           :placeholder="$t('scan-template.newTemplate')"
@@ -622,47 +679,27 @@ function reload() {
           show-search
           @update:value="selectTemplate"
           @keydown="requestSelectedDeletion"
-        >
-          <template #option="{ item, label }">
-            <div class="flex min-w-0 items-center gap-3">
-              <span class="min-w-0 flex-1 truncate" :title="label">{{
-                label
-              }}</span>
-              <Button
-                v-if="canEdit"
-                :aria-label="
-                  $t('scan-template.deleteOption', { name: templateName(item) })
-                "
-                :disabled="!canDelete(item)"
-                :title="
-                  item.is_default
-                    ? $t('scan-template.defaultProtected')
-                    : item.is_active
-                      ? $t('scan-template.activeProtected')
-                      : $t('scan-template.deleteOption', {
-                          name: templateName(item),
-                        })
-                "
-                danger
-                type="text"
-                size="small"
-                tabindex="-1"
-                @click.stop.prevent="requestDelete(item)"
-              >
-                <template #icon>
-                  <Trash2 class="size-4" aria-hidden="true" />
-                </template>
-              </Button>
-            </div>
-          </template>
-        </Select>
+        />
         <template v-if="canEdit">
+          <Button
+            v-if="canStartEditing"
+            :disabled="busy || pending || templates.loading.value"
+            @click="setView('draft')"
+          >
+            <template #icon>
+              <SquarePen class="size-4" aria-hidden="true" />
+            </template>
+            {{ $t('scan-template.editActiveTemplate') }}
+          </Button>
           <Button
             :disabled="!canActivate"
             @click="
               selected && openDialog({ type: 'activate', target: selected })
             "
           >
+            <template #icon>
+              <Check class="size-4" aria-hidden="true" />
+            </template>
             {{ $t('scan-template.useTemplate') }}
           </Button>
           <Button :disabled="busy || creating" @click="startNew">
@@ -670,6 +707,17 @@ function reload() {
               <Plus class="size-4" aria-hidden="true" />
             </template>
             {{ $t('scan-template.newTemplate') }}
+          </Button>
+          <Button
+            :disabled="!canDeleteSelected"
+            :title="deletionProtection"
+            danger
+            @click="requestDelete"
+          >
+            <template #icon>
+              <Trash2 class="size-4" aria-hidden="true" />
+            </template>
+            {{ $t('scan-template.deleteTemplate') }}
           </Button>
         </template>
       </div>
@@ -709,45 +757,25 @@ function reload() {
       "
       show-icon
     />
-    <div
-      v-if="availableViews.length > 1"
-      class="mb-3 flex shrink-0 flex-wrap gap-2"
-    >
-      <Button
-        v-for="mode in availableViews"
-        :key="mode"
-        :aria-pressed="view === mode"
+    <div v-if="viewOptions.length > 1" class="mb-4 shrink-0">
+      <Segmented
+        :aria-label="$t('scan-template.versionColumn')"
         :disabled="busy"
-        :type="view === mode ? 'primary' : 'default'"
-        size="small"
-        @click="mode !== view && withDiscardPrompt(() => setView(mode))"
-      >
-        {{
-          $t(
-            mode === 'draft' && pending
-              ? 'scan-template.reviewDraftView'
-              : `scan-template.views.${mode}`,
-          )
-        }}
-      </Button>
+        :options="viewOptions"
+        :value="view"
+        @change="selectView"
+      />
     </div>
-    <div v-if="translationTarget" class="mb-3 flex shrink-0 flex-wrap gap-2">
-      <Button
-        :aria-pressed="!showTranslations"
-        :type="showTranslations ? 'default' : 'primary'"
-        size="small"
-        @click="showTranslations = false"
-      >
-        {{ $t('scan-template.pageLayout') }}
-      </Button>
-      <Button
-        :aria-pressed="showTranslations"
-        :type="showTranslations ? 'primary' : 'default'"
-        size="small"
-        @click="showTranslations = true"
-      >
-        {{ $t('scan-translations.tab') }}
-      </Button>
+    <div v-if="translationTarget" class="mb-3 shrink-0">
+      <Segmented
+        :aria-label="$t('scan-template.brandDefaultLayout')"
+        :options="[
+          { label: $t('scan-template.brandDefaultLayout'), value: 'settings' },
+          { label: $t('scan-translations.tab'), value: 'translations' },
+        ]"
+        :value="showTranslations ? 'translations' : 'settings'"
+        @change="showTranslations = $event === 'translations'"
+      />
     </div>
     <div
       v-if="creating || selected"
@@ -855,7 +883,7 @@ function reload() {
     v-if="dialog"
     :open="true"
     :title="$t(dialogTitles[dialog.type])"
-    :ok-text="$t(confirmText[dialog.type])"
+    :ok-text="$t(!administrator && ['submit','activate','delete'].includes(dialog.type) ? 'management-requests.submit' : confirmText[dialog.type])"
     :cancel-text="$t('scan-template.cancel')"
     :confirm-loading="busy"
     :ok-button-props="{

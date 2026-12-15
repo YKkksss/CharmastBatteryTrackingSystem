@@ -3,7 +3,12 @@ import type {
   BatchReviewQuery,
   BatchReviewStatus,
 } from './batch-reviews';
-import type { ScanTemplateImpactResult } from './brand-page-template';
+import type {
+  ScanTemplateImpact,
+  ScanTemplateImpactResult,
+} from './brand-page-template';
+import type { ModelQrChange } from './model-qr';
+import type { ScanLanguageProgress } from './scan-translations';
 
 import { requestClient } from '#/api/request';
 
@@ -28,11 +33,44 @@ export interface ScanTemplateReview {
   version: number;
 }
 
+export interface ScanTemplateReviewVersion {
+  name: string;
+  revision_id: null | string;
+  version: null | number;
+}
+
+export type ScanTemplateComparison = {
+  impact: null | ScanTemplateImpact;
+  translation_progress: ScanLanguageProgress[];
+} & (
+  | { available: false }
+  | {
+      after: null | ScanTemplateReviewVersion;
+      available: true;
+      baseline: 'active' | 'approved' | 'selected';
+      before: null | ScanTemplateReviewVersion;
+      changes: ModelQrChange[];
+      kind: 'activate' | 'create' | 'delete' | 'restore' | 'update';
+      locale: string;
+      materials: { label: string; value: string }[];
+      materials_comparable: boolean;
+      previous_translation_progress: ScanLanguageProgress[];
+      restored_from_version: null | number;
+      translation_changes: ModelQrChange[];
+    }
+);
+
 export const scanTemplateReviewApi = {
   impact(id: string, signal: AbortSignal) {
     return requestClient.get<ScanTemplateImpactResult>(
       `/scan-template-reviews/${encodeURIComponent(id)}/impact`,
       { signal, showErrorMessage: false },
+    );
+  },
+  comparison(id: string, signal: AbortSignal, locale?: string) {
+    return requestClient.get<ScanTemplateComparison>(
+      `/scan-template-reviews/${encodeURIComponent(id)}/comparison`,
+      { params: { locale }, signal, showErrorMessage: false },
     );
   },
   list(params: BatchReviewQuery, signal: AbortSignal) {

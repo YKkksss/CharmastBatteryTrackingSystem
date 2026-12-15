@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import read_settings
 from app.errors import ApiError
 from app.main import create_app
+from app.modules.catalog.product_content import ProductContent
 
 
 ORIGIN = "http://localhost:5173"
@@ -77,6 +78,36 @@ def test_global_validation_preserves_declared_locations_and_hides_inputs():
         {"path": "/measurements", "code": "INT_PARSING"},
         {"path": "", "code": "EXTRA_FORBIDDEN"},
     ]
+
+
+def test_form_error_locates_bad_link_without_logging_entered_text(capsys):
+    app = create_app(SETTINGS)
+
+    @app.put("/api/v1/test-content")
+    async def save(data: ProductContent):
+        return data
+
+    response = call_api(app, "PUT", "/api/v1/test-content", json={
+        "sections": {"manufacturer": {"fields": {"website": {"value": CLIENT_VALUE}}}},
+    })
+    payload = assert_error(response, 422, "VALIDATION_FAILED")
+    assert "制造商" in payload["message"] and "网址" in payload["message"] and "HTTPS" in payload["message"]
+    log = capsys.readouterr().out
+    assert "request_validation" in log and payload["request_id"] in log
+    assert CLIENT_VALUE not in log
+
+
+def test_query_error_is_distinct_from_form_error():
+    app = create_app(SETTINGS)
+
+    @app.get("/api/v1/test-query")
+    async def query(page: int):
+        return page
+
+    response = call_api(app, "GET", "/api/v1/test-query", params={"page": CLIENT_VALUE})
+    payload = assert_error(response, 422, "VALIDATION_FAILED")
+    assert "查询条件" in payload["message"]
+    assert payload["details"]["fields"][0]["path"] == "/page"
 
 
 def test_framework_and_business_errors_preserve_relevant_headers():

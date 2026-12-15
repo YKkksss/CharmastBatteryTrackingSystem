@@ -31,9 +31,8 @@ import { $t } from '#/locales';
 
 const member = shallowRef<TeamMember>();
 const original = shallowRef<MemberPermissions>();
-const selectedPages = shallowRef(new Set<string>());
 const selectedOperations = shallowRef(new Set<string>());
-const activeTab = ref('pages');
+const activeTab = ref('operations');
 const error = ref('');
 const loading = ref(false);
 const saving = ref(false);
@@ -42,26 +41,26 @@ let controller: AbortController | undefined;
 
 const dirty = computed(() =>
   original.value
-    ? selectionChanged(original.value.pages, selectedPages.value) ||
-      selectionChanged(original.value.permissions, selectedOperations.value)
+    ? selectionChanged(original.value.permissions, selectedOperations.value)
     : false,
 );
 const pageTitleKeys: Record<string, string> = {
+  'page.analytics': 'analytics.title',
   'page.audit': 'audit.title',
   'page.batches': 'catalog.batches',
   'page.brands': 'page.brand.workspaceTitle',
   'page.files': 'files.menu',
   'page.links': 'qr.title',
   'page.models': 'catalog.modelsMenu',
-  'page.templates': 'content-editor.templateList',
+  'page.sites': 'sites.title',
   'page.tutorial': 'tutorial.title',
   'page.reviews': 'reviews.title',
   'page.workspace': 'page.dashboard.workspace',
 };
 const pages = computed(() =>
-  (original.value?.available_pages ?? []).map(({ code, label, required }) => {
+  (original.value?.available_pages ?? []).map(({ code, label }) => {
     const title = pageTitleKeys[code];
-    return { code, label: title ? $t(title) : label, required };
+    return { code, label: title ? $t(title) : label };
   }),
 );
 const groups = computed(() => {
@@ -103,9 +102,8 @@ function reset() {
   controller = undefined;
   member.value = undefined;
   original.value = undefined;
-  selectedPages.value = new Set();
   selectedOperations.value = new Set();
-  activeTab.value = 'pages';
+  activeTab.value = 'operations';
   error.value = '';
   stale.value = false;
   loading.value = false;
@@ -113,7 +111,6 @@ function reset() {
 
 function apply(result: MemberPermissions) {
   original.value = result;
-  selectedPages.value = new Set(result.pages);
   selectedOperations.value = new Set(result.permissions);
 }
 
@@ -164,12 +161,11 @@ function open(target: TeamMember) {
   void load();
 }
 
-function toggle(type: 'operations' | 'pages', code: string, checked: boolean) {
-  const selection = type === 'pages' ? selectedPages : selectedOperations;
-  const next = new Set(selection.value);
+function toggle(code: string, checked: boolean) {
+  const next = new Set(selectedOperations.value);
   if (checked) next.add(code);
   else next.delete(code);
-  selection.value = next;
+  selectedOperations.value = next;
 }
 
 async function save() {
@@ -179,7 +175,6 @@ async function save() {
   try {
     apply(
       await updateMemberPermissions(member.value.id, {
-        pages: [...selectedPages.value].sort(),
         permissions: [...selectedOperations.value].sort(),
         version: original.value.version,
       }),
@@ -249,16 +244,14 @@ defineExpose({ open });
           <div
             class="grid gap-x-4 gap-y-2 rounded-md border border-border p-3 sm:grid-cols-2"
           >
-            <Checkbox
+            <div
               v-for="item in pages"
               :key="item.code"
-              :aria-label="item.label"
-              :checked="selectedPages.has(item.code)"
-              :disabled="saving || stale || item.required"
-              @update:checked="toggle('pages', item.code, Boolean($event))"
+              class="flex items-center gap-2 text-sm"
             >
+              <Check aria-hidden="true" class="size-4 text-primary" />
               {{ item.label }}
-            </Checkbox>
+            </div>
           </div>
         </TabPane>
         <TabPane key="operations" :tab="$t('members.authorization.operations')">
@@ -279,7 +272,7 @@ defineExpose({ open });
                   :checked="selectedOperations.has(item.code)"
                   :disabled="saving || stale"
                   @update:checked="
-                    toggle('operations', item.code, Boolean($event))
+                    toggle(item.code, Boolean($event))
                   "
                 >
                   {{ item.label }}

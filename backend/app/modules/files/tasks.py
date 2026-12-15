@@ -4,7 +4,7 @@ from time import time
 from uuid import UUID
 
 from app.config import CosSettings
-from app.modules.auth.permissions import effective_pages, effective_permissions, permitted_operations
+from app.modules.auth.permissions import effective_permissions
 from app.modules.files.storage import (
     FILE_LIBRARY_LOCK, file_digest, matches_media, remove_blob, remove_unregistered_cos_blob, staging_path, storage_key,
 )
@@ -30,8 +30,8 @@ def verify_file_upload(connection, job_id: UUID, payload: dict, *, root: Path) -
     if expired:
         connection.execute("UPDATE public.file_upload_sessions SET status = 'expired' WHERE id = %s", (upload_id,))
         return {"status": "expired"}
-    if (account is None or payload.get("auth_version", account[2]) != account[2] or "file.upload" not in permitted_operations(
-        effective_permissions(account[0], account[1]), effective_pages(account[0], account[3]),
+    if (account is None or payload.get("auth_version", account[2]) != account[2] or "file.upload" not in effective_permissions(
+        account[0], account[1], account[3],
     )):
         connection.execute("""
             UPDATE public.file_upload_sessions SET status = 'failed', error = 'ACCESS_DENIED' WHERE id = %s

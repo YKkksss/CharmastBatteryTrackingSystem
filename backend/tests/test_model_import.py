@@ -11,6 +11,7 @@ from starlette import formparsers
 
 from app.errors import ApiError
 from app.modules.catalog import model_import_routes
+from legacy_product_template import legacy_template
 from test_batch_attachments import attachment, upload_file
 from test_batch_links import brand_row, verify_existing_domain
 from test_batch_publication import publication_batch
@@ -481,7 +482,7 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
     book = workbook_bytes(workbook)
 
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _):
+        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, actor_id):
             brand = await brand_row(client, "charmast")
             other = await brand_row(client, "veger")
             prefix = f"{BRANDS}/{brand['id']}"
@@ -498,9 +499,7 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             composition = source["content"]["sections"]["composition"]
             composition["custom"] = [custom]
             composition["fields"] = {"description": {"value": "Template materials"}}
-            template = await response_data(await client.post(
-                f"{prefix}/product-templates", json=source, headers={"Idempotency-Key": uuid4().hex},
-            ), 201)
+            template = await legacy_template(database_dsn, brand["id"], actor_id, source)
             create_input = {"factory_model": "F-100", "brand_model": "M-100", "product_template_id": template["id"]}
             assert (await client.post(other_models, json=create_input, headers={"Idempotency-Key": uuid4().hex})).status_code == 404
             manual = await create(client, models, **create_input)
@@ -550,8 +549,7 @@ def test_create_and_import_pin_template_content_and_attachments(database_dsn, tm
             edited = deepcopy(source)
             edited["basic_info"]["rated_capacity"] = "9500 mAh"
             edited["attachments"] = []
-            template_path = f"{prefix}/product-templates/{template['id']}"
-            await response_data(await client.put(template_path, json=edited, headers={"If-Match": '"1"'}))
+            await legacy_template(database_dsn, brand["id"], actor_id, edited, template_id=template["id"])
             assert await response_data(await client.get(manual_draft)) == manual_content
             assert await response_data(await client.get(f"{old_path}/draft/content")) == old_batch
 

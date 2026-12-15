@@ -19,7 +19,6 @@ import {
 } from 'ant-design-vue';
 
 import { catalogApi } from '#/api/core/catalog';
-import { contentApi } from '#/api/core/product-content';
 import { getApiMessage } from '#/api/request';
 import ReadonlyValue from '#/components/readonly-value.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -27,7 +26,6 @@ import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
-import CatalogPicker from './catalog-picker.vue';
 
 type Item = CatalogModel | CatalogVariant;
 
@@ -53,14 +51,12 @@ const fields = reactive<{
   factory: string;
   key: string;
   name: string;
-  templateId: string | undefined;
 }>({
   brandId: undefined,
   colorNames: [],
   factory: '',
   key: '',
   name: '',
-  templateId: undefined,
 });
 const reading = ref(false);
 const choosingBrand = computed(() => !props.model && !editing.value);
@@ -85,7 +81,6 @@ function fill(item?: Item) {
   fields.brandId = props.brand?.id;
   fields.colorNames = [];
   colorInput.value = '';
-  fields.templateId = undefined;
   fields.key = item
     ? 'color_key' in item
       ? item.color_key
@@ -138,7 +133,6 @@ function changeBrand(value: unknown) {
   const brandId = typeof value === 'string' ? value : undefined;
   if (fields.brandId === brandId) return;
   fields.brandId = brandId;
-  fields.templateId = undefined;
 }
 
 function initialColorNames() {
@@ -253,9 +247,6 @@ async function save() {
           ? { color_names: colorNames }
           : {}),
         ...(key && !item ? { model_key: key } : {}),
-        ...(choosingBrand.value && fields.templateId
-          ? { product_template_id: fields.templateId }
-          : {}),
       };
       return item && 'model_key' in item
         ? catalogApi.updateModel(brandId, item, data)
@@ -422,29 +413,12 @@ defineExpose({ open });
         </FormItem>
       </Card>
       <Card
+        v-if="!choosingBrand"
         :title="$t('catalog.inherit')"
         class="dialog-form-section"
         size="small"
       >
-        <FormItem
-          v-if="choosingBrand && allows('template.bind')"
-          class="mb-0"
-          :extra="$t('catalog.copyProductTemplateHelp')"
-          :label="$t('catalog.optionalProductTemplate')"
-        >
-          <CatalogPicker
-            v-model:value="fields.templateId"
-            :disabled="!fields.brandId || saving"
-            :label="$t('content-editor.chooseTemplate')"
-            :load="
-              (query, signal) =>
-                contentApi.templateOptions(fields.brandId!, query, signal)
-            "
-            :scope="fields.brandId ?? ''"
-          />
-        </FormItem>
         <ReadonlyValue
-          v-else
           :label="$t('catalog.inherit')"
           :value="model?.brand_model ?? $t('catalog.brandTemplate')"
         />

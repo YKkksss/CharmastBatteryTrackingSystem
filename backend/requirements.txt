@@ -27,6 +27,8 @@ crcmod==1.7
 cryptography==50.0.2
 darabonba-core==1.0.11
 defusedxml==0.7.1
+dnspython==2.9.2
+email-validator==2.4.0
 et-xmlfile==2.0.0
 fastapi==0.165.0
 frozenlist==1.8.0
@@ -52,6 +54,8 @@ resvg-py==0.5.0
 segno==1.6.6
 six==1.17.0
 starlette==1.10.0
+tencentcloud-sdk-python-common==3.1.227
+tencentcloud-sdk-python-ses==3.1.135
 typing-extensions==4.16.0
 typing-inspection==0.4.5
 tzdata==2026.6 ; sys_platform == 'win32'

@@ -7,7 +7,6 @@ import { computed } from 'vue';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from '@vben/icons';
 import {
   Button,
-  Checkbox,
   FormItem,
   Input,
   Popconfirm,
@@ -18,6 +17,7 @@ import { $t } from '#/locales';
 
 import ContentImageField from './content-image-field.vue';
 import ContentMeasurementInput from './content-measurement-input.vue';
+import ContentVisibility from './content-visibility.vue';
 
 const props = defineProps<{
   attachmentsDisabled: boolean;
@@ -28,6 +28,7 @@ const props = defineProps<{
   kind: CustomValue['kind'];
 }>();
 const value = defineModel<CustomValue['value']>({ required: true });
+const hiddenRows = defineModel<string[]>('hiddenRows');
 const attachments = defineModel<BatchAttachment[]>('attachments', {
   required: true,
 });
@@ -190,9 +191,12 @@ function removeColumn(index: number, id: string) {
         </FormItem>
       </template>
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <Checkbox v-if="!contentOnly" v-model:checked="row.visible">
-          {{ $t('content-editor.visible') }}
-        </Checkbox>
+        <ContentVisibility
+          v-model:checked="row.visible"
+          v-model:hidden="hiddenRows"
+          :item-key="row.id"
+          :label="$t('scan-template.unnamedRow', { index: index + 1 })"
+        />
         <Space v-if="!disabled" class="ml-auto" wrap>
           <Button
             v-if="!contentOnly"

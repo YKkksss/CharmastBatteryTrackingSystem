@@ -1,5 +1,6 @@
 **
 !requirements.txt
+!requirements-translation-worker.txt
 !app/
 !app/**/*.py
 !migrations/

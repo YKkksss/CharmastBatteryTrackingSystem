@@ -77,7 +77,11 @@ beforeEach(() => {
 
 describe('文件库上传队列', () => {
   it('同一版本重试复用上传会话和入库键', async () => {
-    const item = { ...request('replacement.png'), targetFileId: 'file-id' };
+    const item = {
+      ...request('replacement.png'),
+      targetFileId: 'file-id',
+      category: 'ignored',
+    };
     api.addVersion
       .mockRejectedValueOnce(new Error('请求中断'))
       .mockResolvedValueOnce({
@@ -88,7 +92,28 @@ describe('文件库上传队列', () => {
     await expect(runUploadQueue([item], signal)).resolves.toBe(1);
     expect(api.transfer).toHaveBeenCalledTimes(1);
     expect(api.create).not.toHaveBeenCalled();
+    expect(api.addVersion.mock.calls[0]?.[1]).not.toHaveProperty('category_id');
     expect(api.addVersion.mock.calls[0]).toEqual(api.addVersion.mock.calls[1]);
+  });
+
+  it('批量上传带入分类，更改分类后重试只重新提交入库信息', async () => {
+    const first = { ...request('one.png'), category: 'manual' };
+    const second = { ...request('two.png'), category: 'manual' };
+    const signal = new AbortController().signal;
+    api.create.mockRejectedValueOnce(new Error('分类已停用'));
+    expect(await runUploadQueue([first, second], signal)).toBe(1);
+    expect(api.create.mock.calls.map(([body]) => body.category_id)).toEqual([
+      'manual',
+      'manual',
+    ]);
+    const failed = first.item.error ? first : second;
+    failed.category = 'image';
+    expect(await runUploadQueue([failed], signal)).toBe(1);
+    expect(api.transfer).toHaveBeenCalledTimes(2);
+    expect(api.create.mock.calls[2]?.[0].category_id).toBe('image');
+    expect(api.create.mock.calls[2]?.[1]).not.toBe(
+      api.create.mock.calls[0]?.[1],
+    );
   });
 
   it('保留本地文件名，允许无标签或只填型号标签', async () => {

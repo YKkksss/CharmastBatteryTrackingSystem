@@ -43,12 +43,19 @@ export interface ModelQrChange {
   section: string;
 }
 
+export interface ModelQrLanguageChange {
+  locale: string;
+  status: 'added' | 'modified' | 'removed' | 'unchanged';
+}
+
 export interface ModelQrComparison {
   changes: ModelQrChange[];
   current_html: null | string;
   current_version: null | number;
-  locales?: string[];
-  proposed_html: string;
+  language_changes: ModelQrLanguageChange[];
+  locale: string;
+  locales: string[];
+  proposed_html: null | string;
   proposed_version: number;
   translation_progress?: ScanLanguageProgress[];
 }

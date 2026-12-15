@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, Field, StrictBool, StringConstraints, field_validator, model_validator
 
+from app.errors import FormValidationError
 from app.modules.catalog.brand_support import validate_display_text
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_info_view, with_basic_info
 from app.modules.catalog.entry_schemas import BasicInfo, EntryInput
@@ -24,6 +25,10 @@ def section(key: str, number: str, zh: str, en: str, fields=(), groups=()) -> di
 
 
 CAPACITY = ("approximate_weight", "rated_capacity", "nominal_energy", "rated_voltage")
+LABEL_SYMBOLS = {
+    f"65c1ef3d-d8bf-48b2-8a05-{number:012d}": name
+    for number, name in ((12, "rechargeable"), (13, "ce"), (14, "separate"), (15, "recycle"))
+}
 IDENTITY = (
     field("model", "品牌型号", "Model"), field("factory_model", "工厂型号", "Factory model"),
     field("color", "颜色", "Colour"), field("brand_name", "品牌", "Brand"),
@@ -223,27 +228,28 @@ class CustomSection(EntryInput):
     fields: Annotated[list[CustomValue], Field(max_length=40)] = Field(default_factory=list)
 
 
-def check_link(kind: str, value: str) -> None:
+def check_link(kind: str, value: str, label: str = "自定义链接") -> None:
     if kind == "https" and (text := value.strip()) and not secure_url(text):
-        raise ValueError("外部链接必须使用有效的 HTTPS 地址。")
+        raise FormValidationError(f"{label}须填写完整的 HTTPS 地址，例如 https://www.example.com。")
 
 
-def check_month(kind: str, value: str) -> None:
+def check_month(kind: str, value: str, label: str = "自定义年月") -> None:
     if kind == "month" and value.strip():
         try:
             parse_manufacture_month(value)
         except IdentityInputError:
-            raise ValueError("制造年月或自定义年月须使用 YYYY-MM 格式。") from None
+            raise FormValidationError(f"{label}须使用 YYYY-MM 格式。") from None
 
 
-def check_fields(values: dict[str, str], definitions: tuple, require_secure_links: bool) -> None:
+def check_fields(values: dict[str, str], definitions: tuple, require_secure_links: bool, section: str) -> None:
     allowed = {item["key"]: item for item in definitions}
     if values.keys() - allowed.keys():
         raise ValueError("栏目包含未知字段。")
     for key, value in values.items():
-        check_month(allowed[key]["kind"], value)
+        label = f"{section} · {allowed[key]['zh']}"
+        check_month(allowed[key]["kind"], value, label)
         if require_secure_links:
-            check_link(allowed[key]["kind"], value)
+            check_link(allowed[key]["kind"], value, label)
 
 
 class ProductContent(EntryInput):
@@ -284,14 +290,16 @@ class ProductContent(EntryInput):
         custom_fields = [field for section in self.custom_sections for field in section.fields]
         for key, section in self.sections.items():
             definition = SECTIONS[key]
-            check_fields({name: item.value for name, item in section.fields.items()}, definition["fields"], self.require_secure_links)
+            check_fields({name: item.value for name, item in section.fields.items()}, definition["fields"],
+                         self.require_secure_links, definition["zh"])
             groups = {item["key"]: item for item in definition["groups"]}
             if section.groups.keys() - groups.keys():
                 raise ValueError("栏目包含未知的明细组。")
             for name, rows in section.groups.items():
-                for row in rows:
+                for index, row in enumerate(rows, 1):
                     identifiers.append(row.id)
-                    check_fields(row.values, groups[name]["fields"], self.require_secure_links)
+                    check_fields(row.values, groups[name]["fields"], self.require_secure_links,
+                                 f"{groups[name]['zh']}第 {index} 行")
                     if row.image_slot_key is not None and (key, name) != ("waste", "symbols"):
                         raise ValueError("仅标签与符号明细行可以关联符号图片。")
             custom_fields.extend(section.custom)
@@ -308,7 +316,7 @@ class ProductContent(EntryInput):
                 identifiers.extend(column.id for column in value.columns)
                 identifiers.extend(row.id for row in value.rows)
         if len(identifiers) != len(set(identifiers)) or len(self.model_dump_json()) > 250_000:
-            raise ValueError("字段标识重复，或草稿超过资料容量上限。")
+            raise FormValidationError("字段标识重复，或草稿超过资料容量上限。")
         return self
 
 
@@ -491,14 +499,17 @@ def project_content(document: dict, basic: list[dict], identity: dict, locale: s
     order = [key for key in dict.fromkeys([*content.get("order", []), *NUMBERED_SECTIONS, *custom])
              if key != "summary" and key not in removed]
     result = []
-    for index, key in enumerate(order, start=1):
+    for key in order:
         item = custom.get(key) or sections.get(key, {})
         if not item.get("visible", True):
             continue
         definition = SECTIONS.get(key)
         rows = []
         groups = []
-        if key in {"basic", "specifications"}:
+        symbol_section = key == "specifications" and any(
+            entry["id"] in LABEL_SYMBOLS for entry in item.get("custom", [])
+        )
+        if key == "basic" or (key == "specifications" and not symbol_section):
             keys = BASIC_FIELDS if key == "basic" else CAPACITY
             rows.extend(public_value(name, names[name], basics.get(name, "")) for name in keys
                         if name not in hidden)
@@ -536,7 +547,7 @@ def project_content(document: dict, basic: list[dict], identity: dict, locale: s
                 rows.append(project_custom(key, entry, locale, layout))
         default_title = localised(definition, locale) if definition else ("自定义栏目" if locale == "zh-CN" else "Custom section")
         result.append({
-            "key": key, "number": f"{index:02d}",
+            "key": key, "number": f"{len(result) + 1:02d}",
             "title": item.get("title", "").strip() or default_title,
             "rows": apply_item_layout(rows, "key", layout.get("field_order", {}).get(key, []), hidden_fields.get(key, [])),
             "groups": groups,

@@ -10,9 +10,9 @@ import {
 import { message } from 'ant-design-vue';
 
 interface ApiFailure {
-  config?: { showErrorMessage?: boolean };
+  config?: { showErrorMessage?: boolean; signal?: AbortSignal };
   response?: {
-    config?: { showErrorMessage?: boolean };
+    config?: { showErrorMessage?: boolean; signal?: AbortSignal };
     data?: {
       code?: unknown;
       details?: Record<string, unknown>;
@@ -104,7 +104,7 @@ requestClient.addResponseInterceptor(
   errorMessageResponseInterceptor((fallback, error) => {
     const failure = error as ApiFailure | null | undefined;
     const config = failure?.config ?? failure?.response?.config;
-    if (config?.showErrorMessage !== false && getHttpStatus(error) !== 401) {
+    if (!config?.signal?.aborted && config?.showErrorMessage !== false && getHttpStatus(error) !== 401) {
       message.error(getApiMessage(error, fallback));
     }
   }),

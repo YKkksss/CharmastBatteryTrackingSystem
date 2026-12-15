@@ -112,7 +112,10 @@ ETag: "7"
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | A01 | GET | `/api/v1/auth/csrf` | 受控入口访客 / 紧急 | 有会话则带 Cookie | 200 `csrf_token,expires_at`。按当前会话或短时预会话签发，`Cache-Control: no-store`。 |
-| A02 | POST | `/api/v1/auth/login` | 受控入口访客 / 紧急 | JSON `username,password`，校验 CSRF。正式入口使用 HTTPS。 | 200。无需额外验证时设会话 Cookie，返回 `step=authenticated,user,expires_at`，包含 `user.username`。已启用 MFA 时返回 `step=mfa_required,challenge_id,expires_at,allowed_methods`。 |
+| A02a | POST | `/api/v1/auth/question` | 登录访客 | `purpose` 取 email 或 password，校验 CSRF。 | 返回一次性算术题，密码方式另含临时公钥。 |
+| A02b | POST | `/api/v1/auth/login` | 登录访客 | `username,encrypted_password,question,answer`，支持用户名或邮箱，校验 CSRF。正式入口使用 HTTPS。 | 200，设会话 Cookie，返回 `step=authenticated,user,expires_at`。 |
+| A02c | POST | `/api/v1/auth/email-login/request` | 登录访客 | `email,question,answer`，校验 CSRF。 | 受理后返回 `challenge,expires_at,resend_after`，60 秒冷却。 |
+| A02d | POST | `/api/v1/auth/email-login/verify` | 登录访客 | `email,challenge,code`，校验 CSRF。 | 校验邮箱、浏览器及登录专用验证码，成功响应同 A02b。 |
 | A03 | POST | `/api/v1/auth/mfa/verify` | 持当前挑战 / 一期 | `challenge_id,method,code`，method 为 `totp` 或 `recovery_code` | 200 `step=authenticated,user,expires_at` 并设会话 Cookie。挑战核销、OTP 防重放与会话签发在同一事务。 |
 | A04 | GET | `/api/v1/auth/session` | staff / 紧急 | 会话 Cookie | 200 当前 `SessionView`、用户和能力码，包含 `user.username`。 |
 | A05 | POST | `/api/v1/auth/logout` | 当前或已过期会话 / 紧急 | 无业务体；携有效 Cookie 时校验 CSRF | 204。撤销当前会话并清除 Cookie，可重复退出。 |
@@ -138,6 +141,8 @@ ETag: "7"
 
 A14 和 A15 的成员项包括 `id,username,display_name,role,status,created_at,updated_at`。A15 和 A24 采用现有的密码散列与会话权限校验，开户和改密登记安全审计。密码只在受控后台入口提交。
 
+已启用员工可查看全部品牌的业务页面，写入、导出和审核由各接口按具体操作授权。成员授权接口继续返回 `pages` 和 `available_pages` 供历史客户端读取。新版客户端保存 `permissions,version`。历史客户端仍传入 `pages` 时，服务端将其用于收敛本次操作权限，员工仍可读取全品牌业务页面。
+
 A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维护专员均可在账号启用后登录。`actor_id` 和 `object_id` 用于精确筛选，`actor_id_contains` 和 `object_id_contains` 匹配不区分大小写的 ID 片段。`from` 包含下界，`to` 排除上界，时间参数须带时区，响应时间为 UTC。`actor` 为 `{id,kind,name}`，显示名取写入事件时的快照。`object` 为 `{kind,id}`。02.08 读取品牌维护、型号颜色批次新增与修改、首批多行录入、地址占位、历史登记和测试批次删除。两种查询共用业务动作范围，排除登录、退出和开户，原始变更 JSON 留在服务端。实际发布与二维码导出接入后登记各自结果。更完整的脱敏差异、审核与防篡改留存见 05.10。
 
 初始管理员通过受控部署命令的 `--username` 参数建立并记录审计。新增账号、重置密码和自行改密时，新密码须为 12–30 个字符。已设置的密码仍可用于登录和验证当前密码。用户名先去除首尾空白再转小写，长度为 3–64 个字符，以英文字母或数字开头，只允许英文字母、数字、点、下划线和连字符。规范化用户名在管理系统内唯一。新会话自登录起 7 天到期，会话 Cookie 的 `Max-Age` 为 604800 秒。已签发的会话按其记录的时间到期。CSRF 值有效期最长 10 分钟。登录限流按全局、来源和规范化用户名分桶，错误密码、未知或停用账号使用一致的外部提示。[开户与会话联调](../backend/README.md#本机开发)
@@ -161,10 +166,10 @@ A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维
 | G07 | GET | `/api/v1/brands/{brand_id}/domains/{domain_id}` | staff / 紧急 | 路径 ID | 200 Domain 及 ETag，区分 DNS、HTTPS 和最近失败。 |
 | G08 | PATCH | `/api/v1/brands/{brand_id}/domains/{domain_id}` | admin / 紧急 | `platform,official_site_url,active_for_new_routes`，If-Match | 200 Domain。启用新发码前完成验证；每品牌最多一个新发码域名。已有 URL 的域名、归属保持固定。 |
 | G09 | POST | `/api/v1/brands/{brand_id}/domains/{domain_id}/verify` | admin / 紧急 | 幂等键，If-Match | 202 域名校验作业。核对实际 DNS、品牌入口和 HTTPS；失败写明原因。 |
-| G10 | POST | `/api/v1/admin-change-requests` | staff / 一期 | `kind,brand_id,target_id,proposed_change,reason`；幂等键 | 201 待处理行政变更申请。限品牌、绑定、配置、正式删除的已定义类型，禁止提交密钥及角色提权。 |
-| G11 | GET | `/api/v1/admin-change-requests` | staff / 一期 | `brand_id,kind,state`，分页 | 200 申请列表。发起人查看自身申请，管理员可看全部，安全字段脱敏。 |
+| G10 | POST | `/api/v1/admin-change-requests` | staff / 一期 | `request_type,reason` 及对应对象和变更内容，`Idempotency-Key` | 201 待审核。品牌新增传 `brand`，品牌编辑传 `brand_id,changes`，品牌删除传 `brand_id`。人工落实类型传 `target_label,proposed_description`，可附 `brand_id,current_description`。 |
+| G11 | GET | `/api/v1/admin-change-requests` | staff / 一期 | `brand_id,request_type,state`，分页 | 200 申请列表及 `enabled_types`。发起人查看自身申请，管理员可看全部。 |
 | G12 | GET | `/api/v1/admin-change-requests/{request_id}` | 发起人或 admin / 一期 | 路径 ID | 200 申请正文、当前状态、目标版本、处理人和结果，带 ETag。 |
-| G13 | POST | `/api/v1/admin-change-requests/{request_id}/decision` | admin / 一期 | `decision,reason`，If-Match、幂等键 | 200，决定为 approve 或 reject。批准执行对应受控变更并复核权限、目标、版本和保护条件；拒绝理由必填。 |
+| G13 | POST | `/api/v1/admin-change-requests/{request_id}/decision` | admin / 一期 | `decision,note`，`If-Match` | 200，非申请人管理员同意或拒绝。品牌变更复核对象版本并执行，其他类型转入待落实。拒绝时须填写意见。 |
 | G14 | GET | `/api/v1/brands/{brand_id}/profile-draft` | staff / 紧急 | 路径品牌 UUID | 200 `BrandProfileDraft` 及强 `ETag`。 |
 | G15 | PATCH | `/api/v1/brands/{brand_id}/profile-draft` | admin / 紧急 | `If-Match`，传入 `public_name,official_website_url,primary_color,logo_file_id` 中拟修改的字段 | 200 `BrandProfileDraft` 及当前强 `ETag`。保存到品牌模板草稿。使用已有 Logo 时校验文件属于当前品牌。 |
 | G16 | PUT | `/api/v1/brands/{brand_id}/profile-draft/logo` | admin / 紧急 | `If-Match`。请求正文为原始图片字节，`Content-Type` 使用下列任一支持类型 | 200 `BrandProfileDraft` 及当前强 `ETag`。校验、转换图片并将 Logo 关联写到品牌模板草稿。 |
@@ -172,6 +177,7 @@ A22/A23 根据有效员工会话授权并默认跨品牌查询。管理员和维
 | G18 | POST | `/api/v1/brands/settings` | admin / 紧急 | `code,description,profile`，可选 `internal_name,logo`，`Idempotency-Key` | 201 Brand。原子新建工作区及首版资料草稿。省略 `internal_name` 时取本次 `profile.public_name` 作为独立初始值。 |
 | G19 | PUT | `/api/v1/brands/{brand_id}/settings` | admin / 紧急 | `workspace_version,profile_version,description,profile`，可选 `internal_name,logo` | 200 Brand。任一版本冲突返回 412 且整次修改回滚。省略 `internal_name` 时保留既有后台名称。 |
 | G20 | DELETE | `/api/v1/brands/{brand_id}` | admin | 路径品牌 UUID，`If-Match` 匹配工作区版本 | 200 `{id,deleted:true}`。逻辑删除品牌并移出后台品牌列表，保留原有记录及审计。版本过期返回 412，受发布或扫码地址保护返回 409 `BRAND_DELETE_PROTECTED`。 |
+| G21 | POST | `/api/v1/admin-change-requests/{request_id}/apply` | admin / 一期 | `note`，`If-Match` | 200 已落实。管理员通过相应维护入口执行后，登记待落实申请的结果和说明。 |
 
 `BrandProfileDraft` 返回 `public_name,official_website_url,primary_color,logo_file_id,version`。G14 返回的强 `ETag` 属于品牌模板草稿，G03 的强 `ETag` 属于工作区信息。G15 和 G16 使用草稿版本。保存草稿前检查权限及版本，旧版本请求按 412 返回当前版本。官网使用 HTTPS 地址，主色用 `#RRGGBB`，charmast 的公开名称固定为全小写。品牌资料写入保留原有模板其余字段，实际变更追加草稿版本并记录审计。公开版随后由发布流程从确认的版本构建。
 
@@ -450,7 +456,7 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 
 03.01 已接入 F01–F07、F09、F11、F12 和 F20 的基础能力。管理员从 A39 创建用途为 `library` 的上传会话，按返回的同源流式目标传输文件，确认完成后由现有 worker 校验，状态为 `ready` 时再入库。当前格式为 PDF、JPEG、PNG、WebP、GIF。首次创建会话返回 201，相同幂等请求重放 200。F06 首次建档返回 201，单一候选复用和相同请求重放返回 200。文件管理只返回文件、版本及品牌授权 ID，文件本体通过私有内容接口流式读取。
 
-基础列表支持文件名或文件 ID、所属品牌、适用品牌、分类、格式和公共分页。查看文件版本使用 F07、F09、F11，基础版只列可用版本。F12 校验员工会话、文件与版本归属，支持浏览器预览、下载和字节范围请求。首次入库创建该版本的所属品牌授权。相同内容跨品牌可共用原件，各品牌保有自己的文件条目及授权。同品牌多条匹配返回 `409 FILE_DUPLICATE_AMBIGUOUS`，给出最多 20 个候选版本。确认复用时提供 `reuse_file_version_id`，服务端复核相同摘要、品牌及有效授权。也可用 `create_distinct` 建立独立条目。
+列表支持搜索文件名或文件 ID，按品牌标签、型号标签、分类和格式分页筛选。品牌和型号是独立的选填标签。未传分类时使用「其他资料」，未传显示名时使用原文件名生成。查看文件版本使用 F07、F09、F11。F12 校验员工会话和文件版本，支持预览、下载和字节范围请求。已校验的文件版本可供各品牌引用，服务端补齐引用所需的品牌版本关系。相同内容共用原件。同一品牌标签下存在多条匹配时返回 `409 FILE_DUPLICATE_AMBIGUOUS`，给出最多 20 个候选版本。也可用 `create_distinct` 建立独立条目。
 
 03.02 通过 F05 的适用品牌查询和 F09 的 `use_brand_id` 选取当前品牌已授权的具体版本。完整的对象存储直传、分类维护、型号适用范围、文件库版本替换及回收按第 07 阶段接入，匿名下载随已审核的公开文件引用接入。
 
@@ -469,10 +475,10 @@ Idempotency-Key: 6f07b62d-b6ef-4ddd-bddb-9aa561a1c37f
 | F02 | PUT | `/api/v1/file-upload-sessions/{upload_id}/content` | 仅会话发起人 / 两阶段 | 仅当 F01 返回 `mode=stream` 使用。按返回的 Content-Type 流式传完整文件，长度以会话声明为准。 | 204。原子提交已写完的暂存对象，同会话重传同一内容可返回 204，内容不同时返回 409。不成为文件库版本。 |
 | F03 | POST | `/api/v1/file-upload-sessions/{upload_id}/complete` | 仅会话发起人 / 两阶段 | 空 JSON。幂等键必填。资格随当前会话和用途重新校验。 | 202 `{job_id,resource_id,status}`，`resource_id=upload_id`。校验上传完成、真实内容类型、大小、SHA-256；验证完成后 F04 才返回 `ready`。 |
 | F04 | GET | `/api/v1/file-upload-sessions/{upload_id}` | 仅会话发起人 / 两阶段 | 无。 | 200 `UploadSession`，包含阶段、已确认字节数、真实文件属性、错误与到期时间。相同内容只提示可复用，最终根据使用方的建档决定执行。 |
-| F05 | GET | `/api/v1/files` | 紧急 admin / 完整 staff | `q`、`owner_brand_id`、`use_brand_id`、`model_id`（携带 `use_brand_id`）、`category_id`、`format`、`state=active/trashed`、公共分页及排序。 | 200 分页 `FileSummary`。用于选择引用时返回对目标品牌已授权、未撤回的具体版本及 `grant_id`。后台统一库允许全品牌查询，所属品牌/适用品牌分别筛选。 |
-| F06 | POST | `/api/v1/files` | 紧急 admin / 完整 staff | `upload_id`、`owner_brand_id`、`category_id`、`display_name`，可选 `version_label`、`duplicate_action=return_existing/create_distinct` 和 `reuse_file_version_id`。默认 `return_existing`。幂等键必填。 | 201 `{file,version,grant_id,reused_blob}`。仅有一条相同内容候选时默认复用并返回 200，也可明确指定候选版本。存在多条候选而未提供选择时返回 409。 |
-| F07 | GET | `/api/v1/files/{file_id}` | 紧急 admin / 完整 staff | 无。 | 200 `FileSummary` 加引用计数、版本入口、回收状态、所属品牌和当前展示的库内版本。返回该文件的 ETag。 |
-| F08 | PATCH | `/api/v1/files/{file_id}` | admin / 完整 | `display_name`、`category_id` 至少一项。使用 If-Match。 | 200 新 `FileSummary` 与 ETag。既有冻结槽位的名称或分类保持冻结值。 |
+| F05 | GET | `/api/v1/files` | 紧急 admin / 完整 staff | `q`、品牌标签 `owner_brand_id`、型号标签 `model_id`、引用品牌 `use_brand_id`、`category_id`、`format`、`trashed`、分页。 | 200 分页 `FileSummary`。指定引用品牌时，返回该品牌可用版本及 `grant_id`。品牌和型号标签筛选可分别使用。 |
+| F06 | POST | `/api/v1/files` | 紧急 admin / 完整 staff | 必填 `upload_id` 和幂等键。可选 `owner_brand_id`、`model_ids`、`category_id`、`display_name`、`version_label`、`duplicate_action=return_existing/create_distinct` 和 `reuse_file_version_id`。默认 `return_existing`。 | 201 `{file,version,grant_id,reused_blob}`。仅有一条相同内容候选时默认复用并返回 200，也可明确指定候选版本。存在多条候选而未提供选择时返回 409。 |
+| F07 | GET | `/api/v1/files/{file_id}` | 紧急 admin / 完整 staff | 无。 | 200 `FileSummary` 加引用计数、版本入口、回收状态、品牌和型号标签以及当前展示的库内版本。返回该文件的 ETag。 |
+| F08 | PATCH | `/api/v1/files/{file_id}` | admin / 完整 | `display_name`、`category_id`、`owner_brand_id`、`model_ids` 至少一项。使用 If-Match。 | 200 新 `FileSummary` 与 ETag。品牌标签以 `null` 清空，型号标签以空数组清空。既有冻结槽位的名称或分类保持冻结值。 |
 | F09 | GET | `/api/v1/files/{file_id}/versions` | 紧急 admin / 完整 staff | `state=active/trashed/all`、公共分页。 | 200 分页 `FileVersion`，按版本号倒序。 |
 | F10 | POST | `/api/v1/files/{file_id}/versions` | admin / 完整 | `upload_id`、可选 `version_label`。幂等键必填，使用逻辑文件的 If-Match。 | 201 新 `FileVersion`。沿用所属品牌和物理去重规则。旧草稿、送审版本和线上页面继续绑定各自原版本。 |
 | F11 | GET | `/api/v1/files/{file_id}/versions/{file_version_id}` | 紧急 admin / 完整 staff | 无。 | 200 `FileVersion` 及 ETag。文件版本必须归属路径中的文件。 |
@@ -612,6 +618,10 @@ Location: /api/v1/brands/0587a032-28ab-4c73-86aa-0c1b4141985e/batches/614a89c9-d
 
 ### 6.3 导入、导出与任务中心
 
+现行 CSV/XLSX 批量资料交换使用 `/api/v1/bulk-exchange`。`GET /templates/{dataset}` 提供空白与示例文件，`POST /imports` 上传文件，`POST /exports` 按筛选条件生成导出任务。`GET /runs` 和 `GET /runs/{id}` 读取状态及进度。预检行明细位于 `GET /runs/{id}/rows`，全量通过后使用 `POST /runs/{id}/confirm` 确认写入草稿。登录后的发起人可从 `GET /runs/{id}/artifacts/{data|errors}` 下载产物。完整数据按型号、颜色、批次和二维码扫码页组织，结构化内容随记录保存，完整 CSV 装在含版本清单的 ZIP 中。[使用说明](../backend/README.md#批量资料导入导出)
+
+下表保留早期接口设计及批次在线录入协议。
+
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
 | B01 | GET | `/api/v1/bulk-templates/{dataset}` | 紧急 admin / 完整 staff | `dataset=batches/products/full`，`format=csv/xlsx`，可选 `schema_version`、`brand_id`、`example=false/true`。紧急仅提供基本批次 CSV。 | 200 下载版本化模板或示例，返回格式版本和可见字段说明。一期提供产品、批次与完整往返格式。 |
@@ -702,8 +712,8 @@ Q04 使用已存在批次的选择集。返回作业后，通过 Q06、Q05 获�
 | P03 | GET | `/battery-info/{model_key}/{batch_key}/files/{asset_name}` | 匿名 / 紧急、一期 | 路径中的附件名取自当前批次页面，支持 `Range`。页面的下载链接指定保存文件名 | `200` 或 `206`，按当前发布引用提供 PDF、图片及其 MIME 类型，返回 `Cache-Control: no-store`。无有效引用返回 `404`。完整一期的批准外链按冻结条目提供 |
 | P04 | HEAD | `/battery-info/{model_key}/{batch_key}/files/{asset_name}` | 匿名 / 紧急、一期 | 与 P03 共用当前版本和可见性检查 | 返回状态、类型、大小和缓存策略，无正文 |
 | P05 | GET | `/assets/{asset_key}` | 匿名 / 紧急、一期 | 仅接受当前 Host 已配置静态资源类别的安全键 | `200` 公共样式、脚本或通用素材。业务 PDF、隐藏附件和未生效预览使用 P03 或受保护预览入口 |
-| P06 | GET | `/api/v1/brands/{brand_id}/seo-settings` | staff / 一期 | 品牌 UUID | `200 {brand_id,batch_noindex,support_enabled,verified_hosts,search_console_guide_url,version}` |
-| P07 | PATCH | `/api/v1/brands/{brand_id}/seo-settings` | admin / 一期 | `If-Match`；`verification_status?` 与 `verification_note?` 用于登记接入进度和证据，正式批次一期保持默认 `noindex` | `200` 更新设置、版本及审计记录；若二期未获准，开启收录返回 `409 FEATURE_NOT_ENABLED` |
+| P06 | GET | `/api/v1/brands/{brand_id}/seo-settings` | staff / 一期 | 品牌 UUID，网站绑定页面权限 | `200 {brand_id,batch_noindex,support_enabled,support_indexable,verified_hosts,verification_host,verification_status,verification_note,search_console_guide_url,updated_at,version}`，附强 `ETag` |
+| P07 | PATCH | `/api/v1/brands/{brand_id}/seo-settings` | admin / 一期 | `If-Match`。用 `verification_status?`（`not_started`、`pending`、`verified`）、`verification_host?`、`verification_note?` 登记 Search Console 接入，登记已验证需选择本品牌已核验域名并填写依据 | `200` 更新设置、版本及审计记录。旧版本返回 `412`，尝试开启收录或支持中心返回 `409 FEATURE_NOT_ENABLED` |
 
 - 使用已验证的 Host、固定路径和此批次当前激活清单定位内容。`model_key`、`batch_key` 取已有永久地址，型号／颜色区分落实在分配记录；调整展示名、版式或内部域名策略时保留原固定地址的映射。官方域名首页、批次上级及未知组合返回 `404`。旧码别名在同品牌明确登记后，公开发布阶段才按登记内容解析或转接并逐码验收；02.07 只登记，不产生公开响应。入口无法切换其它品牌。旧码和 `source=qr` 在选择语言后仍保留归因上下文。02.06 的 `reserved` 路由只登记地址，不产生可访问页面；尚未生成并激活快照时仍按未上线处理，03.05 才接入本入口。
 - `lang` 接受已配置语言标签。所选语言缺失时，源站同源跳转到已发布的英语，或读取快照的默认语言，保留 `source=qr`。页面和语言在发布时固化。页面、附件、语言跳转及 `404` 返回 `Cache-Control: no-store`，公网网关旁路缓存。继续按品牌域名和批次路径读取当前快照，保留 §7 选配支持中心的独立收录能力。
@@ -732,10 +742,10 @@ Q04 使用已存在批次的选择集。返回作业后，通过 Q06、Q05 获�
 
 | 编号 | 方法 | 路径 | 权限 / 阶段 | 请求 | 成功响应及行为 |
 | --- | --- | --- | --- | --- | --- |
-| O01 | GET | `/api/v1/brands/{brand_id}/analytics/visits` | staff / 一期 | 半开时间范围 `from,to`，可选 `batch_id,region,locale,browser_family,device_class,entry_source`；`group_by` 为 `day,batch,region,locale,browser,device,entry_source` 中受限组合；支持分页 | `200 {totals,items,coverage,policy_versions,as_of}`。条目含分组键、PV 和当前窗口可用时的 UV；趋势以配置时区的自然日划分 |
-| O02 | GET | `/api/v1/brands/{brand_id}/analytics/policy` | staff / 一期 | 品牌 UUID | `200 {enabled_from,effective_from,timezone,retention_days,aggregation_policy,region_source,privacy_policy_ref,version}`；未启用记录用 `enabled_from:null` |
-| O03 | PATCH | `/api/v1/brands/{brand_id}/analytics/policy` | admin / 一期 | `If-Match`；配置 `enabled,timezone,retention_days,aggregation_policy,region_source,privacy_policy_ref`；按采集及隐私方案核验 | `200` 新口径、版本及生效时间；封存此前版本，历史按原来的口径读取 |
-| O04 | POST | `/api/v1/brands/{brand_id}/analytics/exports` | staff / 一期 | `Idempotency-Key`；O01 同口径的筛选与分组条件，`format=csv/xlsx` | `202 {job_id,resource_id,status}`，`resource_id` 为领域导出的 `bulk_runs.id`，作业口径固定为 `export_data`、`dataset=analytics`；产物附口径、范围和缺数说明，登录后用 B03 查看作业及 B08 下载 |
+| O01 | GET | `/api/v1/analytics/visits` 或 `/api/v1/brands/{brand_id}/analytics/visits` | 全部启用员工 / 一期 | 半开自然日范围 `from_date,to_date`，最多 366 天。全局入口可填 `brand_id`。两入口均可填 `model_id,batch_id,qr_key,region,language,browser,device,source`，按 `group_by=day/brand/model/batch/qr/region/language/browser/device/source` 选择分组并用 `page,page_size` 分页 | `200` 返回 `totals,items,total,trend,coverage,enabled_at,processed_through_at,retention_start,timezone,as_of`。时间趋势使用东八区自然日 |
+| O02 | GET | `/api/v1/analytics/settings` | staff / 一期 | 全局访问统计设置 | `200 {enabled_at,coverage_start,processed_through_at,retention_days,can_edit}`，首次实际启用前时间字段为空 |
+| O03 | PATCH | `/api/v1/analytics/settings` | admin / 一期 | 全局 `{retention_days}`，允许 1 至 365 的整数 | `200` 返回更新后的统计设置。worker 自动清理过期汇总。 |
+| O04 | POST | `/api/v1/analytics/exports` 或 `/api/v1/brands/{brand_id}/analytics/exports` | 全部启用员工 / 一期 | 以 JSON 提交和 O01 相同的筛选与分组条件，选择 `format=csv/xlsx`。沿用员工会话和 CSRF 校验 | `200` 直接下载本次查询的聚合报表，含口径、日期范围、趋势和全部分组。最多 100,000 个分组，超限返回 `422 ANALYTICS_EXPORT_LIMIT` |
 | O05 | GET | `/api/v1/monitor-targets` | admin / 一期 | `brand_id?,kind?,enabled?`，分页 | `200` 监测目标分页，含类别、来源、下一到期及最近检测 |
 | O06 | POST | `/api/v1/monitor-targets` | admin / 一期 | `Idempotency-Key`；`brand_id?,kind,resource_ref,source_kind,due_at?,evidence_ref?,responsible_user_id?,enabled` | `201` 目标、版本及初始状态。人工登记保留确认来源；非我方负责的资源通过已登记服务引用使用 |
 | O07 | PATCH | `/api/v1/monitor-targets/{target_id}` | admin / 一期 | `If-Match`；从创建字段允许调整的日期、来源标记、负责人、启用等 | `200` 更新的目标、版本与审计。域名/账单无可靠来源时允许 `due_at:null`，界面显示未知 |
@@ -756,22 +766,28 @@ Q04 使用已存在批次的选择集。返回作业后，通过 Q06、Q05 获�
 
 ### 8.1 统计口径
 
-一次符合规则的正式批次文档 GET 计一次 PV。过滤机器人、健康检查、附件和发布验证。语言切换若触发一个正式页面加载，按一次页面访问计；英语异常回退的中间重定向不另计。按源站可信日志标注 `entry_source=qr/ordinary/unknown`。`qr` 表示携带约定参数，用户可复制 URL，因此统计列用“二维码入口访问”。实际已启用开始时间取首次真实可用采集记录，遇到采集断连、数据缺失或超出保留期时给出受影响窗口。`coverage` 取 `complete`、`partial`、`not_collected`，`gaps[]` 给出 `[from,to)` 与原因。完全未采集区间的 PV 为 `null`，只有完整覆盖的空记录才表现为零。确认隐私策略后才计算 UV 估计，输出去重范围、采用规则版本和 `uv_available`；不同桶的 UV 不能直接相加。未知地区、缺失的浏览器和设备归入未知分组；后台只提供聚合和脱敏信息。
+一次符合规则的型号或批次公开文档 GET 计一次 PV。采集过滤已识别的机器人、健康检查、附件、重定向和发布验证。刷新或切换语言后成功加载的公开文档可再次计数。来源 `qr` 表示请求携带约定二维码参数，转发链接也可能携带该参数。普通入口归入 `direct`。地区由可信公开入口的源地址和已配置的国家或地区地址表推断，缺失数据归入未知分组。
+
+`coverage` 取 `complete`、`partial` 或 `not_collected`。趋势为每个自然日返回可用的 PV、访客估计和 `reason`。启用前、留存范围外、尚未处理等未采集日期留空。中断、当天启用及处理中日期标为部分覆盖，展示已采集值。仅完整覆盖的无访问日期显示零。启用时间、留存起始日、实际处理截止时间和报表生成时间分别返回。
+
+访客估计在每个品牌的自然日内合并匿名位图。跨品牌或日期汇总按品牌和自然日的估算值求和，同一访客可能重复计入。不同维度分组可能覆盖相同访客，报表总计重新合并所选范围。后台接口和下载提供聚合结果。
+
+筛选选项使用 `GET /api/v1/analytics/options`，接受 `kind,from_date,to_date,brand_id?,model_id?,q?`，返回最多 40 个 `{value,label}`。其中型号、批次与二维码从业务对象查找，地区、语言、浏览器和设备从所选日期的聚合记录查找。二维码键格式为 `model:<型号二维码 ID>` 或 `batch:<批次 ID>`。
 
 ```json
 {
   "data": {
-    "totals": {"pv": 12, "uv": null, "uv_available": false},
-    "items": [
-      {"day": "2026-12-01", "pv": null, "coverage": "not_collected"},
-      {"day": "2026-12-02", "pv": 12, "coverage": "complete"}
+    "totals": {"pv": 12, "uv": 9, "uv_available": true, "coverage": "partial"},
+    "items": [{"key": "direct", "label": "direct", "pv": 12, "uv": 9, "uv_available": true, "coverage": "partial"}],
+    "trend": [
+      {"key": "2026-12-01", "label": "2026-12-01", "pv": null, "uv": null, "uv_available": false, "coverage": "not_collected", "reason": "before_enablement"},
+      {"key": "2026-12-02", "label": "2026-12-02", "pv": 12, "uv": 9, "uv_available": true, "coverage": "complete", "reason": null}
     ],
-    "coverage": {
-      "state": "partial",
-      "enabled_from": "2026-12-02T00:00:00Z",
-      "gaps": [{"from": "2026-12-01T00:00:00Z", "to": "2026-12-02T00:00:00Z", "reason": "before_enablement"}]
-    },
-    "policy_versions": [1],
+    "coverage": "partial",
+    "timezone": "Asia/Shanghai",
+    "enabled_at": "2026-12-01T16:00:00Z",
+    "processed_through_at": "2026-12-02T16:00:00Z",
+    "retention_start": "2026-12-02",
     "as_of": "2026-12-03T00:00:00Z"
   }
 }

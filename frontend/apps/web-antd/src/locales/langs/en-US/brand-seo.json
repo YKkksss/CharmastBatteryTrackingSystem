@@ -1,0 +1,41 @@
+{
+  "title": "Brand SEO and public access",
+  "shortTitle": "SEO and public access",
+  "summary": "Review this brand’s public access and indexing rules and record Search Console setup progress.",
+  "refresh": "Review current rules",
+  "guide": "View the Search Console setup guide",
+  "pageType": "Page type",
+  "entry": "Entry point",
+  "access": "Access",
+  "indexing": "Indexing",
+  "selectBrand": "Select an available brand.",
+  "verification": "Search Console setup record",
+  "edit": "Edit setup record",
+  "verifiedHosts": "Domains verified in Website bindings",
+  "unbound": "Awaiting domain binding",
+  "recordedStatus": "Recorded status",
+  "property": "Recorded property domain",
+  "updatedAt": "Recorded at",
+  "note": "Verification evidence",
+  "notePlaceholder": "Enter the verification date, result, or internal acceptance record reference.",
+  "googleGuide": "Open Google’s ownership verification guide",
+  "indexAllowed": "Indexing allowed",
+  "supportAccess": "Enabled support pages",
+  "status": {
+    "not_started": "Not started",
+    "pending": "Awaiting verification",
+    "verified": "Verification recorded"
+  },
+  "rules": {
+    "scan": { "entry": "Consumer scan pages and published legacy batch URLs", "access": "Complete published URLs are public. New URLs require a valid qr parameter.", "indexing": "Prevent indexing (noindex)" },
+    "root": { "entry": "Domain home and incomplete paths", "access": "Returns HTTP 404", "indexing": "No public product directory" },
+    "staff": { "entry": "Staff portal, drafts, and previews", "access": "Staff sign-in and permission checks", "indexing": "Prevent indexing (noindex)" },
+    "examples": { "entry": "Test examples", "access": "Depends on the test environment and publication status", "indexing": "Excluded from indexing and the production sitemap" },
+    "support": { "entry": "Support center and public model pages", "access": "Unavailable in phase one", "indexing": "Configured independently for approved scope" }
+  },
+  "steps": {
+    "property": "In Search Console, add a Domain property for each brand using its verified consumer subdomain.",
+    "record": "Add the verification record to authoritative DNS as instructed by Google. Once it is live, select Verify in Search Console and retain the DNS record.",
+    "inspect": "After verification, record the domain and result. Use URL Inspection to check noindex on a complete batch URL. Phase one has no production sitemap to submit."
+  }
+}

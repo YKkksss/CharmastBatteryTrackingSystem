@@ -716,7 +716,7 @@ async def create_model_batches(
 async def update_catalog_entry(
     connection, entry: Entry, brand_id: UUID, entry_id: UUID,
     body: ModelPatch | VariantPatch | BatchPatch, expected: int, session: StaffSession, request_id: str,
-    parent_id: UUID | None = None,
+    parent_id: UUID | None = None, *, audit_context: dict | None = None,
 ) -> dict:
     permissions = [f"{entry.name}.edit"]
     if entry is BATCH:
@@ -786,6 +786,7 @@ async def update_catalog_entry(
     await write_brand_audit(
         connection, request_id, session, brand_id, action=f"{entry.name}_update", object_kind=entry.table,
         object_id=entry_id, changes={
+            **(audit_context or {}),
             "before": {name: current[name] for name in audit_changes},
             "after": audit_changes,
         },

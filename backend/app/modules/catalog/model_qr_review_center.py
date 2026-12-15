@@ -10,7 +10,8 @@ from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_connection
 from app.modules.catalog.entry_repository import add_search, page_result
 from app.modules.catalog.entry_schemas import PageQuery
-from app.modules.catalog.model_qr_history import read_release, snapshot_comparison, snapshot_html, snapshot_locales
+from app.modules.catalog.model_qr_history import base_release, snapshot_comparison, snapshot_html, snapshot_locales
+from app.modules.catalog.scan_translation import ScanTranslationLocale
 from app.responses import success
 
 
@@ -113,19 +114,6 @@ def review_view(row: dict, session: StaffSession, formal_review: bool) -> dict:
     }
 
 
-async def base_release(connection, row: dict, snapshot: dict) -> dict | None:
-    if "base_release_id" in snapshot:
-        release_id = snapshot["base_release_id"]
-        return await read_release(connection, row["qr_id"], UUID(release_id)) if release_id else None
-    result = await connection.execute("""
-        SELECT payload FROM public.background_jobs
-        WHERE kind = 'model_qr.publish' AND payload->>'qr_id' = %s
-            AND state = 'succeeded' AND result->>'status' = 'verified' AND finished_at <= %s
-        ORDER BY finished_at DESC, id DESC LIMIT 1
-    """, (str(row["qr_id"]), row["submitted_at"]))
-    return release[0] if (release := await result.fetchone()) else None
-
-
 @router.get(REVIEWS)
 async def get_model_qr_reviews(request: Request, query: Annotated[ModelQrReviewQuery, Query()], session: ReviewReader):
     filters, params = [], []
@@ -145,7 +133,8 @@ async def get_model_qr_reviews(request: Request, query: Annotated[ModelQrReviewQ
 
 
 @router.get(f"{REVIEWS}/{{review_id}}")
-async def get_model_qr_review(request: Request, review_id: UUID, session: ReviewReader, locale: str | None = None):
+async def get_model_qr_review(request: Request, review_id: UUID, session: ReviewReader,
+                              locale: ScanTranslationLocale | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         async with connection.cursor(row_factory=dict_row) as cursor:
@@ -154,22 +143,14 @@ async def get_model_qr_review(request: Request, review_id: UUID, session: Review
         if row is None:
             raise ApiError(404, "MODEL_QR_REVIEW_NOT_FOUND", "未找到这条型号二维码审核记录。")
         proposed = row.pop("snapshot")
-        current = await base_release(connection, row, proposed)
+        current = await base_release(connection, row["qr_id"], proposed, row["submitted_at"])
     brand_id = row["brand_id"]
     detail = review_view(row, session, request.app.state.settings.publication_review_required)
-    current_html = snapshot_html(current, brand_id, locale) if current else None
     if detail["review_kind"] == "withdrawal":
-        detail.update(current_html=current_html, protection_reasons=proposed["protection_reasons"],
+        detail.update(current_html=snapshot_html(current, brand_id, locale) if current else None,
+                      protection_reasons=proposed["protection_reasons"],
                       locales=snapshot_locales(current) if current else [])
     else:
-        detail["comparison"] = {
-            "current_html": current_html,
-            "proposed_html": snapshot_html(proposed, brand_id, locale),
-            "current_version": current["version"] if current else None,
-            "proposed_version": proposed["version"],
-            "changes": snapshot_comparison(current, proposed, locale),
-            "locales": snapshot_locales(proposed),
-            "translation_progress": proposed["approved"].get("translation_progress", []),
-        }
-        detail["locales"] = snapshot_locales(proposed)
+        comparison = snapshot_comparison(current, proposed, brand_id, locale)
+        detail.update(comparison=comparison, locales=comparison["locales"])
     return success(request, detail)

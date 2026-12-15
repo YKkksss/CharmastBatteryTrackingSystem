@@ -6,6 +6,35 @@ type ScopedItems = Record<string, string[]>;
 
 export const QR_HIDDEN_IDENTITY = ['color', 'batch_code', 'manufacture_month'];
 
+export function canFoldQrFields(
+  key: string,
+  { attachments, content }: QrForm,
+  boundImages: ReadonlySet<string>,
+) {
+  const section = content.sections[key];
+  if (
+    !section ||
+    ![
+      'composition',
+      'extinguishing',
+      'substances',
+      'waste',
+      'declaration',
+    ].includes(key)
+  )
+    return false;
+  const fields = Object.values(section.fields);
+  return (
+    fields.length > 0 &&
+    fields.every((field) => !field.visible && !field.value.trim()) &&
+    Object.values(section.groups).every((rows) => rows.length === 0) &&
+    (key !== 'waste' ||
+      !attachments.some(
+        (file) => file.role === 'symbol' && !boundImages.has(file.slot_key),
+      ))
+  );
+}
+
 const capacityFields = [
   'approximate_weight',
   'rated_capacity',

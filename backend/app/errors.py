@@ -26,7 +26,7 @@ HTTP_ERRORS = {
     413: ("FILE_TOO_LARGE", "请求体超过大小限制"),
     415: ("UNSUPPORTED_MEDIA_TYPE", "不支持此请求格式"),
     416: ("INVALID_RANGE", "下载范围无效"),
-    422: ("VALIDATION_FAILED", "请核对请求字段"),
+    422: ("VALIDATION_FAILED", "提交的数据格式不符合要求"),
     428: ("PRECONDITION_REQUIRED", "需要提供资源版本"),
     429: ("RATE_LIMITED", "请求过于频繁，请稍后重试"),
     500: ("INTERNAL_ERROR", "系统暂时无法处理请求"),
@@ -144,16 +144,55 @@ def validation_path(location: tuple[Any, ...], names: set[str]) -> str:
     return "".join(f"/{part}" for part in parts)
 
 
+class FormValidationError(ValueError):
+    pass
+
+
+def validation_message(error: dict, path: str) -> str:
+    reason = (error.get("ctx") or {}).get("error")
+    if isinstance(reason, FormValidationError):
+        return str(reason)
+    source = next(iter(error["loc"]), "")
+    if source == "query":
+        return "查询条件无效，请重置筛选条件后重试"
+    if source == "path":
+        return "页面地址无效，请从列表重新打开"
+    if source in {"header", "cookie"}:
+        return "请求信息不完整，请刷新页面后重试"
+    if path.startswith("/attachments/") and path.endswith("/display_name"):
+        return "附件显示名称不能为空，且不能超过 160 个字符"
+    field = {
+        "attachments": "附件", "content": "页面内容", "basic_info": "基本信息",
+        "layout": "页面排版", "title_overrides": "页面标题", "locale": "资料语言",
+        "name": "名称", "title": "标题", "username": "用户名", "password": "密码",
+        "url": "网址", "brand_model": "品牌型号", "factory_model": "工厂型号",
+    }.get(path.split("/")[1] if path else "", "提交的数据")
+    description = {
+        "missing": "缺少必填项", "string_too_short": "为空或长度不足", "string_too_long": "超过长度限制",
+        "too_long": "超过数量限制", "extra_forbidden": "包含不支持的字段，请刷新页面后重试",
+        "literal_error": "包含不支持的选项", "uuid_parsing": "中的标识无效，请重新选择",
+    }.get(error["type"], "格式不符合要求")
+    return field + description
+
+
 async def validation_error_handler(request: Request, exc: RequestValidationError) -> Response:
     names = validation_field_names(request)
+    errors = exc.errors()
     fields = [
         {
             "path": validation_path(error["loc"], names),
             "code": error["type"].upper() if error["type"] in VALIDATION_ERROR_TYPES else "INVALID_VALUE",
         }
-        for error in exc.errors()
+        for error in errors
     ]
     code, message = HTTP_ERRORS[422]
+    if fields:
+        message = validation_message(errors[0], fields[0]["path"])
+    print(json.dumps({
+        "event": "request_validation", "requestId": request.state.request_id,
+        "route": getattr(request.scope.get("route"), "path", None),
+        "method": request.method, "fields": fields[:8],
+    }), flush=True)
     return error_response(request, 422, code, message, details={"fields": fields})
 
 

@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, StrictBool, StringConstraints
 
 from app.errors import ApiError
+from app.modules.audit_changes import translation_audit
 from app.modules.auth.permissions import check_pages, lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
@@ -22,6 +23,7 @@ from app.modules.catalog.entry_content import with_basic_info
 from app.modules.catalog.entry_repository import read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput
 from app.modules.catalog.model_qr_repository import model_document, page_files, page_identity
+from app.modules.catalog.model_qr_routes import qr_translation_page
 from app.modules.catalog.named_scan_templates import (
     audit_template, create_template, decide_template_review, ensure_review_not_pending, legacy_template_id,
     legacy_template_view, list_template_reviews, list_templates, lock_brand_templates, lock_template,
@@ -29,14 +31,17 @@ from app.modules.catalog.named_scan_templates import (
 )
 from app.modules.catalog.product_content import NUMBERED_SECTIONS, ProductContent
 from app.modules.catalog.publication_page import localized_approved
-from app.modules.catalog.scan_layout import BrandScanLayout, apply_default_sections, brand_template_layout, page_layout
+from app.modules.catalog.scan_content_defaults import initial_content_defaults
+from app.modules.catalog.scan_layout import BrandTemplateLayout, brand_template_layout, initial_scan_document, page_layout
+from app.modules.catalog.scan_template_preview import PreviewTranslations, merge_sample_preview
+from app.modules.catalog.scan_template_comparison import compare_template_review
 from app.modules.catalog.scan_templates import list_scan_template_revisions, scan_template_revision
 from app.modules.catalog.scan_title import scan_title_has_fields
 from app.modules.catalog.scan_translation import (
-    TranslationEdit, TranslationRequest, localized_projection, save_translation_edit, source_units,
+    ScanTranslationLocale, TranslationEdit, TranslationRequest, localized_projection, save_translation_edit, source_units,
     template_translation_page, translation_response, unit_options,
 )
-from app.modules.translation.engine import queue_translation, ready_translations, register_translation_source, store_units
+from app.modules.translation.engine import matching_units, queue_translation, register_translation_source, store_units
 from app.responses import success
 
 
@@ -49,7 +54,7 @@ ReviewReader = Annotated[StaffSession, Depends(require_page("page.reviews"))]
 
 
 class TemplateWrite(EntryInput):
-    layout: BrandScanLayout
+    layout: BrandTemplateLayout
 
 
 class TemplateCreate(TemplateWrite):
@@ -121,7 +126,8 @@ async def get_named_scan_templates(request: Request, brand_id: UUID, session: St
     async with brand_connection(request) as connection:
         await read_brand_status(connection, brand_id)
         items = await list_templates(connection, brand_id)
-    return success(request, {"items": [template_view(item, session) for item in items]})
+    return success(request, {"items": [template_view(item, session) for item in items],
+                             "content_defaults": initial_content_defaults()})
 
 
 @router.get("/review-impact")
@@ -148,7 +154,7 @@ async def get_named_scan_template(request: Request, brand_id: UUID, template_id:
 async def post_named_scan_template(request: Request, brand_id: UUID, body: TemplateCreate, session: Editor):
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "brand.draft.edit")
-        row = await create_template(connection, brand_id, body.name, body.layout.model_dump(exclude_none=True),
+        row = await create_template(connection, brand_id, body.name, body.layout.model_dump(mode="json", exclude_none=True),
                                     session, request.state.request_id)
     return version_response(request, template_view(row, session), status_code=201)
 
@@ -179,13 +185,21 @@ async def get_template_translations(request: Request, brand_id: UUID, template_i
             frozen = revision["translations"]
             if frozen:
                 locale, translations = frozen["source_locale"], frozen["units"]
-                units = source_units(template_translation_page(revision["layout"], locale))
-                data = {"source_locale": locale, "source_units": units, "units": translations, "languages": [
-                    {"locale": item["locale"], "status": "source" if item["locale"] == locale else "ready", "done": len(units),
-                     "total": len(units), "error": None}
-                    for item in data["languages"] if item["locale"] in translations or item["locale"] == locale
-                ]}
+                units = frozen.get("source_units") or source_units(template_translation_page(revision["layout"], locale))
+                languages = frozen.get("languages") or [
+                    frozen_language(item["locale"], locale, units, translations) for item in data["languages"]
+                ]
+                data = {"source_locale": locale, "source_units": units, "units": translations,
+                        "languages": languages, "origins": frozen.get("origins", {})}
     return success(request, data)
+
+
+def frozen_language(target: str, source: str, units: dict, translations: dict) -> dict:
+    done = len(units.keys() & translations.get(target, {}).keys())
+    status = "partial" if done else "missing"
+    if done == len(units):
+        status = "source" if target == source else "ready"
+    return {"locale": target, "status": status, "done": done, "total": len(units), "error": None}
 
 
 @router.post("/templates/{template_id}/translations")
@@ -197,26 +211,33 @@ async def write_template_translations(request: Request, brand_id: UUID, template
         await lock_brand_templates(connection, brand_id)
         row = await named_template(connection, brand_id, template_id)
         ensure_review_not_pending(row)
-        if row["is_archived"] or row["is_active"] or row["draft"] is None:
-            raise ApiError(409, "SCAN_TEMPLATE_TRANSLATION_READ_ONLY", "请在未启用的扫码页模板草稿中编辑译文。")
+        if row["is_archived"] or row["draft"] is None:
+            raise ApiError(409, "SCAN_TEMPLATE_TRANSLATION_READ_ONLY", "请在扫码页模板草稿中编辑译文。")
         locale, units = template_source(row)
         profile = await load_profile(connection, brand_id)
         protected = (profile_view(profile)["public_name"] or profile["code"],)
         if isinstance(body, TranslationRequest) and request.method == "POST":
             if body.source_locale is not None and body.source_locale != locale:
+                if body.replace:
+                    raise ApiError(409, "SCAN_TRANSLATION_SOURCE_CHANGED", "请先确认原文语言。")
                 locale = body.source_locale
                 await connection.execute("""
                     UPDATE public.named_brand_scan_templates SET translation_source_locale = %s WHERE id = %s
                 """, (locale, template_id))
                 units = source_units(template_translation_page(row["draft"], locale))
             job_id = await queue_translation(connection, "template", template_id, locale, units, body.locales,
-                                             retry=body.retry, protected_values=protected, **unit_options(locale, units))
+                                             actor_id=session.user_id, retry=body.retry, protected_values=protected, replace=body.replace,
+                                             **unit_options(locale, units))
             action = "translation_queue"
-            changes = {"job_id": job_id, "locales": body.locales, "retry": body.retry}
+            changes = {"job_id": job_id, "locales": body.locales, "retry": body.retry, "replace": body.replace}
         elif isinstance(body, TranslationEdit) and request.method == "PATCH":
-            await save_translation_edit(connection, "template", template_id, locale, units, body, protected_values=protected)
+            before, after = await save_translation_edit(
+                connection, "template", template_id, locale, units, body, protected_values=protected,
+            )
+            if before == after:
+                return success(request, await translation_response(connection, "template", template_id, locale, units))
             action = "translation_edit"
-            changes = {"locale": body.locale, "fields": sorted(body.values)}
+            changes = translation_audit(body.locale, before, after)
         else:
             raise ApiError(422, "SCAN_TRANSLATION_REQUEST", "翻译操作参数无效。")
         await connection.execute("""
@@ -277,6 +298,16 @@ async def get_frozen_template_review_impact(
     return success(request, {"impact": row[0]})
 
 
+@review_router.get("/scan-template-reviews/{review_id}/comparison")
+async def get_frozen_template_review_comparison(
+    request: Request, review_id: UUID, session: ReviewReader, locale: ScanTranslationLocale | None = None,
+):
+    async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        data = await compare_template_review(connection, review_id, locale)
+    return success(request, data)
+
+
 def write_reply(request: Request, template_id: UUID | None, updated: dict, session: StaffSession, status_code: int = 200):
     view = template_view if template_id is not None else legacy_template_view
     return version_response(request, view(updated, session), status_code=status_code)
@@ -289,7 +320,7 @@ async def save_template_reply(
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "brand.draft.edit")
         row = await lock_template(connection, brand_id, template_id, version)
-        await save_template(connection, row, body.layout.model_dump(exclude_none=True), session, request.state.request_id)
+        await save_template(connection, row, body.layout.model_dump(mode="json", exclude_none=True), session, request.state.request_id)
         updated = await named_template(connection, brand_id, row["id"])
         if updated["version"] != row["version"]:
             locale, units = template_source(updated)
@@ -307,14 +338,14 @@ async def submit_template_reply(
         await lock_permissions(connection, session, "brand.draft.edit")
         row = await lock_template(connection, brand_id, template_id, version)
         translations = None
-        if body.operation == "content" and row["draft"] is not None and row["review_status"] != "pending":
+        if body.operation in {"content", "delete"} and row["draft"] is not None and row["review_status"] != "pending":
             locale, units = template_source(row)
             progress = await translation_response(connection, "template", row["id"], locale, units)
-            if any(language["status"] in {"queued", "running"} for language in progress["languages"]):
+            if body.operation == "content" and any(
+                language["status"] in {"queued", "running"} for language in progress["languages"]
+            ):
                 raise ApiError(409, "SCAN_TRANSLATION_RUNNING", "请等当前翻译任务完成后再提交。")
-            translations = {"source_locale": locale, "units": await ready_translations(
-                connection, "template", row["id"], locale, units, **unit_options(locale, units),
-            )}
+            translations = {key: progress[key] for key in ("source_locale", "source_units", "units", "origins", "languages")}
         submitted = await submit_template_review(connection, row, body.operation, body.activate_on_approval,
                                                  session, request.state.request_id, body.impact_digest, translations)
         updated = await named_template(connection, brand_id, row["id"])
@@ -370,15 +401,16 @@ async def apply_template_preview_locale(target: str, values: dict, original: dic
 
 
 async def preview_template(connection, brand_id: UUID, layout: dict, sample_qr_id: UUID | None, session: StaffSession,
-                           *, target: str | None = None, translation: dict | None = None) -> dict:
+                           *, target: str | None = None, translation: PreviewTranslations | None = None) -> dict:
     document = {"product_content": {"order": list(NUMBERED_SECTIONS)}}
     locale, overrides, files = "en", {}, []
+    sample_translation = None
     title_demo = sample_qr_id is None and any(scan_title_has_fields(layout.get(key) or "") for key in ("h1", "title"))
     if sample_qr_id is not None:
         check_pages(session, "page.models", "page.links")
         async with connection.cursor(row_factory=dict_row) as cursor:
             await cursor.execute("""
-                SELECT p.source_data, p.source_locale, m.brand_model, m.factory_model
+                SELECT p.source_data, p.source_locale, p.layout, m.brand_model, m.factory_model
                 FROM public.model_qr_codes q JOIN public.model_qr_pages p ON p.qr_id = q.id
                 JOIN public.product_models m ON m.brand_id = q.brand_id AND m.id = q.model_id
                 WHERE q.brand_id = %s AND q.id = %s AND q.deleted_at IS NULL AND m.deleted_at IS NULL
@@ -388,6 +420,12 @@ async def preview_template(connection, brand_id: UUID, layout: dict, sample_qr_i
             raise resource_not_found()
         document, locale, overrides = sample["source_data"], sample["source_locale"], page_identity(sample)
         files = [item for item in await page_files(connection, brand_id, document) if item["available"]]
+        sample_page = await qr_translation_page(connection, brand_id, sample, sample)
+        sample_source = source_units(sample_page)
+        sample_units, _, _, _ = await matching_units(
+            connection, "qr", sample_qr_id, locale, sample_source, **unit_options(locale, sample_source),
+        )
+        sample_translation = PreviewTranslations(locale, sample_source, sample_units)
     elif title_demo:
         overrides = {
             "model": "DEMO-PB-001", "batch_code": "DEMO-202611-01", "factory_model": "DEMO-FACTORY-001",
@@ -399,38 +437,53 @@ async def preview_template(connection, brand_id: UUID, layout: dict, sample_qr_i
         "attachments": [{"slot_key": item["slot_key"], "role": item.get("role") or "attachment",
                          "display_name": item["display_name"]} for item in files],
     }
-    preview_document = apply_default_sections(document, layout)
+    template_locale = translation.locale if translation is not None else locale
+    if sample_translation is None:
+        locale = template_locale
+    preview_document = initial_scan_document(document, layout, template_locale)
     if not title_demo:
         preview_document = model_document(preview_document)
     localize = None
-    locales = [locale]
-    if translation is not None:
-        locale = translation["source_locale"]
-        translations = translation["units"]
-        locales = [locale, *sorted(translations.keys() - {locale})]
+    language = {"locales": [locale]}
+    if sample_translation is not None:
+        current_template = PreviewTranslations(template_locale, source_units(template_translation_page(layout, template_locale)), {})
+
+        async def localize(approved: dict) -> dict:
+            translated, status = merge_sample_preview(approved, sample_translation, translation, current_template, target)
+            language.update(status)
+            return translated
+    elif translation is not None:
+        original = source_units(template_translation_page(layout, locale))
+        valid = {key for key, value in original.items() if translation.original.get(key) == value}
+        translations = {
+            language: entries for language, entries in translation.units.items()
+            if original.keys() <= (entries.keys() & valid)
+        }
+        language["locales"] = [locale, *sorted(translations.keys() - {locale})]
         if target and (target != locale or locale not in {"en", "zh-CN"}):
             if target not in translations:
                 raise ApiError(409, "SCAN_TRANSLATION_NOT_READY", "此模板尚无完整的目标语言译文。")
-            localize = partial(apply_template_preview_locale, target, translations[target],
-                               source_units(template_translation_page(layout, locale)))
+            localize = partial(apply_template_preview_locale, target, translations[target], original)
     html = await render_scan_preview(connection, brand_id, preview_document, locale, files, overrides,
                                      model_preview=True, layout=page_layout(brand_template_layout(layout)), localize=localize)
-    return {"html": html, "layout_sample": layout_sample, "locales": locales}
+    return {"html": html, "layout_sample": layout_sample, **language}
 
 
 @router.post("/preview")
 async def post_scan_template_preview(request: Request, brand_id: UUID, body: TemplatePreview, session: Staff,
                                      locale: str | None = None):
-    layout = body.layout.model_dump(exclude_none=True)
+    layout = body.layout.model_dump(mode="json", exclude_none=True)
     async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         await read_brand_status(connection, brand_id)
         translation = None
         if body.template_id is not None:
             row = await named_template(connection, brand_id, body.template_id)
             source, units = template_source(row)
-            translation = {"source_locale": source, "units": await ready_translations(
+            translated, _, _, _ = await matching_units(
                 connection, "template", body.template_id, source, units, **unit_options(source, units),
-            )}
+            )
+            translation = PreviewTranslations(source, units, translated)
         result = await preview_template(connection, brand_id, layout, body.sample_qr_id, session,
                                         target=locale, translation=translation)
     return success(request, result)
@@ -442,8 +495,15 @@ async def post_scan_template_revision_preview(
     locale: str | None = None,
 ):
     async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         await read_brand_status(connection, brand_id)
         revision = await scan_template_revision(connection, brand_id, revision_id)
+        translation = None
+        if frozen := revision["translations"]:
+            source = frozen["source_locale"]
+            translation = PreviewTranslations(
+                source, source_units(template_translation_page(revision["layout"], source)), frozen["units"],
+            )
         result = await preview_template(connection, brand_id, revision["layout"], body.sample_qr_id, session,
-                                        target=locale, translation=revision["translations"] or None)
+                                        target=locale, translation=translation)
     return success(request, result)

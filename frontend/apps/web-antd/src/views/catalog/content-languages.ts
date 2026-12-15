@@ -1,3 +1,7 @@
+import type { ModelQrLanguageChange } from '#/api/core/model-qr';
+
+import { $t } from '#/locales';
+
 export const contentLanguageOptions = [
   ['zh-CN', '中文', '简体中文'],
   ['en', 'English', '英语'],
@@ -36,4 +40,10 @@ export function contentLanguageLabel(locale: string) {
 
 export function scanPreviewLanguageOptions(locales: string[]) {
   return locales.map((value) => ({ label: contentLanguageLabel(value), value }));
+}
+export function modelQrComparisonLanguageOptions(changes: ModelQrLanguageChange[]) {
+  return changes.map(({ locale, status }) => ({
+    label: `${contentLanguageLabel(locale)} · ${$t(`model-qr.languageChange.${status}`)}`,
+    value: locale,
+  }));
 }

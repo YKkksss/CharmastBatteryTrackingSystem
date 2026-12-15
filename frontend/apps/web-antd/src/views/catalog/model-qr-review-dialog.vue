@@ -23,7 +23,7 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from './catalog-state';
-import { scanPreviewLanguageOptions } from './content-languages';
+import { modelQrComparisonLanguageOptions } from './content-languages';
 import ModelQrChangeList from './model-qr-change-list.vue';
 import ScanTranslationReviewStatus from './scan-translation-review-status.vue';
 
@@ -51,9 +51,9 @@ const previewLocale = ref<string>();
 const activeReviewTab = ref('changes');
 const previewLanguageOptions = computed(() => {
   const record = review.value;
-  return scanPreviewLanguageOptions(
+  return modelQrComparisonLanguageOptions(
     record?.review_kind === 'content'
-      ? (record.locales ?? record.comparison.locales ?? [])
+      ? record.comparison.language_changes
       : [],
   );
 });
@@ -212,14 +212,13 @@ async function decide(decision: BatchReviewDecision) {
           <ScanTranslationReviewStatus
             :progress="review.comparison.translation_progress"
           />
-          <div v-if="previewLanguageOptions.length > 1">
+          <div v-if="previewLanguageOptions.length">
             <Select
-              v-model:value="previewLocale"
+              :value="previewLocale ?? review.comparison.locale"
               :aria-label="$t('scan-translations.previewLanguage')"
               :options="previewLanguageOptions"
-              :placeholder="$t('scan-translations.previewLanguage')"
-              class="mb-3 w-48"
-              allow-clear
+              class="mb-3 w-64 max-w-full"
+              @update:value="previewLocale = typeof $event === 'string' && $event !== review.comparison.locale ? $event : undefined"
             />
             <Alert
               v-if="localizedPreview.error.value"
@@ -259,7 +258,9 @@ async function decide(decision: BatchReviewDecision) {
                     sandbox="allow-same-origin"
                     class="h-[52vh] w-full rounded border border-border"
                   ></iframe>
-                  <p v-else>{{ $t('scan-template.noRelease') }}</p>
+                  <p v-else>
+                    {{ $t(comparison.current_version === null ? 'scan-template.noRelease' : 'model-qr.languageUnavailable') }}
+                  </p>
                 </section>
                 <section class="min-w-0">
                   <h3>
@@ -268,11 +269,13 @@ async function decide(decision: BatchReviewDecision) {
                     }}
                   </h3>
                   <iframe
+                    v-if="comparison.proposed_html"
                     :srcdoc="comparison.proposed_html"
                     :title="$t('scan-template.reviewRelease')"
                     sandbox="allow-same-origin"
                     class="h-[52vh] w-full rounded border border-border"
                   ></iframe>
+                  <p v-else>{{ $t('model-qr.languageUnavailable') }}</p>
                 </section>
               </div>
             </TabPane>

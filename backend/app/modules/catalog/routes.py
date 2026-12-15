@@ -11,6 +11,8 @@ from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_profiles import (
     BrandProfilePatch, load_profile, lock_profile, profile_editor_view, profile_view, save_profile_revision,
 )
+from app.modules.catalog.brand_domain_routes import router as brand_domain_router
+from app.modules.catalog.brand_seo_routes import router as brand_seo_router
 from app.modules.catalog.brand_settings import router as brand_settings_router
 from app.modules.catalog.brand_support import (
     brand_connection,
@@ -32,7 +34,7 @@ router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_staff)])
 BrandAdmin = Annotated[StaffSession, Depends(require_brand_admin)]
 BrandDraftEditor = Annotated[StaffSession, Depends(require_permission("brand.draft.edit"))]
 BrandSelectors = Depends(require_page(
-    "page.brands", "page.models", "page.batches", "page.reviews", "page.templates", "page.links", "page.files", "page.audit",
+    "page.brands", "page.models", "page.batches", "page.reviews", "page.links", "page.sites", "page.files", "page.audit",
 ))
 BRAND_OPTION_FIELDS = ("id", "code", "internal_name", "status", "public_name", "primary_domain")
 
@@ -168,4 +170,6 @@ async def edit_brand_profile(request: Request, brand_id: UUID, body: BrandProfil
 
 
 router.include_router(brand_settings_router)
+router.include_router(brand_domain_router)
+router.include_router(brand_seo_router)
 router.include_router(scan_template_router)

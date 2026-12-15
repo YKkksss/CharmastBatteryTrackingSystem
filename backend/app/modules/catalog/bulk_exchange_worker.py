@@ -15,6 +15,7 @@ from app.modules.catalog.bulk_exchange_export import export_exchange
 from app.modules.catalog.bulk_exchange_runs import (
     MAX_UPLOAD_BYTES, access_check, error_report, expired, finish_run, store_file, summarize, worker_session,
 )
+from app.modules.catalog.bulk_repository import stale_validation
 
 
 EXPECTED = {"validate": "pending", "apply": "executing", "export": "pending"}
@@ -68,12 +69,19 @@ async def execute_exchange(dsn: str, job_id: UUID, payload: dict, max_bytes: int
                     await report_progress(progress_connection, job_id, phase, processed, count)
 
                 async with connection.transaction():
-                    await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                    if step != "apply":
+                        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                     session = await worker_session(connection, UUID(payload["session_id"]), run["actor_id"])
                     access_check(session, run["dataset"], run["operation"])
                     await lock_permissions(connection, session)
                     await process_exchange(connection, run, step, session, tables, payload["request_id"], progress, max_bytes)
-        except ApiError as error:
+        except (ApiError, psycopg.errors.SerializationFailure, psycopg.errors.DeadlockDetected) as failure:
+            if not isinstance(failure, ApiError):
+                if step != "apply":
+                    raise
+                error = stale_validation()
+            else:
+                error = failure
             async with connection.transaction():
                 rows = None
                 details = error.details or {}

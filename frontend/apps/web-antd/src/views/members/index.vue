@@ -47,6 +47,7 @@ import {
   useTableSearch,
 } from '../catalog/catalog-state';
 import CreateMemberDialog from './create-member-dialog.vue';
+import InviteStaff from './invite-staff.vue';
 import MemberAccountDialog from './member-account-dialog.vue';
 import MemberPermissionsDialog from './member-permissions-dialog.vue';
 
@@ -118,6 +119,7 @@ const roles = computed(() => [
   { label: $t('members.role.editor'), value: 'editor' },
 ]);
 const statuses = computed(() => [
+  { label: $t('members.status.invited'), value: 'invited' },
   { label: $t('members.status.active'), value: 'active' },
   { label: $t('members.status.disabled'), value: 'disabled' },
 ]);
@@ -222,14 +224,16 @@ function assignPermissions() {
           {{ $t('members.description') }}
         </p>
       </div>
-      <Button
+      <div
         v-if="canManage && activeTab === 'members'"
-        type="primary"
-        @click="editor?.open()"
+        class="flex flex-wrap gap-2"
       >
-        <template #icon><Plus aria-hidden="true" class="size-4" /></template>
-        {{ $t('members.create') }}
-      </Button>
+        <InviteStaff />
+        <Button type="primary" @click="editor?.open()">
+          <template #icon><Plus aria-hidden="true" class="size-4" /></template>
+          {{ $t('members.create') }}
+        </Button>
+      </div>
     </div>
 
     <Alert
@@ -329,8 +333,16 @@ function assignPermissions() {
               />
             </template>
             <template #bodyCell="{ column, record }">
+              <div
+                v-if="column.dataIndex === 'username' && record.pending_email"
+              >
+                {{ record.username }}
+                <div class="break-all text-xs text-muted-foreground">
+                  {{ record.pending_email }}
+                </div>
+              </div>
               <Tag
-                v-if="column.key === 'role'"
+                v-else-if="column.key === 'role'"
                 :color="record.role === 'admin' ? 'blue' : undefined"
                 class="m-0"
               >

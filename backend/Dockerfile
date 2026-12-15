@@ -18,3 +18,12 @@ COPY migrations/ ./migrations/
 USER 10001:10001
 EXPOSE 3000
 CMD ["python", "-m", "app.main"]
+
+FROM runtime AS translation-worker
+
+USER root
+COPY requirements-translation-worker.txt .
+RUN python -m pip install --no-cache-dir --disable-pip-version-check -r requirements-translation-worker.txt \
+    && python -c "import ctranslate2, onnxruntime, sentencepiece"
+USER 10001:10001
+CMD ["python", "-m", "app.worker"]

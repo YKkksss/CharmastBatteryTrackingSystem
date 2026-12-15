@@ -3,14 +3,16 @@ import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from ipaddress import ip_address
 from pathlib import Path
+from typing import Literal, get_args
 from urllib.parse import quote, unquote, urlsplit
 
 from dotenv import dotenv_values
 from psycopg import ProgrammingError
 from psycopg.conninfo import conninfo_to_dict
 
-from app.modules.catalog.identity import BRAND_CODE_PATTERN
+from app.modules.catalog.identity import BRAND_CODE_PATTERN, canonical_public_host, production_host
 
 
 class ConfigurationError(ValueError):
@@ -22,6 +24,12 @@ DEFAULT_PUBLICATION_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes
 DEFAULT_MAX_FILE_BYTES = 100 * 1024**2
 DEFAULT_FILE_CAPACITY_BYTES = 100 * 1024**3
 DEFAULT_MAX_ATTACHMENT_BYTES = 1024**3
+DomainVerificationTargets = dict[str, dict[str, tuple[str, ...]]]
+ManagementRequestType = Literal[
+    "brand_create", "brand_update", "brand_delete",
+    "domain_change", "security_change", "member_change", "formal_delete",
+]
+MANAGEMENT_REQUEST_TYPES = frozenset(get_args(ManagementRequestType))
 MAX_COS_UPLOAD_BYTES = 5 * 1024**3
 PUBLICATION_LOCALES = frozenset(
     ("bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "ga", "hr", "hu",
@@ -64,6 +72,13 @@ class FileMonitorSettings:
 
 
 @dataclass(frozen=True)
+class VisitCollectionSettings:
+    spool: Path
+    hash_key: bytes = field(repr=False)
+    country_csv: Path | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     database_url: str = field(repr=False)
     direct_url: str = field(repr=False)
@@ -79,12 +94,18 @@ class Settings:
     file_trash_retention_days: int = 30
     file_monitor: FileMonitorSettings = field(default_factory=FileMonitorSettings)
     cos: CosSettings | None = None
+    ses_sender: str | None = None
+    mail_system_name: str = "超麦电池追踪系统"
+    email_login: bool = False
     aliyun_mt: AliyunMTSettings = field(default_factory=AliyunMTSettings)
     emergency_publication_languages: dict[str, tuple[str, ...]] = field(default_factory=dict)
     publication_root: Path = DEFAULT_PUBLICATION_ROOT
     publication_verify_port: int = 443
     publication_verify_ca_file: Path | None = None
     publication_review_required: bool = True
+    domain_verification_targets: DomainVerificationTargets = field(default_factory=dict)
+    visit_collection: VisitCollectionSettings | None = None
+    management_request_types: frozenset[str] = MANAGEMENT_REQUEST_TYPES
 
 
 def database_address(value: str, key: str) -> str:
@@ -181,6 +202,37 @@ def read_publication_languages(value: str) -> dict[str, tuple[str, ...]]:
         ) from None
 
 
+def read_domain_verification_targets(value: str) -> DomainVerificationTargets:
+    targets: DomainVerificationTargets = {}
+    registered = set()
+    try:
+        values = json.loads(value or "{}")
+        if not isinstance(values, dict):
+            raise ValueError
+        for brand, hosts in values.items():
+            if len(brand) > 64 or not BRAND_CODE_PATTERN.fullmatch(brand) or not isinstance(hosts, dict):
+                raise ValueError
+            targets[brand] = {}
+            for host, addresses in hosts.items():
+                if (canonical_public_host(host) != host or not production_host(host) or host in registered
+                        or not isinstance(addresses, list) or not 1 <= len(addresses) <= 4):
+                    raise ValueError
+                parsed = [ip_address(address) for address in addresses if isinstance(address, str)]
+                if (len(set(parsed)) != len(addresses) or any(
+                    not address.is_global or address.is_multicast or address.is_reserved
+                    or getattr(address, "scope_id", None) or getattr(address, "ipv4_mapped", None)
+                    for address in parsed
+                )):
+                    raise ValueError
+                targets[brand][host] = tuple(str(address) for address in parsed)
+                registered.add(host)
+        return targets
+    except ValueError:
+        raise ConfigurationError(
+            "PBDMPS_DOMAIN_VERIFICATION_TARGETS 须按品牌代码登记唯一域名和 1 至 4 个公开服务 IP。",
+        ) from None
+
+
 def read_cos_settings(env: Mapping[str, str]) -> CosSettings | None:
     bucket = env.get("PBDMPS_COS_BUCKET", "").strip()
     region = env.get("PBDMPS_COS_REGION", "").strip()
@@ -241,6 +293,29 @@ def read_aliyun_mt_settings(env: Mapping[str, str]) -> AliyunMTSettings:
                             croatian_source_model_dir=Path(croatian_source_model) if croatian_source_model else None)
 
 
+def read_visit_collection_settings(env: Mapping[str, str]) -> VisitCollectionSettings | None:
+    spool = env.get("PBDMPS_VISIT_SPOOL", "").strip()
+    if not spool:
+        return None
+    key = env.get("PBDMPS_VISIT_HASH_KEY", "").strip()
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", key):
+        raise ConfigurationError("PBDMPS_VISIT_HASH_KEY 需要 64 位十六进制随机密钥。")
+    country_csv = env.get("PBDMPS_VISIT_COUNTRY_CSV", "").strip()
+    return VisitCollectionSettings(Path(spool), bytes.fromhex(key), Path(country_csv) if country_csv else None)
+
+
+def read_management_request_types(value: str) -> frozenset[str]:
+    value = value.strip()
+    if not value:
+        return MANAGEMENT_REQUEST_TYPES
+    if value == "none":
+        return frozenset()
+    types = frozenset(item.strip() for item in value.split(","))
+    if not types <= MANAGEMENT_REQUEST_TYPES:
+        raise ConfigurationError("PBDMPS_MANAGEMENT_REQUEST_TYPES 包含未知申请类型。")
+    return types
+
+
 def read_settings(env: Mapping[str, str]) -> Settings:
     port_text = env.get("PORT", "3000")
     if not re.fullmatch(r"[0-9]{1,5}", port_text) or not 1 <= int(port_text) <= 65535:
@@ -265,6 +340,20 @@ def read_settings(env: Mapping[str, str]) -> Settings:
     if max_file_bytes > file_capacity_bytes:
         raise ConfigurationError("单文件额度不能超过文件库总额度。")
     cos = read_cos_settings(env)
+    sender = env.get("PBDMPS_SES_FROM", "").strip() or None
+    email_login = env.get("PBDMPS_EMAIL_LOGIN", "0").strip().lower()
+    if email_login not in {"0", "1", "false", "true"}:
+        raise ConfigurationError("PBDMPS_EMAIL_LOGIN 只接受 0、1、false 或 true。")
+    if email_login in {"1", "true"}:
+        if not sender or not (cos or local_auth in {"1", "true"}):
+            raise ConfigurationError("邮箱登录需要设置 PBDMPS_SES_FROM 和腾讯云 COS 凭据。")
+    if sender:
+        from email_validator import EmailNotValidError, validate_email
+
+        try:
+            sender = validate_email(sender, check_deliverability=False, allow_smtputf8=False).normalized
+        except EmailNotValidError:
+            raise ConfigurationError("PBDMPS_SES_FROM 需要填写有效的发件邮箱。") from None
     if cos and max_file_bytes > MAX_COS_UPLOAD_BYTES:
         raise ConfigurationError("COS 单次上传的单文件额度最多为 5 GiB。")
     retention_days = env.get("PBDMPS_FILE_TRASH_RETENTION_DAYS", "30").strip()
@@ -285,6 +374,8 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         file_trash_retention_days=int(retention_days),
         file_monitor=read_file_monitor_settings(env),
         cos=cos,
+        ses_sender=sender,
+        email_login=email_login in {"1", "true"},
         aliyun_mt=read_aliyun_mt_settings(env),
         emergency_publication_languages=read_publication_languages(
             env.get("PBDMPS_EMERGENCY_PUBLICATION_LANGUAGES", ""),
@@ -294,6 +385,9 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         publication_verify_port=int(verify_port),
         publication_verify_ca_file=Path(verify_ca).resolve() if verify_ca else None,
         publication_review_required=review_required in {"1", "true"},
+        domain_verification_targets=read_domain_verification_targets(env.get("PBDMPS_DOMAIN_VERIFICATION_TARGETS", "")),
+        visit_collection=read_visit_collection_settings(env),
+        management_request_types=read_management_request_types(env.get("PBDMPS_MANAGEMENT_REQUEST_TYPES", "")),
     )
 
 

@@ -31,3 +31,14 @@ export function moveLayoutItem(
   result[to] = current.key;
   return result;
 }
+
+export function changeHiddenItems(
+  items: string[] | undefined,
+  key: string,
+  visible: boolean,
+) {
+  const hidden = new Set(items);
+  if (visible) hidden.delete(key);
+  else hidden.add(key);
+  return [...hidden];
+}

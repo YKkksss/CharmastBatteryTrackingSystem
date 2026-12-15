@@ -165,9 +165,14 @@ def publication_audit(connection, job_id: UUID, action: str, outcome: str, chang
         INSERT INTO public.audit_events
             (actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome, changes, correlation_id)
         SELECT 'worker', '发布任务进程', c.brand_id, 'production_batches', c.batch_id::text, %s, %s,
-            jsonb_build_object('confirmation_id', c.id, 'confirmed_by', c.confirmed_by,
-                               'draft_version', c.draft_version) || %s, c.publication_job_id
-        FROM public.emergency_publication_confirmations c WHERE c.publication_job_id = %s
+            jsonb_strip_nulls(jsonb_build_object(
+                'confirmation_id', c.id, 'job_id', c.publication_job_id, 'requested_by', c.confirmed_by,
+                'draft_version', c.draft_version, 'review_id', r.id, 'submitted_by', r.submitted_by,
+                'rollback_source_id', c.rollback_source_id
+            )) || %s, c.publication_job_id
+        FROM public.emergency_publication_confirmations c
+        LEFT JOIN public.batch_reviews r ON r.brand_id = c.brand_id AND r.batch_id = c.batch_id AND r.confirmation_id = c.id
+        WHERE c.publication_job_id = %s
     """, (action, outcome, Jsonb(changes), job_id))
 
 

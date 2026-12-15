@@ -449,6 +449,7 @@ function assetUploaded() {
 }
 
 defineExpose({
+  savedWebsite: computed(() => draft.value?.official_website_url),
   canEdit,
   canSave,
   focusForm,

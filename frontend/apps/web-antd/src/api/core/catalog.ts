@@ -277,7 +277,6 @@ export const catalogApi = {
     data: ModelWrite & {
       color_names?: string[];
       model_key?: string;
-      product_template_id?: string;
     },
     key: string,
   ) {

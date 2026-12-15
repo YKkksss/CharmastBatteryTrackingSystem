@@ -8,11 +8,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.modules.catalog.entry_content import BASIC_FIELDS
-from app.modules.catalog.product_content import CAPACITY, file_section, project_content
+from app.modules.catalog.product_content import CAPACITY, LABEL_SYMBOLS, file_section, project_content
 from app.modules.catalog.scan_title import render_scan_title
 
 
 PAGE_CSS = Path(__file__).with_name("publication_page.css").read_text(encoding="utf-8")
+LABEL_IMAGES = {
+    key: "data:image/png;base64," + b64encode(
+        (Path(__file__).with_name("label_symbols") / f"{name}.png").read_bytes()
+    ).decode("ascii")
+    for key, name in LABEL_SYMBOLS.items()
+}
 PAGE_LAYOUT_CSS = Path(__file__).with_name("publication_page_layout.css").read_text(encoding="utf-8")
 LAYOUT_VARIANTS = ("single_column", "wide")
 PAGE_COLORS = {
@@ -39,6 +45,17 @@ ENGLISH_LANGUAGE_NAMES = {
     "zh-CN": "Simplified Chinese",
 }
 LANGUAGE_SCRIPT = """const choices = [...document.querySelectorAll('#languages li')];
+const context = new URLSearchParams(location.search);
+for (const choice of choices) {
+  const link = choice.querySelector('a');
+  const target = new URL(link.href);
+  const qr = target.searchParams.get('qr');
+  target.search = context.toString();
+  target.searchParams.delete('fallback');
+  target.searchParams.set('lang', choice.dataset.locale);
+  if (qr) target.searchParams.set('qr', qr);
+  link.href = target.href;
+}
 const filter = document.querySelector('#language-filter');
 const empty = document.querySelector('#language-empty');
 filter.addEventListener('input', () => {
@@ -46,12 +63,31 @@ filter.addEventListener('input', () => {
   choices.forEach(choice => { choice.hidden = !choice.textContent.toLowerCase().includes(query); });
   empty.hidden = choices.some(choice => !choice.hidden);
 });
-const fallback = new URLSearchParams(location.search).get('fallback');
+const fallback = context.get('fallback');
 const unavailable = choices.find(choice => choice.dataset.locale === fallback);
 const notice = document.querySelector('#language-fallback');
 if (unavailable && fallback !== document.documentElement.lang) {
   notice.querySelector('strong').textContent = unavailable.querySelector('.language-name').textContent;
   notice.hidden = false;
+}
+const header = document.querySelector('.page-header');
+const menu = header.querySelector('details');
+if (menu) {
+  document.addEventListener('click', event => {
+    if (!menu.contains(event.target) || event.target.closest('a')) menu.open = false;
+  });
+  document.addEventListener('keydown', event => {
+    if (menu.open && event.key === 'Escape') {
+      menu.open = false;
+      menu.querySelector('summary').focus();
+    }
+  });
+  if ('ResizeObserver' in window) {
+    new ResizeObserver(() => {
+      document.body.style.setProperty('--header-height', header.offsetHeight + 'px');
+      if (!menu.offsetWidth) menu.open = false;
+    }).observe(header);
+  }
 }"""
 LANGUAGE_CSP = b64encode(sha256(LANGUAGE_SCRIPT.encode()).digest()).decode()
 AUTO_LANGUAGE_SCRIPT = """const target = new URL(location.href);
@@ -235,10 +271,31 @@ def field_row(row: dict, assets: dict[str, str]) -> InfoRow:
     )
 
 
+def combine_documents(sections: tuple[Section, ...], locale: str) -> tuple[Section, ...]:
+    parts = {section.anchor: section for section in sections if section.anchor in {"declaration", "documents"}}
+    if not parts:
+        return sections
+    defaults = {"符合性声明", "声明与文件", "相关测试报告", "Declaration of conformity",
+                "Declarations and documents", "Related test reports"}
+    ordered = [parts[key] for key in ("declaration", "documents") if key in parts]
+    title = next((part.title for part in ordered if part.title not in defaults),
+                 "相关合规文件" if locale == "zh-CN" else "Related compliance documents")
+    combined = Section("documents", title, tuple(row for part in ordered for row in part.rows),
+                       groups=tuple(group for part in ordered for group in part.groups))
+    result = []
+    for section in sections:
+        if section.anchor in parts:
+            if not combined:
+                continue
+            section, combined = combined, None
+        result.append(replace(section, number=f"{len(result) + 1:02d}"))
+    return tuple(result)
+
+
 def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> tuple[Section, ...]:
     if (content := approved.get("page_content")) is not None:
         draft = approved.get("draft_preview", False)
-        return tuple(section for section in (
+        sections = tuple(section for section in (
             Section(
                 "documents" if item["key"] == "reports" else item["key"], item["title"],
                 tuple(field_row(row, assets)
@@ -250,6 +307,7 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
                 item["number"], tuple(item.get("groups", ())),
             ) for item in content["sections"] if item["title"]
         ) if draft or section.rows or section.groups)
+        return combine_documents(sections, approved["locale"])
     names = (approved.get("ui_labels") or {}).get("field_labels") or (
         FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
     )
@@ -299,6 +357,9 @@ def render_rows(rows: list[InfoRow], labels: PageLabels) -> str:
 
 def render_row(row: InfoRow, labels: PageLabels) -> str:
     value = escape(row.value)
+    if row.key in LABEL_IMAGES and row.kind in {"text", "textarea"}:
+        return (f'<div class="field-row label-symbol"><dt><img src="{LABEL_IMAGES[row.key]}" alt="" '
+                f'width="48" height="42">{escape(row.label)}</dt><dd class="field-value">{value or "—"}</dd></div>')
     if row.image_url:
         value = published_image(row.image_url, row.label, "inline-field-image")
     elif row.kind == "list" and (items := (row.structured or {}).get("items")):
@@ -455,12 +516,14 @@ def render_section(section: Section, labels: PageLabels, ui_labels: dict, *, sho
         attachments = [row for row in attachments if row.role != "product_image"]
     fields.append(render_rows(rows, labels))
     if section.anchor == "documents":
+        fields.append(render_attachments([row for row in attachments if row.role == "declaration"], labels))
+        attachments = [row for row in attachments if row.role != "declaration"]
         links = [group for group in section.groups if group.get("key") == "links"]
         fields.append(render_reports(attachments, links, labels, ui_labels["other_reports"],
                                      show_empty_fields=show_empty_fields))
     else:
         fields.extend(render_group(group, labels, show_empty_fields=show_empty_fields, assets=assets)
-                      for group in section.groups)
+                      for group in section.groups if section.anchor != "safety" or group["rows"] or not rows)
         fields.append(render_attachments(attachments, labels))
     content = "".join(fields) or '<div class="empty-value">—</div>'
     return (f'<section class="panel" id="{escape(section.anchor)}"><h2>{number}<span>{escape(section.title)}</span></h2>'
@@ -600,6 +663,10 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     labels = PageLabels(**{key: ui_labels[key] for key in PageLabels.__dataclass_fields__})
     draft = approved.get("draft_preview", False)
     sections = sections_for(approved, assets, labels)
+    if approved.get("page_content"):
+        documents_title = next((s.title for s in sections if s.anchor == "documents"), None)
+        if documents_title:
+            labels = replace(labels, view_documents=documents_title)
     brand = escape(identity["brand_name"])
     brand_code = approved.get("brand_code") or BRAND_HOSTS.get(host) or identity["brand_name"].lower()
     brand_code = brand_code if brand_code in BRAND_HOSTS.values() else "default"
@@ -659,15 +726,25 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     )
     nav = toc_links(sections, fragment_base)
     contents = ""
+    mobile_nav = ""
     if nav:
         rail_shortcut = f'<div class="contents-shortcut">{documents}</div>' if documents else ""
         contents_label = escape(labels.contents)
-        contents = f"""<nav class="contents" aria-label="{contents_label}"><p>{contents_label}</p><ul>{nav}</ul>{rail_shortcut}</nav>
-<div class="mobile-nav"><details><summary>{contents_label}<span aria-hidden="true">⌄</span></summary>
-<nav aria-label="{contents_label}"><ul>{nav}</ul></nav></details>{documents}</div>"""
+        contents = f'<nav class="contents" aria-label="{contents_label}"><p>{contents_label}</p><ul>{nav}</ul>{rail_shortcut}</nav>'
+        menu = f'<nav aria-label="{contents_label}"><ul>{nav}</ul></nav>'
+        toggle = f'{contents_label}<span aria-hidden="true">⌄</span>'
+        if draft or model_preview:
+            controls = f"""<div class="preview-menu">
+<span id="preview-menu"></span><span id="menu-bar"></span>
+<a class="menu-open" href="{fragment_base}#preview-menu">{toggle}</a>
+<a class="menu-close" href="{fragment_base}#menu-bar">{escape(labels.close)}<span aria-hidden="true">×</span></a>
+{menu}</div>"""
+        else:
+            controls = f'<details><summary>{toggle}</summary>{menu}</details>'
+        mobile_nav = f'<div class="wrap mobile-nav">{controls}{documents}</div>'
     content = "".join(render_section(
         section, labels, ui_labels, show_empty_fields=model_preview, assets=assets,
-        field_order=field_order.get("reports" if section.anchor == "documents" else section.anchor),
+        field_order=None if section.anchor == "documents" else field_order.get(section.anchor),
     ) for section in sections)
     regulation = (summary_fields["regulation"] or "—") if summary_visible and "regulation" in summary_fields else (
         labels.heading if product and not page_content else ""
@@ -730,7 +807,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <a class="skip" href="{fragment_base}#content">{escape(labels.skip)}</a>
 <header class="page-header"><div class="wrap header-content"><div class="brand">{mark}</div>
 <div class="header-tools">{website_link}{language_control(locale, labels, static_language, approved.get("qr_token") or "")}</div>
-</div></header>
+</div>{mobile_nav}</header>
 {language_notice}
 <main id="content">
 <div class="hero-shell"><div class="wrap hero"><div class="hero-main">{introduction}{summary}</div>{hero_aside}</div></div>

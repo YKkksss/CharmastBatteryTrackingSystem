@@ -32,6 +32,7 @@ import { scanTemplateReviewApi } from '#/api/core/scan-template-reviews';
 import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
+import ManagementList from '../management-requests/index.vue';
 import BatchReviewStatusTag from './batch-review-status.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import {
@@ -49,7 +50,27 @@ const route = useRoute();
 const router = useRouter();
 const user = useUserStore();
 const administrator = computed(() => user.userInfo?.roles?.includes('admin'));
+const section = computed(() => route.query.section === 'mine' ? 'mine' : route.query.section === 'management' ? 'management' : 'business');
+const personal = computed(() => section.value === 'mine');
+const management = computed(() => section.value === 'management' || (personal.value && route.query.source !== 'business'));
+function changeSection(key: string | number) {
+  void router.push({ name: 'BatchReviews', query: { section: String(key) } });
+}
 const statuses = ['pending', 'approved', 'returned', 'allRecords'] as const;
+const statusOptions = computed(() =>
+  statuses.map((value) => ({ label: $t(`reviews.${value}`), value })),
+);
+const kindOptions = computed(() => {
+  const options = [
+    { label: $t('reviews.batchTab'), value: 'batch' },
+    { label: $t('reviews.modelQrTab'), value: 'modelQr' },
+    { label: $t('reviews.templateTab'), value: 'template' },
+  ];
+  if (personal.value) {
+    options.unshift({ label: $t('management-requests.title'), value: 'management' });
+  }
+  return options;
+});
 type Tab = (typeof statuses)[number];
 const tab = computed<Tab>(() => {
   const value = paramText(route.query.status) as Tab;
@@ -104,12 +125,12 @@ watch(
 );
 
 const query = computed<BatchReviewQuery | undefined>(() =>
-  route.name !== 'BatchReviews' ||
+  management.value || route.name !== 'BatchReviews' ||
   (route.params.brandKey && brands.loading.value)
     ? undefined
     : {
         brand_id: currentBrand.value || undefined,
-        mine: route.query.mine === '1' || undefined,
+        mine: personal.value || route.query.mine === '1' || undefined,
         page: page.value,
         page_size: size.value,
         q: paramText(route.query.q) || undefined,
@@ -143,11 +164,16 @@ const searchPlaceholder = computed(
     })[kind.value],
 );
 
-function changeKind(nextKind: number | string) {
+function changeKind(nextKind: string) {
+  if (nextKind === 'management') {
+    changeSection('mine');
+    return;
+  }
   void router.push({
     name: 'BatchReviews',
     query: {
       ...route.query,
+      source: personal.value ? 'business' : undefined,
       brand_id: currentBrand.value,
       kind: nextKind === 'batch' ? undefined : nextKind,
       page: undefined,
@@ -160,6 +186,8 @@ function navigate(nextTab = tab.value, nextPage = 1, nextSize = size.value) {
   void router.push({
     name: 'BatchReviews',
     query: {
+      section: section.value,
+      source: route.query.source,
       brand_id: brand.value,
       kind: kind.value === 'batch' ? undefined : kind.value,
       mine: mine.value ? '1' : undefined,
@@ -175,7 +203,7 @@ function reset() {
   brand.value = undefined;
   keyword.value = '';
   mine.value = false;
-  navigate();
+  navigate('pending');
 }
 </script>
 
@@ -188,13 +216,30 @@ function reset() {
           {{ $t('reviews.subtitle') }}
         </p>
       </div>
-      <Button :loading="visibleList.loading.value" @click="visibleList.reload">
+      <Button v-if="!management" :loading="visibleList.loading.value" @click="visibleList.reload">
         <template #icon>
           <RotateCw aria-hidden="true" class="size-4" />
         </template>
         {{ $t('catalog.reload') }}
       </Button>
     </header>
+    <Tabs :active-key="section" @change="changeSection">
+      <TabPane key="business" :tab="$t('management-requests.business')" />
+      <TabPane key="management" :tab="$t('management-requests.management')" />
+      <TabPane key="mine" :tab="$t('management-requests.mine')" />
+    </Tabs>
+    <ManagementList v-if="management" :key="section" :mine="personal">
+      <template v-if="personal" #source>
+        <Select
+          class="w-48"
+          value="management"
+          :aria-label="$t('reviews.reviewType')"
+          :options="kindOptions"
+          @change="(value) => changeKind(String(value))"
+        />
+      </template>
+    </ManagementList>
+    <template v-else>
     <Alert
       v-if="visibleList.error.value || brands.error.value"
       class="mb-3"
@@ -203,30 +248,28 @@ function reset() {
       type="error"
     />
     <div class="overflow-hidden rounded-lg border border-border bg-card">
-      <Tabs :active-key="kind" class="review-status-tabs" @change="changeKind">
-        <TabPane key="batch" :tab="$t('reviews.batchTab')" />
-        <TabPane key="modelQr" :tab="$t('reviews.modelQrTab')" />
-        <TabPane key="template" :tab="$t('reviews.templateTab')" />
-      </Tabs>
-      <Tabs
-        :active-key="tab"
-        class="review-status-tabs"
-        @change="(value) => navigate(value as Tab)"
-      >
-        <TabPane
-          v-for="status in statuses"
-          :key="status"
-          :tab="$t(`reviews.${status}`)"
-        />
-      </Tabs>
       <form
-        class="flex flex-wrap items-center gap-2 px-4 pb-4"
+        class="review-filters flex flex-wrap items-center gap-3 border-b border-border p-4"
         @submit.prevent="navigate()"
       >
         <Select
+          class="w-44"
+          :value="kind"
+          :aria-label="$t('reviews.reviewType')"
+          :options="kindOptions"
+          @change="(value) => changeKind(String(value))"
+        />
+        <Select
+          class="w-32"
+          :value="tab"
+          :aria-label="$t('reviews.reviewStatus')"
+          :options="statusOptions"
+          @change="(value) => navigate(value as Tab)"
+        />
+        <Select
           v-model:value="brand"
           allow-clear
-          class="w-40"
+          class="w-36"
           :aria-label="$t('catalog.brand')"
           :loading="brands.loading.value"
           :options="brandOptions"
@@ -235,7 +278,7 @@ function reset() {
         <Input
           v-model:value="keyword"
           allow-clear
-          class="w-full sm:w-64"
+          class="review-search"
           :maxlength="120"
           :placeholder="$t(searchPlaceholder)"
         >
@@ -243,19 +286,23 @@ function reset() {
             <Search aria-hidden="true" class="size-4" />
           </template>
         </Input>
-        <Checkbox v-model:checked="mine">{{ $t('reviews.mine') }}</Checkbox>
-        <Button html-type="submit">
-          <template #icon>
-            <Search aria-hidden="true" class="size-4" />
-          </template>
-          {{ $t('catalog.filter') }}
-        </Button>
-        <Button @click="reset">
-          <template #icon>
-            <Eraser aria-hidden="true" class="size-4" />
-          </template>
-          {{ $t('qr.reset') }}
-        </Button>
+        <div class="flex flex-wrap items-center gap-3">
+          <Checkbox v-if="!personal" v-model:checked="mine">
+            {{ $t('reviews.mine') }}
+          </Checkbox>
+          <Button html-type="submit">
+            <template #icon>
+              <Search aria-hidden="true" class="size-4" />
+            </template>
+            {{ $t('catalog.filter') }}
+          </Button>
+          <Button @click="reset">
+            <template #icon>
+              <Eraser aria-hidden="true" class="size-4" />
+            </template>
+            {{ $t('qr.reset') }}
+          </Button>
+        </div>
       </form>
       <Table
         v-if="templateReviews"
@@ -422,11 +469,24 @@ function reset() {
       @close="selectedModelQrReview = undefined"
       @updated="qrReviews.reload"
     />
+    </template>
   </StaffPage>
 </template>
 
 <style scoped>
-.review-status-tabs :deep(.ant-tabs-nav) {
-  padding-inline: 1rem;
+.review-search {
+  flex: 1 1 14rem;
+  min-width: min(100%, 14rem);
+}
+
+@media (max-width: 640px) {
+  .review-filters > .ant-select {
+    flex: 1 1 100%;
+  }
+
+  .review-filters > .ant-select:nth-child(-n + 2) {
+    flex-basis: calc(50% - 0.375rem);
+    min-width: 0;
+  }
 }
 </style>

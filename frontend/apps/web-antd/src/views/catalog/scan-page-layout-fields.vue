@@ -1,11 +1,12 @@
 <script lang="ts" setup>
+import type { ScanPageLayoutSection } from './scan-page-layout-options';
+
 import type {
   ScanPageColorKey,
   ScanPageLayout,
   ScanPageVariant,
+  ScanSectionDefaults,
 } from '#/api/core/brand-page-template';
-
-import type { ScanPageLayoutSection } from './scan-page-layout-options';
 
 import { computed, ref } from 'vue';
 
@@ -14,24 +15,58 @@ import { Checkbox, Form, FormItem, Input, Select } from 'ant-design-vue';
 import { scanPageColorKeys } from '#/api/core/brand-page-template';
 import { $t } from '#/locales';
 
+import ScanDefaultFields from './scan-default-fields.vue';
+import {
+  complianceKeys,
+  complianceTitle,
+  expandHidden,
+  expandSections,
+  groupedHidden,
+  groupedSectionKeys,
+} from './compliance-section';
+import ScanEditorSwitch from './scan-editor-switch.vue';
 import ScanLayoutItemList from './scan-layout-item-list.vue';
 import ScanPageTitleFields from './scan-page-title-fields.vue';
 
 const props = defineProps<{
   disabled?: boolean;
   hideTitles?: boolean;
+  includeEmptySections?: boolean;
   sections?: ScanPageLayoutSection[];
   useBrandWebsite?: boolean;
 }>();
 
 const value = defineModel<ScanPageLayout>({ required: true });
-const fieldSection = ref<string>();
+const fieldSection = defineModel<string>('section');
+const panel = ref<'content' | 'layout'>('content');
 const summarySection = computed(() =>
   props.sections?.find(({ key }) => key === 'summary'),
 );
-const numberedSections = computed(
-  () => props.sections?.filter(({ key }) => key !== 'summary') ?? [],
+const members = computed(() =>
+  props.useBrandWebsite || props.includeEmptySections
+    ? complianceKeys.filter((id) => props.sections?.some(({ key }) => key === id))
+    : [],
 );
+const sections = computed(() => {
+  const items = props.sections ?? [];
+  if (!members.value.length) return items;
+  const primary = members.value[0]!;
+  const entry = items.find(({ key }) => key === primary)!;
+  const title = complianceTitle(
+    props.useBrandWebsite ? value.value.content_defaults?.[primary]?.title : entry.label,
+    $t('content-editor.compliance'),
+  );
+  return groupedSectionKeys(items.map(({ key }) => key)).map((key) =>
+    key === primary
+      ? { ...entry, label: title, originalLabel: title, number: '11' }
+      : items.find((item) => item.key === key)!,
+  );
+});
+const numberedSections = computed(() => sections.value.filter(({ key }) => key !== 'summary'));
+const sectionOrder = computed(() => members.value.length === 2
+  ? groupedSectionKeys(value.value.section_order ?? [])
+  : value.value.section_order);
+const hiddenSections = computed(() => groupedHidden(value.value.hidden_sections, members.value));
 const colorPattern = /^#[0-9a-f]{6}$/i;
 const variants = computed(() =>
   ['brand_default', 'single_column', 'wide'].map((variant) => ({
@@ -40,8 +75,9 @@ const variants = computed(() =>
   })),
 );
 const fieldSections = computed(() =>
-  (props.sections ?? []).filter(
-    ({ fields, groups, attachments, images }) =>
+  sections.value.filter(
+    ({ fields, groups, attachments, images, number }) =>
+      ((props.useBrandWebsite || props.includeEmptySections) && number) ||
       fields.length ||
       attachments.length ||
       images?.length ||
@@ -49,13 +85,51 @@ const fieldSections = computed(() =>
   ),
 );
 const fieldSectionOptions = computed(() =>
-  fieldSections.value.map(({ key, label }) => ({ label, value: key })),
+  fieldSections.value.map(({ key, label, number, originalLabel }) => {
+    const title = members.value.includes(key) ? label :
+      value.value.content_defaults?.[key]?.title.trim() || originalLabel;
+    return {
+      label: props.useBrandWebsite && number ? `${number} · ${title}` : label,
+      value: key,
+    };
+  }),
 );
 const selectedSection = computed(
   () =>
-    fieldSections.value.find(({ key }) => key === fieldSection.value) ??
+    fieldSections.value.find(
+      ({ key }) =>
+        key === (fieldSection.value ?? (props.useBrandWebsite ? 'basic' : undefined)),
+    ) ??
     fieldSections.value[0],
 );
+const hasDefaults = computed(() =>
+  Boolean(props.useBrandWebsite && selectedSection.value?.number),
+);
+const collapseOriginalFields = computed(
+  () =>
+    hasDefaults.value &&
+    [
+      'composition',
+      'declaration',
+      'extinguishing',
+      'safety',
+      'specifications',
+      'substances',
+      'waste',
+    ].includes(selectedSection.value?.key ?? ''),
+);
+const selectedParts = computed(() => {
+  const selected = selectedSection.value;
+  if (!selected) return [];
+  if (!members.value.includes(selected.key)) return [selected];
+  return members.value.map((id) => props.sections!.find(({ key }) => key === id)!);
+});
+function originalFields(section: ScanPageLayoutSection) {
+  const defaults = value.value.content_defaults?.[section.key];
+  if (!hasDefaults.value || !defaults) return section.fields;
+  const ids = new Set(defaults.items.map(({ id }) => id));
+  return section.fields.filter(({ key }) => !ids.has(key));
+}
 const homeOptions = computed(() =>
   ['inherit', 'show', 'hide'].map((mode) => ({
     label: $t(`scan-template.home.${mode}`),
@@ -66,6 +140,16 @@ const homeOptions = computed(() =>
 function setVariant(variant: unknown) {
   if (!variants.value.some(({ value }) => value === variant)) return;
   value.value = { ...value.value, variant: variant as ScanPageVariant };
+}
+
+function setDefaults(key: string, section: ScanSectionDefaults) {
+  const defaults = { ...value.value.content_defaults, [key]: section };
+  if (key === 'declaration' && defaults.reports && section.title !== value.value.content_defaults?.declaration?.title)
+    defaults.reports = { ...defaults.reports, title: section.title };
+  value.value = {
+    ...value.value,
+    content_defaults: defaults,
+  };
 }
 
 function setHomeUrl(text: string) {
@@ -121,7 +205,17 @@ function setSummaryVisible(visible: boolean) {
 </script>
 
 <template>
-  <Form layout="vertical" :disabled="disabled">
+  <div v-if="useBrandWebsite" class="mb-4">
+    <ScanEditorSwitch
+      v-model="panel"
+      :label="$t('scan-template.brandDefaultLayout')"
+    />
+  </div>
+  <Form
+    v-show="!useBrandWebsite || panel === 'layout'"
+    layout="vertical"
+    :disabled="disabled"
+  >
     <FormItem :label="$t('scan-template.variant')">
       <Select
         :value="value.variant ?? 'brand_default'"
@@ -210,42 +304,70 @@ function setSummaryVisible(visible: boolean) {
       v-if="numberedSections.length"
       :label="$t('scan-template.sections')"
       :items="numberedSections"
-      :order="value.section_order"
-      :hidden="value.hidden_sections"
+      :order="sectionOrder"
+      :hidden="hiddenSections"
       :disabled="disabled"
-      @update:order="value = { ...value, section_order: $event }"
-      @update:hidden="value = { ...value, hidden_sections: $event }"
+      @update:order="value = { ...value, section_order: expandSections($event, members) }"
+      @update:hidden="value = { ...value, hidden_sections: expandHidden($event, value.hidden_sections, members) }"
     />
-    <div v-if="selectedSection">
-      <FormItem :label="$t('scan-template.sectionContents')">
-        <Select
-          :value="selectedSection.key"
-          :options="fieldSectionOptions"
-          :disabled="false"
-          @update:value="fieldSection = String($event)"
-        />
-      </FormItem>
-      <p v-if="useBrandWebsite" class="mb-3 text-xs text-muted-foreground">
-        {{ $t('scan-template.sampleItemsHint') }}
-      </p>
-      <p v-if="useBrandWebsite" class="mb-3 text-xs text-muted-foreground">
-        {{ $t('scan-template.visibilityHint') }}
-      </p>
+  </Form>
+  <Form
+    v-if="selectedSection && (!useBrandWebsite || panel === 'content')"
+    layout="vertical"
+    :disabled="disabled"
+  >
+    <FormItem
+      :label="
+        $t(
+          useBrandWebsite
+            ? 'scan-template.chooseSection'
+            : 'scan-template.sectionContents',
+        )
+      "
+    >
+      <Select
+        :value="selectedSection.key"
+        :options="fieldSectionOptions"
+        :disabled="false"
+        :virtual="false"
+        @update:value="fieldSection = String($event)"
+      />
+    </FormItem>
+    <template v-for="(part, index) in selectedParts" :key="part.key">
+    <ScanDefaultFields
+      v-if="hasDefaults && (!index || value.content_defaults?.[part.key]?.items.length)"
+      :continuation="index > 0"
+      :fields="originalFields(part)"
+      :section="part.key"
+      :model-value="value.content_defaults?.[part.key]"
+      :original-title="selectedSection.originalLabel || selectedSection.label"
+      :disabled="disabled"
+      @update:model-value="setDefaults(part.key, $event)"
+    />
+    <component
+      :is="collapseOriginalFields && !index ? 'details' : 'div'"
+    >
+      <summary
+        v-if="collapseOriginalFields && !index"
+        class="mb-2 cursor-pointer text-sm font-medium"
+      >
+        {{ $t('scan-template.moreFields') }}
+      </summary>
       <ScanLayoutItemList
         :label="$t('scan-template.fields')"
-        :items="selectedSection.fields"
-        :order="value.field_order?.[selectedSection.key]"
-        :hidden="value.hidden_fields?.[selectedSection.key]"
-        :required="value.required_fields?.[selectedSection.key] ?? []"
+        :items="originalFields(part)"
+        :order="value.field_order?.[part.key]"
+        :hidden="value.hidden_fields?.[part.key]"
+        :required="value.required_fields?.[part.key] ?? []"
         :disabled="disabled"
         @update:order="
-          setGroupedItems('field_order', selectedSection.key, $event)
+          setGroupedItems('field_order', part.key, $event)
         "
         @update:hidden="
-          setGroupedItems('hidden_fields', selectedSection.key, $event)
+          setGroupedItems('hidden_fields', part.key, $event)
         "
         @update:required="
-          setGroupedItems('required_fields', selectedSection.key, $event)
+          setGroupedItems('required_fields', part.key, $event)
         "
       />
       <ScanLayoutItemList
@@ -272,7 +394,7 @@ function setSummaryVisible(visible: boolean) {
         @update:required="setGroupedItems('required_fields', 'summary', $event)"
       />
       <ScanLayoutItemList
-        v-for="group in selectedSection.groups"
+        v-for="group in part.groups"
         :key="group.key"
         :label="$t('scan-template.rowGroup', { group: group.label })"
         :items="group.rows"
@@ -284,7 +406,7 @@ function setSummaryVisible(visible: boolean) {
       />
       <ScanLayoutItemList
         :label="$t('content-editor.attachments')"
-        :items="selectedSection.attachments"
+        :items="part.attachments"
         :order="value.attachment_order"
         :hidden="value.hidden_attachments"
         :disabled="disabled"
@@ -292,14 +414,15 @@ function setSummaryVisible(visible: boolean) {
         @update:hidden="value = { ...value, hidden_attachments: $event }"
       />
       <ScanLayoutItemList
-        v-if="selectedSection.images?.length"
+        v-if="part.images?.length"
         :label="$t('scan-template.inlineImages')"
-        :items="selectedSection.images"
+        :items="part.images"
         :hidden="value.hidden_attachments"
         :disabled="disabled"
         fixed-order
         @update:hidden="value = { ...value, hidden_attachments: $event }"
       />
-    </div>
+    </component>
+    </template>
   </Form>
 </template>

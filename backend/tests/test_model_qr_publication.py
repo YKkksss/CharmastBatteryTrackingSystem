@@ -20,6 +20,8 @@ from test_batch_reviews import other_admin
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create
 from test_file_library import FILES, config, png_bytes, ready_upload
+from scan_translation_fixtures import fill_qr_test_translations
+from test_scan_translations import latest_audit
 from test_staff_authentication import database_dsn, run
 
 
@@ -177,7 +179,7 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
 
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (client, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings) as (client, operator_id), AsyncExitStack() as stack:
             reviewer = await other_admin(client, client._transport, stack, "model-qr-verifier")
             brand = await brand_row(client, "charmast")
             verify_existing_domain(database_dsn, brand["id"])
@@ -204,6 +206,7 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
 
             async def confirm(etag):
                 expected = {"If-Match": etag}
+                await fill_qr_test_translations(client, database_dsn, path)
                 submitted = await client.post(f"{path}/reviews", headers=expected)
                 assert submitted.status_code == 201, submitted.text
                 comparison = await reviewer.get(f"{path}/reviews/comparison")
@@ -222,6 +225,12 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
             assert (route.page_path(), False) in touched
             page = (first_release / "index.html").read_text(encoding="utf-8")
             assert "7.31 V" in page and f"?qr={route.token}&amp;lang=" in page
+            approval = await latest_audit(client, qr["id"], "model_qr_approved")
+            publication = await latest_audit(client, qr["id"], "model_qr_publish")
+            assert publication["metadata"]["review_id"] == approval["metadata"]["review_id"]
+            assert publication["metadata"]["job_id"] == approval["metadata"]["job_id"]
+            assert publication["metadata"]["submitted_by"] == str(operator_id)
+            assert publication["metadata"]["requested_by"] == approval["actor"]["id"]
 
             replacement_version = await change_voltage("9.42 V")
             failures.add(True)
@@ -232,6 +241,8 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
                        for change in comparison["changes"])
             assert touched == [(route.page_path(), True)]
             assert current_release(root, route) == first_release
+            failed = await latest_audit(client, qr["id"], "model_qr_publish")
+            assert failed["outcome"] == "failure" and failed["metadata"]["review_id"]
 
             failures.clear()
             failures.add(False)
@@ -264,6 +275,11 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
             assert (restored / "index.html").read_bytes() == (first_release / "index.html").read_bytes()
             latest = (await client.get(history)).json()["data"]["items"][0]
             assert latest["active"] is True and latest["rollback_source_id"] == old_id
+            rollback = await latest_audit(client, qr["id"], "model_qr_rollback")
+            assert rollback["metadata"]["source_release_id"] == old_id
+            assert rollback["metadata"]["job_id"] == rolled_back.json()["data"]["job_id"]
+            assert {"path": ["published_release_id"], "before": {"present": True, "value": current_id},
+                    "after": {"present": True, "value": latest["id"]}} in rollback["field_changes"]
             assert (await client.get(f"{path}/content")).json()["data"]["basic_info"]["rated_voltage"] == "9.42 V"
 
             expected = {"If-Match": replacement_version}

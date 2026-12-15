@@ -8,9 +8,10 @@ const staffPageCodes = [
   'page.models',
   'page.batches',
   'page.reviews',
-  'page.templates',
   'page.links',
+  'page.sites',
   'page.files',
+  'page.analytics',
   'page.audit',
   'page.tutorial',
 ];
@@ -18,12 +19,7 @@ const staffPageCodes = [
 export const NO_PAGE_ACCESS_PATH = '/manage/no-page-access';
 
 export function staffAuthorities(session: StaffSession): string[] {
-  const { pages, user } = session;
-  const grantedPages =
-    user.role === 'admin' || pages === undefined
-      ? staffPageCodes
-      : staffPageCodes.filter((code) => pages.includes(code));
-  return [user.role, ...grantedPages];
+  return [session.user.role, ...staffPageCodes];
 }
 
 export function permitsRoute(

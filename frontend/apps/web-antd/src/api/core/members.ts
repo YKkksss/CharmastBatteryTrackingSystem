@@ -95,7 +95,7 @@ export function getMemberDialogError(error: unknown, fallback: string): string {
 
 export function updateMemberPermissions(
   id: string,
-  input: Pick<MemberPermissions, 'pages' | 'permissions' | 'version'>,
+  input: Pick<MemberPermissions, 'permissions' | 'version'>,
 ) {
   return requestClient.put<MemberPermissions>(
     `/team/users/${id}/permissions`,

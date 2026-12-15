@@ -1,10 +1,10 @@
+import type { ScanLayoutItem } from './scan-layout-order';
+
 import type { ScanLayoutSample } from '#/api/core/brand-page-template';
 import type { ContentLayout, CustomValue } from '#/api/core/product-content';
 
-import type { ScanLayoutItem } from './scan-layout-order';
-
-import { $t } from '#/locales';
 import { contentImageSections } from '#/api/core/product-content';
+import { $t } from '#/locales';
 
 import { basicFields } from './catalog-state';
 import {
@@ -19,6 +19,8 @@ export interface ScanPageLayoutSection extends ScanLayoutItem {
   fields: ScanLayoutItem[];
   groups: { key: string; label: string; rows: ScanLayoutItem[] }[];
   images?: ScanLayoutItem[];
+  number?: string;
+  originalLabel?: string;
   summaryIdentity?: ScanLayoutItem[];
   summaryMetadata?: ScanLayoutItem[];
 }
@@ -34,7 +36,7 @@ export function scanPageSections(
   layout: ContentLayout | undefined,
   locale: string,
   sample?: ScanLayoutSample,
-  mode?: 'qr',
+  mode?: 'brand' | 'qr',
 ): ScanPageLayoutSection[] {
   const content = sample?.content;
   const boundSlots = contentImageSections(content);
@@ -87,7 +89,7 @@ export function scanPageSections(
     .filter(
       ({ key, number }) =>
         (number || key === 'summary') &&
-        !content?.removed_sections?.includes(key),
+        (mode === 'brand' || !content?.removed_sections?.includes(key)),
     )
     .map((section) => {
       const source = content?.sections?.[section.key];
@@ -176,6 +178,8 @@ export function scanPageSections(
         key: section.key,
         images: imagesFor(section.key),
         label: source?.title?.trim() || label(section),
+        number: section.number,
+        originalLabel: label(section),
         summaryMetadata:
           section.key === 'summary'
             ? definitions

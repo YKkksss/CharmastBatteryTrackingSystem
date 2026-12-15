@@ -24,6 +24,10 @@ async def brand_connection(request: Request):
     try:
         async with request.app.state.database.pool.connection() as connection:
             yield connection
+    except psycopg.errors.CheckViolation as error:
+        if error.diag.message_primary == "该品牌正在申请删除，暂不能新增型号或绑定域名。":
+            raise ApiError(409, "BRAND_DELETE_PENDING", error.diag.message_primary) from None
+        raise
     except (psycopg.OperationalError, PoolTimeout):
         raise ApiError(503, "SERVICE_UNAVAILABLE", "数据库暂时不可用，请稍后重试。") from None
 

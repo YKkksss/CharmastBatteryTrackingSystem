@@ -7,6 +7,7 @@ from app.modules.catalog.brand_support import validate_display_text
 from app.modules.catalog.entry_content import BASIC_FIELDS
 from app.modules.catalog.entry_schemas import EntryInput
 from app.modules.catalog.product_content import CAPACITY, IDENTITY, NUMBERED_SECTIONS, SECTIONS, SUMMARY_REFERENCES, secure_url
+from app.modules.catalog.scan_content_defaults import CATEGORY_VALUES, SectionDefaults, with_content_defaults
 from app.modules.catalog.scan_title import validate_scan_title
 
 
@@ -124,6 +125,28 @@ class BrandScanLayout(ScanPageLayout):
         return value
 
 
+class BrandTemplateLayout(BrandScanLayout):
+    content_defaults: dict[str, SectionDefaults] | None = None
+
+    @field_validator("content_defaults")
+    @classmethod
+    def check_defaults(cls, value):
+        if value is not None:
+            if value.keys() - set(NUMBERED_SECTIONS):
+                raise ValueError("默认内容只能设置在预设正文栏目中。")
+            for key, section in value.items():
+                if section.field_values and (key != "category" or section.field_values.keys() - CATEGORY_VALUES.keys()):
+                    raise ValueError("类别专属合规声明的默认值包含未知字段。")
+            unique_items([item.id for section in value.values() for item in section.items])
+            if sum(len(section.model_dump_json()) for section in value.values()) > 200_000:
+                raise ValueError("模板默认内容超出容量限制。")
+        return value
+
+
+def initial_scan_document(document: dict, layout: dict, locale: str) -> dict:
+    return apply_default_sections(with_content_defaults(document, layout, locale), layout)
+
+
 def apply_default_sections(document: dict, layout: dict) -> dict:
     if not (layout.get("section_order") or layout.get("hidden_sections")):
         return document
@@ -144,7 +167,7 @@ def apply_default_sections(document: dict, layout: dict) -> dict:
 
 
 def page_layout(layout: dict) -> dict:
-    return {key: value for key, value in layout.items() if key not in {"section_order", "hidden_sections"}}
+    return {key: value for key, value in layout.items() if key not in {"section_order", "hidden_sections", "content_defaults"}}
 
 
 def brand_template_layout(layout: dict) -> dict:

@@ -9,6 +9,7 @@ from app.modules.catalog.bulk_validation import calculate_digest
 from app.modules.catalog.entry_repository import read_brand_status, resource_not_found
 from app.modules.catalog.review_audit import review_audit_data, review_submitter_name
 from app.modules.catalog.scan_layout import brand_template_layout
+from app.modules.catalog.scan_template_comparison import freeze_comparison
 from app.modules.catalog.scan_templates import scan_template_revision
 
 
@@ -266,12 +267,15 @@ async def submit_template_review(
         revision_id = (await result.fetchone())[0]
     elif revision_id is not None:
         revision_number = (await scan_template_revision(connection, brand_id, revision_id))["revision_number"]
+    comparison = await freeze_comparison(connection, row, operation, operation == "activate" or activate_on_approval,
+                                         revision_id, revision_number, translations)
     result = await connection.execute("""
         INSERT INTO public.brand_scan_template_reviews
-            (id, brand_id, template_id, revision_id, operation, activate_on_approval, participants, submitted_by, impact_snapshot)
-        VALUES (COALESCE(%s, gen_random_uuid()), %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+            (id, brand_id, template_id, revision_id, operation, activate_on_approval, participants, submitted_by,
+             impact_snapshot, comparison_snapshot)
+        VALUES (COALESCE(%s, gen_random_uuid()), %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
     """, (revision_id if operation == "content" else None, brand_id, template_id, revision_id, operation,
-          activate_on_approval, participants, session.user_id, Jsonb(impact)))
+          activate_on_approval, participants, session.user_id, Jsonb(impact), Jsonb(comparison)))
     review_id = (await result.fetchone())[0]
     await connection.execute("""
         UPDATE public.named_brand_scan_templates SET version = version + 1 WHERE brand_id = %s AND id = %s

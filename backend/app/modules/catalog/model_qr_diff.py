@@ -1,4 +1,5 @@
 from app.modules.catalog.product_content import FIELD_NAMES_ZH, IDENTITY, SECTIONS, SUMMARY_REFERENCES
+from app.modules.catalog.publication_page import BASIC_GROUPS, IDENTITY_KEYS, publication_ui_labels
 
 
 LAYOUT_LABELS = {
@@ -9,6 +10,14 @@ LAYOUT_LABELS = {
 }
 VARIANTS = {"single_column": "单栏", "wide": "宽版", "brand_default": "品牌默认"}
 ORDER_FIELDS = {"row_order", "field_order", "section_order", "attachment_order"}
+COPY_LABELS = {
+    "heading": "默认页标题", "basic": "基本信息标题", "documents": "文档标题", "view_documents": "查看文件",
+    "contents": "目录", "brand_website": "Home 链接文案", "language": "当前语言",
+    "view": "查看附件", "download": "下载附件", "top": "回到顶部", "skip": "跳转至正文",
+    "choose_language": "选择语言", "close": "关闭", "image": "图片占位",
+    "language_search": "搜索语言", "language_empty": "语言搜索空态", "language_fallback": "语言回退提示",
+    "manufacturer": "制造商摘要", "other_reports": "其他报告",
+}
 
 
 def numbered(items: list[str]) -> str:
@@ -30,6 +39,13 @@ def text_value(row: dict) -> str:
     return row.get("value") or row.get("href") or ""
 
 
+def table_content(row: dict) -> tuple:
+    table = row.get("structured") or {}
+    columns = tuple(column["id"] for column in table.get("columns", []))
+    rows = tuple((item["id"], tuple(item["values"].get(key, "") for key in columns)) for item in table.get("rows", []))
+    return columns, rows
+
+
 def attachment_value(item: dict) -> str:
     version = item.get("version_label") or item.get("version") or item.get("file_version")
     detail = [item.get("display_name"), f"版本 {version}" if version else None,
@@ -48,6 +64,18 @@ def snapshot_fields(snapshot: dict | None) -> dict:
 
     def add(path: tuple, section: str, label: str, value: str, identity=None) -> None:
         fields[path] = (section, label, value, identity)
+
+    ui_copy = publication_ui_labels(approved.get("locale", "en")) | (approved.get("ui_labels") or {})
+    for key, label in COPY_LABELS.items():
+        add(("ui", key), "页面文案", label, ui_copy[key])
+    identity_labels = {item["key"]: item["zh"] for item in IDENTITY}
+    for key, value in zip(IDENTITY_KEYS, ui_copy["identity"], strict=True):
+        add(("ui", "identity", key), "页面文案", f"{identity_labels[key]} · 摘要标签", value)
+    for key, _, chinese, _ in BASIC_GROUPS:
+        if key in ui_copy["basic_groups"]:
+            add(("ui", "basic_groups", key), "页面文案", f"{chinese} · 分组标题", ui_copy["basic_groups"][key])
+    for key, value in ui_copy["field_labels"].items():
+        add(("ui", "field_labels", key), "页面文案", f"{FIELD_NAMES_ZH.get(key, key)} · 通用标签", value)
 
     summary = content.get("summary", {})
     summary_labels = {item["key"]: item["zh"] for item in (*SECTIONS["summary"]["fields"], *SUMMARY_REFERENCES)}
@@ -78,26 +106,37 @@ def snapshot_fields(snapshot: dict | None) -> dict:
                 continue
             label = labels.get(row["key"], row["label"])
             row_order[row["key"]] = label
-            add((key, row["key"]), title, label, text_value(row))
+            field_path = ("field", key, row["key"])
+            add(field_path, title, label, text_value(row), table_content(row) if row.get("kind") == "table" else None)
+            add(("field_label", key, row["key"]), title, f"{label} · 字段名称", row["label"])
+            if row.get("kind") == "table":
+                for column in (row.get("structured") or {}).get("columns", []):
+                    add(("field_header", key, row["key"], column["id"]), title, f"{label} · 表头", column["label"])
         if row_order:
             add((key, "field_order"), title, "字段顺序", numbered(list(row_order.values())), tuple(row_order))
         for group in section.get("groups", []):
             group_key = group["key"]
-            row_ids = [row["key"] for row in section["rows"] if row.get("group") == group_key]
+            group_name = group["title"]
+            add(("group_title", key, group_key), title, f"{group_name} · 分组标题", group_name)
+            for column in group["columns"]:
+                add(("group_header", key, group_key, column["key"]), title, f"{group_name} · 表头", column["label"])
             group_rows = group["rows"]
-            if len(row_ids) != len(group_rows):
-                row_ids = list(range(len(group_rows)))
-            for index, (row_id, row) in enumerate(zip(row_ids, group_rows, strict=True), 1):
+            legacy_ids = [row["key"] for row in section["rows"] if row.get("group") == group_key]
+            if len(legacy_ids) != len(group_rows):
+                legacy_ids = list(range(len(group_rows)))
+            row_ids = []
+            for index, (fallback_id, row) in enumerate(zip(legacy_ids, group_rows, strict=True), 1):
+                row_id = row.get("id") or fallback_id
+                row_ids.append(row_id)
                 for column in group["columns"]:
                     column_key = column["key"]
-                    add((key, group_key, row_id, column_key), title,
-                        f"{group['title']} · 第 {index} 行 · {column['label']}", row["values"].get(column_key, ""))
+                    add(("group_value", key, group_key, row_id, column_key), title,
+                        f"{group_name} · 第 {index} 行 · {column['label']}", row["values"].get(column_key, ""))
                 if image_slot := row.get("image_slot_key"):
-                    add((key, group_key, row_id, "image"), title, f"{group['title']} · 第 {index} 行 · 图片", image_slot)
-            if group_rows:
-                signature = tuple(row_ids)
+                    add(("group_value", key, group_key, row_id, "image"), title, f"{group_name} · 第 {index} 行 · 图片", image_slot)
+            if row_ids:
                 names = [next((value for value in row["values"].values() if value), "—") for row in group_rows]
-                add((key, group_key, "row_order"), title, f"{group['title']} · 行顺序", numbered(names), signature)
+                add((key, group_key, "row_order"), title, f"{group_name} · 行顺序", numbered(names), tuple(row_ids))
     if section_order:
         add(("section_order",), "页面排版", "栏目顺序", numbered(list(section_order.values())), tuple(section_order))
     if not content:
@@ -135,17 +174,16 @@ def compare_qr_snapshots(current: dict | None, proposed: dict | None) -> list[di
                 common = set(old[3]).intersection(new[3])
                 if [item for item in old[3] if item in common] == [item for item in new[3] if item in common]:
                     continue
-            elif old[2:] == new[2:] and (old[1] == new[1] or len(key) == 4):
+            elif key[0] == "field" and old[3] is not None and old[3] == new[3]:
                 continue
-        elif key[-1] in ORDER_FIELDS:
+            elif old[2:] == new[2:]:
+                continue
+        elif key[-1] in ORDER_FIELDS or key[0] == "field_label":
             continue
         old_value = old[2] if old else None
         new_value = new[2] if new else None
         if old and new and key[0] == "attachment" and old_value == new_value and old[3] and new[3]:
             old_value = f"{old_value}\n版本标识 {str(old[3])[:12]}"
             new_value = f"{new_value}\n版本标识 {str(new[3])[:12]}"
-        elif old and new and old[1] != new[1] and len(key) != 4:
-            old_value = f"{old[1]}\n{old_value}".rstrip()
-            new_value = f"{new[1]}\n{new_value}".rstrip()
         changes.append({"section": section, "field": field, "before": old_value, "after": new_value})
     return changes

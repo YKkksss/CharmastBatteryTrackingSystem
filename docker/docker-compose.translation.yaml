@@ -1,0 +1,30 @@
+services:
+  worker:
+    image: ${COMPOSE_PROJECT_NAME:-pbdmps}-translation-worker:local
+    build:
+      context: ../backend
+      target: translation-worker
+    environment:
+      PBDMPS_ALIYUN_MT_REGION: ${PBDMPS_ALIYUN_MT_REGION:-cn-hangzhou}
+      PBDMPS_ALIYUN_MT_CREDENTIAL_FILE: /run/secrets/aliyun-mt.json
+      PBDMPS_TRANSLATION_CROATIAN_MODEL_DIR: /opt/pbdmps/models/en-hr
+      PBDMPS_TRANSLATION_CROATIAN_SOURCE_MODEL_DIR: /opt/pbdmps/models/hr-en
+    volumes:
+      - type: bind
+        source: ${PBDMPS_ALIYUN_MT_CREDENTIAL_HOST_FILE:?请设置阿里云翻译凭据文件的宿主机路径}
+        target: /run/secrets/aliyun-mt.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBDMPS_TRANSLATION_CROATIAN_HOST_DIR:?请设置英语到克罗地亚语模型的宿主机目录}
+        target: /opt/pbdmps/models/en-hr
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBDMPS_TRANSLATION_CROATIAN_SOURCE_HOST_DIR:?请设置克罗地亚语到英语模型的宿主机目录}
+        target: /opt/pbdmps/models/hr-en
+        read_only: true
+        bind:
+          create_host_path: false

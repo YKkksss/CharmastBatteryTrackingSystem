@@ -96,15 +96,22 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             with httpx.Client(base_url=origin, trust_env=False) as public:
                 page = public.get(route.path, headers={"Host": route.host})
                 assert (page.status_code, page.text) == (200, html)
+                assert public.head(route.path, headers={"Host": route.host}).headers["x-robots-tag"] == "noindex"
+                assert page.headers["x-robots-tag"] == "noindex" and '<meta name="robots" content="noindex">' in html
                 assert page.headers["cache-control"] == "no-store" and "etag" not in page.headers
                 cached = public.get(route.path, headers={
                     "Host": route.host, "If-Modified-Since": page.headers["last-modified"],
                 })
                 assert (cached.status_code, cached.text) == (200, html)
                 assert public.get(route.path + "?lang=en", headers={"Host": route.host}).text == html
-                fallback = public.get(route.path + "?lang=de&source=qr", headers={"Host": route.host})
-                assert fallback.headers["location"] == f"{route.path}?lang=en&fallback=de&source=qr"
+                unsupported = public.get(route.path + "?lang=ja&source=qr", headers={"Host": route.host})
+                assert (unsupported.status_code, unsupported.text) == (200, html)
+                fallback = public.get(route.path + "?utm_source=box&lang=de&source=qr", headers={"Host": route.host})
+                assert fallback.headers["location"] == f"{route.path}?lang=en&fallback=de&utm_source=box&source=qr"
                 assert fallback.headers["cache-control"] == "no-store"
+                assert fallback.headers["x-robots-tag"] == "noindex"
+                for path in ("/", "/battery-info", route.path.rsplit("/", 1)[0], "/sitemap.xml"):
+                    assert public.get(path, headers={"Host": route.host}).status_code == 404
                 assert public.get(route.path, headers={"Host": "wrong.example.test"}).status_code == 404
                 assert public.get(route.path + "/manifest.json", headers={"Host": route.host}).status_code == 404
         return asset
@@ -211,6 +218,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
                     assert public.get(reserved, headers={"Host": route.host}).status_code == 404
                     previous = public.get(legacy, headers={"Host": route.host})
                     assert (previous.status_code, previous.text) == (200, "Legacy batch")
+                    assert previous.headers["x-robots-tag"] == "noindex"
                     former_path = f"/battery-info/m-{uuid4().hex}/b-{uuid4().hex}"
                     former = ReleaseRoute(route.host, former_path).active(root)
                     former.mkdir(parents=True)
@@ -280,7 +288,13 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             assert progress["active"]["generation"] == 2
             assert progress["job"]["state"] == "verified"
             await retry(client, path, second)
-            assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 3
+            activation_filter = {"brand_id": brand["id"], "action": "batch_publication_activate"}
+            completed = await client.get("/api/v1/audit-events", params={**activation_filter, "outcome": "success"})
+            failed = await client.get("/api/v1/audit-events", params={**activation_filter, "outcome": "failure"})
+            assert len(completed.json()["data"]["items"]) == 3
+            [failure] = failed.json()["data"]["items"]
+            failure_detail = await client.get(f"/api/v1/audit-events/{failure['id']}")
+            assert failure_detail.json()["data"]["metadata"]["job_id"] == second["job_id"]
             assert audit_count(database_dsn, brand["id"], "batch_publication_verify") == 5
             assert audit_count(database_dsn, brand["id"], "batch_publication_retry") == 4
             assert read_page(other_route, "222 V") is None
@@ -298,7 +312,7 @@ def test_publication_switch_is_atomic_and_recovers_without_repeating(database_ds
             work()
             progress = (await read_preview(client, path))["publication"]
             assert progress["job"]["state"] == "verified" and progress["active"]["generation"] == 2
-            assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 3
+            assert audit_count(database_dsn, brand["id"], "batch_publication_activate") == 4
 
             draft = await read_preview(client, path)
             await put_attachments(client, f"{path}/draft/attachments", draft["draft_version"], [

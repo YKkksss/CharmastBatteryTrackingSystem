@@ -33,6 +33,13 @@
   },
   "exportStatusLabel": "Export status",
   "hasChanges": "Unpublished changes",
+  "languageChange": {
+    "added": "Added",
+    "modified": "Changed",
+    "removed": "Removed",
+    "unchanged": "Unchanged"
+  },
+  "languageUnavailable": "The selected language is unavailable in this version.",
   "lastVerified": "Last verification",
   "link": "Open public page",
   "pageActions": "Scan page actions",

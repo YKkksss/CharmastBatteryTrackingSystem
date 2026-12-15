@@ -24,7 +24,7 @@ def run_response(row: dict) -> dict:
 
 
 def stale_validation() -> ApiError:
-    return ApiError(409, "IMPORT_VALIDATION_STALE", "品牌资料、批号或默认资料已变更，请重新校验后再确认。")
+    return ApiError(409, "IMPORT_VALIDATION_STALE", "待导入的资料已变更，请重新校验后再确认。")
 
 
 async def read_run(connection, run_id: UUID, actor_id: UUID, *, locked: bool = False) -> dict:

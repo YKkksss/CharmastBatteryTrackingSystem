@@ -14,7 +14,7 @@ from app.modules.catalog.identity import production_host
 from app.modules.catalog.product_content import apply_form, content_image_slots, file_section, form_from_document, visible_files
 from app.modules.catalog.product_templates import ContentEdit, model_content_row, model_content_source
 from app.modules.catalog.qr_images import QrDecodeError, verify_generated_qr
-from app.modules.catalog.scan_layout import apply_default_sections, page_layout
+from app.modules.catalog.scan_layout import initial_scan_document, page_layout
 from app.modules.catalog.scan_templates import active_scan_template, scan_template_revision
 from app.modules.catalog.scan_title_inheritance import effective_scan_layout, model_scan_layout
 
@@ -132,7 +132,7 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         "review_reason": row["review_reason"],
         "withdrawal_required": withdrawal_required,
         "withdrawal_can_request": (
-            session.role == "admin" and withdrawal_required and not pending
+            (withdrawal_required or session.role != "admin") and not pending
             and row["review_status"] != "pending" and row["withdrawal_review_status"] != "pending"
             and row["export_status"] not in {"queued", "running"}
         ),
@@ -184,7 +184,9 @@ async def read_qr_domain(connection, brand_id: UUID, *, locked: bool = False) ->
     lock = " FOR SHARE" if locked else ""
     result = await connection.execute(f"""
         SELECT id, host FROM public.brand_domains
-        WHERE brand_id = %s AND state IN ('pending', 'verified')
+        WHERE brand_id = %s
+          AND (state = 'pending' OR
+               (state = 'verified' AND active_for_new_routes AND tls_expires_at > clock_timestamp()))
         ORDER BY active_for_new_routes DESC, created_at, id LIMIT 1{lock}
     """, (brand_id,))
     return await result.fetchone()
@@ -240,7 +242,7 @@ async def create_qr(
         locale = imported_page.locale
     attachments = await list_revision_refs(connection, brand_id, source["id"])
     document = {
-        **apply_default_sections(page, scan_layout), "attachments": jsonable_encoder(attachments),
+        **initial_scan_document(page, scan_layout, locale), "attachments": jsonable_encoder(attachments),
         "scan_title_defaults": qr_title_values(scan_layout), "scan_title_overrides": {},
     }
     result = await connection.execute("""
@@ -294,11 +296,11 @@ async def page_view(connection, brand_id: UUID, model: dict, row: dict) -> dict:
     }
 
 
-async def update_page(
-    connection, brand_id: UUID, row: dict, body: ContentEdit, user_id: UUID, *,
+async def prepare_page_update(
+    connection, brand_id: UUID, row: dict, body: ContentEdit, *,
     max_bytes: int | None = None, layout: dict | None = None, title_overrides: dict | None = None,
     title_defaults: dict | None = None, translations: dict | None = None,
-) -> bool:
+) -> tuple[dict, dict]:
     previous = row["source_data"]
     document = apply_form(previous, body)
     image_slots = content_image_slots(document)
@@ -321,14 +323,29 @@ async def update_page(
                      if key not in TITLE_KEYS}, **titles_in_use}
     if translations is not None:
         document["translations"] = translations
-    value = {**document, "attachments": jsonable_encoder(files), **(titles or {})}
-    if value == previous and body.locale == row["source_locale"] and layout == row["layout"]:
+    return {**document, "attachments": jsonable_encoder(files), **(titles or {})}, layout
+
+
+async def update_page(
+    connection, brand_id: UUID, row: dict, body: ContentEdit, user_id: UUID, *,
+    max_bytes: int | None = None, layout: dict | None = None, title_overrides: dict | None = None,
+    title_defaults: dict | None = None, translations: dict | None = None,
+) -> bool:
+    value, layout = await prepare_page_update(
+        connection, brand_id, row, body, max_bytes=max_bytes, layout=layout, title_overrides=title_overrides,
+        title_defaults=title_defaults, translations=translations,
+    )
+    if value == row["source_data"] and body.locale == row["source_locale"] and layout == row["layout"]:
         return False
+    await persist_page_update(connection, row["id"], user_id, value, body.locale, layout)
+    return True
+
+
+async def persist_page_update(connection, qr_id: UUID, user_id: UUID, document: dict, locale: str, layout: dict) -> None:
     await connection.execute("""
         UPDATE public.model_qr_pages SET source_data = %s, source_locale = %s, updated_by = %s, layout = %s,
             version = version + 1, updated_at = now() WHERE qr_id = %s
-    """, (Jsonb(value), body.locale, user_id, Jsonb(layout), row["id"]))
-    return True
+    """, (Jsonb(document), locale, user_id, Jsonb(layout), qr_id))
 
 
 def page_identity(model: dict) -> dict:

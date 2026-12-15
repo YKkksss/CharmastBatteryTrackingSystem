@@ -3,7 +3,6 @@ import type {
   BatchBasicInfo,
   CatalogBatch,
   CatalogModel,
-  CatalogPage,
 } from './catalog';
 import type { BatchAttachment, BatchAttachmentInput } from './files';
 
@@ -160,21 +159,7 @@ export interface ModelContentInput extends ContentInput {
   model_identity?: ModelNames & { version: number };
   save_content?: boolean;
 }
-export interface ProductTemplate {
-  brand_id: string;
-  description: string;
-  id: string;
-  name: string;
-  updated_at: string;
-  version: number;
-}
-export type TemplateInput = ContentInput &
-  Pick<ProductTemplate, 'description' | 'name'>;
-export type TemplateDraft = ContentDraft & ProductTemplate;
-
 const brandPath = (brand: string) => `/brands/${encodeURIComponent(brand)}`;
-const templatesPath = (brand: string) =>
-  `${brandPath(brand)}/product-templates`;
 const batchPath = (brand: string, batch: string) =>
   `${brandPath(brand)}/batches/${encodeURIComponent(batch)}/draft/content`;
 const modelPath = (brand: string, model: string) =>
@@ -186,65 +171,6 @@ export const contentApi = {
     return requestClient.get<ContentLayout>('/catalog/content-layout', {
       signal,
     });
-  },
-  templates(
-    brand: string | undefined,
-    q: string,
-    page: number,
-    pageSize: number,
-    signal: AbortSignal,
-  ) {
-    return requestClient.get<CatalogPage<ProductTemplate>>(
-      brand ? templatesPath(brand) : '/catalog/product-templates',
-      {
-        params: { page, page_size: pageSize, q: q || undefined },
-        signal,
-      },
-    );
-  },
-  async templateOptions(
-    brand: string,
-    q: string,
-    signal: AbortSignal,
-  ): Promise<{ label: string; value: string }[]> {
-    const { items } = await requestClient.get<
-      CatalogPage<Pick<ProductTemplate, 'id' | 'name'>>
-    >(`${brandPath(brand)}/product-template-options`, {
-      params: { page: 1, page_size: 50, q: q || undefined },
-      signal,
-    });
-    return items.map(({ id, name }) => ({ label: name, value: id }));
-  },
-  template(brand: string, id: string, signal: AbortSignal) {
-    return requestClient.get<TemplateDraft>(
-      `${templatesPath(brand)}/${encodeURIComponent(id)}`,
-      { signal },
-    );
-  },
-  saveTemplate(
-    brand: string,
-    input: TemplateInput,
-    key: string,
-    source?: ProductTemplate,
-  ) {
-    if (source)
-      return requestClient.put<TemplateDraft>(
-        `${templatesPath(brand)}/${encodeURIComponent(source.id)}`,
-        input,
-        {
-          headers: versionHeader(source.version),
-        },
-      );
-    return requestClient.post<TemplateDraft>(templatesPath(brand), input, {
-      headers: { 'Idempotency-Key': key },
-    });
-  },
-  bind(brand: string, model: CatalogModel, templateId: null | string) {
-    return requestClient.put<CatalogModel>(
-      `${brandPath(brand)}/models/${encodeURIComponent(model.id)}/product-template`,
-      { template_id: templateId },
-      { headers: versionHeader(model.version) },
-    );
   },
   model(brand: string, id: string, signal: AbortSignal) {
     return requestClient.get<ModelContentDraft>(modelPath(brand, id), {
@@ -285,13 +211,11 @@ export const contentApi = {
   },
   preview(
     brand: string,
-    batch: string | undefined,
+    batch: string,
     input: ContentInput,
     signal: AbortSignal,
   ) {
-    const path = batch
-      ? `${batchPath(brand, batch)}-preview`
-      : `${brandPath(brand)}/product-template-preview`;
+    const path = `${batchPath(brand, batch)}-preview`;
     return requestClient.post<{
       html: string;
       inherited_layout?: ScanPageLayout;

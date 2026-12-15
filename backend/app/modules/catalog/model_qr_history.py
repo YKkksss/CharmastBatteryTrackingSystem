@@ -17,6 +17,7 @@ from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery
 from app.modules.catalog.model_qr_diff import compare_qr_snapshots
 from app.modules.catalog.model_qr_repository import check_withdrawal_idle, one_qr, queue_model_qr_job
 from app.modules.catalog.publication_page import localized_approved, render_page
+from app.modules.catalog.scan_translation import ScanTranslationLocale
 from app.responses import success
 
 
@@ -47,6 +48,20 @@ async def read_release(connection, qr_id: UUID, release_id: UUID) -> dict:
     if not (row := await result.fetchone()):
         raise missing_release()
     return row[0]
+
+
+async def base_release(connection, qr_id: UUID, snapshot: dict, submitted_at) -> dict | None:
+    if "base_release_id" in snapshot:
+        release_id = snapshot["base_release_id"]
+        return await read_release(connection, qr_id, UUID(release_id)) if release_id else None
+    result = await connection.execute(
+        f"""
+        SELECT payload FROM public.background_jobs WHERE {VERIFIED} AND finished_at <= %s
+        ORDER BY finished_at DESC, id DESC LIMIT 1
+        """,
+        (str(qr_id), submitted_at),
+    )
+    return release[0] if (release := await result.fetchone()) else None
 
 
 @router.get(HISTORY)
@@ -80,12 +95,43 @@ def snapshot_locales(snapshot: dict) -> list[str]:
     return approved.get("required_languages") or [approved["locale"]]
 
 
-def snapshot_comparison(current: dict | None, proposed: dict, locale: str | None) -> list[dict]:
-    if locale and locale in snapshot_locales(proposed) and (current is None or locale in snapshot_locales(current)):
-        proposed = {**proposed, "approved": localized_approved(proposed["approved"], locale)}
-        if current is not None:
-            current = {**current, "approved": localized_approved(current["approved"], locale)}
-    return compare_qr_snapshots(current, proposed)
+def snapshot_comparison(current: dict | None, proposed: dict, brand_id: UUID, locale: str | None) -> dict:
+    current_locales = snapshot_locales(current) if current else []
+    proposed_locales = snapshot_locales(proposed)
+    locales = list(dict.fromkeys((*proposed_locales, *current_locales)))
+    selected = locale or proposed["approved"]["locale"]
+    if selected not in locales:
+        raise ApiError(422, "MODEL_QR_REVIEW_LANGUAGE_UNAVAILABLE", "审核的两个版本都没有这门语言。")
+    language_changes = []
+    changes = []
+    for language in locales:
+        if language not in current_locales:
+            status = "added"
+            if current is None and language == selected:
+                changes = compare_qr_snapshots(None, localized_snapshot(proposed, language))
+        elif language not in proposed_locales:
+            status = "removed"
+        else:
+            differences = compare_qr_snapshots(localized_snapshot(current, language), localized_snapshot(proposed, language))
+            status = "modified" if differences else "unchanged"
+            if language == selected:
+                changes = differences
+        language_changes.append({"locale": language, "status": status})
+    return {
+        "current_html": snapshot_html(current, brand_id, selected) if selected in current_locales else None,
+        "proposed_html": snapshot_html(proposed, brand_id, selected) if selected in proposed_locales else None,
+        "current_version": current["version"] if current else None,
+        "proposed_version": proposed["version"],
+        "changes": changes,
+        "locales": locales,
+        "locale": selected,
+        "language_changes": language_changes,
+        "translation_progress": proposed["approved"].get("translation_progress", []),
+    }
+
+
+def localized_snapshot(snapshot: dict, locale: str) -> dict:
+    return {**snapshot, "approved": localized_approved(snapshot["approved"], locale)}
 
 
 def snapshot_html(snapshot: dict, brand_id: UUID, locale: str | None = None) -> str:
@@ -116,27 +162,18 @@ async def get_model_qr_publication_version(request: Request, brand_id: UUID, mod
 
 @router.get(f"{QR_ITEM}/reviews/comparison")
 async def get_model_qr_review_comparison(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
-                                        locale: str | None = None):
+                                        locale: ScanTranslationLocale | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         qr = await one_qr(connection, brand_id, model_id, qr_id)
         if qr["review_status"] != "pending":
             raise ApiError(404, "MODEL_QR_REVIEW_NOT_PENDING", "该二维码没有正在审核的版本。")
         result = await connection.execute(
-            "SELECT snapshot FROM public.model_qr_reviews WHERE id = %s", (qr["review_id"],),
+            "SELECT snapshot, submitted_at FROM public.model_qr_reviews WHERE id = %s", (qr["review_id"],),
         )
-        proposed = (await result.fetchone())[0]
-        active = qr["published_release_id"]
-        current = await read_release(connection, qr_id, active) if active else None
-    return success(request, {
-        "current_html": snapshot_html(current, brand_id, locale) if current else None,
-        "proposed_html": snapshot_html(proposed, brand_id, locale),
-        "current_version": current["version"] if current else None,
-        "proposed_version": proposed["version"],
-        "changes": snapshot_comparison(current, proposed, locale),
-        "locales": snapshot_locales(proposed),
-        "translation_progress": proposed["approved"].get("translation_progress", []),
-    })
+        proposed, submitted_at = await result.fetchone()
+        current = await base_release(connection, qr_id, proposed, submitted_at)
+    return success(request, snapshot_comparison(current, proposed, brand_id, locale))
 
 
 @router.post(f"{HISTORY}/{{release_id}}/rollback", status_code=202)
@@ -178,6 +215,7 @@ async def post_model_qr_rollback(
             await write_brand_audit(
                 connection, request.state.request_id, session, brand_id, action="model_qr_rollback",
                 object_kind="model_qr_codes", object_id=qr_id, reason=body.reason,
-                changes={"job_id": job_id, "source_release_id": release_id, "before_release_id": body.expected_release_id},
+                changes={"job_id": job_id, "review_id": source.get("review_id"),
+                         "source_release_id": release_id, "before_release_id": body.expected_release_id},
             )
     return success(request, {"job_id": job_id, "source_release_id": release_id}, status_code=202)

@@ -14,6 +14,8 @@ import BrandPageTemplatePreview from '#/views/dashboard/workspace/brand-page-tem
 
 import { displayTime, useCatalogLoad } from './catalog-state';
 import ScanTemplateImpact from './scan-template-impact.vue';
+import ScanTemplateReviewComparison from './scan-template-review-comparison.vue';
+import ScanTranslationReviewStatus from './scan-translation-review-status.vue';
 
 const props = defineProps<{ review: ScanTemplateReview }>();
 const emit = defineEmits<{ close: []; updated: [] }>();
@@ -27,15 +29,24 @@ const preview = ref(false);
 const reason = ref('');
 const saving = ref<BatchReviewDecision>();
 const error = ref('');
-const impact = useCatalogLoad(computed(() => props.review.id), scanTemplateReviewApi.impact);
-const impactUnavailable = computed(() => impact.loading.value || Boolean(impact.error.value) || !impact.data.value);
+const details = useCatalogLoad(
+  computed(() => props.review.id),
+  scanTemplateReviewApi.comparison,
+);
+const impactUnavailable = computed(
+  () =>
+    details.loading.value ||
+    Boolean(details.error.value) ||
+    !details.data.value,
+);
 
 function close() {
   if (!saving.value) emit('close');
 }
 
 async function decide(decision: BatchReviewDecision) {
-  if (saving.value || !props.review.can_decide || impactUnavailable.value) return;
+  if (saving.value || !props.review.can_decide || impactUnavailable.value)
+    return;
   saving.value = decision;
   error.value = '';
   try {
@@ -60,76 +71,99 @@ async function decide(decision: BatchReviewDecision) {
   <Modal
     :open="!preview"
     :title="$t('reviews.templateDetail')"
+    width="min(96vw, 1160px)"
     :closable="!saving"
     :mask-closable="false"
     @cancel="close"
   >
-    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
-      <dt>{{ $t('catalog.brand') }}</dt>
-      <dd class="m-0">{{ review.brand_name }}</dd>
-      <dt>{{ $t('reviews.templateName') }}</dt>
-      <dd class="m-0 break-all">
-        {{ templateName
-        }}<template v-if="review.revision_number">
-          · V{{ review.revision_number }}
-</template>
-      </dd>
-      <dt>{{ $t('reviews.kind') }}</dt>
-      <dd class="m-0">
-        {{
-          $t(
-            `reviews.templateOperation.${review.activate_on_approval ? 'contentAndActivate' : review.operation}`,
-          )
-        }}
-      </dd>
-      <dt>{{ $t('reviews.reviewStatus') }}</dt>
-      <dd class="m-0">{{ $t(`reviews.${review.status}`) }}</dd>
-      <dt>{{ $t('reviews.submittedBy') }}</dt>
-      <dd class="m-0">
-        {{ review.submitted_by_name }} · {{ displayTime(review.submitted_at) }}
-      </dd>
-      <template v-if="review.decided_at">
-        <dt>{{ $t('reviews.decidedBy') }}</dt>
-        <dd class="m-0">
-          {{ review.decided_by_name }} · {{ displayTime(review.decided_at) }}
+    <div class="max-h-[75vh] space-y-4 overflow-y-auto px-1 py-3">
+      <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+        <dt>{{ $t('catalog.brand') }}</dt>
+        <dd class="m-0">{{ review.brand_name }}</dd>
+        <dt>{{ $t('reviews.templateName') }}</dt>
+        <dd class="m-0 break-all">
+          {{ templateName
+          }}<template v-if="review.revision_number">
+            · V{{ review.revision_number }}
+          </template>
         </dd>
+        <dt>{{ $t('reviews.kind') }}</dt>
+        <dd class="m-0">
+          {{
+            $t(
+              `reviews.templateOperation.${review.activate_on_approval ? 'contentAndActivate' : review.operation}`,
+            )
+          }}
+        </dd>
+        <dt>{{ $t('reviews.reviewStatus') }}</dt>
+        <dd class="m-0">{{ $t(`reviews.${review.status}`) }}</dd>
+        <dt>{{ $t('reviews.submittedBy') }}</dt>
+        <dd class="m-0">
+          {{ review.submitted_by_name }} ·
+          {{ displayTime(review.submitted_at) }}
+        </dd>
+        <template v-if="review.decided_at">
+          <dt>{{ $t('reviews.decidedBy') }}</dt>
+          <dd class="m-0">
+            {{ review.decided_by_name }} · {{ displayTime(review.decided_at) }}
+          </dd>
+        </template>
+        <template v-if="review.reason">
+          <dt>{{ $t('reviews.decisionReason') }}</dt>
+          <dd class="m-0 break-all">{{ review.reason }}</dd>
+        </template>
+      </dl>
+      <Alert
+        v-if="review.status === 'pending' && !review.can_decide"
+        :message="$t('reviews.cannotDecide')"
+        type="info"
+        show-icon
+      />
+      <ScanTemplateImpact
+        :loading="details.loading.value"
+        :error="details.error.value"
+        :result="details.data.value"
+        @reload="details.reload"
+      />
+      <template v-if="details.data.value">
+        <ScanTemplateReviewComparison
+          :review-id="review.id"
+          :comparison="details.data.value"
+        />
+        <ScanTranslationReviewStatus
+          :progress="details.data.value.translation_progress"
+        />
       </template>
-      <template v-if="review.reason">
-        <dt>{{ $t('reviews.decisionReason') }}</dt>
-        <dd class="m-0 break-all">{{ review.reason }}</dd>
-      </template>
-    </dl>
-    <ScanTemplateImpact
-      :loading="impact.loading.value"
-      :error="impact.error.value"
-      :result="impact.data.value"
-      @reload="impact.reload"
-    />
-    <Button
-      v-if="
-        allowsPage('page.brands') && (review.revision_id || review.is_default)
-      "
-      class="mb-3"
-      @click="preview = true"
-    >
-      {{ $t('reviews.showFrozen') }}
-    </Button>
-    <Input.TextArea
-      v-if="review.can_decide"
-      v-model:value="reason"
-      :aria-label="$t('reviews.templateDecisionReason')"
-      :disabled="Boolean(saving)"
-      :maxlength="500"
-      :placeholder="$t('reviews.templateDecisionReason')"
-      :rows="3"
-    />
-    <Alert v-if="error" class="mt-3" :message="error" show-icon type="error" />
+      <Button
+        v-if="
+          allowsPage('page.brands') && (review.revision_id || review.is_default)
+        "
+        class="mb-3"
+        @click="preview = true"
+      >
+        {{ $t('reviews.showFrozen') }}
+      </Button>
+      <Input.TextArea
+        v-if="review.can_decide"
+        v-model:value="reason"
+        :aria-label="$t('reviews.templateDecisionReason')"
+        :disabled="Boolean(saving)"
+        :maxlength="500"
+        :placeholder="$t('reviews.templateDecisionReason')"
+        :rows="3"
+      />
+      <Alert
+        v-if="error"
+        class="mt-3"
+        :message="error"
+        show-icon
+        type="error"
+      />
+    </div>
     <template #footer>
       <Button :disabled="Boolean(saving)" @click="close">
-{{
-        $t('reviews.close')
-      }}
-</Button>
+        {{ $t('reviews.close') }}
+      </Button>
       <template v-if="review.can_decide">
         <Button
           :disabled="impactUnavailable || !reason.trim() || Boolean(saving)"

@@ -12,11 +12,14 @@ import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
+import BrandSites from '../../sites/detail.vue';
 import BrandPageTemplate from './brand-page-template.vue';
 import BrandProfile from './brand-profile.vue';
 
-const emit = defineEmits<{ saved: [brand: BrandWorkspace] }>();
-const { administrator, allows } = useStaffPermissions();
+const emit = defineEmits<{ saved: [brand: BrandWorkspace]; domainsChanged: [id: string] }>();
+const { administrator, allows, allowsPage } = useStaffPermissions();
+const siteTarget = shallowRef<{ domainId?: string; seo?: boolean }>();
+const sites = useTemplateRef('sites');
 const profile = useTemplateRef('profile');
 const templateEditor = useTemplateRef('templateEditor');
 const brand = shallowRef<BrandWorkspace>();
@@ -30,7 +33,7 @@ const isDirty = computed(
 );
 const isBusy = computed(
   () =>
-    refreshing.value || profile.value?.isBusy || templateEditor.value?.isBusy,
+    refreshing.value || profile.value?.isBusy || templateEditor.value?.isBusy || sites.value?.isBusy,
 );
 let trigger: HTMLElement | undefined;
 let discarding = false;
@@ -66,10 +69,12 @@ const [Drawer, drawerApi] = useVbenDrawer({
 function open(
   workspace: BrandWorkspace,
   opener?: HTMLElement,
-  tab: 'basic' | 'template' = 'basic',
+  tab: 'basic' | 'sites' | 'template' = 'basic',
+  target?: { domainId?: string; seo?: boolean },
 ) {
   if (brand.value) return;
   trigger = opener;
+  siteTarget.value = target;
   brand.value = workspace;
   activeTab.value = tab;
   drawerApi.open();
@@ -116,7 +121,7 @@ defineExpose({ open });
       :class="{ 'brand-template-tabs h-full': activeTab === 'template' }"
       :destroy-inactive-tab-pane="false"
     >
-      <TabPane key="basic" :tab="$t('page.brand.basicInfo')">
+      <TabPane key="basic" :tab="$t('page.brand.basicInfo')" force-render>
         <BrandProfile
           ref="profile"
           :brand="brand"
@@ -137,6 +142,18 @@ defineExpose({ open });
           :brand="brand"
           :visible="activeTab === 'template'"
           @show-assets="activeTab = 'basic'"
+        />
+      </TabPane>
+      <TabPane v-if="allowsPage('page.sites')" key="sites" :tab="$t('sites.title')">
+        <BrandSites
+          ref="sites"
+          :brand="brand"
+          :website="profile?.savedWebsite"
+          :initial-domain="siteTarget?.domainId"
+          :initial-seo="siteTarget?.seo"
+          :visible="activeTab === 'sites'"
+          @show-profile="activeTab = 'basic'"
+          @changed="emit('domainsChanged', brand.id)"
         />
       </TabPane>
     </Tabs>
@@ -175,7 +192,7 @@ defineExpose({ open });
           <template #icon>
             <SquareCheckBig aria-hidden="true" class="size-4" />
           </template>
-          {{ $t('scan-template.submit') }}
+          {{ $t(administrator ? 'scan-template.submit' : 'management-requests.submit') }}
         </Button>
       </template>
     </template>

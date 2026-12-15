@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Request
 from pydantic import Field, StrictBool, StringConstraints, model_validator
 
 from app.errors import ApiError
@@ -15,17 +15,15 @@ from app.modules.catalog.batch_attachments import (
 )
 from app.modules.catalog.batch_publication import visible_basic_info
 from app.modules.catalog.brand_profiles import load_profile, profile_view
-from app.modules.catalog.brand_support import brand_connection, match_version, require_idempotency_key, require_version, version_response, write_brand_audit
+from app.modules.catalog.brand_support import brand_connection, match_version, require_version, version_response, write_brand_audit
 from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, read_brand_status, update_catalog_entry
-from app.modules.catalog.entry_schemas import EntryInput, EntryText, FactoryModel, ModelPatch, PageQuery
+from app.modules.catalog.entry_schemas import EntryInput, EntryText, FactoryModel, ModelPatch
 from app.modules.catalog.product_content import IDENTITY, LAYOUT, PreviewProductContent, apply_form, visible_files
 from app.modules.catalog.product_templates import (
-    ContentEdit, ProductTemplateWrite, TemplateBinding, append_content, bind_product_template,
-    create_product_template, draft_content, list_product_templates, model_content_row, model_content_source, model_content_view,
-    product_template_view, update_product_template,
+    ContentEdit, append_content, draft_content, model_content_row, model_content_source, model_content_view,
 )
 from app.modules.catalog.publication_page import IDENTITY_KEYS, project_for_page, render_page
-from app.modules.catalog.scan_layout import BrandScanLayout, ScanTitleLayout, apply_default_sections, page_layout
+from app.modules.catalog.scan_layout import BrandScanLayout, ScanTitleLayout, initial_scan_document, page_layout
 from app.modules.catalog.scan_templates import active_scan_template
 from app.modules.catalog.scan_title_inheritance import (
     batch_can_adopt_layout, batch_scan_page, effective_scan_layout, inherited_batch_layout,
@@ -34,10 +32,9 @@ from app.modules.catalog.scan_title_inheritance import (
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["产品资料模板、型号与批次草稿"], dependencies=[Depends(require_staff)])
+router = APIRouter(prefix="/api/v1", tags=["型号与批次草稿"], dependencies=[Depends(require_staff)])
 Staff = Annotated[StaffSession, Depends(require_staff)]
 BRAND = "/brands/{brand_id}"
-TEMPLATES = f"{BRAND}/product-templates"
 MODEL_PATH = f"{BRAND}/models/{{model_id}}"
 BATCH_PATH = f"{BRAND}/batches/{{batch_id}}"
 
@@ -92,70 +89,10 @@ class BatchContentPreview(ContentPreview):
 
 
 @router.get("/catalog/content-layout", dependencies=[
-    Depends(require_page("page.brands", "page.models", "page.batches", "page.templates", "page.links")),
+    Depends(require_page("page.brands", "page.models", "page.batches", "page.links")),
 ])
 async def get_content_layout(request: Request):
     return success(request, {"sections": LAYOUT, "identity": IDENTITY})
-
-
-@router.get(TEMPLATES, dependencies=[Depends(require_page("page.templates"))])
-async def get_templates(request: Request, brand_id: UUID, query: Annotated[PageQuery, Query()]):
-    async with brand_connection(request) as connection:
-        data = await list_product_templates(connection, query, brand_id)
-    return success(request, data)
-
-
-@router.get(f"{BRAND}/product-template-options", dependencies=[Depends(require_page("page.models", "page.templates"))])
-async def get_template_options(request: Request, brand_id: UUID, query: Annotated[PageQuery, Query()]):
-    async with brand_connection(request) as connection:
-        data = await list_product_templates(connection, query, brand_id)
-    items = [{"id": row["id"], "name": row["name"]} for row in data["items"]]
-    return success(request, {**data, "items": items})
-
-
-@router.get("/catalog/product-templates", dependencies=[Depends(require_page("page.templates"))])
-async def get_catalog_templates(request: Request, query: Annotated[PageQuery, Query()]):
-    async with brand_connection(request) as connection:
-        data = await list_product_templates(connection, query)
-    return success(request, data)
-
-
-@router.post(TEMPLATES, status_code=201, dependencies=[Depends(require_page("page.templates"))])
-async def post_template(request: Request, brand_id: UUID, body: ProductTemplateWrite, session: Staff):
-    key = require_idempotency_key(request, "创建产品资料模板")
-    async with brand_connection(request) as connection, connection.transaction():
-        data = await create_product_template(
-            connection, brand_id, body, session, request.state.request_id, key,
-            max_bytes=request.app.state.settings.max_attachment_bytes,
-        )
-    return version_response(request, data, status_code=201)
-
-
-@router.get(f"{TEMPLATES}/{{template_id}}", dependencies=[Depends(require_page("page.templates"))])
-async def get_template(request: Request, brand_id: UUID, template_id: UUID):
-    async with brand_connection(request) as connection, connection.transaction():
-        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        data = await product_template_view(connection, brand_id, template_id)
-    return version_response(request, data)
-
-
-@router.put(f"{TEMPLATES}/{{template_id}}", dependencies=[Depends(require_page("page.templates"))])
-async def put_template(request: Request, brand_id: UUID, template_id: UUID, body: ProductTemplateWrite, session: Staff):
-    expected = require_version(request)
-    async with brand_connection(request) as connection, connection.transaction():
-        data = await update_product_template(
-            connection, brand_id, template_id, body, expected, session, request.state.request_id,
-            max_bytes=request.app.state.settings.max_attachment_bytes,
-        )
-    return version_response(request, data)
-
-
-@router.put(f"{MODEL_PATH}/product-template", dependencies=[Depends(require_page("page.models"))])
-async def put_model_template(request: Request, brand_id: UUID, model_id: UUID, body: TemplateBinding, session: Staff):
-    expected = require_version(request)
-    async with brand_connection(request) as connection, connection.transaction():
-        data = await bind_product_template(connection, brand_id, model_id, body.template_id, expected, session, request.state.request_id)
-    return version_response(request, data)
 
 
 @router.get(f"{MODEL_PATH}/draft/content", dependencies=[Depends(require_page("page.models"))])
@@ -337,11 +274,6 @@ async def post_bulk_batch_attachments(request: Request, brand_id: UUID, body: Bu
     return success(request, {"items": items})
 
 
-async def preview_page(connection, brand_id: UUID, body: ContentPreview, overrides: dict | None = None) -> str:
-    files = await resolve_refs(connection, brand_id, body.attachments, [], preview=True)
-    return await render_scan_preview(connection, brand_id, apply_form({}, body), body.locale, files, overrides)
-
-
 @router.get(f"{MODEL_PATH}/scan-page-preview", dependencies=[Depends(require_page("page.models"))])
 async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id: UUID):
     async with brand_connection(request) as connection, connection.transaction():
@@ -358,7 +290,7 @@ async def get_model_scan_page_preview(request: Request, brand_id: UUID, model_id
         _, brand_layout = await active_scan_template(connection, brand_id)
         layout = effective_scan_layout(brand_layout, model_scan_layout(row["source_data"]))
         html = await render_scan_preview(
-            connection, brand_id, apply_default_sections(document, layout), source["source_locale"],
+            connection, brand_id, initial_scan_document(document, layout, source["source_locale"]), source["source_locale"],
             [item for item in files if item["available"]],
             {"model": model["brand_model"], "factory_model": model["factory_model"]},
             model_preview=True, layout=page_layout(layout),
@@ -392,15 +324,8 @@ async def post_model_live_preview(request: Request, brand_id: UUID, model_id: UU
         overrides = body.layout.model_dump(exclude_none=True) if body.layout is not None else model_scan_layout(row["source_data"])
         layout = effective_scan_layout(brand_layout, overrides)
         files = await resolve_refs(connection, brand_id, body.attachments, [], preview=True)
-        document = apply_default_sections(apply_form({}, body), layout)
+        document = initial_scan_document(apply_form({}, body), layout, body.locale)
         html = await render_scan_preview(connection, brand_id, document, body.locale, files, {
             "model": identity["brand_model"], "factory_model": identity["factory_model"],
         }, layout=page_layout(layout))
-    return success(request, {"html": html})
-
-
-@router.post(f"{BRAND}/product-template-preview", dependencies=[Depends(require_page("page.templates"))])
-async def post_template_live_preview(request: Request, brand_id: UUID, body: ContentPreview):
-    async with brand_connection(request) as connection, connection.transaction():
-        html = await preview_page(connection, brand_id, body)
     return success(request, {"html": html})

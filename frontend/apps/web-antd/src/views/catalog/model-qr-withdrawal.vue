@@ -8,10 +8,12 @@ import { Trash2 } from '@vben/icons';
 import { Alert, Button, Input, Modal } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
 
+const { administrator, allows } = useStaffPermissions();
 const props = defineProps<{
   brandId: string;
   compact?: boolean;
@@ -50,7 +52,7 @@ async function submit() {
 
 <template>
   <Button
-    v-if="qr.withdrawal_can_request"
+    v-if="qr.withdrawal_can_request && allows('model.qr.submit')"
     :class="compact ? '!p-0' : undefined"
     :disabled="disabled"
     :size="compact ? 'small' : 'middle'"
@@ -64,7 +66,7 @@ async function submit() {
   <Modal
     v-model:open="open"
     :title="$t('model-qr.requestWithdrawal')"
-    :ok-text="$t('model-qr.submitReview')"
+    :ok-text="$t(administrator ? 'reviews.apply' : 'management-requests.submit')"
     :cancel-text="$t('catalog.cancel')"
     :confirm-loading="saving"
     :ok-button-props="{

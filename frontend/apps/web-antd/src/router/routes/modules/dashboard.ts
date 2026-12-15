@@ -4,6 +4,16 @@ import { $t } from '#/locales';
 
 const routes: RouteRecordRaw[] = [
   {
+    name: 'PersonalProfile',
+    path: '/manage/me/security',
+    component: () => import('#/views/account/profile.vue'),
+    meta: {
+      authority: ['admin', 'editor'],
+      hideInMenu: true,
+      title: $t('account-security.profile'),
+    },
+  },
+  {
     name: 'Workspace',
     path: '/dashboard/workspace',
     component: () => import('#/views/dashboard/overview.vue'),

@@ -1,13 +1,32 @@
 <script lang="ts" setup>
 import type { AuthorizedFileVersion, FileBrandGrant } from '#/api/core/files';
 
+import { usePendingRequests } from '../management-requests/use-pending';
+import RequestDialog from '../management-requests/create-dialog.vue';
+import {
+  ArrowLeft,
+  Copy,
+  Download,
+  Eye,
+  Link2,
+  SquarePen,
+  Trash2,
+  Undo2,
+  Upload,
+  History,
+} from '@vben/icons';
+import FileBadge from './file-badge.vue';
+import { canPurge, formatSize } from './file-display';
+import { useMediaQuery } from '@vueuse/core';
 import { computed, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
 import {
   Alert,
   Button,
-  Card,
+  message,
+  Segmented,
+  Tooltip,
   Form,
   FormItem,
   Input,
@@ -21,7 +40,11 @@ import {
 } from 'ant-design-vue';
 
 import { getBrandOptionsApi } from '#/api/core/brands';
-import { fileContentUrl, libraryApi } from '#/api/core/files';
+import {
+  activeFileCategories,
+  fileContentUrl,
+  libraryApi,
+} from '#/api/core/files';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
@@ -38,10 +61,13 @@ import FileModelSelect from './file-model-select.vue';
 import UploadDialog from './upload-dialog.vue';
 
 const route = useRoute();
+const compact = useMediaQuery('(max-width: 1199px)');
 const router = useRouter();
 const { administrator, allows, allowsPage } = useStaffPermissions();
 const id = computed(() => paramText(route.params.fileId) || undefined);
 const detail = useCatalogLoad(id, libraryApi.detail);
+const { targets, refresh: refreshPending } = usePendingRequests();
+const recycle = ref<AuthorizedFileVersion | 'file'>();
 const file = computed(() => detail.data.value);
 const versionPage = ref(1);
 const referencePage = ref(1);
@@ -49,7 +75,24 @@ const referencePageSize = ref(10);
 const versionTrash = ref(false);
 const referenceVersionOnly = ref(false);
 const selectedVersion = ref<string>();
-const tab = ref('versions');
+const tab = ref(route.query.tab === 'references' ? 'references' : 'versions');
+const versionMode = computed(() => [
+  { label: $t('files.activeVersions'), value: 'active' },
+  { label: $t('files.trashedVersions'), value: 'trash' },
+]);
+function setMode(mode: string | number) {
+  versionTrash.value = mode === 'trash';
+  versionPage.value = 1;
+  selectedVersion.value = undefined;
+}
+async function copyValue(value: string) {
+  try {
+    await navigator.clipboard.writeText(value);
+    message.success($t('files.copied'));
+  } catch {
+    message.info($t('files.copyManually'));
+  }
+}
 const editOpen = ref(false);
 const uploadOpen = ref(false);
 const grantOpen = ref(false);
@@ -102,7 +145,7 @@ const grantQuery = useCatalogLoad(
 );
 const categoryQuery = useCatalogLoad(
   computed(() => editOpen.value || undefined),
-  (_, signal) => libraryApi.categories(signal),
+  (_, signal) => activeFileCategories(signal),
 );
 const brandQuery = useCatalogLoad(
   computed(
@@ -128,12 +171,7 @@ const brandOptions = computed(() =>
     disabled: brand.status !== 'active',
   })),
 );
-const categoryOptions = computed(() =>
-  (categoryQuery.data.value?.items ?? []).map((category) => ({
-    label: category.display_name,
-    value: category.id,
-  })),
-);
+const categoryOptions = computed(() => categoryQuery.data.value ?? []);
 const authorizeOptions = computed(() => {
   const existing = new Set(
     (grantQuery.data.value?.items ?? []).map((item) => item.brand_id),
@@ -183,7 +221,7 @@ const versionColumns = computed(() => [
   { title: $t('files.size'), key: 'size', width: 100 },
   { title: $t('files.uploader'), dataIndex: 'uploaded_by_name', width: 128 },
   { title: $t('files.when'), key: 'time', width: 165 },
-  { title: $t('files.actions'), key: 'actions', width: 225 },
+  { title: $t('files.actions'), key: 'actions', width: 260 },
 ]);
 const referenceColumns = computed(() => [
   { title: $t('files.brand'), key: 'brand', width: 150 },
@@ -202,18 +240,12 @@ watch(id, () => {
   referencePage.value = 1;
   versionTrash.value = false;
   selectedVersion.value = undefined;
-  tab.value = 'versions';
+  tab.value = route.query.tab === 'references' ? 'references' : 'versions';
   actionError.value = '';
 });
 watch([versionId, referenceVersionOnly], () => {
   referencePage.value = 1;
 });
-
-function fileSize(bytes: number) {
-  return bytes < 1024 ** 2
-    ? `${(bytes / 1024).toFixed(1)} KiB`
-    : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
-}
 
 function back() {
   void router.push({
@@ -221,7 +253,7 @@ function back() {
       file.value?.trashed_at || route.query.trash === '1'
         ? 'FileLibraryTrash'
         : 'FileLibrary',
-    query: { ...route.query, trash: undefined },
+    query: { ...route.query, trash: undefined, tab: undefined },
   });
 }
 
@@ -291,7 +323,12 @@ function confirmChange(
     onOk: () =>
       run(
         () => libraryApi[action](current.id, current.version, version?.id),
-        action === 'purge' && !version ? back : reload,
+        action === 'purge' && !version
+          ? back
+          : () => {
+              selectedVersion.value = undefined;
+              reload();
+            },
       ),
   });
 }
@@ -339,7 +376,16 @@ function revoke(authorized: FileBrandGrant) {
 
 <template>
   <StaffPage>
-    <Button class="mb-4" @click="back">{{ $t('files.back') }}</Button>
+    <Button type="text" class="mb-4 !px-0" @click="back"
+      ><template #icon><ArrowLeft class="size-4" /></template
+      >{{
+        $t(
+          file?.trashed_at || route.query.trash === '1'
+            ? 'files.backToTrash'
+            : 'files.back',
+        )
+      }}</Button
+    >
     <Alert v-if="error" class="mb-3" :message="error" type="error" show-icon>
       <template #action
         ><Button size="small" @click="reload">{{
@@ -349,340 +395,440 @@ function revoke(authorized: FileBrandGrant) {
     </Alert>
     <Skeleton v-if="detail.loading.value && !file" active />
     <template v-if="file">
-      <header class="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 class="break-all text-[26px] font-semibold">
-            {{ file.display_name }}
-          </h1>
-          <p class="mt-1 text-sm text-muted-foreground">
-            {{
-              [file.owner_brand_name, file.category_name]
-                .filter(Boolean)
-                .join(' · ')
-            }}
-          </p>
-          <p class="mt-1 break-all font-mono text-xs text-muted-foreground">
-            {{ file.id }}
-          </p>
-          <div v-if="file.models?.length" class="mt-2 flex flex-wrap gap-1">
-            <Tag v-for="model in file.models" :key="model.id">{{
-              model.brand_model
-            }}</Tag>
-          </div>
-          <Tag v-if="file.trashed_at" class="mt-2" color="orange">{{
-            $t('files.trash')
-          }}</Tag>
-        </div>
-        <div class="flex flex-wrap gap-2">
-          <Button v-if="canEdit" :disabled="busy" @click="openEdit">{{
-            $t('files.edit')
-          }}</Button>
-          <Button
-            v-if="administrator && !file.trashed_at"
-            type="primary"
-            :disabled="busy"
-            @click="uploadOpen = true"
-          >
-            {{ $t('files.uploadVersion') }}
-          </Button>
-          <Button
-            v-if="
-              allowsPage('page.batches') &&
-              allows('batch.attachments.edit') &&
-              selectedRow &&
-              !selectedRow.trashed_at &&
-              !file.trashed_at
-            "
-            :disabled="busy"
-            @click="bulkOpen = true"
-          >
-            {{ $t('files.bulkAttach') }}
-          </Button>
-          <Button
-            v-if="administrator && !file.trashed_at"
-            danger
-            :disabled="busy"
-            @click="confirmChange('trash')"
-          >
-            {{ $t('files.trashAction') }}
-          </Button>
-          <Button
-            v-if="administrator && file.trashed_at"
-            type="primary"
-            :disabled="busy"
-            @click="confirmChange('restore')"
-          >
-            {{ $t('files.restoreAction') }}
-          </Button>
-          <Button
-            v-if="administrator && file.trashed_at"
-            danger
-            :disabled="
-              busy ||
-              !file.purge_after ||
-              +new Date(file.purge_after) > Date.now()
-            "
-            @click="confirmChange('purge')"
-          >
-            {{ $t('files.purgeAction') }}
-          </Button>
-        </div>
-      </header>
-
-      <Card size="small">
-        <Tabs v-model:active-key="tab">
-          <TabPane key="versions" :tab="$t('files.versions')">
-            <div v-if="administrator" class="mb-3 flex gap-2">
-              <Button
-                :type="versionTrash ? 'default' : 'primary'"
-                @click="
-                  versionTrash = false;
-                  versionPage = 1;
-                "
-                >{{ $t('files.activeVersions') }}</Button
-              >
-              <Button
-                :type="versionTrash ? 'primary' : 'default'"
-                @click="
-                  versionTrash = true;
-                  versionPage = 1;
-                "
-                >{{ $t('files.trashedVersions') }}</Button
-              >
+      <div class="file-panel">
+        <header class="file-head">
+          <div class="file-title">
+            <FileBadge
+              :type="file.current_version.media_type"
+              class="!text-sm"
+            />
+            <div class="min-w-0">
+              <h1 class="break-all text-[21px] font-semibold">
+                {{ file.display_name }}
+              </h1>
+              <div class="mt-2 flex items-center flex-wrap gap-2">
+                <Tag color="blue" class="!m-0">{{ file.category_name }}</Tag>
+                <Tag v-if="file.trashed_at" color="orange">{{
+                  $t('files.trash')
+                }}</Tag>
+                <span class="text-sm text-muted-foreground">{{
+                  file.owner_brand_name || $t('files.noBrand')
+                }}</span>
+                <Tag v-for="model in file.models" :key="model.id">{{
+                  model.brand_model
+                }}</Tag>
+              </div>
             </div>
-            <Table
-              :columns="versionColumns"
-              :data-source="versionQuery.data.value?.items ?? []"
-              :pagination="false"
-              :loading="versionQuery.loading.value"
-              :scroll="{ x: 990 }"
-              row-key="id"
+          </div>
+          <div class="file-tools">
+            <Button
+              v-if="canEdit"
+              class="toned modify"
+              :disabled="busy"
+              @click="openEdit"
+              ><template #icon><SquarePen class="size-4" /></template
+              >{{ $t('files.edit') }}</Button
             >
-              <template #bodyCell="{ column, record }">
-                <Button
-                  v-if="column.key === 'version'"
-                  type="link"
-                  class="!px-0"
-                  @click="selectedVersion = record.id"
+            <Button
+              v-if="administrator && !file.trashed_at"
+              type="primary"
+              :disabled="busy"
+              @click="uploadOpen = true"
+              ><template #icon><Upload class="size-4" /></template>
+              {{ $t('files.uploadVersion') }}
+            </Button>
+            <Button
+              v-if="
+                allowsPage('page.batches') &&
+                allows('batch.attachments.edit') &&
+                selectedRow &&
+                !selectedRow.trashed_at &&
+                !file.trashed_at
+              "
+              :disabled="busy"
+              class="toned classify"
+              @click="bulkOpen = true"
+              ><template #icon><Link2 class="size-4" /></template>
+              {{ $t('files.bulkAttach') }}
+            </Button>
+            <Button
+              v-if="!file.trashed_at"
+              danger
+              :disabled="busy || targets.has(file.id)"
+              class="toned remove"
+              @click="
+                administrator ? confirmChange('trash') : (recycle = 'file')
+              "
+              ><template #icon><Trash2 class="size-4" /></template>
+              {{
+                $t(
+                  targets.has(file.id)
+                    ? 'management-requests.pending'
+                    : 'files.trashAction',
+                )
+              }}
+            </Button>
+            <Button
+              v-if="administrator && file.trashed_at"
+              type="primary"
+              :disabled="busy"
+              @click="confirmChange('restore')"
+              ><template #icon><Undo2 class="size-4" /></template>
+              {{ $t('files.restoreAction') }}
+            </Button>
+            <Button
+              v-if="administrator && file.trashed_at"
+              danger
+              :disabled="busy || !canPurge(file.purge_after)"
+              @click="confirmChange('purge')"
+              ><template #icon><Trash2 class="size-4" /></template>
+              {{ $t('files.purgeAction') }}
+            </Button>
+          </div>
+        </header>
+
+        <dl class="metadata">
+          <div>
+            <dt>{{ $t('files.version') }}</dt>
+            <dd>
+              {{
+                file.current_version.version_label ||
+                'V' + file.current_version.version_no
+              }}
+            </dd>
+          </div>
+          <div>
+            <dt>{{ $t('files.size') }}</dt>
+            <dd>{{ formatSize(file.current_version.byte_size) }}</dd>
+          </div>
+          <div>
+            <dt>{{ $t('files.uploader') }}</dt>
+            <dd>{{ file.current_version.uploaded_by_name }}</dd>
+          </div>
+          <div>
+            <dt>
+              {{ $t(file.trashed_at ? 'files.retainedUntil' : 'files.when') }}
+            </dt>
+            <dd>
+              {{
+                displayTime(
+                  file.purge_after || file.current_version.uploaded_at,
+                )
+              }}
+            </dd>
+          </div>
+          <div class="id-field">
+            <dt>{{ $t('files.fileId') }}</dt>
+            <dd class="flex gap-2 items-center">
+              <span class="font-mono text-xs text-muted-foreground break-all">{{
+                file.id
+              }}</span>
+              <Tooltip :title="$t('files.fileId')"
+                ><Button
+                  type="text"
+                  size="small"
+                  :aria-label="$t('files.fileId')"
+                  @click="copyValue(file.id)"
+                  ><Copy class="size-4" /></Button
+              ></Tooltip>
+            </dd>
+          </div>
+        </dl>
+        <section class="tabs-area">
+          <Tabs v-model:active-key="tab">
+            <TabPane key="versions" :tab="$t('files.versions')">
+              <div
+                v-if="administrator"
+                class="mb-4 flex flex-wrap items-center justify-between gap-3"
+              >
+                <Segmented
+                  :options="versionMode"
+                  :value="versionTrash ? 'trash' : 'active'"
+                  @change="setMode"
+                />
+                <span
+                  class="inline-flex items-center gap-2 text-sm text-muted-foreground"
+                  ><History class="size-4" />{{ $t('files.selectedVersion') }} ·
+                  {{
+                    selectedRow?.version_label ||
+                    'V' +
+                      (selectedRow?.version_no ??
+                        file.current_version.version_no)
+                  }}</span
                 >
-                  {{ record.version_label || `V${record.version_no}` }}
-                  <Tag v-if="record.id === versionId" class="ml-1">{{
-                    $t('files.selectedVersion')
-                  }}</Tag>
-                </Button>
-                <div v-else-if="column.key === 'name'">
-                  <div class="break-all">{{ record.original_filename }}</div>
-                  <div class="break-all text-xs text-muted-foreground">
-                    SHA-256 {{ record.sha256 }}
-                  </div>
-                  <div
-                    v-if="record.purge_after"
-                    class="text-xs text-muted-foreground"
+              </div>
+              <Table
+                :columns="versionColumns"
+                :data-source="versionQuery.data.value?.items ?? []"
+                :pagination="false"
+                :loading="versionQuery.loading.value"
+                :class="{ 'stacked-files': compact }"
+                :show-header="!compact"
+                :scroll="{ x: compact ? '100%' : 990 }"
+                row-key="id"
+              >
+                <template #bodyCell="{ column, record }">
+                  <Button
+                    v-if="column.key === 'version'"
+                    type="link"
+                    class="!px-0"
+                    @click="selectedVersion = record.id"
                   >
-                    {{ $t('files.retainedUntil') }}
-                    {{ displayTime(record.purge_after) }}
+                    {{ record.version_label || `V${record.version_no}` }}
+                    <Tag v-if="record.id === versionId" class="ml-1">{{
+                      $t('files.selectedVersion')
+                    }}</Tag>
+                  </Button>
+                  <div v-else-if="column.key === 'name'">
+                    <div class="break-all">{{ record.original_filename }}</div>
+                    <div class="hash">
+                      <Tooltip :title="record.sha256"
+                        ><span class="truncate"
+                          >SHA-256 {{ record.sha256 }}</span
+                        ></Tooltip
+                      >
+                      <Tooltip :title="$t('files.copyHash')"
+                        ><Button
+                          type="text"
+                          size="small"
+                          :aria-label="$t('files.copyHash')"
+                          @click="copyValue(record.sha256)"
+                          ><Copy class="size-3.5" /></Button
+                      ></Tooltip>
+                    </div>
+                    <div
+                      v-if="record.purge_after"
+                      class="text-xs text-muted-foreground"
+                    >
+                      {{ $t('files.retainedUntil') }}
+                      {{ displayTime(record.purge_after) }}
+                    </div>
                   </div>
-                </div>
-                <template v-else-if="column.key === 'size'">{{
-                  fileSize(record.byte_size)
-                }}</template>
-                <template v-else-if="column.key === 'time'">{{
-                  displayTime(record.uploaded_at)
-                }}</template>
-                <div
-                  v-else-if="column.key === 'actions'"
-                  class="flex flex-wrap items-center gap-2"
-                >
-                  <template v-if="!file.trashed_at && !record.trashed_at">
-                    <a
-                      class="text-primary hover:underline"
-                      :href="fileContentUrl(file.id, record.id)"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      >{{ $t('files.preview') }}</a
-                    >
-                    <a
-                      class="text-primary hover:underline"
-                      :href="fileContentUrl(file.id, record.id, true)"
-                      >{{ $t('files.download') }}</a
-                    >
-                    <Button
-                      v-if="administrator"
-                      type="link"
-                      danger
-                      size="small"
-                      :disabled="busy"
-                      @click="
-                        confirmChange('trash', record as AuthorizedFileVersion)
-                      "
-                      >{{ $t('files.trashAction') }}</Button
-                    >
-                  </template>
+                  <template v-else-if="column.key === 'size'">{{
+                    formatSize(record.byte_size)
+                  }}</template>
                   <template
                     v-else-if="
-                      administrator && record.trashed_at && !file.trashed_at
+                      compact && column.dataIndex === 'uploaded_by_name'
                     "
+                    >{{ $t('files.uploader') }} ·
+                    {{ record.uploaded_by_name }}</template
                   >
-                    <Button
-                      type="link"
-                      size="small"
-                      :disabled="busy"
-                      @click="
-                        confirmChange(
-                          'restore',
-                          record as AuthorizedFileVersion,
-                        )
+                  <template v-else-if="column.key === 'time'"
+                    >{{ compact ? $t('files.when') + ' · ' : ''
+                    }}{{ displayTime(record.uploaded_at) }}</template
+                  >
+                  <div
+                    v-else-if="column.key === 'actions'"
+                    class="flex flex-wrap justify-center items-center gap-2"
+                  >
+                    <template v-if="!file.trashed_at && !record.trashed_at">
+                      <a
+                        class="inline-flex items-center gap-1 text-primary hover:underline"
+                        :href="fileContentUrl(file.id, record.id)"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        ><Eye class="size-4" />{{ $t('files.preview') }}</a
+                      >
+                      <a
+                        class="inline-flex items-center gap-1 text-primary hover:underline"
+                        :href="fileContentUrl(file.id, record.id, true)"
+                        ><Download class="size-4" />{{
+                          $t('files.download')
+                        }}</a
+                      >
+                      <Button
+                        type="link"
+                        danger
+                        size="small"
+                        :disabled="
+                          busy || targets.has(file.id) || targets.has(record.id)
+                        "
+                        @click="
+                          administrator
+                            ? confirmChange(
+                                'trash',
+                                record as AuthorizedFileVersion,
+                              )
+                            : (recycle = record as AuthorizedFileVersion)
+                        "
+                        >{{ $t('files.trashAction') }}</Button
+                      >
+                    </template>
+                    <template
+                      v-else-if="
+                        administrator && record.trashed_at && !file.trashed_at
                       "
-                      >{{ $t('files.restoreAction') }}</Button
                     >
-                    <Button
-                      type="link"
-                      size="small"
-                      danger
-                      :disabled="
-                        busy ||
-                        !record.purge_after ||
-                        +new Date(record.purge_after) > Date.now()
-                      "
-                      @click="
-                        confirmChange('purge', record as AuthorizedFileVersion)
-                      "
-                      >{{ $t('files.purgeAction') }}</Button
-                    >
-                  </template>
-                </div>
-              </template>
-            </Table>
-            <CatalogPagination
-              v-if="(versionQuery.data.value?.total ?? 0) > 10"
-              :current="versionPage"
-              :page-size="10"
-              :total="versionQuery.data.value?.total ?? 0"
-              @change="(page) => (versionPage = page)"
-            />
-            <div
-              v-if="selectedRow && !selectedRow.trashed_at && !file.trashed_at"
-              class="mt-4"
-            >
-              <img
-                v-if="selectedRow.media_type.startsWith('image/')"
-                :src="fileContentUrl(file.id, selectedRow.id)"
-                :alt="file.display_name"
-                class="mx-auto max-h-72 max-w-full object-contain"
+                      <Button
+                        type="link"
+                        size="small"
+                        :disabled="busy"
+                        @click="
+                          confirmChange(
+                            'restore',
+                            record as AuthorizedFileVersion,
+                          )
+                        "
+                        >{{ $t('files.restoreAction') }}</Button
+                      >
+                      <Button
+                        type="link"
+                        size="small"
+                        danger
+                        :disabled="busy || !canPurge(record.purge_after)"
+                        @click="
+                          confirmChange(
+                            'purge',
+                            record as AuthorizedFileVersion,
+                          )
+                        "
+                        >{{ $t('files.purgeAction') }}</Button
+                      >
+                    </template>
+                  </div>
+                </template>
+              </Table>
+              <CatalogPagination
+                v-if="(versionQuery.data.value?.total ?? 0) > 10"
+                :current="versionPage"
+                :page-size="10"
+                :total="versionQuery.data.value?.total ?? 0"
+                @change="(page) => (versionPage = page)"
               />
-            </div>
-          </TabPane>
-          <TabPane key="references" :tab="$t('files.references')">
-            <div class="mb-3 flex flex-wrap gap-2">
-              <Tag v-for="stage in stages" :key="stage"
-                >{{ $t(`files.stage.${stage}`) }} ·
-                {{ referenceQuery.data.value?.counts[stage] ?? 0 }}</Tag
-              >
-              <Button
-                size="small"
-                :type="referenceVersionOnly ? 'primary' : 'default'"
-                @click="referenceVersionOnly = !referenceVersionOnly"
-                >{{ $t('files.onlySelectedVersion') }}</Button
-              >
-            </div>
-            <Table
-              :columns="referenceColumns"
-              :data-source="referenceQuery.data.value?.items ?? []"
-              :pagination="false"
-              :loading="referenceQuery.loading.value"
-              :scroll="{ x: 670 }"
-              :row-key="
-                (item) =>
-                  [
-                    item.kind,
-                    item.stage,
-                    item.source_id,
-                    item.file_version_id,
-                  ].join('/')
-              "
-            >
-              <template #bodyCell="{ column, record }">
-                <template v-if="column.key === 'brand'">{{
-                  brandOptions.find((brand) => brand.value === record.brand_id)
-                    ?.label ?? record.brand_id
-                }}</template>
-                <div v-else-if="column.key === 'object'">
-                  <strong>{{ record.display_name }}</strong>
-                  <p class="break-all text-xs text-muted-foreground">
-                    {{
-                      kinds[record.kind] ? $t(kinds[record.kind]!) : record.kind
-                    }}
-                    · {{ record.object_id }}
-                  </p>
-                </div>
-                <Tag v-else-if="column.key === 'stage'">{{
-                  $t(`files.stage.${record.stage}`)
-                }}</Tag>
-                <div
-                  v-else-if="column.key === 'version'"
-                  class="break-all text-xs"
-                >
-                  {{ record.file_version_id }}
-                </div>
-              </template>
-            </Table>
-            <CatalogPagination
-              v-if="referenceQuery.data.value"
-              :current="referencePage"
-              :page-size="referencePageSize"
-              :total="referenceQuery.data.value.total"
-              @change="
-                (page, size) => {
-                  referencePage = page;
-                  referencePageSize = size;
-                }
-              "
-            />
-          </TabPane>
-          <TabPane key="grants" :tab="$t('files.grants')">
-            <div class="mb-3 flex items-center justify-between gap-2">
-              <span class="break-all text-sm text-muted-foreground">{{
-                selectedRow?.version_label ||
-                (selectedRow ? `V${selectedRow.version_no}` : versionId)
-              }}</span>
-              <Button
+              <div
                 v-if="
-                  administrator &&
+                  !versionTrash &&
                   selectedRow &&
                   !selectedRow.trashed_at &&
                   !file.trashed_at
                 "
-                type="primary"
-                @click="openGrant"
-                >{{ $t('files.authorize') }}</Button
+                class="mt-4 bg-muted/40 rounded-md"
               >
-            </div>
-            <Table
-              :columns="grantColumns"
-              :data-source="grantQuery.data.value?.items ?? []"
-              :pagination="false"
-              :loading="grantQuery.loading.value"
-              row-key="id"
-            >
-              <template #bodyCell="{ column, record }">
+                <img
+                  v-if="selectedRow.media_type.startsWith('image/')"
+                  :src="fileContentUrl(file.id, selectedRow.id)"
+                  :alt="file.display_name"
+                  class="mx-auto max-h-80 max-w-full rounded-md object-contain"
+                />
+              </div>
+            </TabPane>
+            <TabPane key="references" :tab="$t('files.references')">
+              <div class="mb-3 flex flex-wrap gap-2">
+                <Tag v-for="stage in stages" :key="stage"
+                  >{{ $t(`files.stage.${stage}`) }} ·
+                  {{ referenceQuery.data.value?.counts[stage] ?? 0 }}</Tag
+                >
+                <Button
+                  size="small"
+                  :type="referenceVersionOnly ? 'primary' : 'default'"
+                  @click="referenceVersionOnly = !referenceVersionOnly"
+                  >{{ $t('files.onlySelectedVersion') }}</Button
+                >
+              </div>
+              <Table
+                :columns="referenceColumns"
+                :data-source="referenceQuery.data.value?.items ?? []"
+                :pagination="false"
+                :loading="referenceQuery.loading.value"
+                :scroll="{ x: 670 }"
+                :row-key="
+                  (item) =>
+                    [
+                      item.kind,
+                      item.stage,
+                      item.source_id,
+                      item.file_version_id,
+                    ].join('/')
+                "
+              >
+                <template #bodyCell="{ column, record }">
+                  <template v-if="column.key === 'brand'">{{
+                    brandOptions.find(
+                      (brand) => brand.value === record.brand_id,
+                    )?.label ?? record.brand_id
+                  }}</template>
+                  <div v-else-if="column.key === 'object'">
+                    <strong>{{ record.display_name }}</strong>
+                    <p class="break-all text-xs text-muted-foreground">
+                      {{
+                        kinds[record.kind]
+                          ? $t(kinds[record.kind]!)
+                          : record.kind
+                      }}
+                      · {{ record.object_id }}
+                    </p>
+                  </div>
+                  <Tag v-else-if="column.key === 'stage'">{{
+                    $t(`files.stage.${record.stage}`)
+                  }}</Tag>
+                  <div
+                    v-else-if="column.key === 'version'"
+                    class="break-all text-xs"
+                  >
+                    {{ record.file_version_id }}
+                  </div>
+                </template>
+              </Table>
+              <CatalogPagination
+                v-if="referenceQuery.data.value"
+                :current="referencePage"
+                :page-size="referencePageSize"
+                :total="referenceQuery.data.value.total"
+                @change="
+                  (page, size) => {
+                    referencePage = page;
+                    referencePageSize = size;
+                  }
+                "
+              />
+            </TabPane>
+            <TabPane key="grants" :tab="$t('files.grants')">
+              <div class="mb-3 flex items-center justify-between gap-2">
+                <span class="break-all text-sm text-muted-foreground">{{
+                  selectedRow?.version_label ||
+                  (selectedRow ? `V${selectedRow.version_no}` : versionId)
+                }}</span>
                 <Button
                   v-if="
-                    column.key === 'actions' &&
                     administrator &&
-                    record.brand_id !== file.owner_brand_id
+                    selectedRow &&
+                    !selectedRow.trashed_at &&
+                    !file.trashed_at
                   "
-                  type="link"
-                  danger
-                  :disabled="busy"
-                  @click="revoke(record as FileBrandGrant)"
-                  >{{ $t('files.revoke') }}</Button
+                  type="primary"
+                  @click="openGrant"
+                  >{{ $t('files.authorize') }}</Button
                 >
-              </template>
-            </Table>
-          </TabPane>
-        </Tabs>
-      </Card>
+              </div>
+              <Table
+                :columns="grantColumns"
+                :data-source="grantQuery.data.value?.items ?? []"
+                :pagination="false"
+                :loading="grantQuery.loading.value"
+                row-key="id"
+              >
+                <template #bodyCell="{ column, record }">
+                  <Button
+                    v-if="
+                      column.key === 'actions' &&
+                      administrator &&
+                      record.brand_id !== file.owner_brand_id
+                    "
+                    type="link"
+                    danger
+                    :disabled="busy"
+                    @click="revoke(record as FileBrandGrant)"
+                    >{{ $t('files.revoke') }}</Button
+                  >
+                </template>
+              </Table>
+            </TabPane>
+          </Tabs>
+        </section>
+      </div>
       <Modal
+        centered
         v-model:open="editOpen"
         :title="$t('files.edit')"
         :ok-text="$t('files.save')"
@@ -724,6 +870,7 @@ function revoke(authorized: FileBrandGrant) {
         </Form>
       </Modal>
       <Modal
+        centered
         v-model:open="grantOpen"
         :title="$t('files.authorize')"
         :ok-text="$t('files.authorize')"
@@ -747,11 +894,38 @@ function revoke(authorized: FileBrandGrant) {
           /></FormItem>
         </Form>
       </Modal>
+      <RequestDialog
+        v-if="recycle && !administrator"
+        fixed
+        :brand-options="[]"
+        :request-types="['formal_delete']"
+        :preset="{
+          request_type: 'formal_delete',
+          brand_id: file.owner_brand_id ?? undefined,
+          target_id: recycle === 'file' ? file.id : recycle.id,
+          target_kind: recycle === 'file' ? 'file' : 'file_version',
+          target_version: file.version,
+          target_label: file.display_name.slice(0, 200),
+          proposed_description:
+            $t('files.trashAction') +
+            (recycle === 'file' ? '' : ' V' + recycle.version_no),
+          reason: '',
+        }"
+        @created="
+          recycle = undefined;
+          refreshPending();
+          message.success($t('management-requests.sent'));
+        "
+        @close="recycle = undefined"
+      />
       <UploadDialog
         v-if="administrator"
         v-model:open="uploadOpen"
         :target-file="file"
-        @saved="reload"
+        @saved="
+          setMode('active');
+          reload();
+        "
       />
       <BulkAttachDialog
         v-if="versionId"
@@ -764,3 +938,92 @@ function revoke(authorized: FileBrandGrant) {
     </template>
   </StaffPage>
 </template>
+<style scoped src="./file-actions.css"></style>
+<style scoped>
+.file-panel {
+  background: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 8px;
+  overflow: hidden;
+  --space: 24px;
+}
+.file-head,
+.file-title {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.file-head {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding: var(--space);
+}
+.file-title {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.metadata {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 0.75fr 0.9fr 1.1fr 1.4fr 2fr;
+  padding: 18px var(--space);
+  gap: 16px;
+  background: color-mix(in srgb, hsl(var(--primary)) 4%, hsl(var(--card)));
+  border-block: 1px solid hsl(var(--border));
+}
+.metadata > div {
+  min-width: 0;
+}
+dt {
+  font-size: 13px;
+  color: hsl(var(--muted-foreground));
+}
+dd {
+  margin: 5px 0 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.tabs-area {
+  padding: 4px var(--space) var(--space);
+}
+.tabs-area :deep(.ant-tabs-tab) {
+  font-size: 15px;
+  padding: 15px 0;
+}
+.hash {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: monospace;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+.hash span {
+  max-width: 185px;
+}
+@media (width<1180px) {
+  .metadata {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .id-field {
+    grid-column: 1/-1;
+  }
+}
+@media (width<740px) {
+  .metadata {
+    grid-template-columns: 1fr 1.5fr;
+  }
+  .file-panel {
+    --space: 16px;
+  }
+  .file-head {
+    align-items: stretch;
+  }
+  .tabs-area :deep(.ant-tabs-tab) {
+    font-size: 14px;
+  }
+  .tabs-area :deep(.ant-tabs-tab + .ant-tabs-tab) {
+    margin-left: 16px;
+  }
+}
+</style>

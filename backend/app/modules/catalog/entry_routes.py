@@ -287,7 +287,7 @@ async def put_batch_attachments(request: Request, brand_id: UUID, batch_id: UUID
     return version_response(request, data)
 
 
-@router.get(f"{BATCH_DETAIL}/delete-test", dependencies=[Depends(require_page("page.batches")), Depends(require_brand_admin)])
+@router.get(f"{BATCH_DETAIL}/delete-test", dependencies=[Depends(require_page("page.batches"))])
 async def get_test_batch_delete_eligibility(request: Request, brand_id: UUID, batch_id: UUID):
     async with brand_connection(request) as connection:
         eligibility = await preview_test_batch_deletion(connection, brand_id, batch_id)

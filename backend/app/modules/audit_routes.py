@@ -24,8 +24,13 @@ AuditScope = Literal["business", "security"]
 
 BUSINESS_ACTIONS = [
     "brand_create", "brand_update", "brand_profile_update", "brand_delete",
+    "brand_domain_create", "brand_domain_update", "brand_domain_verify_request", "brand_domain_verify",
+    "brand_seo_settings_update",
+    "management_request_submit", "management_request_approve", "management_request_reject",
+    "management_request_conflict", "management_request_apply", "management_request_withdraw",
     "model_create", "model_update", "model_copy", "model_delete", "model_default_basics_update",
-    "model_content_update", "variant_create", "variant_update", "variant_delete", "batch_create", "batch_update",
+    "model_content_update", "variant_create", "variant_update", "variant_content_update", "variant_delete",
+    "batch_create", "batch_update",
     "batch_delete_test", "batch_attachment_update",
     "batch_review_submit", "batch_review_approve", "batch_review_return", "batch_publication_rollback_request",
     "bulk_import_confirm", "bulk_exchange_import", "bulk_exchange_export",
@@ -47,12 +52,16 @@ BUSINESS_ACTIONS = [
     "model_qr_withdraw_submit", "model_qr_withdraw_approved", "model_qr_withdraw_returned",
 ]
 SECURITY_ACTIONS = [
+    "platform_update", "member_invite", "member_register",
+    "update_avatar", "bind_email",
     "login", "logout", "login_failed", "password_change", "member_create", "member_permissions_update",
     "member_access_update", "member_password_reset", "permission_denied",
 ]
 SUMMARY_COLUMNS = "id, occurred_at, actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome"
-BUSINESS_SCOPE = ("(brand_id IS NOT NULL OR object_kind IN ('library_files','bulk_exchange_runs') OR action IN ('file_category_create','file_category_update',"
-                  "'file_capacity_alert')) AND action = ANY(%s)")
+BUSINESS_SCOPE = (
+    "(brand_id IS NOT NULL OR object_kind IN ('library_files','bulk_exchange_runs','management_request') "
+    "OR action IN ('file_category_create','file_category_update','file_capacity_alert')) AND action = ANY(%s)"
+)
 SECURITY_SCOPE = "brand_id IS NULL AND action = ANY(%s)"
 FILTER_FIELDS = ("brand_id", "actor_id", "object_kind", "object_id", "action", "outcome")
 REVIEW_STAGES = {

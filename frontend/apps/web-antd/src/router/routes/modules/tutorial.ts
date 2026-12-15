@@ -11,7 +11,7 @@ export default [
       authority: ['page.tutorial'],
       fullPathKey: false,
       icon: 'lucide:book-open',
-      order: 61,
+      order: 62,
       title: $t('tutorial.title'),
     },
   },

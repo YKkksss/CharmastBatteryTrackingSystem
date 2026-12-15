@@ -29,6 +29,9 @@ import {
   UploadDragger,
 } from 'ant-design-vue';
 
+import { activeFileCategories } from '#/api/core/files';
+import FileBadge from './file-badge.vue';
+import { formatSize } from './file-display';
 import { getBrandOptionsApi } from '#/api/core/brands';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
@@ -44,6 +47,7 @@ import {
 
 const props = defineProps<{
   brands?: { label: string; value: string }[];
+  categories?: { label: string; value: string }[];
   imageOnly?: boolean;
   targetFile?: { id: string };
 }>();
@@ -52,7 +56,17 @@ const opened = defineModel<boolean>('open', { required: true });
 const items = ref<UploadItem[]>([]);
 const rejected = ref<string[]>([]);
 const controller = shallowRef<AbortController>();
-const labels = reactive<{ brand?: string; models: string[] }>({ models: [] });
+const labels = reactive<{
+  brand?: string;
+  category?: string;
+  models: string[];
+}>({ models: [] });
+const categoryQuery = useCatalogLoad(
+  computed(
+    () => (opened.value && !props.targetFile && !props.categories) || undefined,
+  ),
+  (_, signal) => activeFileCategories(signal),
+);
 const running = computed(() => Boolean(controller.value));
 const brandQuery = useCatalogLoad(
   computed(
@@ -115,10 +129,11 @@ watch(opened, (value) => {
   items.value = [];
   rejected.value = [];
   labels.brand = undefined;
+  labels.category = undefined;
   labels.models = [];
 });
 watch(
-  () => labels.brand,
+  () => [labels.brand, labels.category, ...labels.models],
   () => {
     for (const item of pending.value) clearReuseOptions(item);
   },
@@ -158,7 +173,12 @@ function uploadRequest(item: UploadItem): undefined | UploadRequest {
       targetFileId: props.targetFile.id,
     };
   if (item.reuseOptions.length && !item.distinct && !item.reuseVersion) return;
-  return { brand: labels.brand, item, modelIds: labels.models };
+  return {
+    brand: labels.brand,
+    category: labels.category,
+    item,
+    modelIds: labels.models,
+  };
 }
 
 async function submit(work: UploadRequest[]) {
@@ -187,8 +207,7 @@ function retry(item: UploadItem) {
 <template>
   <Modal
     :open="opened"
-    :title="$t(targetFile ? 'files.uploadVersion' : 'files.upload')"
-    width="min(860px, calc(100vw - 32px))"
+    width="min(790px, calc(100vw - 32px))"
     :body-style="{ maxHeight: '68dvh', overflowY: 'auto' }"
     :closable="!running"
     :keyboard="!running"
@@ -196,47 +215,32 @@ function retry(item: UploadItem) {
     centered
     @cancel="dismiss"
   >
-    <div class="grid gap-4">
-      <Form
-        v-if="opened && !targetFile"
-        layout="vertical"
-        :disabled="running"
-        class="dialog-form-fields sm:grid-cols-2"
-      >
-        <FormItem :label="$t('files.optionalBrand')" html-for="upload-brand">
-          <Select
-            id="upload-brand"
-            v-model:value="labels.brand"
-            :options="brandOptions"
-            :loading="brandQuery.loading.value"
-            :not-found-content="brandQuery.error.value || undefined"
-            option-filter-prop="label"
-            allow-clear
-            show-search
-          />
-        </FormItem>
-        <FormItem :label="$t('files.optionalModels')">
-          <FileModelSelect v-model="labels.models" multiple />
-        </FormItem>
-      </Form>
+    <template #title
+      ><span class="flex items-center gap-2 text-lg"
+        ><Upload class="size-5 text-primary" />{{
+          $t(targetFile ? 'files.uploadVersion' : 'files.upload')
+        }}</span
+      ></template
+    >
+    <div class="upload-content grid gap-5 py-4">
       <UploadDragger
         :accept="accepted"
         class="focus-within:ring-2 focus-within:ring-ring"
         :before-upload="selectFile"
         :disabled="running"
         :file-list="[]"
-        :height="144"
+        :height="items.length ? 130 : 176"
         :multiple="!targetFile"
         :show-upload-list="false"
         @dragover.prevent
         @drop.prevent
         @reject="rejectFiles"
       >
-        <p class="ant-upload-drag-icon">
-          <Inbox aria-hidden="true" class="mx-auto size-8 text-primary" />
+        <p class="drop-mark">
+          <Inbox aria-hidden="true" class="mx-auto size-6 text-primary" />
         </p>
-        <p class="ant-upload-text">{{ $t('files.dropFile') }}</p>
-        <p class="ant-upload-hint">
+        <p class="mb-1 text-base font-semibold">{{ $t('files.dropFile') }}</p>
+        <p class="text-sm text-muted-foreground">
           {{
             $t(
               imageOnly
@@ -248,6 +252,50 @@ function retry(item: UploadItem) {
           }}
         </p>
       </UploadDragger>
+      <Form
+        v-if="opened && !targetFile"
+        layout="vertical"
+        :disabled="running"
+        class="upload-labels"
+      >
+        <FormItem
+          :label="$t('files.optionalCategory')"
+          html-for="upload-category"
+        >
+          <Select
+            id="upload-category"
+            v-model:value="labels.category"
+            :options="categories ?? categoryQuery.data.value ?? []"
+            :loading="categoryQuery.loading.value"
+            :not-found-content="categoryQuery.error.value || undefined"
+            :placeholder="$t('files.defaultCategory')"
+            option-filter-prop="label"
+            allow-clear
+            show-search
+          />
+        </FormItem>
+        <FormItem :label="$t('files.optionalBrand')" html-for="upload-brand">
+          <Select
+            id="upload-brand"
+            v-model:value="labels.brand"
+            :options="brandOptions"
+            :placeholder="$t('files.noBrand')"
+            :loading="brandQuery.loading.value"
+            :not-found-content="brandQuery.error.value || undefined"
+            option-filter-prop="label"
+            allow-clear
+            show-search
+          />
+        </FormItem>
+        <FormItem :label="$t('files.optionalModels')">
+          <FileModelSelect
+            v-model="labels.models"
+            :disabled="running"
+            multiple
+          />
+        </FormItem>
+      </Form>
+
       <Alert
         v-if="rejected.length"
         :message="$t('files.unsupported')"
@@ -258,30 +306,33 @@ function retry(item: UploadItem) {
         closable
         @close="rejected = []"
       />
-      <section aria-labelledby="upload-file-list-title">
+      <section v-if="items.length" aria-labelledby="upload-file-list-title">
         <h3 id="upload-file-list-title" class="mb-2 text-sm font-medium">
-          {{ $t('files.selectedFiles') }}
+          {{ $t('files.queueSummary', { count: items.length }) }} ·
+          {{ formatSize(items.reduce((sum, it) => sum + it.source.size, 0)) }}
         </h3>
         <Form
           layout="vertical"
           :disabled="running"
-          class="min-h-[100px] max-h-[200px] overflow-y-auto rounded-lg border border-border"
+          class="rounded-lg border border-border"
         >
-          <p
-            v-if="!items.length"
-            class="px-4 py-3 text-sm text-muted-foreground"
-          >
-            {{ $t('files.noSelectedFiles') }}
-          </p>
           <section
             v-for="item in items"
             :key="item.id"
             class="grid min-w-0 gap-2 px-4 py-3 [&:not(:last-child)]:border-b [&:not(:last-child)]:border-border"
           >
-            <div class="flex items-start justify-between gap-3">
-              <h3 class="min-w-0 break-all font-medium">
-                {{ item.source.name }}
-              </h3>
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex min-w-0 flex-1 basis-48 items-center gap-3">
+                <FileBadge :type="item.mediaType" />
+                <div class="min-w-0">
+                  <h3 class="break-all font-medium">
+                    {{ item.source.name }}
+                  </h3>
+                  <span class="text-xs text-muted-foreground">{{
+                    formatSize(item.source.size)
+                  }}</span>
+                </div>
+              </div>
               <div class="flex shrink-0 items-center gap-1">
                 <Tag
                   :color="
@@ -381,7 +432,7 @@ function retry(item: UploadItem) {
         <p class="text-sm text-muted-foreground">
           {{ $t('files.saveAfterVerify') }}
         </p>
-        <div class="flex justify-end gap-2">
+        <div class="flex flex-wrap justify-end gap-2">
           <Button v-if="running" @click="controller?.abort()"
             ><template #icon
               ><Square aria-hidden="true" class="size-4"
@@ -407,3 +458,52 @@ function retry(item: UploadItem) {
     </template>
   </Modal>
 </template>
+<style scoped>
+.upload-content {
+  grid-template-columns: minmax(0, 1fr);
+  padding-inline: 1px;
+}
+.upload-content :deep(.ant-upload-drag) {
+  border-color: color-mix(in srgb, hsl(var(--primary)) 45%, hsl(var(--border)));
+  background: color-mix(in srgb, hsl(var(--primary)) 4%, hsl(var(--card)));
+  border-radius: 8px;
+  transition: background 0.2s;
+}
+.upload-content :deep(.ant-upload-drag .ant-upload-btn) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.upload-content :deep(.ant-upload-drag:hover) {
+  background: color-mix(in srgb, hsl(var(--primary)) 8%, hsl(var(--card)));
+}
+.drop-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin: 0 auto 10px !important;
+  background: hsl(var(--card));
+  border-radius: 8px;
+  box-shadow: 0 2px 8px #1554ad18;
+}
+.upload-labels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.upload-labels :deep(.ant-form-item) {
+  margin-bottom: 0;
+}
+@media (width<720px) {
+  .upload-labels {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .upload-content :deep(.ant-upload-drag) {
+    height: auto !important;
+    padding-inline: 8px;
+  }
+}
+</style>

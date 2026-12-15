@@ -25,6 +25,10 @@ import { $t } from '#/locales';
 
 import { useCatalogLoad } from './catalog-state';
 
+import { managementRequestsApi } from '#/api/core/management-requests';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
+
+const { administrator } = useStaffPermissions();
 const props = defineProps<{ batchId: string; brandId: string }>();
 const emit = defineEmits<{ deleted: [] }>();
 const visible = defineModel<boolean>('open', { required: true });
@@ -102,6 +106,18 @@ async function submit() {
   actionError.value = '';
   refreshRequired.value = false;
   try {
+    if (!administrator.value) {
+      await managementRequestsApi.create({
+        brand_id: props.brandId, target_id: props.batchId, target_kind: 'batch',
+        request_type: 'formal_delete', target_version: current.version,
+        target_label: current.batch.batch_code, proposed_description: $t('batch-deletion.execute'),
+        reason: text.value,
+      }, pending.key);
+      pending = undefined;
+      visible.value = false;
+      message.success($t('management-requests.sent'));
+      return;
+    }
     await confirmBatchDeletion(
       props.brandId,
       props.batchId,
@@ -149,7 +165,7 @@ async function submit() {
       disabled: !permitted || !affirmed || !text,
       icon: h(Trash2, { class: 'size-4' }),
     }"
-    :ok-text="$t('batch-deletion.execute')"
+    :ok-text="$t(administrator ? 'batch-deletion.execute' : 'management-requests.submit')"
     :title="$t('batch-deletion.title')"
     :width="620"
     @cancel="dismiss"

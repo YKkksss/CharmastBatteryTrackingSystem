@@ -1,11 +1,14 @@
 import asyncio
 from functools import partial
+from time import perf_counter
 from uuid import uuid4
 
 import httpx
 import psycopg
 import pytest
 
+from app.errors import ApiError
+from app.modules.catalog import bulk_exchange_data
 from app.modules.catalog.bulk_exchange_codec import read_exchange, write_exchange
 from app.modules.catalog.bulk_exchange_runs import EXCHANGE_JOB
 from app.modules.catalog.bulk_exchange_worker import run_exchange
@@ -31,8 +34,9 @@ async def run_job(dsn):
 
 
 async def upload(client, dataset, file_format, tables, mode="create_drafts", headers=None):
+    content = tables if isinstance(tables, bytes) else write_exchange(tables, dataset, file_format)
     response = await client.post(f"{ROOT}/imports", params={"dataset": dataset, "format": file_format, "mode": mode},
-                                 content=write_exchange(tables, dataset, file_format), headers=headers or idempotency())
+                                 content=content, headers=headers or idempotency())
     assert response.status_code == 202, response.text
     return response.json()["data"]["id"]
 
@@ -75,8 +79,9 @@ def test_bulk_exchange_file_jobs_report_rows_then_commit_and_download(database_d
             assert (await confirm(client, bad_id, bad_response, bad)).status_code == 409
 
             key = idempotency()
-            good_id = await upload(client, "products", file_format, {"models": rows}, headers=key)
-            assert (await upload(client, "products", file_format, {"models": rows}, headers=key)) == good_id
+            document = write_exchange({"models": rows}, "products", file_format)
+            good_id = await upload(client, "products", file_format, document, headers=key)
+            assert (await upload(client, "products", file_format, document, headers=key)) == good_id
             await run_job(database_dsn)
             precheck_response, checked = await detail(client, good_id)
             assert checked["status"] == "ready", checked
@@ -104,18 +109,34 @@ def test_bulk_exchange_file_jobs_report_rows_then_commit_and_download(database_d
     run(check())
 
 
-def test_bulk_exchange_processes_five_thousand_rows_atomically(database_dsn):
+@pytest.mark.parametrize("file_format", ["csv", "xlsx"])
+def test_bulk_exchange_processes_five_thousand_rows_atomically(database_dsn, file_format):
     async def check():
         async with brand_client(database_dsn) as (client, _):
             rows = model_rows(5_000)
-            run_id = await upload(client, "products", "csv", {"models": rows})
+            invalid = [*rows[:-2], {**rows[-2], "model_key": rows[0]["model_key"]},
+                       {**rows[-1], "brand_model": ""}]
+            invalid_id = await upload(client, "products", file_format, {"models": invalid})
+            await run_job(database_dsn)
+            invalid_response, rejected = await detail(client, invalid_id)
+            assert rejected["status"] == "invalid"
+            assert rejected["summary"]["duplicates"] == 2 and rejected["summary"]["invalid"] == 1
+            report = await client.get(f"{ROOT}/runs/{invalid_id}/artifacts/errors")
+            lines = report.content.decode("utf-8-sig")
+            assert report.status_code == 200 and all(f"models,{line}," in lines for line in (2, 5000, 5001))
+            assert (await confirm(client, invalid_id, invalid_response, rejected)).status_code == 409
+
+            start = perf_counter()
+            run_id = await upload(client, "products", file_format, {"models": rows})
             await run_job(database_dsn)
             precheck_response, checked = await detail(client, run_id)
+            checked_seconds = perf_counter() - start
             assert checked["status"] == "ready", checked
             assert checked["summary"]["total"] == 5_000
             assert (await confirm(client, run_id, precheck_response, checked)).status_code == 202
             await run_job(database_dsn)
             saved = (await detail(client, run_id))[1]
+            print(f"{file_format}: checked={checked_seconds:.2f}s applied={perf_counter() - start - checked_seconds:.2f}s")
             assert saved["status"] == "succeeded" and saved["summary"]["processed"] == 5_000, saved
             with psycopg.connect(database_dsn, autocommit=True) as connection:
                 assert connection.execute("SELECT count(*) FROM public.product_models WHERE model_key LIKE 'exchange-%'").fetchone()[0] == 5_000
@@ -137,4 +158,46 @@ def test_full_template_can_be_prechecked_without_system_specific_ids(database_ds
             assert (await confirm(client, run_id, response, checked)).status_code == 202
             await run_job(database_dsn)
             assert (await detail(client, run_id))[1]["status"] == "succeeded"
+    run(check())
+
+
+def test_bulk_exchange_failure_after_first_chunk_rolls_back_models_and_audit(database_dsn, monkeypatch):
+    insert_models = bulk_exchange_data.insert_exchange_models
+
+    async def fail_second_chunk(connection, rows, session, request_id, run_id):
+        if rows[0].raw["source_row"] == 102:
+            count = await connection.execute("SELECT count(*) FROM public.product_models")
+            assert await count.fetchone() == (100,)
+            async with await psycopg.AsyncConnection.connect(database_dsn) as observer:
+                state = await observer.execute("""
+                    SELECT j.result FROM public.background_jobs j
+                    JOIN public.bulk_exchange_runs r ON r.job_id = j.id WHERE r.id = %s
+                """, (run_id,))
+                assert (await state.fetchone())[0] == {"phase": "writing", "progress": {"processed": 100, "total": 101}}
+                visible = await observer.execute("SELECT count(*) FROM public.product_models")
+                assert await visible.fetchone() == (0,)
+            raise ApiError(409, "MODEL_KEY_CONFLICT", "型号标识冲突。", details={
+                "sheet_name": "models", "source_row": 102,
+            })
+        return await insert_models(connection, rows, session, request_id, run_id)
+
+    monkeypatch.setattr(bulk_exchange_data, "insert_exchange_models", fail_second_chunk)
+
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            run_id = await upload(client, "products", "csv", {"models": model_rows(101)})
+            await run_job(database_dsn)
+            response, ready = await detail(client, run_id)
+            assert ready["status"] == "ready"
+            assert (await confirm(client, run_id, response, ready)).status_code == 202
+            await run_job(database_dsn)
+            _, failed = await detail(client, run_id)
+            assert failed["status"] == "failed"
+            errors = await client.get(f"{ROOT}/runs/{run_id}/artifacts/errors")
+            assert errors.status_code == 200 and "models,102," in errors.content.decode("utf-8-sig")
+
+            with psycopg.connect(database_dsn) as connection:
+                assert connection.execute("SELECT count(*) FROM public.product_models").fetchone() == (0,)
+                assert connection.execute("SELECT count(*) FROM public.content_subjects WHERE model_id IS NOT NULL").fetchone() == (0,)
+                assert connection.execute("SELECT count(*) FROM public.audit_events WHERE action = 'model_create'").fetchone() == (0,)
     run(check())

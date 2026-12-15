@@ -45,8 +45,7 @@ const dirty = computed(() =>
     : Boolean(
         original.value &&
         (role.value !== original.value.role ||
-          status.value !==
-            (original.value.status === 'active' ? 'active' : 'disabled')),
+          status.value !== original.value.status),
       ),
 );
 const canSave = computed(

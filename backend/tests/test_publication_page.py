@@ -33,6 +33,30 @@ def approved_page(locale="en"):
     }
 
 
+@pytest.mark.parametrize("hidden", [None, "reports", "declaration"])
+def test_compliance_panel_keeps_visible_fields_and_files(hidden):
+    approved = approved_page("zh-CN")
+    document = {"sections": {
+        "declaration": {"title": "声明与文件", "visible": hidden != "declaration",
+                        "fields": {"reference": {"value": "DOC-001"}}},
+        "reports": {"title": "相关测试报告", "visible": hidden != "reports",
+                    "groups": {"links": [{"id": "row", "values": {"name": "QA-link", "url": "https://example.org/report"}}]}},
+    }}
+    approved["page_content"] = project_for_page({"product_content": document}, [], approved["identity"], "zh-CN")
+    approved["attachments"] = [
+        {"role": role, "slot_key": role, "display_name": role, "media_type": "application/pdf", "description": ""}
+        for role in ("declaration", "report")
+    ]
+    html = render_page(approved, {"declaration": "/doc.pdf", "report": "/qa.pdf"}).decode()
+    assert html.count('id="documents"') == 1
+    assert '<span>相关合规文件</span></h2>' in html
+    assert 'id="declaration"' not in html
+    assert ("DOC-001" in html) == (hidden != "declaration")
+    assert ('href="/doc.pdf"' in html) == (hidden != "declaration")
+    assert ('href="/qa.pdf"' in html) == (hidden != "reports")
+    assert ("QA-link" in html) == (hidden != "reports")
+
+
 def test_consumer_layout_escapes_approved_content_and_links_only_public_files():
     approved = approved_page()
     approved["attachments"] = [{
@@ -48,6 +72,8 @@ def test_consumer_layout_escapes_approved_content_and_links_only_public_files():
     assert '<dt>Colour</dt><dd>Yellow</dd>' in html
     assert '<dt>Batch number</dt><dd>0001</dd>' in html
     assert '<nav class="contents"' in html and '<a href="#documents">Documents</a>' in html
+    assert '<div class="wrap mobile-nav"><details><summary>' in html
+    assert 'id="preview-menu"' not in html
     assert 'class="field-row"><dt>Rated voltage</dt>' in html
     assert '<a class="file-view" href="/batch/files/file.pdf"' in html
     assert 'download="Test &quot;A&quot; _ PDF.pdf"' in html
@@ -160,7 +186,13 @@ def test_brand_pages_preview_uses_full_layout_and_visible_values():
     for host, code in BRAND_HOSTS.items():
         html = render_page(approved, {}, host=host).decode()
         assert f'data-brand="{code}"' in html
-        assert html.count('<section class="panel"') == 13
+        header = html.split('<header class="page-header">', 1)[1].split("</header>", 1)[0]
+        assert 'class="wrap mobile-nav"' in header and 'href="#preview-menu"' in header
+        assert 'href="#documents"' in header
+        reading = html.split('<div class="wrap reading-layout">', 1)[1]
+        assert '<nav class="contents"' in reading and 'class="wrap mobile-nav"' not in reading
+        assert reading.count('class="toc-number"') == header.count('class="toc-number"') == 12
+        assert html.count('<section class="panel"') == 12
         assert 'href="#documents"' in html and 'id="documents"' in html
         assert '&amp; New title' in html and 'LFP' in html and '&lt; 10%' in html
         assert 'Electrical specifications' in html and '<dl class="metrics">' in html

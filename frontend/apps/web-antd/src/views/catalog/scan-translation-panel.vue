@@ -2,11 +2,12 @@
 import type {
   ScanLanguageProgress,
   ScanLanguageStatus,
-  ScanTranslationTarget,
+  ScanTranslationConflict,
   ScanTranslations,
+  ScanTranslationTarget,
 } from '#/api/core/scan-translations';
 
-import { computed, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, ref, shallowRef, watch } from 'vue';
 
 import { Eye, RotateCw, SquarePen } from '@vben/icons';
 
@@ -22,8 +23,15 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { scanTranslationApi } from '#/api/core/scan-translations';
-import { getApiMessage } from '#/api/request';
+import {
+  scanTranslationApi,
+  scanTranslationErrorMessage,
+} from '#/api/core/scan-translations';
+import {
+  getApiErrorCode,
+  getApiErrorDetails,
+  getApiMessage,
+} from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
@@ -43,6 +51,7 @@ const emit = defineEmits<{
   changed: [];
   preview: [locale: string];
   ready: [locales: string[]];
+  loaded: [state: ScanTranslations];
 }>();
 
 const target = computed(() => props.target);
@@ -59,10 +68,14 @@ const editing = shallowRef<{
   historical: NonNullable<ScanTranslations['stale_units']>[string];
   language: ScanLanguageProgress;
   origins: NonNullable<ScanTranslations['origins']>[string];
+  revisions: Record<string, null | string>;
   source: Record<string, string>;
   previous: Record<string, string>;
 }>();
 const values = ref<Record<string, string>>({});
+const conflicts = shallowRef<Record<string, ScanTranslationConflict>>({});
+const hasConflicts = computed(() => Object.keys(conflicts.value).length > 0);
+const fieldList = ref<HTMLElement>();
 const retained = ref<string[]>([]);
 const search = ref('');
 const missingOnly = ref(false);
@@ -76,9 +89,9 @@ const categoryOptions = computed(() =>
 const allowSourceSelection = computed(() => 'templateId' in props.target);
 const tableColumns = computed(() => [
   { dataIndex: 'locale', title: $t('scan-translations.target') },
-  { dataIndex: 'status', title: $t('scan-translations.progress') },
+  { align: 'center' as const, dataIndex: 'status', title: $t('scan-translations.progress') },
   { dataIndex: 'error', title: $t('scan-translations.reason') },
-  { dataIndex: 'actions', title: $t('scan-translations.actions') },
+  { dataIndex: 'actions', title: $t('scan-translations.actions'), width: 240 },
 ]);
 const statusColors: Record<ScanLanguageStatus, string> = {
   failed: 'error',
@@ -116,18 +129,17 @@ const readyLocales = computed(
       .filter(({ status }) => ['ready', 'source'].includes(status))
       .map(({ locale }) => locale) ?? [],
 );
-const canRetry = computed(() =>
+const canTranslate = computed(() =>
   Boolean(
     data.value &&
     !props.blocked &&
     !props.readonly &&
-    !busy.value &&
-    !active.value,
+    !busy.value,
   ),
 );
 const canGenerate = computed(
   () =>
-    canRetry.value &&
+    canTranslate.value && !active.value &&
     (source.value !== data.value?.source_locale ||
       data.value?.languages.some(({ status }) =>
         ['missing', 'partial', 'stale'].includes(status),
@@ -150,8 +162,10 @@ const clearValue = computed(() =>
 );
 const filteredUnits = computed(() => {
   const query = search.value.trim().toLowerCase();
-  return Object.entries(editing.value?.source ?? {}).filter(
+  const units = Object.entries(editing.value?.source ?? {});
+  const matching = units.filter(
     ([key, value]) =>
+      !conflicts.value[key] &&
       (!category.value || fieldCategory(key) === category.value) &&
       (!missingOnly.value || !editing.value?.previous[key]) &&
       (!query ||
@@ -159,12 +173,17 @@ const filteredUnits = computed(() => {
           .toLowerCase()
           .includes(query)),
   );
+  return [...units.filter(([key]) => conflicts.value[key]), ...matching];
 });
 const dismiss = useDialogDismiss({
   close: () => (editing.value = undefined),
   isBusy: () => busy.value,
   isDirty: () =>
-    Boolean(Object.keys(changedValues.value).length || clearValue.value),
+    Boolean(
+      hasConflicts.value ||
+      Object.keys(changedValues.value).length ||
+      clearValue.value,
+    ),
 });
 
 watch(
@@ -172,6 +191,9 @@ watch(
   (value) => (source.value = value),
 );
 watch(readyLocales, (locales) => emit('ready', locales), { immediate: true });
+watch(data, (state) => {
+  if (state) emit('loaded', state);
+});
 watch(active, (running, wasRunning) => {
   if (wasRunning && !running && data.value) emit('changed');
 });
@@ -193,8 +215,39 @@ function update(result: ScanTranslations) {
   emit('changed');
 }
 
+function canStart(row: ScanLanguageProgress) {
+  return canTranslate.value && !['queued', 'running', 'source'].includes(row.status)
+    && (!allowSourceSelection.value || source.value === data.value?.source_locale);
+}
+
+function hasTranslation(row: ScanLanguageProgress) {
+  return row.status === 'ready' || !!row.stale || Object.values(
+    data.value?.origins?.[row.locale] ?? {},
+  ).some((origin) => origin !== 'source');
+}
+
+function translateRow(row: ScanLanguageProgress) {
+  if (!canStart(row)) return;
+  if (!hasTranslation(row)) return generate(row);
+  const revisions = JSON.stringify(data.value?.revisions?.[row.locale]);
+  const record = props.target;
+  Modal.confirm({
+    centered: true,
+    zIndex: 1300,
+    title: $t('scan-translations.confirmReplace', { language: contentLanguageLabel(row.locale) }),
+    content: $t('scan-translations.overwrite'),
+    okText: $t('scan-translations.retranslate'),
+    onOk: () => {
+      const latest = data.value?.languages.find((item) => item.locale === row.locale);
+      if (props.target === record && latest && revisions === JSON.stringify(data.value?.revisions?.[row.locale]))
+        return generate(latest);
+      message.warning($t('scan-translations.taskError.changed'));
+    },
+  });
+}
+
 async function generate(row?: ScanLanguageProgress) {
-  if (row ? !canRetry.value : !canGenerate.value) return;
+  if (row ? !canStart(row) : !canGenerate.value) return;
   busy.value = true;
   actionError.value = '';
   try {
@@ -202,7 +255,7 @@ async function generate(row?: ScanLanguageProgress) {
     update(
       await scanTranslationApi.generate(props.target, {
         ...(row
-          ? { locales: [row.locale], retry: row.status === 'failed' }
+          ? { locales: [row.locale], replace: true }
           : {}),
         ...(sourceLocale ? { source_locale: sourceLocale } : {}),
       }),
@@ -224,10 +277,12 @@ function openEditor(language: ScanLanguageProgress) {
     historical: data.value.stale_units?.[language.locale] ?? {},
     language,
     origins: data.value.origins?.[language.locale] ?? {},
+    revisions: data.value.revisions?.[language.locale] ?? {},
     source: data.value.source_units,
     previous,
   };
   values.value = { ...previous };
+  conflicts.value = {};
   retained.value = [];
   search.value = '';
   missingOnly.value = false;
@@ -240,6 +295,42 @@ function retain(key: string, text: string) {
   if (!retained.value.includes(key)) retained.value.push(key);
 }
 
+function isTranslationConflict(value: unknown): value is ScanTranslationConflict {
+  return (
+    value !== null &&
+    typeof value === 'object' &&
+    'key' in value &&
+    typeof value.key === 'string' &&
+    'current_text' in value &&
+    (value.current_text === null || typeof value.current_text === 'string') &&
+    'current_revision' in value &&
+    (value.current_revision === null ||
+      typeof value.current_revision === 'string')
+  );
+}
+
+function resolveConflict(key: string, useLatest: boolean) {
+  const current = editing.value;
+  const conflict = conflicts.value[key];
+  if (!current || !conflict || busy.value) return;
+  const latest = conflict.current_text ?? '';
+  const origins = { ...current.origins };
+  delete origins[key];
+  editing.value = {
+    ...current,
+    origins,
+    previous: { ...current.previous, [key]: latest },
+    revisions: { ...current.revisions, [key]: conflict.current_revision },
+  };
+  if (useLatest) {
+    values.value[key] = latest;
+    retained.value = retained.value.filter((field) => field !== key);
+  }
+  const pending = { ...conflicts.value };
+  delete pending[key];
+  conflicts.value = pending;
+}
+
 async function save() {
   const current = editing.value;
   const changes = changedValues.value;
@@ -247,6 +338,7 @@ async function save() {
     !current ||
     !Object.keys(changes).length ||
     clearValue.value ||
+    hasConflicts.value ||
     props.blocked ||
     props.readonly ||
     busy.value
@@ -258,12 +350,16 @@ async function save() {
     const expected = Object.fromEntries(
       Object.keys(changes).map((key) => [key, current.source[key] ?? '']),
     );
+    const expectedRevisions = Object.fromEntries(
+      Object.keys(changes).map((key) => [key, current.revisions[key] ?? null]),
+    );
     const locale = current.language.locale;
     const result = await scanTranslationApi.save(
       props.target,
       locale,
       changes,
       expected,
+      expectedRevisions,
     );
     update(result);
     if (result.languages.some((row) => row.locale === locale && row.status === 'ready')) {
@@ -272,7 +368,25 @@ async function save() {
     editing.value = undefined;
     message.success($t('scan-translations.saved'));
   } catch (reason) {
-    dialogError.value = getApiMessage(reason, $t('catalog.saveFailed'));
+    const fields = getApiErrorDetails(reason)?.fields;
+    if (
+      getApiErrorCode(reason) === 'SCAN_TRANSLATION_CONFLICT' &&
+      Array.isArray(fields)
+    ) {
+      conflicts.value = Object.fromEntries(
+        fields
+          .filter(isTranslationConflict)
+          .filter(({ key }) => Object.hasOwn(changes, key))
+          .map((conflict) => [conflict.key, conflict]),
+      );
+    }
+    if (hasConflicts.value) {
+      reload();
+      await nextTick();
+      if (fieldList.value) fieldList.value.scrollTop = 0;
+    } else {
+      dialogError.value = getApiMessage(reason, $t('catalog.saveFailed'));
+    }
   } finally {
     busy.value = false;
   }
@@ -343,7 +457,7 @@ async function save() {
         :columns="tableColumns"
         :data-source="languages"
         :pagination="{ pageSize: 8, showSizeChanger: false }"
-        :scroll="{ x: 590 }"
+        :scroll="{ x: 680 }"
         row-key="locale"
         size="small"
       >
@@ -353,12 +467,12 @@ async function save() {
           </template>
           <div
             v-else-if="column.dataIndex === 'status'"
-            class="flex flex-wrap items-center gap-1"
+            class="flex flex-col items-center gap-1"
           >
-            <Tag :color="statusColors[record.status as ScanLanguageStatus]">
+            <Tag :color="statusColors[record.status as ScanLanguageStatus]" class="!me-0">
               {{ $t(`scan-translations.status.${record.status}`) }}
             </Tag>
-            <span class="tabular-nums"
+            <span class="whitespace-nowrap tabular-nums"
               >{{ record.done }} / {{ record.total }}</span
             >
             <span v-if="record.stale" class="text-xs text-muted-foreground">
@@ -369,7 +483,7 @@ async function save() {
             v-else-if="column.dataIndex === 'error'"
             class="break-words text-sm"
           >
-            {{ record.error || '—' }}
+            {{ scanTranslationErrorMessage(record.error) }}
           </span>
           <div
             v-else-if="column.dataIndex === 'actions'"
@@ -400,16 +514,16 @@ async function save() {
               {{ $t('scan-translations.proofread') }}
             </Button>
             <Button
-              v-if="!readonly && record.status === 'failed'"
+              v-if="!readonly && record.status !== 'source'"
               type="link"
               size="small"
-              :disabled="!canRetry"
-              @click="generate(record as ScanLanguageProgress)"
+              :disabled="!canStart(record as ScanLanguageProgress)"
+              @click="translateRow(record as ScanLanguageProgress)"
             >
               <template #icon
                 ><RotateCw class="size-4" aria-hidden="true"
               /></template>
-              {{ $t('scan-translations.retry') }}
+              {{ hasTranslation(record as ScanLanguageProgress) ? $t('scan-translations.retranslate') : $t('scan-translations.translate') }}
             </Button>
           </div>
         </template>
@@ -431,6 +545,12 @@ async function save() {
           v-if="dialogError"
           :message="dialogError"
           type="error"
+          show-icon
+        />
+        <Alert
+          v-if="hasConflicts"
+          :message="$t('scan-translations.conflict.message')"
+          type="warning"
           show-icon
         />
         <Alert
@@ -469,7 +589,7 @@ async function save() {
             allow-clear
           />
         </div>
-        <div class="max-h-[56dvh] space-y-3 overflow-y-auto">
+        <div ref="fieldList" class="max-h-[56dvh] space-y-3 overflow-y-auto">
           <p
             v-if="!filteredUnits.length"
             class="py-3 text-sm text-muted-foreground"
@@ -515,7 +635,24 @@ async function save() {
                 </Button>
               </div>
             </div>
-            <div class="space-y-2">
+            <div class="min-w-0 space-y-2">
+              <div
+                v-if="conflicts[key]"
+                class="rounded-md border border-border bg-muted/50 p-2"
+              >
+                <p class="mb-1 text-xs font-medium">
+                  {{ $t('scan-translations.conflict.latest') }}
+                </p>
+                <p class="m-0 whitespace-pre-wrap break-words">
+                  {{
+                    conflicts[key]?.current_text ??
+                    $t('scan-translations.conflict.empty')
+                  }}
+                </p>
+              </div>
+              <p v-if="conflicts[key]" class="m-0 text-xs font-medium">
+                {{ $t('scan-translations.conflict.mine') }}
+              </p>
               <Tag v-if="editing.origins[key]">
                 {{ $t(`scan-translations.origin.${editing.origins[key]}`) }}
               </Tag>
@@ -526,6 +663,22 @@ async function save() {
                 :readonly="readonly || editing.origins[key] === 'source'"
                 :auto-size="{ minRows: 2, maxRows: 7 }"
               />
+              <div v-if="conflicts[key]" class="flex flex-wrap gap-2">
+                <Button
+                  :disabled="blocked || busy || readonly"
+                  size="small"
+                  @click="resolveConflict(key, true)"
+                >
+                  {{ $t('scan-translations.conflict.useLatest') }}
+                </Button>
+                <Button
+                  :disabled="blocked || busy || readonly"
+                  size="small"
+                  @click="resolveConflict(key, false)"
+                >
+                  {{ $t('scan-translations.conflict.keepMine') }}
+                </Button>
+              </div>
             </div>
           </div>
         </div>
@@ -537,7 +690,10 @@ async function save() {
         <Button
           v-if="!readonly"
           :disabled="
-            blocked || Boolean(clearValue) || !Object.keys(changedValues).length
+            blocked ||
+            hasConflicts ||
+            Boolean(clearValue) ||
+            !Object.keys(changedValues).length
           "
           :loading="busy"
           type="primary"

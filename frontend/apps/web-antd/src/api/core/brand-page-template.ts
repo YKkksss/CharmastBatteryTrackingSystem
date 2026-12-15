@@ -15,9 +15,25 @@ export const scanPageColorKeys = [
 export type ScanPageColorKey = (typeof scanPageColorKeys)[number];
 export type ScanPageVariant = 'brand_default' | 'single_column' | 'wide';
 
+export interface ScanDefaultField {
+  id: string;
+  label: string;
+  value: string;
+  visible: boolean;
+}
+
+export interface ScanSectionDefaults {
+  field_values?: Record<string, string>;
+  items: ScanDefaultField[];
+  title: string;
+}
+
+export type ScanContentDefaults = Record<string, ScanSectionDefaults>;
+
 export interface ScanPageLayout {
   attachment_order?: string[];
   colors?: Partial<Record<ScanPageColorKey, string>>;
+  content_defaults?: ScanContentDefaults;
   field_order?: Record<string, string[]>;
   h1?: string;
   hidden_attachments?: string[];
@@ -43,10 +59,13 @@ export interface ScanLayoutSample {
   content: Partial<ProductContent>;
 }
 
-interface TemplatePreview {
+export interface TemplatePreview {
+  fallback?: 'english' | 'original' | 'source' | null;
   html: string;
   layout_sample: ScanLayoutSample;
   locales?: string[];
+  rendered_locale?: string;
+  requested_locale?: string;
 }
 
 export type BrandTemplateOperation = 'activate' | 'content' | 'delete';
@@ -131,10 +150,10 @@ export const brandPageTemplateApi = {
     );
   },
   list(brand: string, signal?: AbortSignal) {
-    return requestClient.get<{ items: NamedBrandPageTemplate[] }>(
-      `${base(brand)}/templates`,
-      { signal, showErrorMessage: false },
-    );
+    return requestClient.get<{
+      content_defaults?: ScanContentDefaults;
+      items: NamedBrandPageTemplate[];
+    }>(`${base(brand)}/templates`, { signal, showErrorMessage: false });
   },
   create(brand: string, name: string, layout: ScanPageLayout) {
     return requestClient.post<NamedBrandPageTemplate>(

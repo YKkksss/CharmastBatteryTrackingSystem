@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import type { ManagementRequestType } from '#/api/core/management-requests';
 import type { BrandWorkspace } from '#/api/core/brands';
 
 import {
@@ -15,6 +16,7 @@ import { useRoute, useRouter } from 'vue-router';
 import { useVbenModal } from '@vben/common-ui';
 import {
   Building2,
+  Link2,
   Plus,
   RotateCw,
   Search,
@@ -38,7 +40,10 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { brandLogoUrl, deleteBrandApi, getBrandsApi } from '#/api/core/brands';
+import { brandLogoUrl, deleteBrandApi, getBrandApi, getBrandsApi } from '#/api/core/brands';
+import { usePendingRequests } from '../../management-requests/use-pending';
+import RequestDialog from '../../management-requests/create-dialog.vue';
+import { sitesApi } from '#/api/core/sites';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
@@ -46,11 +51,13 @@ import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { displayTime } from '../../catalog/catalog-state';
+import DomainOverview from '../../sites/index.vue';
 import BrandEditDrawer from './brand-edit-drawer.vue';
 import BrandProfile from './brand-profile.vue';
 
 const userStore = useUserStore();
-const { allows } = useStaffPermissions();
+const { allows, allowsPage } = useStaffPermissions();
+const showOverview = ref(false);
 const route = useRoute();
 const router = useRouter();
 const requestedBrand = computed(() =>
@@ -60,6 +67,14 @@ const requestedTemplate = computed(() =>
   route.name === 'BrandManagement' ? route.query.template : undefined,
 );
 const userId = computed(() => userStore.userInfo?.userId);
+const request = shallowRef<{ type: ManagementRequestType; brand?: BrandWorkspace }>();
+const active = usePendingRequests();
+const pending = computed(() => new Map(active.records.value.filter(row => row.request_type.startsWith('brand_')).map(row => [row.brand_id, row])));
+function requested() {
+  request.value = undefined;
+  active.refresh();
+  message.success($t('management-requests.sent'));
+}
 const isAdmin = computed(
   () => userStore.userInfo?.roles?.includes('admin') === true,
 );
@@ -140,6 +155,10 @@ function syncSavedBrand() {
 }
 
 function openCreate(event: MouseEvent) {
+  if (!isAdmin.value) {
+    request.value = { type: 'brand_create' };
+    return;
+  }
   profileTrigger =
     event.currentTarget instanceof HTMLElement
       ? event.currentTarget
@@ -158,8 +177,34 @@ function openEdit(event: MouseEvent, brand: BrandWorkspace) {
 }
 
 function openDelete(brand: BrandWorkspace) {
+  if (!isAdmin.value) {
+    request.value = { type: 'brand_delete', brand };
+    return;
+  }
   deleteError.value = '';
   deleteTarget.value = brand;
+}
+
+function openSites(key: string, domainId?: string, seo = false) {
+  const brand = brands.value.find((entry) => entry.id === key || entry.code === key);
+  if (!brand) {
+    message.error($t('sites.notFound'));
+    return;
+  }
+  showOverview.value = false;
+  void focusBrand(brand);
+  editDrawer.value?.open(brand, undefined, 'sites', { domainId, seo });
+}
+
+async function refreshDomain(id: string) {
+  const previous = brands.value.find((brand) => brand.id === id);
+  if (!previous) return;
+  try {
+    const updated = await getBrandApi(id);
+    brands.value = brands.value.map((brand) => brand === previous ? updated : brand);
+  } catch {
+    message.error($t('page.brand.loadFailed'));
+  }
 }
 
 function cancelDelete() {
@@ -219,6 +264,32 @@ watch(requestedBrand, (code) => {
   const match = brands.value.find((brand) => brand.code === code);
   if (match) void focusBrand(match);
 });
+
+watch(
+  [() => route.fullPath, loading],
+  async (_, _previous, onCleanup) => {
+    if (route.name !== 'BrandManagement' || loading.value || failed.value || !allowsPage('page.sites')) return;
+    const { domain, seo, sites, ...query } = route.query;
+    const controller = new AbortController();
+    onCleanup(() => controller.abort());
+    try {
+      if (typeof domain === 'string' && domain) {
+        const site = await sitesApi.read(domain, controller.signal);
+        if (controller.signal.aborted) return;
+        openSites(site.brand_id, site.id);
+      } else if (typeof seo === 'string' && seo) {
+        openSites(seo, undefined, true);
+      } else if (sites === 'overview') {
+        showOverview.value = true;
+      } else return;
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      message.error(getApiMessage(reason, $t('sites.notFound')));
+      showOverview.value = true;
+    }
+    void router.replace({ query });
+  },
+);
 
 watch([requestedTemplate, loading], ([id, isLoading]) => {
   if (typeof id !== 'string' || isLoading) return;
@@ -299,7 +370,16 @@ watch(
           </Input>
         </div>
         <Button
-          v-if="isAdmin && !loading"
+          v-if="allowsPage('page.sites')"
+          aria-haspopup="dialog"
+          :disabled="loading || failed"
+          @click="showOverview = true"
+        >
+          <template #icon><Link2 class="size-4" /></template>
+          {{ $t('sites.overview') }}
+        </Button>
+        <Button
+          v-if="!loading"
           aria-haspopup="dialog"
           type="primary"
           @click="openCreate"
@@ -465,8 +545,18 @@ watch(
                 )
               }}
             </Button>
+            <Button v-if="!isAdmin && brand.status === 'active'" :disabled="pending.has(brand.id)" size="small"
+              @click="request = { type: 'brand_update', brand }">
+              <template #icon><SquarePen class="size-4" /></template>{{ $t('management-requests.brandEdit') }}
+            </Button>
+            <RouterLink v-if="pending.get(brand.id)?.id" class="text-sm text-primary"
+              :to="{name:'ManagementRequestDetail',params:{requestId:pending.get(brand.id)?.id}}">
+              {{ $t('management-requests.pending') }}
+            </RouterLink>
+            <Tag v-else-if="pending.has(brand.id)" color="gold">{{ $t('management-requests.pending') }}</Tag>
             <Button
-              v-if="isAdmin"
+              v-if="isAdmin || brand.status === 'active'"
+              :disabled="pending.has(brand.id)"
               aria-haspopup="dialog"
               danger
               size="small"
@@ -515,6 +605,9 @@ watch(
       />
     </Modal>
 
+    <RequestDialog v-if="request" fixed :brand="request.brand" :request-types="[request.type]"
+      :brand-options="orderedBrands.map(item => ({ label:item.internal_name, value:item.id }))"
+      @close="request = undefined" @created="requested" />
     <ProfileModal
       class="w-[960px]"
       centered
@@ -536,7 +629,17 @@ watch(
         @saved="onBrandCreated"
       />
     </ProfileModal>
-    <BrandEditDrawer ref="editDrawer" @saved="saveWorkspace" />
+    <Modal
+      v-model:open="showOverview"
+      :title="$t('sites.overview')"
+      :width="1180"
+      :footer="null"
+      centered
+      destroy-on-close
+    >
+      <DomainOverview v-if="showOverview" :brands="orderedBrands" @select="openSites" />
+    </Modal>
+    <BrandEditDrawer ref="editDrawer" @saved="saveWorkspace" @domains-changed="refreshDomain" />
   </StaffPage>
 </template>
 

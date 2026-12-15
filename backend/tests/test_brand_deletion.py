@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import psycopg
 
+from legacy_product_template import legacy_template
 from test_batch_links import brand_row, route_path, verify_existing_domain
 from test_brand_configuration import BRANDS, brand_client
 from test_catalog_entries import create, sample
@@ -17,7 +18,7 @@ async def list_data(client, path):
 
 def test_brand_deletion_hides_catalog_entries_and_keeps_history(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (client, _):
+        async with brand_client(database_dsn) as (client, actor_id):
             brand = await brand_row(client, "veger")
             archived = await brand_row(client, "charmast")
             brand_path = f"{BRANDS}/{brand['id']}"
@@ -26,11 +27,9 @@ def test_brand_deletion_hides_catalog_entries_and_keeps_history(database_dsn):
                 client, f"{brand_path}/batches", variant_id=variant["id"],
                 batch_code="BRAND-DELETE", manufacture_month="2026-11", usage_class="test",
             )
-            template_response = await client.post(f"{brand_path}/product-templates", json={
-                "name": "测试资料模板", "locale": "en", "basic_info": {}, "content": {}, "attachments": [],
-            }, headers={"Idempotency-Key": uuid4().hex})
-            assert template_response.status_code == 201, template_response.text
-            template = template_response.json()["data"]
+            template = await legacy_template(database_dsn, brand["id"], actor_id, {
+                "locale": "en", "basic_info": {}, "content": {}, "attachments": [],
+            })
             with psycopg.connect(database_dsn) as database:
                 database.execute("UPDATE public.brand_workspaces SET status = 'archived' WHERE id = %s", (archived["id"],))
 
@@ -47,10 +46,9 @@ def test_brand_deletion_hides_catalog_entries_and_keeps_history(database_dsn):
             assert (await client.get(f"{brand_path}/profile-draft")).status_code == 404
             assert (await client.get(model_path)).status_code == 404
             assert (await client.get(f"{brand_path}/batches/{batch['id']}")).status_code == 404
-            assert (await client.get(f"{brand_path}/product-templates/{template['id']}")).status_code == 404
             assert (await client.get(route_path(brand["id"], batch["id"]))).status_code == 404
             assert {item["id"] for item in (await list_data(client, f"{BRANDS}?status=archived"))["items"]} == {archived["id"]}
-            for path in ("/catalog/models", "/catalog/batches", "/catalog/product-templates", "/batch-links"):
+            for path in ("/catalog/models", "/catalog/batches", "/batch-links"):
                 assert (await list_data(client, f"/api/v1{path}"))["total"] == 0
             dashboard = await list_data(client, "/api/v1/dashboard/summary")
             assert brand["id"] not in {item["id"] for item in dashboard["brands"]}
@@ -66,6 +64,9 @@ def test_brand_deletion_hides_catalog_entries_and_keeps_history(database_dsn):
                 assert database.execute("SELECT brand_id::text FROM public.product_models WHERE id = %s", (
                     model["id"],
                 )).fetchone() == (brand["id"],)
+                assert database.execute("""
+                    SELECT brand_id::text FROM public.product_content_templates WHERE id = %s
+                """, (template["id"],)).fetchone() == (brand["id"],)
                 assert database.execute("""
                     SELECT outcome FROM public.audit_events WHERE action = 'brand_delete' AND brand_id = %s
                 """, (brand["id"],)).fetchall() == [("success",)]

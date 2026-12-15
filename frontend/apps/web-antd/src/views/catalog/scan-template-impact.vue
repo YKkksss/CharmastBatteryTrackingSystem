@@ -1,7 +1,14 @@
 <script setup lang="ts">
 import type { ScanTemplateImpactResult } from '#/api/core/brand-page-template';
 
-import { Alert, Button, Skeleton, Table } from 'ant-design-vue';
+import {
+  Alert,
+  Button,
+  Descriptions,
+  DescriptionsItem,
+  Skeleton,
+  Table,
+} from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
@@ -28,14 +35,24 @@ defineEmits<{ reload: [] }>();
       <p class="mb-2 break-words">
         {{ $t(`reviews.templateImpact.${result.impact.affects_future_codes ? 'activate' : result.impact.operation}`, { brand: result.impact.brand_name }) }}
       </p>
-      <dl class="mb-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-        <dt>{{ $t('catalog.brand') }}</dt>
-        <dd class="m-0 break-words">{{ result.impact.brand_name }}</dd>
-        <dt>{{ $t('template-impact.models') }}</dt>
-        <dd class="m-0">{{ result.impact.models.length }}</dd>
-        <dt>{{ $t('template-impact.existingPages') }}</dt>
-        <dd class="m-0">{{ result.impact.existing_pages_updated }}</dd>
-      </dl>
+      <Descriptions
+        class="mb-2"
+        bordered
+        :column="1"
+        :label-style="{ width: '40%' }"
+        :content-style="{ overflowWrap: 'anywhere' }"
+        size="small"
+      >
+        <DescriptionsItem :label="$t('catalog.brand')">
+          {{ result.impact.brand_name }}
+        </DescriptionsItem>
+        <DescriptionsItem :label="$t('template-impact.models')">
+          {{ result.impact.models.length }}
+        </DescriptionsItem>
+        <DescriptionsItem :label="$t('template-impact.existingPages')">
+          {{ result.impact.existing_pages_updated }}
+        </DescriptionsItem>
+      </Descriptions>
       <Table
         v-if="result.impact.models.length"
         size="small"

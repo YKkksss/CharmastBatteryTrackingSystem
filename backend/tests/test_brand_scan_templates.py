@@ -1,8 +1,10 @@
+import re
 from contextlib import AsyncExitStack
 from uuid import uuid4
 
 import psycopg
 
+from scan_translation_fixtures import fill_qr_test_translations
 from test_batch_links import brand_row
 from test_batch_reviews import other_admin, review_audit_records
 from test_brand_configuration import BRANDS, brand_client
@@ -19,6 +21,34 @@ async def create_code(client, path):
     response = await client.post(path, headers={"Idempotency-Key": uuid4().hex})
     assert response.status_code == 201, response.text
     return response.json()["data"]
+
+
+def test_brand_template_preview_numbers_only_visible_sections_in_display_order(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (editor, _):
+            brand = (await brand_row(editor, "coowisty"))["id"]
+            path = f"{BRANDS}/{brand}/scan-template/preview"
+
+            async def numbers(layout):
+                response = await editor.post(path, json={"layout": layout})
+                assert response.status_code == 200, response.text
+                html = response.json()["data"]["html"]
+                headings = re.findall(r'<section class="panel" id="([^"]+)"><h2><span class="section-number">(\d+)</span>', html)
+                links = re.findall(r'<span class="toc-number" aria-hidden="true">(\d+)</span><a href="[^"]*#([^"]+)">', html)
+                assert [number for _, number in headings] == [f"{index:02d}" for index in range(1, len(headings) + 1)]
+                assert [(anchor, number) for number, anchor in links] == headings * 2
+                return [anchor for anchor, _ in headings]
+
+            original = await numbers({})
+            assert len(original) == 11 and original[:2] == ["basic", "manufacturer"]
+            assert original[-1] == "documents" and "declaration" not in original
+            assert await numbers({"hidden_sections": ["declaration", "reports"]}) == original[:-1]
+            hidden = await numbers({"hidden_sections": ["basic", "composition"]})
+            assert hidden == [anchor for anchor in original if anchor not in {"basic", "composition"}]
+            reordered = await numbers({"section_order": ["manufacturer", "basic"], "hidden_sections": ["composition"]})
+            assert reordered == ["manufacturer", "basic", *hidden[1:]]
+
+    run(check())
 
 
 def test_template_preview_keeps_hidden_sample_items_selectable_and_new_codes_independent(database_dsn):
@@ -80,8 +110,10 @@ def test_template_preview_keeps_hidden_sample_items_selectable_and_new_codes_ind
                 assert page.status_code == 200, page.text
                 assert all((value in page.json()["data"]["html"]) == visible for value in hidden)
                 assert (await editor.get(f"{detail}/content")).json()["data"]["attachments"][0]["slot_key"] == slot
-            page_content = await editor.get(f"{codes}/{new['id']}/content")
-            sent = await editor.post(f"{codes}/{new['id']}/reviews", headers=version(page_content))
+            new_path = f"{codes}/{new['id']}"
+            page_content = await editor.get(f"{new_path}/content")
+            await fill_qr_test_translations(editor, database_dsn, new_path)
+            sent = await editor.post(f"{new_path}/reviews", headers=version(page_content))
             assert sent.status_code == 201, sent.text
             with psycopg.connect(database_dsn) as connection:
                 frozen = connection.execute("SELECT snapshot FROM public.model_qr_reviews WHERE qr_id = %s",
@@ -126,7 +158,8 @@ def test_approved_brand_layout_is_assigned_to_new_codes_and_remains_independent(
             html = preview.json()["data"]["html"]
             assert '<h1>首版品牌模板</h1>' in html and 'data-page-layout="wide"' in html
             assert f'class="website" href="{website}"' in html and obsolete_home not in html
-            assert html.index('id="manufacturer"') < html.index('id="basic"') and 'id="documents"' not in html
+            assert html.index('id="manufacturer"') < html.index('id="basic"')
+            assert html.count('id="documents"') == 1 and 'id="declaration"' not in html
             awaiting = await editor.post(f"{template}/reviews", headers=version(draft))
             assert awaiting.status_code == 201, awaiting.text
             assert not awaiting.json()["data"]["can_decide"]
@@ -179,6 +212,7 @@ def test_approved_brand_layout_is_assigned_to_new_codes_and_remains_independent(
             assert legacy_page["layout"] == {} and legacy_page["template_revision_id"] is None
             preview = await editor.get(f"{first_path}/preview")
             assert preview.status_code == 200 and '<h1>仅当前码排版</h1>' in preview.json()["data"]["html"]
+            await fill_qr_test_translations(editor, database_dsn, first_path)
             sent = await editor.post(f"{first_path}/reviews", headers=version(saved))
             assert sent.status_code == 201 and sent.json()["data"]["url"] == first["url"]
             with psycopg.connect(database_dsn) as connection:
@@ -572,5 +606,99 @@ def test_named_template_revisions_remain_distinct_from_the_active_layout(databas
             rolled_back = await decide_named_template(approver, path, rollback)
             assert rolled_back.json()["data"]["active"] == original_layout
             assert rolled_back.json()["data"]["active_revision_id"] not in (v1, v2)
+
+    run(check())
+
+
+def test_category_defaults_on_new_codes_for_all_brands(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (editor, _):
+            for code in ("charmast", "vrurc", "veger", "coowisty", "orfeika", "viyisi"):
+                brand = (await brand_row(editor, code))["id"]
+                base = f"{BRANDS}/{brand}"
+                defaults = (await editor.get(f"{base}/scan-template/templates")).json()["data"]["content_defaults"]
+                expected = defaults["category"]["field_values"]
+                assert len(expected) == 7 and "Article 11(8)" in expected["exemption"]
+                model = await create(editor, f"{base}/models", brand_model=f"QA-{code}")
+                codes = f"{base}/models/{model['id']}/qr-codes"
+                qr = await create_code(editor, codes)
+                page = await editor.get(f"{codes}/{qr['id']}/content")
+                section = page.json()["data"]["content"]["sections"]["category"]
+                assert {key: field["value"] for key, field in section["fields"].items()} == expected
+                assert not section["custom"]
+
+    run(check())
+
+
+def test_brand_content_defaults_are_copied_once_to_new_qr_pages_after_approval(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (editor, _), AsyncExitStack() as stack:
+            reviewer = await other_admin(editor, editor._transport, stack, "content-default-reviewer")
+            brand = (await brand_row(editor, "charmast"))["id"]
+            base = f"{BRANDS}/{brand}"
+            collection = f"{base}/scan-template/templates"
+            model = await create(editor, f"{base}/models", brand_model="默认内容继承")
+            codes = f"{base}/models/{model['id']}/qr-codes"
+
+            async def new_page():
+                code = await create_code(editor, codes)
+                url = f"{codes}/{code['id']}/content"
+                page = await editor.get(url)
+                assert page.status_code == 200, page.text
+                return url, page
+
+            defaults = (await editor.get(collection)).json()["data"]["content_defaults"]
+            assert defaults["composition"]["items"][0]["value"] == "Lithium, Graphite, Copper, Nickel"
+            assert defaults["extinguishing"]["items"][0]["value"] == "Water, CO2, Dry powder, Foam"
+            assert [item["value"] for item in defaults["substances"]["items"]] == ["≤0.0005%", "≤0.002%", "≤0.01%"]
+            assert [item["visible"] for item in defaults["waste"]["items"]] == [True] * 5 + [False]
+            assert defaults["declaration"] == {"title": "相关合规文件", "items": []}
+            created = await editor.post(collection, json={"name": "预填资料", "layout": {"content_defaults": defaults}})
+            assert created.status_code == 201, created.text
+            path = f"{collection}/{created.json()['data']['id']}"
+            defaults["composition"]["title"] = "指定材料"
+            defaults["category"]["field_values"]["name"] = "Custom declaration"
+            defaults["composition"]["items"][0].update(label="材料名称", value="Copper")
+            note = {"id": str(uuid4()), "label": "补充说明", "value": "品牌通用说明", "visible": True}
+            defaults["composition"]["items"].append(note)
+            defaults["extinguishing"]["items"].clear()
+            defaults["substances"]["items"][0]["value"] = ""
+            draft = await editor.put(path, headers=version(created), json={"layout": {"content_defaults": defaults}})
+            assert draft.status_code == 200, draft.text
+            pending = await submit_named_template(editor, path, draft, "content", activate_on_approval=True)
+            original_path, original = await new_page()
+            before = original.json()["data"]["content"]
+            assert before["sections"]["category"]["fields"]["name"]["value"].startswith("Removability")
+            assert before["sections"]["composition"]["custom"][0]["value"] == "Lithium, Graphite, Copper, Nickel"
+
+            approved = await decide_named_template(reviewer, path, pending)
+            active = approved.json()["data"]
+            assert active["active"]["content_defaults"] == defaults
+            first_path, first = await new_page()
+            data = first.json()["data"]
+            assert data["template_revision_id"] == active["active_revision_id"]
+            assert "content_defaults" not in data["layout"]
+            sections = data["content"]["sections"]
+            assert sections["category"]["fields"]["name"]["value"] == "Custom declaration"
+            assert sections["composition"]["title"] == "指定材料"
+            assert [(item["label"], item["value"]) for item in sections["composition"]["custom"]] == [
+                ("材料名称", "Copper"), ("补充说明", "品牌通用说明"),
+            ]
+            assert not sections["extinguishing"]["custom"]
+            assert sections["substances"]["custom"][0]["value"] == ""
+            assert sections["composition"]["fields"]["description"]["visible"] is False
+            sections["composition"]["custom"].pop()
+            sections["composition"]["custom"][0]["value"] = ""
+            saved = await editor.put(first_path, headers=version(first), json={
+                key: data[key] for key in ("locale", "basic_info", "content", "attachments", "layout")
+            })
+            assert saved.status_code == 200, saved.text
+            reloaded = (await editor.get(first_path)).json()["data"]["content"]
+            assert reloaded["sections"]["composition"]["custom"] == sections["composition"]["custom"]
+            _, sibling = await new_page()
+            copied = sibling.json()["data"]["content"]["sections"]["composition"]["custom"]
+            assert [item["value"] for item in copied] == ["Copper", "品牌通用说明"]
+            assert (await editor.get(original_path)).json()["data"]["content"] == before
+            assert (await editor.get(path)).json()["data"]["active"]["content_defaults"] == defaults
 
     run(check())

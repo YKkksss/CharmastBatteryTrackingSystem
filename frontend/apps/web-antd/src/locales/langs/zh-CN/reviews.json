@@ -2,6 +2,7 @@
   "title": "审核中心",
   "subtitle": "查看各品牌的送审记录、审核结果和发布进度。",
   "batchTab": "批次审核",
+  "reviewType": "审核类型",
   "modelQrTab": "型号二维码审核",
   "modelQrDetail": "型号二维码审核详情",
   "modelQrFilterPlaceholder": "搜索品牌、型号、二维码标识或提交人",
@@ -27,6 +28,22 @@
   "templateName": "模板名称",
   "templateFilterPlaceholder": "搜索品牌、模板或提交人",
   "templateDecisionReason": "审核说明（退回时必填）",
+  "templateComparison": {
+    "baseline": {
+      "active": "送审时在用模板",
+      "approved": "送审前已批准版本",
+      "selected": "待删除模板"
+    },
+    "beforeLanguage": "审核前 {status}",
+    "deleteTarget": "通过后移出可选模板",
+    "legacy": "历史申请未记录对比基准，可在下方查看已保存的版本信息。",
+    "materials": "送审时品牌素材",
+    "noBaseline": "首次提交",
+    "noMaterialBaseline": "较早的基准版本未保存品牌素材记录。下方显示送审时记录的素材。",
+    "noTranslationSnapshot": "此审核版本没有保存逐语言记录。",
+    "restoreSource": "恢复自 V{version}",
+    "translationDiff": "译文差异"
+  },
   "templateOperation": {
     "content": "审核模板内容",
     "contentAndActivate": "审核内容并启用",

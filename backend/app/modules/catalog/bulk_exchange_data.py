@@ -1,6 +1,7 @@
 from collections import defaultdict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from itertools import groupby
 from typing import Annotated
 from uuid import UUID
 
@@ -9,11 +10,17 @@ from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, Vali
 
 from app.config import PUBLICATION_LOCALES
 from app.errors import ApiError
+from app.modules.audit_changes import qr_content_audit
 from app.modules.auth.permissions import check_permissions, lock_permissions
 from app.modules.catalog.batch_attachments import resolve_refs
 from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.catalog.brand_support import validate_display_text, write_brand_audit
 from app.modules.catalog.bulk_exchange_export import revision_attachments
+from app.modules.catalog.bulk_exchange_writes import insert_exchange_models
+from app.modules.catalog.bulk_exchange_translations import (
+    ExchangeScanTranslations, check_qr_translations, import_qr_translations, qr_translation_records,
+    translation_revision_digest,
+)
 from app.modules.catalog.bulk_repository import stale_validation
 from app.modules.catalog.bulk_validation import calculate_digest
 from app.modules.catalog.content_routes import BatchContentEdit, ModelContentEdit
@@ -22,8 +29,10 @@ from app.modules.catalog.entry_repository import BATCH, MODEL, VARIANT, fetch_en
 from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, EntryKey, ModelCreate, ModelPatch, VariantCreate, VariantPatch
 from app.modules.catalog.identity import production_host
 from app.modules.catalog.model_import_parser import key_text
-from app.modules.catalog.model_qr_repository import check_withdrawal_idle, create_qr, one_qr, read_qr_domain, update_page
-from app.modules.catalog.model_qr_routes import ModelQrContentEdit, check_not_pending
+from app.modules.catalog.model_qr_repository import (
+    check_withdrawal_idle, create_qr, one_qr, persist_page_update, prepare_page_update, read_qr_domain,
+)
+from app.modules.catalog.model_qr_routes import ModelQrContentEdit, check_not_pending, qr_translation_page, sync_qr_translation_source
 from app.modules.catalog.product_content import apply_form, content_image_slots
 from app.modules.catalog.product_templates import ContentEdit, append_content
 from app.modules.catalog.scan_layout import BrandScanLayout, ScanTitleLayout
@@ -66,6 +75,8 @@ class ExchangeRow:
     body: ModelCreate | VariantCreate | BatchCreate | None = None
     content: ContentEdit | None = None
     translations: dict | None = None
+    scan_translations: ExchangeScanTranslations | None = None
+    translation_revision: str | None = None
     inherited_layout: dict | None = None
     issues: list[dict] = field(default_factory=list)
     permissions: set[str] = field(default_factory=set)
@@ -90,6 +101,7 @@ class ExchangeRow:
         return {
             **self.result(), "raw": self.raw, "brand": str(self.brand_id),
             "records": [pin(record) for record in [self.target, self.parent, *self.references] if record],
+            **({"translation_revision": self.translation_revision} if self.translation_revision is not None else {}),
         }
 
 
@@ -129,35 +141,53 @@ def parse_generate(value) -> bool:
 async def catalog_state(connection, brand_ids: list[UUID], rows: list[ExchangeRow], *, locked: bool) -> dict:
     if not brand_ids:
         return {key: [] for key in TABLES} | {"owners": []}
-    locked_query = " FOR UPDATE OF e" if locked else ""
+    locked_query = " FOR NO KEY UPDATE OF e" if locked else ""
     selected_ids = defaultdict(list)
+    model_keys = set()
+    model_names = set()
+    raw_ids = {}
     for row in rows:
+        if row.issues:
+            continue
+        if isinstance(row.raw.get("model_key"), str) and row.raw["model_key"]:
+            model_keys.add((row.brand_id, row.raw["model_key"]))
+        elif row.sheet == "models" and isinstance(row.raw.get("brand_model"), str) and row.raw["brand_model"]:
+            model_names.add((row.brand_id, key_text(row.raw["brand_model"])))
         if row.raw.get("id"):
             try:
-                selected_ids[row.sheet].append(IDENTIFIER.validate_python(row.raw["id"]))
+                item_id = IDENTIFIER.validate_python(row.raw["id"])
             except ValidationError:
                 continue
-    models = await records(connection, """
+            selected_ids[row.sheet].append(item_id)
+            raw_ids[(row.sheet, row.raw["source_row"])] = item_id
+    model_query = """
         SELECT e.id, e.brand_id, e.model_key, e.brand_model, e.factory_model,
                e.status, e.deleted_at, e.lock_version AS version, s.draft_revision_id
         FROM public.product_models e
         LEFT JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.model_id = e.id
-        WHERE e.brand_id = ANY(%s::uuid[]) OR e.id = ANY(%s::uuid[])
+    """
+    model_ids = set(selected_ids["models"])
+    if model_names:
+        candidates = await records(connection, """
+            SELECT id, brand_id, brand_model FROM public.product_models
+            WHERE deleted_at IS NULL AND brand_id = ANY(%s::uuid[])
+        """, (list({brand for brand, _ in model_names}),))
+        model_ids.update(item["id"] for item in candidates
+                         if (item["brand_id"], key_text(item["brand_model"])) in model_names)
+    keys = list(model_keys)
+    models = await records(connection, model_query + """
+        WHERE e.id = ANY(%s::uuid[]) OR (
+            e.deleted_at IS NULL AND (e.brand_id, e.model_key) IN (
+                SELECT brand_id, model_key FROM unnest(%s::uuid[], %s::text[]) AS refs(brand_id, model_key)
+            )
+        )
         ORDER BY e.id
-    """ + locked_query, (brand_ids, selected_ids["models"]))
-    referenced_models = {(row.brand_id, key_text(row.raw.get("model_key") or row.raw.get("brand_model") or ""))
-                         for row in rows}
-    model_ids = [item["id"] for item in models if (
-        (item["brand_id"], key_text(item["model_key"])) in referenced_models
-        or (item["brand_id"], key_text(item["brand_model"])) in referenced_models
-    )]
-    variants = await records(connection, """
-        SELECT e.id, e.brand_id, e.model_id, e.color_key, e.color_name,
-               e.status, e.lock_version AS version, s.draft_revision_id
-        FROM public.model_variants e
-        LEFT JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
-        WHERE e.model_id = ANY(%s::uuid[]) OR e.id = ANY(%s::uuid[]) ORDER BY e.id
-    """ + locked_query, (model_ids, selected_ids["variants"])) if any(row.sheet != "models" for row in rows) else []
+    """ + locked_query, (list(model_ids), [brand for brand, _ in keys], [key for _, key in keys]))
+    model_by_key = {(item["brand_id"], item["model_key"]): item["id"] for item in models if not item["deleted_at"]}
+    child_model_ids = {
+        model_by_key.get((row.brand_id, row.raw["model_key"]))
+        for row in rows if row.sheet == "batches" and isinstance(row.raw.get("model_key"), str)
+    } - {None}
     batches = await records(connection, """
         SELECT e.id, e.brand_id, e.model_id, e.variant_id, e.batch_code,
                to_char(e.manufacture_month, 'YYYY-MM') AS manufacture_month,
@@ -172,7 +202,32 @@ async def catalog_state(connection, brand_ids: list[UUID], rows: list[ExchangeRo
         LEFT JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.batch_id = e.id
         LEFT JOIN public.model_variants color ON color.id = e.variant_id
         WHERE e.model_id = ANY(%s::uuid[]) OR e.id = ANY(%s::uuid[]) ORDER BY e.id
-    """, (model_ids, selected_ids["batches"])) if any(row.sheet == "batches" for row in rows) else []
+    """, (list(child_model_ids), selected_ids["batches"])) if any(row.sheet == "batches" for row in rows) else []
+    batch_colors = {item["id"]: item["color_key"] for item in batches}
+    color_keys = set()
+    for row in rows:
+        if row.issues or row.sheet not in {"variants", "batches"} or not isinstance(row.raw.get("model_key"), str):
+            continue
+        model_id = model_by_key.get((row.brand_id, row.raw.get("model_key")))
+        if model_id is None:
+            continue
+        color = row.raw.get("color_key", batch_colors.get(raw_ids.get((row.sheet, row.raw["source_row"]))))
+        if isinstance(color, str) and color:
+            color_keys.add((model_id, color))
+        colors = row.raw.get("color_keys")
+        if isinstance(colors, list):
+            color_keys.update((model_id, color) for color in colors if isinstance(color, str))
+    colors = list(color_keys)
+    variants = await records(connection, """
+        SELECT e.id, e.brand_id, e.model_id, e.color_key, e.color_name,
+               e.status, e.lock_version AS version, s.draft_revision_id
+        FROM public.model_variants e
+        LEFT JOIN public.content_subjects s ON s.brand_id = e.brand_id AND s.variant_id = e.id
+        WHERE e.id = ANY(%s::uuid[]) OR (e.model_id, e.color_key) IN (
+            SELECT model_id, color_key FROM unnest(%s::uuid[], %s::text[]) AS refs(model_id, color_key)
+        )
+        ORDER BY e.id
+    """ + locked_query, (selected_ids["variants"], [model for model, _ in colors], [key for _, key in colors]))
     qrs = await records(connection, """
         SELECT e.id, e.brand_id, e.model_id, e.deleted_at, p.version,
                EXISTS (SELECT 1 FROM public.model_qr_reviews r WHERE r.qr_id = e.id AND r.status = 'pending')
@@ -181,8 +236,8 @@ async def catalog_state(connection, brand_ids: list[UUID], rows: list[ExchangeRo
                    OR COALESCE(j.kind = 'model_qr.withdraw' AND j.state IN ('queued', 'running'), false) AS pending_review
         FROM public.model_qr_codes e JOIN public.model_qr_pages p ON p.qr_id = e.id
         LEFT JOIN public.background_jobs j ON j.id = e.job_id
-        WHERE e.model_id = ANY(%s::uuid[]) OR e.id = ANY(%s::uuid[]) ORDER BY e.id
-    """ + locked_query, (model_ids, selected_ids["qr_pages"])) if any(row.sheet == "qr_pages" for row in rows) else []
+        WHERE e.id = ANY(%s::uuid[]) ORDER BY e.id
+    """ + locked_query, (selected_ids["qr_pages"],)) if selected_ids["qr_pages"] else []
     owners = await records(connection, "SELECT id FROM public.app_users WHERE status = 'active'") if any(
         row.sheet == "batches" and row.raw.get("owner_id") for row in rows
     ) else []
@@ -220,6 +275,11 @@ def parse_content(row: ExchangeRow) -> None:
                     if sum(len(unit) + len(text) for entries in row.translations.values()
                            for unit, text in entries.items()) > 250_000:
                         row.problem("content.translations", "INVALID_CONTENT", "译文超过单页容量上限。")
+                if row.sheet == "qr_pages" and "scan_translations" in content:
+                    try:
+                        row.scan_translations = ExchangeScanTranslations.model_validate(content.pop("scan_translations"))
+                    except ValidationError as error:
+                        validation_issues(row, error, "content.scan_translations")
                 if row.sheet in {"batches", "qr_pages"} and "inherited_layout" in content:
                     layout_type = BrandScanLayout if row.sheet == "batches" else ScanTitleLayout
                     row.inherited_layout = layout_type.model_validate(content.pop("inherited_layout")).model_dump(exclude_none=True)
@@ -393,6 +453,38 @@ def prevent_batch_conflicts(rows: list[ExchangeRow]) -> None:
             row.problem("batch_code", "DUPLICATE_IN_FILE", "同一型号内的批号与文件中的另一条批次冲突。")
 
 
+async def exchanged_qr_draft(connection, row: ExchangeRow, record: dict, max_bytes: int | None) -> dict:
+    body = row.content
+    document, layout = await prepare_page_update(
+        connection, row.brand_id, record, body, max_bytes=max_bytes,
+        layout=None if body.layout is None else body.layout.model_dump(exclude_none=True),
+        title_overrides=None if body.title_overrides is None else body.title_overrides.model_dump(exclude_none=True),
+        title_defaults=row.inherited_layout, translations=row.translations,
+    )
+    return {**record, "source_data": document, "source_locale": body.locale, "layout": layout}
+
+
+async def validate_qr_translations(connection, rows: list[ExchangeRow], max_bytes: int | None) -> None:
+    selected = [row for row in rows if not row.issues and row.target and row.scan_translations is not None]
+    units = await qr_translation_records(connection, [row.target["id"] for row in selected])
+    for row in selected:
+        qr_id = row.target["id"]
+        archive = row.scan_translations
+        row.translation_revision = translation_revision_digest(units.get(qr_id, []))
+        if archive.source_qr_id == qr_id and archive.revision_digest != row.translation_revision:
+            row.problem("content.scan_translations", "SCAN_TRANSLATION_CONFLICT", "导出后扫码页译文已有更新，请重新导出后核对修改。")
+            continue
+        if archive.units:
+            model_id = row.parent["id"]
+            try:
+                record = await one_qr(connection, row.brand_id, model_id, qr_id)
+                draft = await exchanged_qr_draft(connection, row, record, max_bytes)
+                model = await fetch_entry(connection, MODEL, row.brand_id, model_id)
+                check_qr_translations(archive, await qr_translation_page(connection, row.brand_id, model, draft))
+            except ApiError as error:
+                row.problem("content.scan_translations", error.code, error.message)
+
+
 async def validate_exchange(
     connection, session, tables: dict[str, list[dict]], *, mode: str, brand_id: UUID | None = None,
     progress: Progress | None = None, locked: bool = False, max_bytes: int | None = None,
@@ -400,7 +492,7 @@ async def validate_exchange(
     brands = await records(connection, """
         SELECT id, code, internal_name, status, lock_version AS version FROM public.brand_workspaces
         WHERE deleted_at IS NULL ORDER BY id
-    """ + (" FOR SHARE" if locked else ""))
+    """)
     brands_by_id = {brand["id"]: brand for brand in brands}
     brands_by_name = defaultdict(set)
     for brand in brands:
@@ -429,6 +521,23 @@ async def validate_exchange(
             else:
                 row.references.append(brand)
     selected_brands = sorted({row.brand_id for row in rows if not row.issues})
+    if locked:
+        current_brands = await records(connection, """
+            SELECT id, code, internal_name, status, lock_version AS version FROM public.brand_workspaces
+            WHERE deleted_at IS NULL AND id = ANY(%s::uuid[]) ORDER BY id FOR SHARE
+        """, (selected_brands,))
+        if current_brands != [brands_by_id[identifier] for identifier in selected_brands]:
+            raise stale_validation()
+        names = sorted({
+            (row.brand_id, key_text(row.raw["brand_model"])) for row in rows
+            if not row.issues and row.sheet == "models" and not row.raw.get("model_key")
+            and isinstance(row.raw.get("brand_model"), str) and row.raw["brand_model"]
+        })
+        if names:
+            await connection.execute("""
+                SELECT pg_advisory_xact_lock(hashtextextended(name, 0))
+                FROM unnest(%s::text[]) WITH ORDINALITY AS keys(name, position) ORDER BY position
+            """, ([f"bulk-model-name:{brand}:{name}" for brand, name in names],))
     state = await catalog_state(connection, selected_brands, rows, locked=locked)
     batch_refs = {}
     if any(row.sheet == "batches" and row.raw.get("content") for row in rows):
@@ -504,6 +613,7 @@ async def validate_exchange(
             for row in group:
                 row.problem("row", "DUPLICATE_IN_FILE", "文件中有重复的业务记录。")
     prevent_batch_conflicts(rows)
+    await validate_qr_translations(connection, rows, max_bytes)
     if locked:
         await lock_permissions(connection, session, *sorted({code for row in rows for code in row.permissions}))
     return ExchangePlan(rows, calculate_digest({"mode": mode, "rows": [row.evidence() for row in rows]}))
@@ -524,7 +634,7 @@ def patch_for(row: ExchangeRow, color_ids: list[UUID]):
     return BatchPatch(**updates) if updates else None
 
 
-async def append_catalog_draft(connection, row, entry, entry_id, session, request_id, max_bytes) -> None:
+async def append_catalog_draft(connection, row, entry, entry_id, session, request_id, context, max_bytes) -> None:
     if row.content is None:
         return
     draft = await entry_draft(connection, row.brand_id, entry.subject_kind, entry_id, locked=True)
@@ -552,7 +662,7 @@ async def append_catalog_draft(connection, row, entry, entry_id, session, reques
         await write_brand_audit(
             connection, request_id, session, row.brand_id, action=f"{entry.name}_content_update",
             object_kind=entry.table, object_id=entry_id,
-            changes={"before_revision_id": draft["id"], "revision_id": new_id},
+            changes={**context, "before_revision_id": draft["id"], "revision_id": new_id},
         )
 
 
@@ -565,6 +675,7 @@ async def write_entry(connection, row, model_id, color_ids, session, request_id,
             await update_catalog_entry(
                 connection, entry, row.brand_id, entry_id, patch, row.target["version"],
                 session, request_id, parent_id=model_id if entry is VARIANT else None,
+                audit_context=context,
             )
         elif entry is BATCH and row.content:
             await ensure_batch_review_editable(connection, row.brand_id, entry_id)
@@ -582,7 +693,7 @@ async def write_entry(connection, row, model_id, color_ids, session, request_id,
             connection, request_id, session, row.brand_id, action=f"{entry.name}_create",
             object_kind=entry.table, object_id=entry_id, changes={**context, "after": body.model_dump()},
         )
-    await append_catalog_draft(connection, row, entry, entry_id, session, request_id, max_bytes)
+    await append_catalog_draft(connection, row, entry, entry_id, session, request_id, context, max_bytes)
     return entry_id
 
 
@@ -605,16 +716,25 @@ async def write_qr(connection, row, model_id, session, request_id, context, max_
                 changes={**context, "model_id": model_id, "url": record["url"]},
             )
     if with_content:
-        body = row.content
-        layout = None if body.layout is None else body.layout.model_dump(exclude_none=True)
-        titles = None if body.title_overrides is None else body.title_overrides.model_dump(exclude_none=True)
-        if await update_page(connection, brand_id, record, body, session.user_id,
-                             layout=layout, title_overrides=titles, title_defaults=row.inherited_layout,
-                             translations=row.translations, max_bytes=max_bytes):
+        draft = await exchanged_qr_draft(connection, row, record, max_bytes)
+        changed = any(draft[key] != record[key] for key in ("source_data", "source_locale", "layout"))
+        translation_count, translations = 0, []
+        if row.scan_translations and row.scan_translations.units:
+            model = await fetch_entry(connection, MODEL, brand_id, model_id)
+            page = await qr_translation_page(connection, brand_id, model, draft)
+            translation_count, translations = await import_qr_translations(connection, record["id"], row.scan_translations, page)
+        elif changed:
+            model = await fetch_entry(connection, MODEL, brand_id, model_id)
+            await sync_qr_translation_source(connection, brand_id, model, draft)
+        if changed or translation_count:
+            await persist_page_update(connection, record["id"], session.user_id, draft["source_data"],
+                                      draft["source_locale"], draft["layout"])
             await write_brand_audit(
                 connection, request_id, session, brand_id, action="model_qr_content_update",
                 object_kind="model_qr_codes", object_id=record["id"],
-                changes={**context, "model_id": model_id, "version": record["version"] + 1},
+                changes={**context, "model_id": model_id, "version": record["version"] + 1,
+                         "translation_count": translation_count, "translations": translations,
+                         **qr_content_audit(record, draft)},
             )
     return record["id"]
 
@@ -625,38 +745,64 @@ async def apply_exchange(
     max_bytes: int | None = None,
 ) -> list[dict]:
     await lock_permissions(connection, session)
-    await connection.execute("SELECT pg_advisory_xact_lock(hashtextextended('bulk-exchange', 0))")
     plan = await validate_exchange(connection, session, tables, mode=mode, brand_id=brand_id, locked=True,
                                    max_bytes=max_bytes)
     if plan.validation_digest != validation_digest or any(row.issues for row in plan.records):
         raise stale_validation()
     models = {}
     variants = {}
-    results = []
-    for index, row in enumerate(plan.records, 1):
-        context = {"bulk_run_id": run_id, "source_sheet": row.sheet, "source_row": row.raw["source_row"]}
-        model_id = row.parent["id"] if row.parent else models.get(row.parent_key)
-        try:
-            if row.sheet == "qr_pages":
-                result_id = await write_qr(connection, row, model_id, session, request_id, context, max_bytes,
-                                           with_content=True)
-            else:
-                known_colors = {(*row.parent_key, item["color_key"]): item["id"]
-                                for item in row.references if "color_key" in item}
-                colors = [variants[key] if key in variants else known_colors[key] for key in row.colors]
-                result_id = await write_entry(connection, row, model_id, colors, session, request_id, context, max_bytes)
-                if row.sheet == "models":
+    results = {}
+    ordered = sorted(enumerate(plan.records), key=lambda item: (
+        TABLES.index(item[1].sheet),
+        (item[1].brand_id, item[1].key[1]) if item[1].sheet == "models" else (item[1].brand_id, item[0]),
+    ))
+    processed = 0
+    for batched, grouped in groupby(ordered, key=lambda item: (
+        item[1].sheet == "models" and item[1].target is None and item[1].content is None and not item[1].generate_qr
+    )):
+        group = list(grouped)
+        if batched:
+            for offset in range(0, len(group), 100):
+                chunk = group[offset:offset + 100]
+                created = await insert_exchange_models(connection, [row for _, row in chunk], session, request_id, run_id)
+                for (index, row), result_id in zip(chunk, created, strict=True):
                     models[row.key] = result_id
-                    if row.generate_qr:
-                        await write_qr(connection, row, result_id, session, request_id, context, max_bytes,
-                                       with_content=False)
-                elif row.sheet == "variants":
-                    variants[row.key] = result_id
-        except ApiError as error:
-            raise ApiError(error.status_code, error.code, error.message, details={
-                **(error.details or {}), "sheet_name": row.sheet, "source_row": row.raw["source_row"],
-            }) from error
-        results.append(row.result(result_id))
-        if progress and (index % 50 == 0 or index == len(plan.records)):
-            await progress(index, len(plan.records))
-    return results
+                    results[index] = row.result(result_id)
+                processed += len(chunk)
+                if progress:
+                    await progress(processed, len(plan.records))
+            continue
+        for index, row in group:
+            result_id = await write_exchange_row(connection, row, models, variants, session, request_id, run_id, max_bytes)
+            results[index] = row.result(result_id)
+            processed += 1
+            if progress and (processed % 50 == 0 or processed == len(plan.records)):
+                await progress(processed, len(plan.records))
+    return [results[index] for index in range(len(plan.records))]
+
+
+def exchange_context(row: ExchangeRow, run_id: UUID) -> dict:
+    return {"bulk_run_id": run_id, "source_sheet": row.sheet, "source_row": row.raw["source_row"]}
+
+
+async def write_exchange_row(connection, row, models, variants, session, request_id, run_id, max_bytes):
+    context = exchange_context(row, run_id)
+    model_id = row.parent["id"] if row.parent else models.get(row.parent_key)
+    try:
+        if row.sheet == "qr_pages":
+            return await write_qr(connection, row, model_id, session, request_id, context, max_bytes, with_content=True)
+        known_colors = {(*row.parent_key, item["color_key"]): item["id"]
+                        for item in row.references if "color_key" in item}
+        colors = [variants[key] if key in variants else known_colors[key] for key in row.colors]
+        result_id = await write_entry(connection, row, model_id, colors, session, request_id, context, max_bytes)
+        if row.sheet == "models":
+            models[row.key] = result_id
+            if row.generate_qr:
+                await write_qr(connection, row, result_id, session, request_id, context, max_bytes, with_content=False)
+        elif row.sheet == "variants":
+            variants[row.key] = result_id
+        return result_id
+    except ApiError as error:
+        raise ApiError(error.status_code, error.code, error.message, details={
+            **(error.details or {}), "sheet_name": row.sheet, "source_row": row.raw["source_row"],
+        }) from error

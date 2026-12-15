@@ -16,6 +16,7 @@ from test_brand_scan_templates import create_code, version
 from test_catalog_entries import create
 from test_catalog_operation_permissions import catalog_users
 from test_file_library import config
+from scan_translation_fixtures import fill_qr_test_translations
 from test_staff_authentication import database_dsn, run
 
 
@@ -52,6 +53,7 @@ def test_retry_requeues_only_the_failed_approved_snapshot(database_dsn, tmp_path
                 return next(item for item in result.json()["data"]["items"] if item["id"] == code["id"])
 
             first = await save_voltage("7.31 V")
+            await fill_qr_test_translations(owner, database_dsn, path)
             submitted = await owner.post(f"{path}/reviews", headers=version(first))
             assert submitted.status_code == 201, submitted.text
             approved = await reviewer.post(

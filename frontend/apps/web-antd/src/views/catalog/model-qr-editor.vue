@@ -33,6 +33,7 @@ const editor = useTemplateRef('editor');
 const target = shallowRef<EditorTarget>();
 const reviewReason = ref('');
 const missingFields = ref<MissingScanField[]>([]);
+const translationBlocked = ref(false);
 const { error, persist, reset, saving, stale } = useCatalogEditor();
 const qr = computed(() => target.value?.qr);
 const reviewPending = computed(() => qr.value?.review_status === 'pending');
@@ -73,13 +74,13 @@ function open(record: EditorTarget, opener?: HTMLElement) {
   target.value = record;
   reset();
   reviewReason.value = '';
-  missingFields.value = [];
+  clearPublicationIssues();
   editor.value?.open({ ...record, id: record.qr.id, mode: 'qr' }, opener);
 }
 
 function refresh() {
   reset();
-  missingFields.value = [];
+  clearPublicationIssues();
   emit('saved');
   void editor.value?.reload();
 }
@@ -104,8 +105,19 @@ function update(updated: ModelQr) {
   emit('saved');
 }
 
-function showMissingFields(reason: unknown) {
-  if (getApiErrorCode(reason) !== 'SCAN_REQUIRED_FIELDS') return;
+function clearPublicationIssues() {
+  missingFields.value = [];
+  translationBlocked.value = false;
+}
+
+function showPublicationIssues(reason: unknown) {
+  const code = getApiErrorCode(reason);
+  translationBlocked.value = [
+    'SCAN_TRANSLATION_ENGLISH_REQUIRED',
+    'SCAN_TRANSLATION_RUNNING',
+    'SCAN_TRANSLATION_SOURCE_REQUIRED',
+  ].includes(code ?? '');
+  if (code !== 'SCAN_REQUIRED_FIELDS') return;
   const fields = getApiErrorDetails(reason)?.fields;
   if (Array.isArray(fields)) {
     missingFields.value = fields.filter(
@@ -122,15 +134,23 @@ function showMissingFields(reason: unknown) {
 }
 
 function onDraftSaved() {
-  if (missingFields.value.length) reset();
-  missingFields.value = [];
+  if (missingFields.value.length || translationBlocked.value) reset();
+  clearPublicationIssues();
+  emit('saved');
+}
+
+function onTranslationsChanged() {
+  if (translationBlocked.value) {
+    reset();
+    translationBlocked.value = false;
+  }
   emit('saved');
 }
 
 async function publish(version: number) {
   const record = target.value;
   if (!record) return;
-  missingFields.value = [];
+  clearPublicationIssues();
   await persist(
     () =>
       modelQrApi.publish(record.brandId, record.modelId, {
@@ -138,14 +158,14 @@ async function publish(version: number) {
         version,
       }),
     update,
-    showMissingFields,
+    showPublicationIssues,
   );
 }
 
 async function submit(version: number) {
   const record = target.value;
   if (!record) return;
-  missingFields.value = [];
+  clearPublicationIssues();
   await persist(
     () =>
       modelQrApi.submit(record.brandId, record.modelId, {
@@ -153,7 +173,7 @@ async function submit(version: number) {
         version,
       }),
     update,
-    showMissingFields,
+    showPublicationIssues,
   );
 }
 
@@ -161,6 +181,7 @@ async function decide(version: number, decision: 'approve' | 'return') {
   const record = target.value;
   const reason = reviewReason.value.trim();
   if (!record || (decision === 'return' && !reason)) return;
+  clearPublicationIssues();
   await persist(
     () =>
       modelQrApi.decide(
@@ -177,6 +198,7 @@ async function decide(version: number, decision: 'approve' | 'return') {
 async function remove(version: number) {
   const record = target.value;
   if (!record) return;
+  clearPublicationIssues();
   await persist(
     () =>
       modelQrApi.remove(record.brandId, record.modelId, {
@@ -195,6 +217,7 @@ async function retryPublication() {
   const record = target.value;
   const jobId = record?.qr.retry_publication_job_id;
   if (!record || !jobId) return;
+  clearPublicationIssues();
   await persist(
     () =>
       modelQrApi.retryPublication(
@@ -223,7 +246,7 @@ defineExpose({ open });
     :qr-readonly="readonly"
     :qr-review-pending="reviewPending"
     @saved="onDraftSaved"
-    @translations-changed="emit('saved')"
+    @translations-changed="onTranslationsChanged"
   >
     <template #qr-details="{ version }">
       <template v-if="qr">
@@ -233,6 +256,11 @@ defineExpose({ open });
           type="error"
           show-icon
         >
+          <template v-if="translationBlocked" #action>
+            <Button size="small" @click="editor?.focusTranslations()">
+              {{ $t('scan-translations.viewProgress') }}
+            </Button>
+          </template>
           <template v-if="missingFields.length" #description>
             <ul class="m-0 list-none p-0">
               <li
@@ -359,7 +387,7 @@ defineExpose({ open });
           <template #icon>
             <SquareCheckBig aria-hidden="true" class="size-4" />
           </template>
-          {{ $t('model-qr.submitReview') }}
+          {{ $t(isAdmin ? 'reviews.apply' : 'management-requests.submit') }}
         </Button>
         <template v-if="reviewPending && qr.can_decide && isAdmin">
           <Button

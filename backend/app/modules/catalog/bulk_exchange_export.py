@@ -4,6 +4,7 @@ from psycopg.rows import dict_row
 from app.errors import ApiError
 from app.modules.auth.permissions import check_pages
 from app.modules.catalog.batch_attachments import attachment_fields
+from app.modules.catalog.bulk_exchange_translations import export_qr_translations, qr_translation_records
 from app.modules.catalog.identity import parse_manufacture_month
 from app.modules.catalog.product_content import form_from_document
 from app.modules.catalog.scan_title_inheritance import inherited_batch_layout, model_scan_layout, saved_scan_layout
@@ -204,11 +205,16 @@ async def export_exchange(connection, session, *, dataset: str, selection: dict,
     references = await revision_attachments(connection, [
         row["revision_id"] for table, rows in tables.items() if table != "qr_pages" for row in rows
     ])
+    translations = await qr_translation_records(connection, [row["id"] for row in tables.get("qr_pages", [])],
+                                                include_text=True)
     output = {}
     for table, rows in tables.items():
         selected = []
         for row in rows:
             values = {key: row[key] for key in FIELDS[table]}
-            selected.append({**values, "content": row_content(table, row, references)})
+            content = row_content(table, row, references)
+            if table == "qr_pages":
+                content["scan_translations"] = export_qr_translations(row["id"], translations.get(row["id"], []))
+            selected.append({**values, "content": content})
         output[table] = selected
     return jsonable_encoder(output)

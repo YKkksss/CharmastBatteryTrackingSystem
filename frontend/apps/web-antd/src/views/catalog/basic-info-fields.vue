@@ -15,6 +15,7 @@ import ContentMeasurementInput from './content-measurement-input.vue';
 
 const props = defineProps<{
   idPrefix: string;
+  units?: Record<string, string>;
   measurements?: Partial<Record<MeasuredField, MeasurementValue>>;
   placeholders?: BatchBasicInfo;
   values: BatchBasicInfo;
@@ -55,7 +56,7 @@ function measurement(field: MeasuredField): MeasurementValue | undefined {
       :key="field"
       :data-content-field="field"
       :html-for="`${idPrefix}-${field}`"
-      :label="$t(`catalog.${field}`)"
+      :label="units?.[`sections.basic.fields.${field}.label`] ?? units?.[`ui.field_labels.${field}`] ?? $t(`catalog.${field}`)"
     >
       <ContentMeasurementInput
         v-if="isMeasured(field) && measurement(field)"

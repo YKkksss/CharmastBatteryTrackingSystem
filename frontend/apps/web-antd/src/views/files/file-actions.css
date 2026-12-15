@@ -1,0 +1,100 @@
+.stacked-files :deep(table),
+.stacked-files :deep(tbody),
+.stacked-files :deep(.ant-table-placeholder),
+.stacked-files :deep(.ant-table-placeholder td) {
+  display: block;
+  width: 100%;
+}
+.stacked-files :deep(.ant-table-row) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 16px;
+  border-bottom: 1px solid hsl(var(--border));
+}
+.stacked-files :deep(colgroup),
+.stacked-files :deep(.ant-table-measure-row) {
+  display: none;
+}
+.stacked-files :deep(.ant-table-row > td.ant-table-cell) {
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+  border: 0 !important;
+}
+.stacked-files :deep(.ant-table-row > td:last-child > div) {
+  justify-content: flex-start;
+  padding-top: 4px;
+}
+.file-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.file-tools .ant-btn {
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font-weight: 500;
+  padding-inline: 13px;
+  border-radius: 6px;
+}
+.file-tools .ant-btn :deep(svg + span) {
+  margin: 0;
+}
+.file-tools .quota {
+  --tone: #03699d;
+}
+.file-tools .recycle {
+  --tone: #a35208;
+}
+.file-tools .classify {
+  --tone: #08776a;
+}
+.file-tools .modify {
+  --tone: #245ac2;
+}
+.file-tools .remove {
+  --tone: #bd303a;
+}
+:is(.dark) .file-tools .quota {
+  --tone: #81ccf6;
+}
+:is(.dark) .file-tools .recycle {
+  --tone: #fbb972;
+}
+:is(.dark) .file-tools .classify {
+  --tone: #5edac3;
+}
+:is(.dark) .file-tools .modify {
+  --tone: #93b9ff;
+}
+:is(.dark) .file-tools .remove {
+  --tone: #ff9797;
+}
+.file-tools .ant-btn.toned:not(:disabled) {
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 7%, hsl(var(--card)));
+  border-color: color-mix(in srgb, var(--tone) 28%, hsl(var(--card)));
+}
+.file-tools .ant-btn.toned:not(:disabled):hover {
+  border-color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 13%, hsl(var(--card)));
+}
+@media (width < 650px) {
+  .file-tools {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 8px;
+  }
+  .file-tools .ant-btn {
+    height: auto;
+    min-height: 40px;
+    padding: 7px;
+    white-space: normal;
+  }
+}

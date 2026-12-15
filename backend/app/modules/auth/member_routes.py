@@ -7,13 +7,15 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.errors import ApiError
+from app.modules.auth.platform_policy import load_policy
 from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions
 from app.modules.auth.repository import (
+    personal_profile, revoke_other_session,
     StaffSession, change_password, create_member, find_account, list_members, permission_view, read_member_permissions,
     reserve_credential_attempt, reset_member_password, update_member_access, update_member_permissions,
 )
 from app.modules.auth.routes import (
-    LoginBody, auth_connection, auth_context, auth_cookie_names, clear_cookie, password_slots, require_staff,
+    UsernameBody, auth_connection, auth_context, auth_cookie_names, clear_cookie, password_slots, require_staff,
     validate_password_text,
 )
 from app.modules.auth.security import (
@@ -64,7 +66,7 @@ class MemberQuery(BaseModel):
         return value
 
 
-class CreateMemberBody(LoginBody):
+class CreateMemberBody(UsernameBody):
     password: NewPassword = Field(repr=False)
     role: Role = "editor"
 
@@ -136,6 +138,8 @@ async def get_members(request: Request, query: Annotated[MemberQuery, Query()], 
 
 @router.post("/team/users", status_code=201)
 async def post_member(request: Request, body: CreateMemberBody, session: Admin) -> Response:
+    async with auth_connection(request) as connection:
+        (await load_policy(connection)).validate_password(body.password)
     async with password_slots(request):
         password_hash = await to_thread(hash_password, body.password)
     async with auth_connection(request) as connection:
@@ -150,8 +154,8 @@ async def get_member_permissions(request: Request, member_id: UUID, _session: Ad
     async with auth_connection(request) as connection:
         member = await read_member_permissions(connection, member_id)
     view = permission_view(
-        effective_permissions(member["role"], member["operation_permissions"]),
-        effective_pages(member["role"], member["page_permissions"]), member["permissions_version"],
+        effective_permissions(member["role"], member["operation_permissions"], member["page_permissions"]),
+        effective_pages(member["role"]), member["permissions_version"],
     )
     return success(request, {**view, "role": member["role"], "status": member["status"]})
 
@@ -178,6 +182,8 @@ async def patch_member_access(request: Request, member_id: UUID, body: UpdateAcc
 async def post_member_password_reset(request: Request, member_id: UUID, body: ResetPasswordBody, session: Admin) -> Response:
     if member_id == session.user_id:
         raise ApiError(409, "USE_CHANGE_PASSWORD", "请通过个人设置修改自己的密码。")
+    async with auth_connection(request) as connection:
+        (await load_policy(connection)).validate_password(body.password)
     async with password_slots(request):
         password_hash = await to_thread(hash_password, body.password)
     async with auth_connection(request) as connection:
@@ -185,9 +191,20 @@ async def post_member_password_reset(request: Request, member_id: UUID, body: Re
     return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
 
-@router.post("/me/password", status_code=204)
-async def post_password(request: Request, body: ChangePasswordBody, session: Staff) -> Response:
-    _, secure = auth_context(request, require_header=True)
+@router.get("/me/profile")
+async def get_personal_profile(request: Request, session: Staff) -> Response:
+    async with auth_connection(request) as connection:
+        return success(request, await personal_profile(connection, session))
+
+
+@router.delete("/me/sessions/{session_id}")
+async def end_personal_session(request: Request, session_id: UUID, session: Staff) -> Response:
+    async with auth_connection(request) as connection:
+        await revoke_other_session(connection, session, session_id, UUID(request.state.request_id))
+    return success(request, {"revoked": True})
+
+
+async def check_current_password(request: Request, session: StaffSession, current_password: str) -> str:
     source = request.client.host if request.client else "unknown"
     async with auth_connection(request) as connection:
         await reserve_credential_attempt(
@@ -199,11 +216,21 @@ async def post_password(request: Request, body: ChangePasswordBody, session: Sta
             or account.role != session.role or account.auth_version != session.auth_version or not account.password_hash):
         raise ApiError(401, "SESSION_EXPIRED", "登录会话已失效，请重新登录。")
     async with password_slots(request):
-        if not await to_thread(verify_password, body.current_password, account.password_hash):
+        if not await to_thread(verify_password, current_password, account.password_hash):
             raise ApiError(403, "CURRENT_PASSWORD_INVALID", "当前密码不正确。")
+    return account.password_hash
+
+
+@router.post("/me/password", status_code=204)
+async def post_password(request: Request, body: ChangePasswordBody, session: Staff) -> Response:
+    _, secure = auth_context(request, require_header=True)
+    current_hash = await check_current_password(request, session, body.current_password)
+    async with auth_connection(request) as connection:
+        (await load_policy(connection)).validate_password(body.new_password)
+    async with password_slots(request):
         new_hash = await to_thread(hash_password, body.new_password)
     async with auth_connection(request) as connection:
-        await change_password(connection, session, account.password_hash, new_hash, UUID(request.state.request_id))
+        await change_password(connection, session, current_hash, new_hash, UUID(request.state.request_id))
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
     session_cookie, preauth_cookie = auth_cookie_names(request, secure)
     clear_cookie(response, session_cookie, secure)

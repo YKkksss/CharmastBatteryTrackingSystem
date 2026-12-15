@@ -51,6 +51,7 @@ export interface UploadItem {
 
 export interface UploadRequest {
   brand?: string;
+  category?: string;
   item: UploadItem;
   modelIds?: string[];
   targetFileId?: string;
@@ -166,7 +167,7 @@ function recordFailure(item: UploadItem, error: unknown) {
 }
 
 async function uploadAndSave(
-  { brand, item, modelIds, targetFileId }: UploadRequest,
+  { brand, category, item, modelIds, targetFileId }: UploadRequest,
   signal: AbortSignal,
 ) {
   item.error = '';
@@ -175,6 +176,7 @@ async function uploadAndSave(
     if (!session || signal.aborted) return false;
     item.stage = 'saving';
     const payload = {
+      category_id: category,
       display_name: item.name.trim(),
       duplicate_action: item.distinct
         ? ('create_distinct' as const)

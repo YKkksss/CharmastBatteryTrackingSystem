@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { usePendingRequests } from '../management-requests/use-pending';
+import RequestDialog from '../management-requests/create-dialog.vue';
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { CatalogModel } from '#/api/core/catalog';
@@ -64,6 +66,7 @@ const router = useRouter();
 const userStore = useUserStore();
 const { administrator: canDelete, allows } = useStaffPermissions();
 const accountId = computed(() => userStore.userInfo?.userId);
+const { targets, refresh: refreshPending } = usePendingRequests();
 const deleteTarget = shallowRef<CatalogModel>();
 const deleting = ref(false);
 const deleteError = ref('');
@@ -114,8 +117,7 @@ const canEdit = computed(
     allows('model.content.edit') ||
     allows('variant.create') ||
     allows('variant.edit') ||
-    allows('batch.create') ||
-    allows('template.bind'),
+    allows('batch.create'),
 );
 const writableBrands = computed(
   () =>
@@ -329,7 +331,7 @@ async function confirmCopy() {
 }
 
 function askToDelete(model: CatalogModel) {
-  if (!canDelete.value || deleting.value) return;
+  if (deleting.value) return;
   deleteError.value = '';
   deleteTarget.value = model;
 }
@@ -566,19 +568,18 @@ async function confirmDelete() {
                 {{ $t('catalog.copyModel') }}
               </Button>
               <Button
-                v-if="canDelete"
                 aria-haspopup="dialog"
                 class="!px-0"
                 type="link"
                 size="small"
-                :disabled="loading || deleting"
+                :disabled="loading || deleting || targets.has(record.id)"
                 danger
                 @click="askToDelete(record as CatalogModel)"
               >
                 <template #icon>
                   <Trash2 aria-hidden="true" class="size-4" />
                 </template>
-                {{ $t('catalog.deleteModel') }}
+                {{ $t(targets.has(record.id) ? 'management-requests.pending' : 'catalog.deleteModel') }}
               </Button>
             </div>
           </template>
@@ -685,5 +686,11 @@ async function confirmDelete() {
         type="error"
       />
     </Modal>
+    <RequestDialog v-if="deleteTarget && !canDelete" fixed :brand-options="[]" :request-types="['formal_delete']"
+      :preset="{ request_type: 'formal_delete', brand_id: deleteTarget.brand_id,
+        target_id: deleteTarget.id, target_kind: 'model', target_version: deleteTarget.version,
+        target_label: deleteTarget.brand_model, proposed_description: $t('catalog.deleteModel'), reason: '' }"
+      @created="deleteTarget = undefined; refreshPending(); message.success($t('management-requests.sent'))"
+      @close="deleteTarget = undefined" />
   </CatalogPage>
 </template>

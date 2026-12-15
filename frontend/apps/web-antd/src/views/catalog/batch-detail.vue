@@ -318,7 +318,7 @@ function finishDeletion() {
         >{{ $t('content-editor.batchEdit') }}</Button
       >
       <Button
-        v-if="isAdmin && brand && batch"
+        v-if="brand && batch && (isAdmin || batch.usage_class === 'test')"
         danger
         @click="showDeletion = true"
         ><template #icon><Trash2 aria-hidden="true" class="size-4" /></template>
@@ -601,7 +601,7 @@ function finishDeletion() {
       :brand-id="brand.id"
     />
     <BatchDeleteDialog
-      v-if="isAdmin && brand && batch"
+      v-if="brand && batch && (isAdmin || batch.usage_class === 'test')"
       :key="batch.id"
       v-model:open="showDeletion"
       :batch-id="batch.id"

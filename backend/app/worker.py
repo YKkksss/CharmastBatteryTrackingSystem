@@ -16,9 +16,11 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from app.config import (
-    DEFAULT_FILE_CAPACITY_BYTES, DEFAULT_MAX_ATTACHMENT_BYTES, AliyunMTSettings, CosSettings, FileMonitorSettings,
+    DEFAULT_FILE_CAPACITY_BYTES, DEFAULT_MAX_ATTACHMENT_BYTES, AliyunMTSettings, CosSettings, DomainVerificationTargets,
+    FileMonitorSettings, VisitCollectionSettings,
     get_settings,
 )
+from app.modules.catalog.brand_domain_verification import DOMAIN_VERIFY_JOB, run_brand_domain_verification
 from app.modules.catalog.bulk_exchange_runs import EXCHANGE_JOB, expire_exchange_files
 from app.modules.catalog.bulk_exchange_worker import run_exchange
 from app.modules.catalog.model_qr_publication import (
@@ -32,11 +34,13 @@ from app.modules.catalog.publication_worker import (
 from app.modules.catalog.model_qr_export import build_model_qr_export
 from app.modules.catalog.qr_links import MODEL_QR_EXPORT_JOB, QR_JOB
 from app.modules.catalog.qr_tasks import QrExportFailure, audit_export, build_qr_export, expire_qr_exports
+from app.modules.catalog.visit_collection import collect_visits, expire_visit_statistics, read_country_prefixes
 from app.modules.files.health import NOTIFICATION_JOB, check_file_health, deliver_file_health
 from app.modules.files.storage import UPLOAD_JOB
 from app.modules.files.tasks import clean_staged_uploads, verify_file_upload
 from app.modules.translation.aliyun_mt import AliyunMTError
 from app.modules.translation.engine import TRANSLATION_JOB
+from app.modules.translation.job_permissions import TranslationJobRejected
 from app.modules.translation.translate_worker import run_translation
 
 
@@ -122,6 +126,20 @@ def acquire_worker(connection: psycopg.Connection, publication_root: Path | None
     return acquired
 
 
+def audit_publication_failure(connection, job_id: UUID, kind: str, payload: dict, changes: dict, batch_action: str) -> None:
+    if kind == PUBLICATION_JOB:
+        publication_audit(connection, job_id, batch_action, "failure", changes)
+    elif kind in {MODEL_QR_PUBLISH, MODEL_QR_WITHDRAW} and isinstance(payload, dict):
+        try:
+            qr_id = UUID(str(payload.get("qr_id")))
+        except ValueError:
+            return
+        action = "model_qr_withdraw"
+        if kind == MODEL_QR_PUBLISH:
+            action = "model_qr_rollback" if payload.get("rollback") else "model_qr_publish"
+        model_qr_audit(connection, job_id, qr_id, action, "failure", changes)
+
+
 def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> bool:
     job = connection.execute("""
         UPDATE public.background_jobs
@@ -157,11 +175,7 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
                 WHERE id = %s
             """, (error.code, Jsonb({"verification": error.result}), job_id))
             changes = {**error.result, "code": error.code}
-            if kind == MODEL_QR_PUBLISH:
-                action = "model_qr_rollback" if payload.get("rollback") else "model_qr_publish"
-                model_qr_audit(connection, job_id, UUID(payload["qr_id"]), action, "failure", changes)
-            else:
-                publication_audit(connection, job_id, "batch_publication_verify", "failure", changes)
+            audit_publication_failure(connection, job_id, kind, payload, changes, "batch_publication_verify")
     except QrExportFailure as error:
         with connection.transaction():
             connection.execute("""
@@ -176,21 +190,28 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
         error_code = type(error).__name__
         if isinstance(error, PublicationError):
             error_code = error.code
+        elif isinstance(error, TranslationJobRejected):
+            error_code = error.code
+            retry = False
         elif isinstance(error, AliyunMTError):
             error_code = error.code
             retry = retry and error.code in {
                 "timeout", "rate_limited", "request_failed", "service_error", "provider_translation_failed",
             }
-        connection.execute("""
-            UPDATE public.background_jobs SET state = %s, last_error = %s,
-                available_at = now() + %s * interval '1 second',
-                finished_at = CASE WHEN %s THEN NULL ELSE now() END
-            WHERE id = %s
-        """, (
-            "queued" if retry else "failed",
-            error_code,
-            min(60, 2 ** attempts), retry, job_id,
-        ))
+        with connection.transaction():
+            connection.execute("""
+                UPDATE public.background_jobs SET state = %s, last_error = %s,
+                    available_at = now() + %s * interval '1 second',
+                    finished_at = CASE WHEN %s THEN NULL ELSE now() END
+                WHERE id = %s
+            """, (
+                "queued" if retry else "failed",
+                error_code,
+                min(60, 2 ** attempts), retry, job_id,
+            ))
+            if not retry:
+                audit_publication_failure(connection, job_id, kind, payload, {"error": error_code},
+                                          "batch_publication_activate")
     return True
 
 
@@ -200,8 +221,11 @@ def serve(
     file_monitor: FileMonitorSettings = FileMonitorSettings(), file_capacity_bytes: int = DEFAULT_FILE_CAPACITY_BYTES,
     max_attachment_bytes: int = DEFAULT_MAX_ATTACHMENT_BYTES,
     aliyun_mt: AliyunMTSettings = AliyunMTSettings(),
+    domain_verification_targets: DomainVerificationTargets | None = None,
+    visit_collection: VisitCollectionSettings | None = None,
 ) -> None:
     handlers = dict(HANDLERS)
+    handlers[DOMAIN_VERIFY_JOB] = partial(run_brand_domain_verification, targets=domain_verification_targets or {})
     handlers[EXCHANGE_JOB] = partial(run_exchange, dsn=dsn, max_bytes=max_attachment_bytes)
     handlers[TRANSLATION_JOB] = partial(run_translation, dsn=dsn, settings=aliyun_mt)
     if file_root is not None:
@@ -223,6 +247,13 @@ def serve(
     next_cleanup = 0.0
     next_file_monitor = 0.0
     next_file_sample = 0
+    next_visit_collection = 0.0
+    countries = {}
+    if visit_collection and visit_collection.country_csv:
+        try:
+            countries = read_country_prefixes(visit_collection.country_csv)
+        except OSError:
+            print("访问统计地区表暂时不可用，地区将记录为未知", file=sys.stderr, flush=True)
     while not stop.is_set():
         try:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker") as connection:
@@ -232,6 +263,7 @@ def serve(
                     while not stop.is_set():
                         if monotonic() >= next_cleanup:
                             next_cleanup = monotonic() + 60
+                            expire_visit_statistics(connection)
                             try:
                                 expire_exchange_files(connection)
                                 if file_root is not None:
@@ -249,6 +281,12 @@ def serve(
                                 )
                             except OSError:
                                 print("公开附件巡检暂时不可用", file=sys.stderr, flush=True)
+                        if visit_collection and monotonic() >= next_visit_collection:
+                            next_visit_collection = monotonic() + 2
+                            try:
+                                collect_visits(connection, visit_collection, publication_root, countries)
+                            except OSError:
+                                print("访问统计队列暂时不可用", file=sys.stderr, flush=True)
                         if not run_one(connection, handlers):
                             for _ in connection.notifies(timeout=2.0, stop_after=1):
                                 break
@@ -275,7 +313,9 @@ def main() -> int:
             serve(dsn, stop, file_root=settings.file_root, publication_root=settings.publication_root,
                   verify_port=settings.publication_verify_port, verify_ca_file=settings.publication_verify_ca_file,
                   cos=settings.cos, file_monitor=settings.file_monitor, file_capacity_bytes=settings.file_capacity_bytes,
-                  max_attachment_bytes=settings.max_attachment_bytes, aliyun_mt=settings.aliyun_mt)
+                  max_attachment_bytes=settings.max_attachment_bytes, aliyun_mt=settings.aliyun_mt,
+                  domain_verification_targets=settings.domain_verification_targets,
+                  visit_collection=settings.visit_collection)
         else:
             with psycopg.connect(dsn, connect_timeout=5, autocommit=True, application_name="pbdmps-worker-cli") as connection:
                 if args.command == "enqueue-check":

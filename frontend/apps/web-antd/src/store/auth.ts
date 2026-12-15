@@ -73,7 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
         sessionChecked.value = true;
         sessionError.value = '';
         userStore.setUserInfo({
-          avatar: '',
+          avatar: result.user.avatar || '',
           realName: result.user.display_name,
           roles: [result.user.role],
           userId: result.user.id,
@@ -132,6 +132,10 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function authLogin(params: LoginParams) {
+    return authenticate(() => loginApi(params));
+  }
+
+  async function authenticate(submit: () => Promise<unknown>) {
     if (loginLoading.value) {
       return;
     }
@@ -139,7 +143,7 @@ export const useAuthStore = defineStore('auth', () => {
     loginLoading.value = true;
     sessionError.value = '';
     try {
-      await loginApi(params);
+      await submit();
       const current = await restoreSession(true);
       const next = safeReturnPath(
         router.currentRoute.value.query.redirect,
@@ -220,6 +224,7 @@ export const useAuthStore = defineStore('auth', () => {
   return {
     $reset,
     authLogin,
+    authenticate,
     clearLocalSession: () => leaveSession(false),
     expireSession,
     loginLoading,

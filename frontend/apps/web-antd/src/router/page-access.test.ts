@@ -13,7 +13,6 @@ import { routes } from '#/router/routes';
 import { useAuthStore } from '#/store';
 
 import { createRouterGuard } from './guard';
-import { NO_PAGE_ACCESS_PATH } from './page-access';
 
 vi.mock('#/api/core/auth', () => ({
   getSessionApi: vi.fn(),
@@ -95,34 +94,35 @@ beforeEach(() => {
 });
 
 describe('工作台页面权限', () => {
-  it('收起未授权菜单并拦截子页面、旧链接及仅管理员可用的命名路由', async () => {
+  it('旧会话带部分页面许可时仍能访问品牌业务页面', async () => {
     getSession.mockResolvedValue(staffSession(['page.tutorial']));
     const { access, router } = await setup();
 
     for (const path of [
       '/manage/brands/demo/batches/batch-1/preview',
-      '/manage/brands/demo/models/model-1',
       '/manage/models/demo/model-1/scan-preview',
       '/manage/jobs/export-1',
-      '/manage/team/audit/event-1',
-      '/manage/team/members',
     ]) {
       await router.push(path);
-      expect(router.currentRoute.value.path).toBe(tutorial);
+      expect(router.currentRoute.value.path).toBe(path);
     }
-    expect(access.accessMenus.map((menu) => menu.path)).toEqual([tutorial]);
+    expect(access.accessMenus.map((menu) => menu.path)).toEqual(
+      expect.arrayContaining([workspace, tutorial]),
+    );
     await router.push({ name: 'BrandManagement' });
-    expect(router.currentRoute.value.path).toBe(tutorial);
+    expect(router.currentRoute.value.name).toBe('BrandManagement');
+    await router.push('/manage/team/members');
+    expect(router.currentRoute.value.path).toBe(workspace);
   });
 
-  it('所有页面关闭时进入已登录的提示页，仍能正常退出', async () => {
+  it('旧会话未选页面时仍能进入工作台并退出', async () => {
     getSession.mockResolvedValue(staffSession([]));
     vi.mocked(logoutApi).mockResolvedValue(undefined);
     const { access, auth, router } = await setup();
 
     await router.push(workspace);
-    expect(router.currentRoute.value.path).toBe(NO_PAGE_ACCESS_PATH);
-    expect(access.accessMenus).toEqual([]);
+    expect(router.currentRoute.value.path).toBe(workspace);
+    expect(access.accessMenus.map((menu) => menu.path)).toContain(workspace);
     expect(auth.session?.user.id).toBe('test-user');
 
     await auth.logout();
@@ -130,7 +130,7 @@ describe('工作台页面权限', () => {
     expect(auth.session).toBeNull();
   });
 
-  it('会话刷新后关闭已撤权的工作台历史标签，并跳到仍可访问的页面', async () => {
+  it('会话刷新后继续保留只读业务页面及其标签', async () => {
     getSession.mockResolvedValue(
       staffSession(['page.workspace', 'page.tutorial']),
     );
@@ -142,8 +142,8 @@ describe('工作台页面权限', () => {
     getSession.mockResolvedValue(staffSession(['page.tutorial']));
     await auth.refreshAccess();
 
-    expect(router.currentRoute.value.path).toBe(tutorial);
-    expect(tabbar.getTabs.map((tab) => tab.path)).not.toContain(workspace);
+    expect(router.currentRoute.value.path).toBe(workspace);
+    expect(tabbar.getTabs.map((tab) => tab.path)).toContain(workspace);
   });
 
   it('保留管理员和旧会话的默认工作台入口', async () => {

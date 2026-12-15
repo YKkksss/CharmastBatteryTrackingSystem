@@ -8,6 +8,14 @@
     "ui": "Shared page labels"
   },
   "checkUpdatedSource": "The source text has changed. Check the translation against the current source.",
+  "conflict": {
+    "empty": "No translation yet",
+    "keepMine": "Keep my changes",
+    "latest": "Latest saved translation",
+    "message": "Some translations have changed. Resolve each conflict before saving.",
+    "mine": "My unsaved translation",
+    "useLatest": "Use latest version"
+  },
   "filter": "All translation statuses",
   "failedCount": "{failed} languages failed",
   "generate": "Generate or update translations",
@@ -30,7 +38,10 @@
   "proofread": "Proofread",
   "readyCount": "{ready} of {total} languages ready",
   "reason": "Result",
-  "retry": "Retry",
+  "translate": "Translate",
+  "retranslate": "Retranslate",
+  "confirmReplace": "Retranslate {language}?",
+  "overwrite": "On success, this will replace all translations for this language, including manual edits. Other languages will stay unchanged.",
   "reviewProgress": "Translation progress at submission",
   "save": "Save manual translations",
   "saved": "Manual translations saved",
@@ -50,5 +61,14 @@
   },
   "tab": "Translations",
   "target": "Target language",
-  "translation": "Translation"
+  "taskError": {
+    "provider": "Translation incomplete. Try again later.",
+    "language": "The provider does not support this language.",
+    "changed": "Translation changed. Refresh and try again.",
+    "actorMissing": "The person who started this job could not be identified. Ask an authorized team member to restart it.",
+    "permissionRevoked": "The person who started this job was disabled or lost translation access.",
+    "targetUnavailable": "The draft is no longer editable."
+  },
+  "translation": "Translation",
+  "viewProgress": "View translation progress"
 }

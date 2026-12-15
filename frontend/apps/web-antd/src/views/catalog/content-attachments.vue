@@ -13,6 +13,8 @@ import {
   ArrowRightLeft,
   ArrowUp,
   FolderOpen,
+  Link2,
+  Plus,
   Trash2,
   Upload,
 } from '@vben/icons';
@@ -20,7 +22,6 @@ import {
   Alert,
   Button,
   Card,
-  Checkbox,
   Form,
   FormItem,
   Input,
@@ -35,6 +36,7 @@ import { $t } from '#/locales';
 import UploadDialog from '#/views/files/upload-dialog.vue';
 
 import AttachmentLibraryPicker from './attachment-library-picker.vue';
+import ContentVisibility from './content-visibility.vue';
 import ExternalAttachmentDialog from './external-attachment-dialog.vue';
 import {
   attachmentFromLibrary,
@@ -49,14 +51,19 @@ const props = defineProps<{
   role: ContentAttachmentRole;
 }>();
 const attachments = defineModel<BatchAttachment[]>({ required: true });
+const hidden = defineModel<string[]>('hidden');
 const { allows, allowsPage } = useStaffPermissions();
 const canUseLibrary = computed(() => allowsPage('page.files'));
 const choosing = ref(false);
+const selectingSource = ref(false);
 const uploading = ref(false);
 const addingExternal = ref(false);
 const pickerVersion = ref(0);
 const error = ref('');
 const replacing = ref<string>();
+const singleDeclaration = computed(
+  () => props.contentOnly && props.role === 'declaration',
+);
 const items = computed(() =>
   attachments.value.filter(
     (item) =>
@@ -64,6 +71,43 @@ const items = computed(() =>
       belongsToContentRole(item, props.role),
   ),
 );
+
+const compact = computed(
+  () => props.contentOnly && ['report', 'declaration'].includes(props.role),
+);
+const sources = computed(() =>
+  [
+    {
+      enabled: allows('file.upload'),
+      label: 'content-editor.upload',
+      icon: Upload,
+      open: () => (uploading.value = true),
+    },
+    {
+      enabled: canUseLibrary.value,
+      label: 'content-editor.addAttachment',
+      icon: FolderOpen,
+      open: () => openPicker(),
+    },
+    {
+      enabled: props.role === 'report',
+      label: 'files.externalLink',
+      icon: Link2,
+      open: () => (addingExternal.value = true),
+    },
+  ].filter((source) => source.enabled),
+);
+const canAdd = computed(
+  () =>
+    !props.disabled &&
+    (!singleDeclaration.value || !items.value.length) &&
+    sources.value.length > 0,
+);
+
+function openSource(open: () => void) {
+  selectingSource.value = false;
+  if (canAdd.value && attachments.value.length < 100) open();
+}
 
 function openPicker(slot?: string) {
   replacing.value = slot;
@@ -90,6 +134,7 @@ function select(file: LibraryFile, version: AuthorizedFileVersion) {
   const previous = attachments.value.find(
     (item) => item.slot_key === replacing.value,
   );
+  if (singleDeclaration.value && !previous && items.value.length > 0) return;
   if (!previous && attachments.value.length >= 100) {
     error.value = $t('content-editor.fileLimit');
     return;
@@ -116,32 +161,37 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
 <template>
   <Card
     size="small"
-    :title="$t(`content-editor.${role}`)"
+    :title="
+      singleDeclaration
+        ? $t('content-editor.singleDeclaration')
+        : $t(`content-editor.${role}`)
+    "
     class="dialog-form-section"
   >
     <template #extra>
-      <Space v-if="!disabled" wrap>
+      <Button
+        v-if="canAdd && compact"
+        size="small"
+        :disabled="attachments.length >= 100"
+        @click="selectingSource = true"
+      >
+        <template #icon><Plus aria-hidden="true" class="size-4" /></template>
+        {{ $t('content-editor.add') }}
+      </Button>
+      <Space v-else-if="canAdd" wrap>
         <Button
-          v-if="allows('file.upload')"
+          v-for="source in sources"
+          :key="source.label"
           size="small"
-          @click="uploading = true"
-          ><template #icon
-            ><Upload aria-hidden="true" class="size-4"
-          /></template>
-          {{ $t('content-editor.upload') }}
-        </Button>
-        <Button v-if="canUseLibrary" size="small" @click="openPicker()"
-          ><template #icon
-            ><FolderOpen aria-hidden="true" class="size-4" /></template
-          >{{ $t('content-editor.addAttachment') }}</Button
+          :disabled="
+            source.label === 'files.externalLink' && attachments.length >= 100
+          "
+          @click="source.open()"
         >
-        <Button
-          v-if="role === 'report'"
-          size="small"
-          :disabled="attachments.length >= 100"
-          @click="addingExternal = true"
-        >
-          {{ $t('files.externalLink') }}
+          <template #icon>
+            <component :is="source.icon" aria-hidden="true" class="size-4" />
+          </template>
+          {{ $t(source.label) }}
         </Button>
       </Space>
     </template>
@@ -227,19 +277,48 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           :disabled="disabled"
           class="dialog-form-fields sm:grid-cols-2"
         >
-          <FormItem :label="$t('files.name')" required>
+          <FormItem :label="$t('files.name')" :data-content-field="item.slot_key" required>
             <Input v-model:value="item.display_name" :maxlength="160" />
           </FormItem>
           <FormItem :label="$t('attachments.description')">
             <Input v-model:value="item.description" :maxlength="500" />
           </FormItem>
-          <Checkbox v-if="!contentOnly" v-model:checked="item.visible">
-            {{ $t('content-editor.visible') }}
-          </Checkbox>
+          <ContentVisibility
+            v-model:checked="item.visible"
+            v-model:hidden="hidden"
+            :item-key="item.slot_key"
+            :label="
+              item.display_name || item.original_filename || $t('files.name')
+            "
+          />
         </Form>
       </div>
     </div>
   </Card>
+  <Modal
+    v-if="compact && canAdd"
+    v-model:open="selectingSource"
+    centered
+    :title="$t('content-editor.chooseAttachmentSource')"
+    :footer="null"
+    :width="360"
+    :z-index="1150"
+  >
+    <div class="grid gap-3 pt-2">
+      <Button
+        v-for="source in sources"
+        :key="source.label"
+        block
+        size="large"
+        @click="openSource(source.open)"
+      >
+        <template #icon>
+          <component :is="source.icon" aria-hidden="true" class="size-4" />
+        </template>
+        {{ $t(source.label) }}
+      </Button>
+    </div>
+  </Modal>
   <Modal
     v-if="canUseLibrary"
     v-model:open="choosing"
@@ -261,7 +340,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
       :key="pickerVersion"
       :brand-id="brandId"
       :disabled="disabled"
-      :multiple="!replacing"
+      :multiple="!replacing && !singleDeclaration"
       @select="select"
       @select-many="
         (choices) => {

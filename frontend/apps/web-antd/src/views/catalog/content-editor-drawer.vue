@@ -4,6 +4,7 @@ import type {
   ScanPageTitles,
 } from '#/api/core/brand-page-template';
 import type { BatchAttachment } from '#/api/core/files';
+import type { ScanTranslations } from '#/api/core/scan-translations';
 import type {
   MissingScanField,
   ModelQrContentInput,
@@ -18,8 +19,6 @@ import type {
   ModelContentInput,
   ModelNames,
   ProductContent,
-  ProductTemplate,
-  TemplateDraft,
 } from '#/api/core/product-content';
 
 import {
@@ -58,8 +57,8 @@ import {
   Checkbox,
   Form,
   FormItem,
-  Input,
   Modal,
+  Segmented,
   Select,
   Skeleton,
   Space,
@@ -77,7 +76,7 @@ import {
   contentImageSlots,
   hasCustomFieldValue,
 } from '#/api/core/product-content';
-import { getApiMessage } from '#/api/request';
+import { getApiErrorCode, getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
@@ -94,6 +93,8 @@ import {
   scanPreviewLanguageOptions,
 } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
+import { contentIssue } from './content-validation';
+import { complianceKeys, complianceTitle, groupedSectionKeys } from './compliance-section';
 import ModelIdentificationFields from './model-identification-fields.vue';
 import {
   effectiveQrLayout,
@@ -102,9 +103,11 @@ import {
   updateQrLayout,
 } from './qr-page-arrangement';
 import ScanContentExchange from './scan-content-exchange.vue';
+import ScanEditorSwitch from './scan-editor-switch.vue';
 import ScanPageLayoutFields from './scan-page-layout-fields.vue';
 import { scanPageSections } from './scan-page-layout-options';
 import ScanPageTitleFields from './scan-page-title-fields.vue';
+import { availableLanguages, translatedSectionView } from './scan-language-view';
 import ScanTranslationPanel from './scan-translation-panel.vue';
 
 interface TargetBrand {
@@ -118,7 +121,6 @@ type Target = TargetBrand &
   (
     | { id: string; mode: 'batch' | 'model' }
     | { id: string; mode: 'qr'; modelId: string; modelName: string }
-    | { id?: string; mode: 'template' }
   );
 
 const props = defineProps<{
@@ -134,15 +136,16 @@ const { token } = theme.useToken();
 const target = shallowRef<Target>();
 const selectedSection = ref('basic');
 const qrTab = ref('content');
+const qrSettingsPanel = ref<'content' | 'layout'>('content');
+const translations = shallowRef<ScanTranslations>();
+const qrSectionSelectId = useId();
+const translationArea = useTemplateRef<HTMLElement>('translationArea');
 const pageLayout = ref<ScanPageLayout>({});
 const qrTitles = ref<ScanPageTitles>({});
 const inheritedLayout = ref<ScanPageLayout>({});
 const previewInheritedLayout = ref<ScanPageLayout>();
 const canAdoptLayout = ref(false);
 const adoptLayout = ref(false);
-const templateName = ref('');
-const templateDescription = ref('');
-const templateFieldsId = useId();
 const form = ref<
   Omit<ContentInput, 'attachments'> & { attachments: BatchAttachment[] }
 >();
@@ -151,7 +154,6 @@ const model = shallowRef<ModelContentDraft['model']>();
 const modelNames = ref<ModelNames>();
 const initialModelIdentity = shallowRef<ModelContentInput['model_identity']>();
 const hasSavedModelContent = ref(false);
-const template = shallowRef<ProductTemplate>();
 const version = ref(0);
 const baseline = ref('');
 const mode = ref<'desktop' | 'mobile'>('mobile');
@@ -160,7 +162,7 @@ const previewError = ref('');
 const previewLoading = ref(false);
 const previewRefresh = ref(0);
 const previewLocale = ref<string>();
-const previewLocales = ref<string[]>([]);
+const previewLocales = computed(() => availableLanguages(translations.value));
 const previewContainer = useTemplateRef('previewContainer');
 const workspace = useTemplateRef('workspace');
 const frame = useTemplateRef('frame');
@@ -176,34 +178,23 @@ let sectionConfirmation: ReturnType<typeof Modal.confirm> | undefined;
 let launchingPreview = false;
 onScopeDispose(closeSectionConfirmation);
 
-const { error, idempotencyKey, persist, reset, saving, stale } =
+const { error, persist, reset, saving, stale } =
   useCatalogEditor();
-const resources = useCatalogLoad(target, async (record, signal) => {
-  const getDraft = () => {
+function getDraft(record: Target, signal: AbortSignal) {
     if (record.mode === 'qr') {
       return modelQrApi
         .content(record.brandId, record.modelId, record.id, signal)
         .then((draft) => ({ draft, mode: 'qr' as const }));
     }
-    if (record.id) {
-      const { brandId, id } = record;
-      const mode = record.mode;
-      if (mode === 'batch')
-        return contentApi
-          .batch(brandId, id, signal)
-          .then((draft) => ({ draft, mode }));
-      if (mode === 'model')
-        return contentApi
-          .model(brandId, id, signal)
-          .then((draft) => ({ draft, mode }));
-      return contentApi
-        .template(brandId, id, signal)
-        .then((draft) => ({ draft, mode }));
-    }
-  };
+    const { brandId, id, mode } = record;
+    if (mode === 'batch')
+      return contentApi.batch(brandId, id, signal).then((draft) => ({ draft, mode }));
+    return contentApi.model(brandId, id, signal).then((draft) => ({ draft, mode }));
+}
+const resources = useCatalogLoad(target, async (record, signal) => {
   const [layout, loaded, profile] = await Promise.all([
     contentApi.layout(signal),
-    getDraft(),
+    getDraft(record, signal),
     record.mode === 'model'
       ? getBrandOptionApi(record.brandId, signal)
       : undefined,
@@ -215,7 +206,8 @@ const resources = useCatalogLoad(target, async (record, signal) => {
   };
 });
 const layout = computed(() => resources.data.value?.layout);
-const hasLayoutTab = computed(() => target.value?.mode !== 'template');
+const isQrEditor = computed(() => target.value?.mode === 'qr');
+const hasLayoutTab = computed(() => !isQrEditor.value);
 const currentInheritedLayout = computed(() =>
   adoptLayout.value
     ? (previewInheritedLayout.value ?? inheritedLayout.value)
@@ -223,9 +215,9 @@ const currentInheritedLayout = computed(() =>
 );
 const layoutSections = computed(() =>
   scanPageSections(
-    layout.value,
+    translatedView.value?.schema ?? layout.value,
     locale.value,
-    form.value,
+    translatedView.value?.draft ?? form.value,
     target.value?.mode === 'qr' ? 'qr' : undefined,
   ),
 );
@@ -241,9 +233,16 @@ const currentPageLayout = computed(() => {
   return effectiveQrLayout(form.value, pageLayout.value);
 });
 const titleOverrides = computed<ScanPageTitles>({
-  get: () =>
-    target.value?.mode === 'qr' ? qrTitles.value : pickTitles(pageLayout.value),
+  get: () => {
+    if (target.value?.mode !== 'qr') return pickTitles(pageLayout.value);
+    const units = translatedUnits.value;
+    return units ? {
+      h1: units['layout.h1'] ?? qrTitles.value.h1,
+      title: units['layout.title'] ?? qrTitles.value.title,
+    } : qrTitles.value;
+  },
   set: (next) => {
+    if (translatedView.value) return;
     if (target.value?.mode === 'qr') qrTitles.value = next;
     else
       pageLayout.value = {
@@ -258,7 +257,7 @@ const payload = computed<ModelQrContentInput | undefined>(() => {
   const { attachments, ...data } = form.value;
   return {
     ...data,
-    ...(hasLayoutTab.value && { layout: pageLayout.value }),
+    layout: pageLayout.value,
     ...(target.value?.mode === 'qr' && { title_overrides: qrTitles.value }),
     ...(target.value?.mode === 'batch' &&
       adoptLayout.value && {
@@ -285,14 +284,7 @@ const payload = computed<ModelQrContentInput | undefined>(() => {
     ),
   };
 });
-const previewSignature = computed(() => JSON.stringify(payload.value));
-const signature = computed(() =>
-  JSON.stringify([
-    previewSignature.value,
-    templateName.value,
-    templateDescription.value,
-  ]),
-);
+const signature = computed(() => JSON.stringify(payload.value));
 const contentChanged = computed(() =>
   Boolean(form.value && baseline.value && signature.value !== baseline.value),
 );
@@ -319,10 +311,7 @@ const canEditContent = computed(() => {
   if (!record) return false;
   if (record.mode === 'model') return allows('model.content.edit');
   if (record.mode === 'batch') return allows('batch.content.edit');
-  if (record.mode === 'qr') return allows('model.qr.edit');
-  return allows(
-    record.id || template.value?.id ? 'template.edit' : 'template.create',
-  );
+  return allows('model.qr.edit');
 });
 const canEditIdentity = computed(
   () => target.value?.mode === 'model' && allows('model.edit'),
@@ -345,7 +334,7 @@ const editorDisabled = computed(() =>
   Boolean(readOnly.value || saving.value || stale.value || props.qrBusy),
 );
 const contentDisabled = computed(
-  () => editorDisabled.value || !canEditContent.value,
+  () => editorDisabled.value || !canEditContent.value || !!translatedView.value,
 );
 const qrActionsBlocked = computed(
   () => changed.value || saving.value || stale.value || resources.loading.value,
@@ -356,11 +345,36 @@ const translationTarget = computed(() => {
     ? { brandId: record.brandId, modelId: record.modelId, qrId: record.id }
     : undefined;
 });
-const sourceLanguageOptions = computed(() =>
-  translationTarget.value
-    ? contentLanguageOptions.map(({ label, value }) => ({ label, value }))
-    : contentLanguageOptions,
-);
+const translatedUnits = computed(() => previewLocale.value
+  ? translations.value?.units[previewLocale.value] : undefined);
+const translatedView = computed(() => translatedUnits.value && form.value && layout.value
+  ? translatedSectionView(form.value, layout.value, translatedUnits.value) : undefined);
+const hasTranslations = computed(() => previewLocales.value.length > 1);
+const outdatedPreview = computed(() => translations.value?.languages.some(
+  (row) => row.locale === previewLocale.value && row.status === 'stale',
+));
+const displayUnits = computed(() => translatedUnits.value ?? (
+  form.value?.locale === translations.value?.source_locale ? translations.value?.source_units : undefined
+));
+const sourceLanguageOptions = computed(() => contentLanguageOptions.map((item) => ({
+  ...item,
+  disabled: !item.value || item.value !== form.value?.locale && (hasTranslations.value
+    ? changed.value || !previewLocales.value.includes(item.value)
+    : item.disabled),
+})));
+function selectLanguage(value?: string) {
+  if (!form.value) return;
+  if (!value || value === form.value.locale) {
+    previewLocale.value = undefined;
+  } else if (hasTranslations.value && previewLocales.value.includes(value) && !changed.value) {
+    previewLocale.value = value;
+  } else if (!hasTranslations.value && !editorDisabled.value && ['zh-CN', 'en'].includes(value)) {
+    form.value.locale = value;
+  }
+}
+watch(previewLocales, (locales) => {
+  if (previewLocale.value && !locales.includes(previewLocale.value)) previewLocale.value = undefined;
+});
 const previewLanguageOptions = computed(() =>
   scanPreviewLanguageOptions(previewLocales.value),
 );
@@ -392,7 +406,7 @@ const editorIdentity = computed((): Record<string, string> | undefined => {
   };
 });
 const nav = computed(() => {
-  const draft = form.value?.content;
+  const draft = translatedView.value?.draft.content ?? form.value?.content;
   if (!draft || !layout.value) return [];
   const isModel = target.value?.mode === 'model';
   const labels = new Map(
@@ -413,8 +427,13 @@ const nav = computed(() => {
       label: item.title.trim() || $t('content-editor.addSection'),
       visible: item.visible,
     });
-  const entries = ['summary', ...draft.order].flatMap((key, position) => {
+  const order = isQrEditor.value ? groupedSectionKeys(draft.order) : draft.order;
+  const entries = ['summary', ...order].flatMap((key, position) => {
     const item = labels.get(key);
+    if (item && isQrEditor.value && complianceKeys.includes(key)) {
+      item.label = displayUnits.value?.[`sections.${key}.title`] ?? complianceTitle(draft.sections[key]?.title, $t('content-editor.compliance'));
+      item.visible = complianceKeys.some((id) => draft.sections[id]?.visible);
+    }
     const number =
       position === 0 ? undefined : String(position).padStart(2, '0');
     return item ? [{ key, number, ...item }] : [];
@@ -430,7 +449,6 @@ const nav = computed(() => {
   return entries;
 });
 const sectionMoveActions = computed(() => {
-  if (target.value?.mode === 'qr') return [];
   const order = form.value?.content.order ?? [];
   const index = order.indexOf(selectedSection.value);
   return [
@@ -448,6 +466,31 @@ const sectionMoveActions = computed(() => {
     },
   ];
 });
+const qrSectionOptions = computed(() =>
+  nav.value.map(({ key, label, number, visible }) => ({
+    label: [
+      number && `${number} ·`,
+      label,
+      visible === false && `(${$t('content-editor.hidden')})`,
+    ]
+      .filter(Boolean)
+      .join(' '),
+    value: key,
+  })),
+);
+const selectedQrSection = computed(() =>
+  nav.value.find(({ key }) => key === selectedSection.value),
+);
+const editingSections = computed(() =>
+  isQrEditor.value && complianceKeys.includes(selectedSection.value)
+    ? complianceKeys.filter((key) => form.value?.content.sections[key])
+    : [selectedSection.value],
+);
+
+function setQrSettingsPanel(panel: 'content' | 'layout') {
+  qrSettingsPanel.value = panel;
+  qrTab.value = panel;
+}
 
 const dismissOutside = useDialogDismiss({
   isDirty: () => changed.value,
@@ -533,9 +576,6 @@ watch(resources.data, (value) => {
   if (loaded?.mode === 'model') {
     loadModelContent(loaded.draft);
   }
-  template.value = loaded?.mode === 'template' ? loaded.draft : undefined;
-  templateName.value = template.value?.name ?? '';
-  templateDescription.value = template.value?.description ?? '';
   form.value = {
     attachments: draft?.attachments ?? [],
     basic_info: draft?.basic_info ?? {},
@@ -552,7 +592,7 @@ watch(resources.data, (value) => {
 watch(
   [
     target,
-    previewSignature,
+    signature,
     previewRefresh,
     previewModelIdentity,
     model,
@@ -600,7 +640,7 @@ watch(
         } else {
           result = await contentApi.preview(
             record.brandId,
-            record.mode === 'batch' ? record.id : undefined,
+            record.id,
             input,
             controller.signal,
           );
@@ -663,9 +703,9 @@ function clear() {
   modelNames.value = undefined;
   initialModelIdentity.value = undefined;
   hasSavedModelContent.value = false;
-  template.value = undefined;
   form.value = undefined;
-  qrTab.value = 'content';
+  setQrSettingsPanel('content');
+  translations.value = undefined;
   pageLayout.value = {};
   qrTitles.value = {};
   inheritedLayout.value = {};
@@ -676,7 +716,6 @@ function clear() {
   baseline.value = '';
   html.value = '';
   previewLocale.value = undefined;
-  previewLocales.value = [];
   previewError.value = '';
   previewLoading.value = false;
   scrollTop = 0;
@@ -786,14 +825,17 @@ function closeSectionConfirmation() {
 
 function confirmSectionRemoval(key: string) {
   const content = form.value?.content;
-  const role = contentAttachmentRole[key];
+  const keys = isQrEditor.value && complianceKeys.includes(key)
+    ? complianceKeys.filter((id) => content?.order.includes(id))
+    : [key];
+  const roles = keys.flatMap((id) => contentAttachmentRole[id] ?? []);
   if (
     !content?.order.includes(key) ||
     contentDisabled.value ||
-    (role &&
+    (roles.length &&
       !canEditAttachments.value &&
       form.value?.attachments.some((item) =>
-        belongsToContentRole(item, role),
+        roles.some((role) => belongsToContentRole(item, role)),
       )) ||
     sectionConfirmation
   )
@@ -816,13 +858,13 @@ function confirmSectionRemoval(key: string) {
       if (position === -1) return;
       const previousImageSlots = contentImageSlots(content);
       if (layout.value?.sections.some((item) => item.key === key)) {
-        content.removed_sections = [...(content.removed_sections ?? []), key];
-        delete content.sections[key];
-        if (role) {
+        content.removed_sections = [...(content.removed_sections ?? []), ...keys];
+        for (const id of keys) delete content.sections[id];
+        if (roles.length) {
           current.attachments = current.attachments.filter(
             (item) =>
               previousImageSlots.has(item.slot_key) ||
-              !belongsToContentRole(item, role),
+              !roles.some((role) => belongsToContentRole(item, role)),
           );
         }
       } else {
@@ -836,21 +878,21 @@ function confirmSectionRemoval(key: string) {
           !previousImageSlots.has(item.slot_key) ||
           remainingImageSlots.has(item.slot_key),
       );
-      if (pageLayout.value.required_fields?.[key]) {
+      if (keys.some((id) => pageLayout.value.required_fields?.[id])) {
         const requiredFields = { ...pageLayout.value.required_fields };
-        delete requiredFields[key];
+        for (const id of keys) delete requiredFields[id];
         pageLayout.value = {
           ...pageLayout.value,
           required_fields: requiredFields,
         };
       }
-      content.order.splice(position, 1);
+      content.order = content.order.filter((id) => !keys.includes(id));
       if (
         selectedSection.value === key &&
         !(target.value?.mode === 'model' && key === 'basic')
       ) {
-        selectedSection.value =
-          content.order[position] ?? content.order[position - 1] ?? 'summary';
+        const order = isQrEditor.value ? groupedSectionKeys(content.order) : content.order;
+        selectedSection.value = order[position] ?? order.at(-1) ?? 'summary';
       }
     },
   });
@@ -865,8 +907,18 @@ async function loadLatest(force = false) {
   if (force || !changed.value || (await confirmDiscard())) resources.reload();
 }
 
+function showQrTranslations() {
+  qrTab.value = 'translations';
+}
+
+async function focusTranslations() {
+  showQrTranslations();
+  await nextTick();
+  translationArea.value?.focus();
+}
+
 async function focusRequiredField(field: MissingScanField) {
-  qrTab.value = 'content';
+  setQrSettingsPanel('content');
   const summarySources: Record<string, [string, string]> = {
     battery_category: ['basic', 'battery_category'],
     chemistry: ['basic', 'chemistry'],
@@ -886,7 +938,9 @@ async function focusRequiredField(field: MissingScanField) {
       'rated_voltage',
     ].includes(field.key)
       ? 'basic'
-      : field.section);
+      : field.section === 'reports' && form.value?.content.sections.declaration
+        ? 'declaration'
+        : field.section);
   await nextTick();
   const input = workspace.value?.querySelector<HTMLElement>(
     `[data-content-field="${CSS.escape(source?.[1] ?? field.key)}"]`,
@@ -920,7 +974,7 @@ function applyImportedContent(draft: ModelQrImportPreview) {
   };
   pageLayout.value = draft.layout ?? {};
   qrTitles.value = draft.title_overrides ?? pickTitles(draft.layout);
-  qrTab.value = 'content';
+  setQrSettingsPanel('content');
   selectedSection.value = nav.value.some(
     ({ key }) => key === selectedSection.value,
   )
@@ -928,18 +982,86 @@ function applyImportedContent(draft: ModelQrImportPreview) {
     : 'summary';
 }
 
+const conflictRows = shallowRef<string[][]>();
+const comparing = ref(false);
+watch(target, () => { conflictRows.value = undefined; });
+
+async function compareDraft() {
+  const record = target.value;
+  if (!record || comparing.value || !baseline.value) return;
+  comparing.value = true;
+  try {
+    const loaded = await getDraft(record, new AbortController().signal);
+    if (!loaded || target.value !== record) return;
+    const original = JSON.parse(baseline.value);
+    const latest = loaded.draft;
+    const changes: string[][] = [];
+    function collect(path: string, a: unknown, b: unknown, c: unknown) {
+      if (JSON.stringify(a) === JSON.stringify(b) && JSON.stringify(a) === JSON.stringify(c)) return;
+      const values = [a,b,c];
+      if (values.every(value => value === null || value === undefined || typeof value === 'object')) {
+        const keys = new Set(values.flatMap(value => Object.keys(value ?? {})));
+        if (keys.size) {
+          for (const key of keys) {
+            const [old, current, proposed] = values.map(value => (value as Record<string, unknown> | undefined)?.[key]);
+            collect(path ? path + ' · ' + key : key, old, current, proposed);
+          }
+          return;
+        }
+      }
+      changes.push([path, ...values.map(value => value == null ? '—' : typeof value === 'string' ? value : JSON.stringify(value))]);
+    }
+    const keys = Object.keys(original);
+    collect('', original, Object.fromEntries(keys.map(key => [key, Reflect.get(latest, key)])), payload.value);
+    conflictRows.value = changes;
+  } catch {
+    error.value = $t('catalog.loadFailed');
+  } finally {
+    comparing.value = false;
+  }
+}
+
+const validationMessage = ref('');
+watch([signature, selectedSection, qrTab], () => {
+  validationMessage.value = '';
+}, { flush: 'sync' });
+
+function validateContent() {
+  if (!layout.value || !form.value) return true;
+  const issue = contentIssue(layout.value, form.value.content, form.value.attachments);
+  if (!issue) return true;
+  const key = isQrEditor.value && issue.section === 'reports' && form.value.content.sections.declaration
+    ? 'declaration' : issue.section;
+  const section = nav.value.find((item) => item.key === key)?.label;
+  setQrSettingsPanel('content');
+  selectedSection.value = key;
+  const field = [
+    section,
+    issue.row && $t('content-editor.rowNumber', { index: issue.row }),
+    issue.label ? displayLabel(issue.label) : issue.name,
+  ].filter(Boolean).join(' · ');
+  validationMessage.value = issue.attachment
+    ? $t('content-editor.missingFileName', { section })
+    : $t('content-editor.invalidLink', { field });
+  void nextTick(() => {
+    const container = workspace.value?.querySelector<HTMLElement>(
+      `[data-content-field="${CSS.escape(issue.field)}"]`,
+    );
+    container?.scrollIntoView({ block: 'center' });
+    container?.querySelector<HTMLElement>('input:not([type=checkbox]), textarea')?.focus();
+  });
+  return false;
+}
+
 async function save() {
   const record = target.value;
   const input = payload.value;
   if (!record || !input || editorDisabled.value) return;
+  if (!validateContent()) return;
   const changedIdentity = modelIdentityChange.value;
   if (changedIdentity && !changedIdentity.brand_model) {
     selectedSection.value = 'basic';
     error.value = $t('catalog.modelRequired');
-    return;
-  }
-  if (record.mode === 'template' && !templateName.value.trim()) {
-    error.value = $t('content-editor.requiredName');
     return;
   }
   if (
@@ -990,26 +1112,18 @@ async function save() {
         version.value = result.version;
         loadModelContent(result);
         loadPageLayout(result);
-      } else {
-        const templateInput = {
-          ...input,
-          name: templateName.value.trim(),
-          description: templateDescription.value.trim(),
-        };
-        const result: TemplateDraft = await contentApi.saveTemplate(
-          record.brandId,
-          templateInput,
-          idempotencyKey(templateInput),
-          template.value,
-        );
-        version.value = result.version;
-        template.value = result;
       }
     },
     () => {
       baseline.value = signature.value;
       emit('saved');
       if (launchingPreview) void goToPublication();
+    },
+    (reason) => {
+      if (getApiErrorCode(reason) === 'VALIDATION_FAILED') {
+        validationMessage.value = error.value;
+        error.value = '';
+      }
     },
   );
 }
@@ -1039,6 +1153,7 @@ defineExpose({
   confirmDiscard,
   describeRequiredField,
   focusRequiredField,
+  focusTranslations,
   open,
   reload: loadLatest,
   updateModel,
@@ -1063,13 +1178,7 @@ defineExpose({
             showCancelButton: target?.mode !== 'qr',
             showConfirmButton: !editorDisabled && !!form,
             submitting: saving,
-            title: $t(
-              target?.mode === 'batch' || target?.mode === 'qr'
-                ? 'content-editor.batchEdit'
-                : template
-                  ? 'content-editor.editTemplate'
-                  : 'content-editor.newTemplate',
-            ),
+            title: $t('content-editor.batchEdit'),
           }
     "
   >
@@ -1089,7 +1198,11 @@ defineExpose({
       v-else
       ref="workspace"
       class="content-workspace h-full min-h-0"
-      :class="{ 'rounded-lg border border-border': embedded }"
+      :class="{
+        'rounded-lg border border-border': embedded,
+        'qr-workspace': isQrEditor,
+        'qr-workspace-translations': isQrEditor && qrTab === 'translations',
+      }"
     >
       <div class="content-edit-area min-w-0 overflow-auto">
         <div
@@ -1133,45 +1246,14 @@ defineExpose({
             name="qr-details"
             :version="version"
           ></slot>
-          <Form
-            v-if="target.mode === 'template'"
-            class="grid gap-3 sm:grid-cols-[1fr_1.4fr]"
-            layout="vertical"
-          >
-            <FormItem
-              :html-for="`${templateFieldsId}-name`"
-              :label="$t('content-editor.templateName')"
-              class="!mb-0"
-              required
-            >
-              <Input
-                :id="`${templateFieldsId}-name`"
-                v-model:value="templateName"
-                :disabled="editorDisabled"
-                :maxlength="120"
-                aria-required="true"
-              />
-            </FormItem>
-            <FormItem
-              :html-for="`${templateFieldsId}-description`"
-              :label="$t('content-editor.templateDescription')"
-              class="!mb-0"
-            >
-              <Input
-                :id="`${templateFieldsId}-description`"
-                v-model:value="templateDescription"
-                :disabled="editorDisabled"
-                :maxlength="500"
-              />
-            </FormItem>
-          </Form>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <label class="flex items-center gap-3">
               {{ $t('content-editor.sourceLanguage') }}
               <Select
-                v-model:value="form.locale"
+                :value="previewLocale ?? form.locale"
+                @update:value="selectLanguage(String($event))"
                 :aria-label="$t('content-editor.sourceLanguage')"
-                :disabled="editorDisabled"
+                :disabled="editorDisabled && !hasTranslations"
                 :options="sourceLanguageOptions"
                 :virtual="false"
                 class="w-56"
@@ -1179,46 +1261,117 @@ defineExpose({
                 show-search
               />
             </label>
+            <Tag v-if="translatedView" :color="outdatedPreview ? 'orange' : 'blue'">
+              {{ $t(outdatedPreview ? 'content-editor.outdatedView' : 'content-editor.translationView') }}
+            </Tag>
             <span v-if="!translationTarget" class="text-xs text-muted-foreground">{{
               $t('content-editor.sourceLanguageAvailability')
             }}</span>
           </div>
         </div>
         <Alert
-          v-if="error || stale || readOnly"
+          v-if="validationMessage || error || stale || readOnly"
           class="mx-5 mt-4"
           show-icon
-          :type="error || stale ? 'warning' : 'info'"
+          :type="validationMessage || error || stale ? 'warning' : 'info'"
           :message="
             stale
               ? $t('content-editor.conflict')
-              : error || $t('content-editor.readOnly')
+              : validationMessage || error || $t('content-editor.readOnly')
           "
         >
-          <template v-if="stale" #action
-            ><Button size="small" @click="loadLatest()"
+          <template v-if="stale" #action>
+            <Button size="small" class="mr-2" :loading="comparing" @click="compareDraft">
+              {{ $t('management-requests.comparison') }}
+            </Button>
+            <Button size="small" @click="loadLatest()"
               ><template #icon
                 ><RotateCw aria-hidden="true" class="size-4" /></template
               >{{ $t('content-editor.reloadDraft') }}</Button
             ></template
           >
         </Alert>
+        <div
+          v-if="isQrEditor"
+          class="flex flex-col items-start gap-4 px-5 py-4"
+        >
+          <Segmented
+            v-if="translationTarget"
+            :aria-label="$t('content-editor.qrSettings')"
+            :options="[
+              { label: $t('content-editor.qrSettings'), value: 'settings' },
+              { label: $t('scan-translations.tab'), value: 'translations' },
+            ]"
+            :value="qrTab === 'translations' ? 'translations' : 'settings'"
+            @change="
+              $event === 'translations'
+                ? showQrTranslations()
+                : setQrSettingsPanel(qrSettingsPanel)
+            "
+          />
+          <ScanEditorSwitch
+            v-if="qrTab !== 'translations'"
+            :label="$t('content-editor.qrSettings')"
+            :model-value="qrSettingsPanel"
+            @update:model-value="setQrSettingsPanel"
+          />
+        </div>
         <component
           :is="hasLayoutTab ? Tabs : 'div'"
           v-bind="hasLayoutTab ? { activeKey: qrTab } : {}"
-          :class="{ 'qr-editor-tabs': hasLayoutTab }"
+          class="px-5"
           @update:active-key="qrTab = String($event)"
         >
           <component
             :is="hasLayoutTab ? TabPane : 'div'"
+            v-show="!isQrEditor || qrTab === 'content'"
             key="content"
             v-bind="hasLayoutTab ? { tab: $t('content-editor.qrContent') } : {}"
           >
             <div
-              class="content-fields-layout grid items-start gap-4"
-              :class="hasLayoutTab ? 'pb-5' : 'p-5'"
+              class="grid items-start gap-4 pb-5"
+              :class="{ 'content-fields-layout': !isQrEditor }"
             >
+              <Form v-if="isQrEditor" class="min-w-0" layout="vertical">
+                <FormItem
+                  :class="{ '!mb-0': contentDisabled }"
+                  :html-for="qrSectionSelectId"
+                  :label="$t('scan-template.chooseSection')"
+                >
+                  <Select
+                    :id="qrSectionSelectId"
+                    :value="selectedSection"
+                    :options="qrSectionOptions"
+                    :virtual="false"
+                    @update:value="selectedSection = String($event)"
+                  />
+                </FormItem>
+                <Space v-if="!contentDisabled" wrap>
+                  <Button
+                    size="small"
+                    :disabled="form.content.custom_sections.length >= 20"
+                    @click="addSection"
+                  >
+                    <template #icon>
+                      <Plus aria-hidden="true" class="size-4" />
+                    </template>
+                    {{ $t('content-editor.addSection') }}
+                  </Button>
+                  <Button
+                    v-if="selectedQrSection?.number"
+                    size="small"
+                    danger
+                    @click="confirmSectionRemoval(selectedSection)"
+                  >
+                    <template #icon>
+                      <SquareMinus aria-hidden="true" class="size-4" />
+                    </template>
+                    {{ $t('content-editor.removeSection') }}
+                  </Button>
+                </Space>
+              </Form>
               <nav
+                v-else
                 class="content-navigation grid gap-1"
                 :aria-label="$t('content-editor.sectionNavigation')"
               >
@@ -1228,12 +1381,6 @@ defineExpose({
                   class="content-navigation-item relative min-w-0 max-w-full rounded-md"
                   :class="{
                     'content-navigation-item-sortable':
-                      target.mode !== 'qr' &&
-                      item.number &&
-                      selectedSection === item.key &&
-                      !contentDisabled,
-                    'content-navigation-item-removable':
-                      target.mode === 'qr' &&
                       item.number &&
                       selectedSection === item.key &&
                       !contentDisabled,
@@ -1339,24 +1486,36 @@ defineExpose({
                   :model="model"
                 />
                 <ContentSectionForm
-                  v-model="form.content"
-                  v-model:attachments="form.attachments"
-                  :active="selectedSection"
-                  :basic="form.basic_info"
+                  v-for="(sectionKey, index) in editingSections"
+                  :key="(previewLocale ?? '') + sectionKey"
+                  :model-value="translatedView?.draft.content ?? form.content"
+                  :attachments="translatedView?.draft.attachments ?? form.attachments"
+                  :units="displayUnits"
+                  :display-locale="isQrEditor ? previewLocale ?? form.locale : undefined"
+                  @update:model-value="!translatedView && (form.content = $event)"
+                  @update:attachments="!translatedView && (form.attachments = $event)"
+                  :active="sectionKey"
+                  :combined="editingSections.length > 1"
+                  :continuation="index > 0"
+                  :basic="translatedView?.draft.basic_info ?? form.basic_info"
                   :brand-id="target.brandId"
                   :content-only="target.mode === 'qr'"
                   :disabled="contentDisabled"
                   :attachments-disabled="contentDisabled || !canEditAttachments"
                   :identity="editorIdentity"
-                  :layout="layout"
+                  :layout="translatedView?.schema ?? layout"
+                  :page-layout="isQrEditor ? currentPageLayout : undefined"
+                  @update:page-layout="$event && updatePageLayout($event)"
                 />
               </div>
             </div>
           </component>
-          <TabPane
-            v-if="hasLayoutTab"
+          <component
+            :is="hasLayoutTab ? TabPane : 'div'"
+            v-show="!isQrEditor || qrTab === 'layout'"
             key="layout"
-            :tab="$t('scan-template.pageLayout')"
+            :class="{ 'pb-5': isQrEditor }"
+            v-bind="hasLayoutTab ? { tab: $t('scan-template.pageLayout') } : {}"
           >
             <Checkbox
               v-if="
@@ -1381,25 +1540,32 @@ defineExpose({
               :disabled="contentDisabled"
               :sections="layoutSections"
               hide-titles
+              :include-empty-sections="isQrEditor"
+              :section="isQrEditor ? selectedSection : undefined"
+              @update:section="isQrEditor && (selectedSection = $event ?? 'basic')"
               @update:model-value="updatePageLayout"
             />
-          </TabPane>
-          <TabPane
+          </component>
+          <section
             v-if="translationTarget"
+            v-show="qrTab === 'translations'"
             key="translations"
-            :tab="$t('scan-translations.tab')"
+            ref="translationArea"
+            :aria-label="$t('scan-translations.tab')"
+            class="pb-5"
+            tabindex="-1"
           >
             <ScanTranslationPanel
               :key="translationTarget.qrId"
               :blocked="changed || stale"
-              :readonly="contentDisabled"
+              :readonly="editorDisabled || !canEditContent"
               :target="translationTarget"
               :version="version"
               @changed="refreshTranslationPreview"
-              @preview="previewLocale = $event"
-              @ready="previewLocales = $event"
+              @loaded="translations = $event"
+              @preview="selectLanguage"
             />
-          </TabPane>
+          </section>
         </component>
       </div>
       <aside
@@ -1415,7 +1581,8 @@ defineExpose({
           <Space wrap>
             <Select
               v-if="translationTarget && previewLanguageOptions.length > 1"
-              v-model:value="previewLocale"
+              :value="previewLocale ?? form.locale"
+              @update:value="selectLanguage($event ? String($event) : undefined)"
               :aria-label="$t('scan-translations.previewLanguage')"
               :disabled="changed"
               :options="previewLanguageOptions"
@@ -1527,6 +1694,22 @@ defineExpose({
       ></slot>
     </template>
   </component>
+  <Modal :open="!!conflictRows" :title="$t('management-requests.comparison')" :width="1000"
+    :ok-text="$t('management-requests.reload')" :cancel-text="$t('management-requests.keep')" centered
+    @cancel="conflictRows = undefined" @ok="conflictRows = undefined; loadLatest()">
+    <div class="max-h-[65vh] overflow-auto">
+      <table class="w-full min-w-[680px] table-fixed text-left text-sm">
+        <thead class="sticky top-0 bg-card"><tr>
+          <th v-for="column in ['field','current','latest','proposed']" :key="column" class="p-3">{{ $t('management-requests.' + column) }}</th>
+        </tr></thead>
+        <tbody>
+          <tr v-for="(row, i) in conflictRows" :key="i" class="border-t border-border align-top">
+            <td v-for="(cell,j) in row" :key="j" class="whitespace-pre-wrap break-all p-3">{{ cell }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </Modal>
 </template>
 
 <style scoped>
@@ -1544,18 +1727,12 @@ defineExpose({
 .content-fields-layout {
   grid-template-columns: minmax(178px, 213px) minmax(0, 1fr);
 }
-.qr-editor-tabs {
-  padding-inline: 1.25rem;
-}
 .content-navigation {
   position: sticky;
   top: 1rem;
 }
 .content-navigation-item-sortable .content-navigation-label {
   padding-inline-end: 5.5rem;
-}
-.content-navigation-item-removable .content-navigation-label {
-  padding-inline-end: 2.25rem;
 }
 @container (max-width: 1050px) {
   .content-editor-embedded .content-fields-layout {
@@ -1605,6 +1782,15 @@ defineExpose({
   }
   .content-preview {
     min-height: 580px;
+  }
+}
+@media (min-width: 761px) {
+  .qr-workspace {
+    grid-template-columns: minmax(22.5rem, 30%) minmax(0, 1fr);
+  }
+
+  .qr-workspace-translations {
+    grid-template-columns: minmax(22.5rem, 1.2fr) minmax(0, 1fr);
   }
 }
 </style>

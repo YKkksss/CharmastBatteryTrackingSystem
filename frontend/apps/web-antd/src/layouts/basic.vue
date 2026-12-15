@@ -1,9 +1,9 @@
 <script lang="ts" setup>
 import { computed, useTemplateRef, watch } from 'vue';
-import { RouterLink } from 'vue-router';
+import { RouterLink, useRouter } from 'vue-router';
 
 import { useWatermark } from '@vben/hooks';
-import { LockKeyhole } from '@vben/icons';
+import { LockKeyhole, UserRoundPen } from '@vben/icons';
 import { BasicLayout, UserDropdown } from '@vben/layouts';
 import { preferences } from '@vben/preferences';
 import { useAccessStore, useUserStore } from '@vben/stores';
@@ -16,7 +16,9 @@ import { $t } from '#/locales';
 import { staffHomePath } from '#/router/page-access';
 import { useAuthStore } from '#/store';
 
-const shortName = '电池资料与追溯';
+import { platform } from '#/api/core/platform';
+
+const shortName = computed(() => platform.value.appearance.name);
 const serviceName = '电池资料与追溯服务';
 const userStore = useUserStore();
 const authStore = useAuthStore();
@@ -29,7 +31,13 @@ const avatar = computed(
   () => userStore.userInfo?.avatar || preferences.app.defaultAvatar,
 );
 const passwordDialog = useTemplateRef('passwordDialog');
+const router = useRouter();
 const userMenus = computed(() => [
+  {
+    handler: () => router.push({ name: 'PersonalProfile' }),
+    icon: UserRoundPen,
+    text: $t('account-security.profile'),
+  },
   {
     handler: () => passwordDialog.value?.open(),
     icon: LockKeyhole,
@@ -85,7 +93,7 @@ watch(
         :class="{ 'is-collapsed': collapsed }"
       >
         <span class="platform-sidebar-line">
-          <PlatformMark />
+          <PlatformMark :src="platform.appearance.logo" />
           <span
             v-if="!collapsed"
             class="platform-sidebar-title"
@@ -103,7 +111,7 @@ watch(
       <span
         class="inline-flex items-center gap-2 font-semibold text-foreground"
       >
-        <PlatformMark />
+        <PlatformMark :src="platform.appearance.logo" />
         {{ shortName }}
       </span>
     </template>
@@ -164,11 +172,14 @@ watch(
 
 .platform-sidebar-title {
   overflow: hidden;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
 
 .platform-sidebar-service {

@@ -8,8 +8,7 @@ from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
 from app.modules.auth.permissions import (
-    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, REQUIRED_STAFF_PAGES, effective_pages, effective_permissions,
-    lock_permissions, permitted_operations,
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions, lock_permissions,
 )
 
 
@@ -59,16 +58,15 @@ class StaffSession:
 
     @property
     def permissions(self) -> frozenset[str]:
-        return effective_permissions(self.role, self.operation_permissions)
+        return effective_permissions(self.role, self.operation_permissions, self.page_permissions)
 
     @property
     def pages(self) -> frozenset[str]:
-        return effective_pages(self.role, self.page_permissions)
+        return effective_pages(self.role)
 
     def view(self) -> dict:
-        allowed_pages = self.pages
-        pages = sorted(allowed_pages)
-        operations = sorted(permitted_operations(self.permissions, allowed_pages))
+        pages = sorted(self.pages)
+        operations = sorted(self.permissions)
         return {
             "id": self.id,
             "created_at": self.created_at,
@@ -95,11 +93,12 @@ async def reserve_credential_attempt(
     account_bucket: str,
     *,
     password_change: bool = False,
+    account_limit: int = 6,
 ) -> None:
     window_start = now.replace(second=0, microsecond=0)
     global_bucket = "change-password:all" if password_change else "all"
     async with connection.transaction():
-        for bucket, limit in [(global_bucket, 90), (source_bucket, 30), (account_bucket, 6)]:
+        for bucket, limit in [(global_bucket, 90), (source_bucket, 30), (account_bucket, account_limit)]:
             result = await connection.execute("""
                 INSERT INTO public.auth_login_limits (bucket, window_start, attempts)
                 VALUES (%s, %s, 1)
@@ -126,8 +125,8 @@ async def find_account(connection: AsyncConnection, username: str) -> StaffAccou
         await cursor.execute("""
             SELECT id, username, display_name, role, status, password_hash, auth_version
             FROM public.app_users
-            WHERE username = %s
-        """, (username,))
+            WHERE username = %s OR (btrim(email) <> '' AND lower(btrim(email)) = %s)
+        """, (username, username))
         return await cursor.fetchone()
 
 
@@ -169,6 +168,7 @@ async def create_session(
     duration_seconds: int,
     previous_token_digest: bytes | None,
     request_id: UUID,
+    concurrent: bool = True,
 ) -> tuple[StaffAccount, datetime] | None:
     async with connection.transaction():
         async with connection.cursor(row_factory=class_row(StaffAccount)) as cursor:
@@ -183,6 +183,8 @@ async def create_session(
         if current is None:
             return None
 
+        if not concurrent:
+            await revoke_member_sessions(connection, account.id)
         if previous_token_digest is not None:
             await connection.execute("""
                 UPDATE public.user_sessions SET revoked_at = CURRENT_TIMESTAMP
@@ -218,13 +220,51 @@ async def revoke_session(connection: AsyncConnection, session: StaffSession, req
         )
 
 
+async def personal_profile(connection: AsyncConnection, session: StaffSession) -> dict:
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute("""
+            SELECT id, username, display_name, role, status, email, avatar, created_at
+            FROM public.app_users WHERE id = %s AND status = 'active' AND auth_version = %s
+        """, (session.user_id, session.auth_version))
+        profile = await cursor.fetchone()
+        if not profile:
+            raise ApiError(401, "SESSION_REQUIRED", "请重新登录。")
+        await cursor.execute("""
+            SELECT id, id = %s AS current, created_at, last_seen_at, expires_at
+            FROM public.user_sessions
+            WHERE user_id = %s AND auth_version = %s AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+            ORDER BY current DESC, last_seen_at DESC, created_at DESC
+        """, (session.id, session.user_id, session.auth_version))
+        return {**profile, "sessions": await cursor.fetchall()}
+
+
+async def revoke_other_session(
+    connection: AsyncConnection, session: StaffSession, target: UUID, request_id: UUID,
+) -> None:
+    if target == session.id:
+        raise ApiError(409, "CURRENT_SESSION", "如需退出当前会话，请使用退出登录。")
+    async with connection.transaction():
+        result = await connection.execute("""
+            UPDATE public.user_sessions SET revoked_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND user_id = %s AND auth_version = %s
+              AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP
+        """, (target, session.user_id, session.auth_version))
+        if not result.rowcount:
+            raise ApiError(404, "SESSION_NOT_FOUND", "该会话不存在或已结束。")
+        await connection.execute(
+            AUDIT_SQL,
+            (session.user_id, "employee", session.display_name, "user_session", str(target),
+             "logout", "success", request_id),
+        )
+
+
 async def list_members(
     connection: AsyncConnection, q: str, role: str | None, status: str | None, page: int, page_size: int,
 ) -> dict:
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(f"""
             WITH matches AS NOT MATERIALIZED (
-                SELECT {MEMBER_COLUMNS} FROM public.app_users
+                SELECT {MEMBER_COLUMNS}, CASE WHEN status='invited' THEN email END AS pending_email FROM public.app_users
                 WHERE (%s::text IS NULL OR role = %s)
                   AND (%s::text IS NULL OR status = %s)
                   AND (%s = '' OR strpos(lower(username), lower(%s)) > 0
@@ -244,8 +284,7 @@ def permission_view(permissions: frozenset[str], pages: frozenset[str], version:
         "permissions": [code for code in OPERATION_PERMISSIONS if code in permissions],
         "available": [{"code": code, "group": group, "label": label} for code, (group, label) in OPERATION_PERMISSIONS.items()],
         "pages": [code for code in PAGE_PERMISSIONS if code in pages],
-        "available_pages": [{"code": code, "label": label, "required": code in REQUIRED_STAFF_PAGES}
-                            for code, label in PAGE_PERMISSIONS.items()],
+        "available_pages": [{"code": code, "label": label, "required": True} for code, label in PAGE_PERMISSIONS.items()],
         "version": version,
     }
 
@@ -276,28 +315,25 @@ async def update_member_permissions(
             raise ApiError(409, "ADMIN_PERMISSIONS_FIXED", "管理员的权限由管理员身份决定。")
         if member["permissions_version"] != version:
             raise ApiError(409, "VERSION_MISMATCH", "成员权限已被修改，请刷新后重新核对。")
-        before = effective_permissions(member["role"], member["operation_permissions"])
-        before_pages = effective_pages(member["role"], member["page_permissions"])
-        after = frozenset(permissions)
-        after_pages = before_pages if pages is None else frozenset(pages) | REQUIRED_STAFF_PAGES
-        if before == after and before_pages == after_pages:
-            return permission_view(before, before_pages, version)
-        stored_operations = member["operation_permissions"] if before == after else sorted(after)
-        stored_pages = member["page_permissions"] if before_pages == after_pages else sorted(after_pages)
+        before = effective_permissions(member["role"], member["operation_permissions"], member["page_permissions"])
+        after = effective_permissions(member["role"], permissions, pages)
+        allowed_pages = effective_pages(member["role"])
+        if before == after:
+            return permission_view(before, allowed_pages, version)
         await connection.execute("""
-            UPDATE public.app_users SET operation_permissions = %s, page_permissions = %s,
+            UPDATE public.app_users SET operation_permissions = %s, page_permissions = NULL,
                 permissions_version = permissions_version + 1,
                 updated_at = CURRENT_TIMESTAMP WHERE id = %s
-        """, (stored_operations, stored_pages, member_id))
+        """, (sorted(after), member_id))
         await connection.execute("""
             INSERT INTO public.audit_events
                 (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
             VALUES (%s, 'employee', %s, 'app_user', %s, 'member_permissions_update', 'success', %s, %s)
         """, (actor.user_id, actor.display_name, str(member_id), Jsonb({
-            "before": {"username": member["username"], "permissions": sorted(before), "pages": sorted(before_pages)},
-            "after": {"username": member["username"], "permissions": sorted(after), "pages": sorted(after_pages)},
+            "before": {"username": member["username"], "permissions": sorted(before), "pages": sorted(allowed_pages)},
+            "after": {"username": member["username"], "permissions": sorted(after), "pages": sorted(allowed_pages)},
         }), request_id))
-    return permission_view(after, after_pages, version + 1)
+    return permission_view(after, allowed_pages, version + 1)
 
 
 async def revoke_member_sessions(connection: AsyncConnection, member_id: UUID) -> None:

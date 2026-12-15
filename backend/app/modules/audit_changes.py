@@ -1,3 +1,5 @@
+import re
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 from uuid import UUID
 
 from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS
@@ -15,6 +17,7 @@ ENTRY_FIELDS = frozenset({
     "owner_id", "model_id", "variant_id", "status", "display_name", "category_id", "file_version_id",
     "original_filename", "original_file_name", "version_label", "media_type", "size_bytes", "byte_size", "sha256", "format",
     "confirmation_id", "generation", "review_status",
+    "variant_ids", "published_release_id", "published_version",
     "slot_key", "role", "visible", "sort_order", "basic_info", "value", "label", "kind", "version", "locale",
     *BASIC_FIELDS,
 })
@@ -29,11 +32,25 @@ BUSINESS_METADATA = frozenset({
     "restored_from_revision_id", "restored_from_revision_number",
     "template_id", "template_name", "operation", "activate_on_approval",
     "sample_id", "resource_kind", "http_status", "used_bytes", "capacity_bytes", "threshold_percent",
+    "verification_note_changed",
+    "before_release_id", "source_release_id", "release_id", "page_version", "failed_job_id", "source_sheet",
+    "translation_count", "locale", "locales", "requested_by", "request_id", "draft_version",
+    "request_type", "applicant_id", "target_kind", "target_id", "result_resource_id",
 })
 SECURITY_METADATA = frozenset({"method", "route", "missing_permissions", "missing_pages"})
 SCAN_LAYOUT_FIELDS = frozenset({
     *ScanPageLayout.model_fields, *SECTIONS, "section_order", "hidden_sections", "heading", "section_heading",
     "table_header_background", "table_header_text", "table_border", "table_background",
+})
+LAYOUT_MAPS = frozenset({"field_order", "hidden_fields", "required_fields", "row_order", "hidden_rows"})
+CONTENT_FIELDS = frozenset({
+    "title", "visible", "fields", "value", "groups", "values", "custom", "id", "label", "kind",
+    "items", "columns", "rows", "number", "unit", "slot_key", "image_slot_key", *BASIC_FIELDS,
+})
+URL_PATTERN = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
+PRIVATE_QUERY_PARAMETERS = frozenset({
+    "signature", "sig", "token", "access_token", "auth", "authorization", "password", "secret", "secret_id",
+    "secret_key", "security-token", "key-pair-id", "ossaccesskeyid", "googleaccessid", "session", "session_id",
 })
 RUN_FIELDS = frozenset({
     "total", "valid", "invalid", "processed", "created", "filename", "sheet", "file_name", "sheet_name",
@@ -41,17 +58,39 @@ RUN_FIELDS = frozenset({
 })
 REVISION_OBJECTS = {
     "model_content_update": ("model_default", "model_id"),
+    "variant_content_update": ("variant_default", "variant_id"),
     "batch_content_update": ("batch", "batch_id"),
     "product_template_create": ("product_template", "product_template_id"),
     "product_template_update": ("product_template", "product_template_id"),
 }
 
 
-def projected(value, fields):
+def scrub_audit_text(value: str) -> str:
+    def scrub(match):
+        try:
+            parts = urlsplit(match[0])
+            if parts.username is not None or any(
+                name.lower() in PRIVATE_QUERY_PARAMETERS or name.lower().startswith(("x-amz-", "x-cos-", "q-sign-"))
+                for name, _ in parse_qsl(parts.query, keep_blank_values=True)
+            ):
+                return urlunsplit((parts.scheme, parts.netloc.rsplit("@", 1)[-1], parts.path, "", ""))
+        except ValueError:
+            return "[链接已隐藏]"
+        return match[0]
+
+    return URL_PATTERN.sub(scrub, value)
+
+
+def projected(value, fields, *, include_ids=False):
     if isinstance(value, dict):
-        return {key: projected(item, fields) for key, item in value.items() if key in fields}
+        return {
+            key: projected(item, fields, include_ids=include_ids) for key, item in value.items()
+            if key in fields or include_ids and read_uuid(key)
+        }
     if isinstance(value, list):
-        return [projected(item, fields) for item in value]
+        return [projected(item, fields, include_ids=include_ids) for item in value]
+    if isinstance(value, str):
+        return scrub_audit_text(value)
     return value
 
 
@@ -70,7 +109,10 @@ def keyed_records(value):
         if not isinstance(key, str) or key in rows:
             return None
         name = row.get("display_name") or row.get("label") or row.get("title")
-        rows[key] = (name or str(index + 1), {**row, "sort_order": row.get("sort_order", index)})
+        rows[key] = (name or str(index + 1), {
+            **{field: item for field, item in row.items() if field not in {"id", "slot_key"}},
+            "sort_order": row.get("sort_order", index),
+        })
     return rows
 
 
@@ -82,7 +124,7 @@ def changes_between(before, after, path=()):
             old = before if isinstance(before, dict) else {}
             new = after if isinstance(after, dict) else {}
             for key in dict.fromkeys((*new, *old)):
-                if key not in {"id", "slot_key"}:
+                if key != "id":
                     yield from changes_between(old.get(key, MISSING), new.get(key, MISSING), (*path, key))
             return
     old_rows = keyed_records([] if before is MISSING else before)
@@ -123,21 +165,57 @@ def content_snapshot(row):
         schema_fields = {item["key"] for item in schema["fields"]}
         row_fields = {item["key"] for group in schema["groups"] for item in group["fields"]}
         groups = {group["key"] for group in schema["groups"]}
-        sections[key] = projected(settings, {
-            "title", "visible", "fields", "value", "groups", "values", "custom", "id", "label", "kind",
-            *schema_fields, *row_fields, *groups,
-        })
+        sections[key] = projected(settings, CONTENT_FIELDS | schema_fields | row_fields | groups, include_ids=True)
     return {
         "locale": row["source_locale"],
-        "basic_info": basic_info_view(source),
+        "basic_info": projected(basic_info_view(source), CONTENT_FIELDS),
         "sections": sections,
-        "custom_sections": projected(content.get("custom_sections", []),
-                                     {"id", "title", "visible", "fields", "label", "kind", "value"}),
+        "custom_sections": projected(content.get("custom_sections", []), CONTENT_FIELDS, include_ids=True),
+        "basic_measurements": projected(content.get("basic_measurements", {}), CONTENT_FIELDS),
         "order": content.get("order", []),
         "basic_hidden": content.get("basic_hidden", []),
         "removed_sections": content.get("removed_sections", []),
         "attachments": projected(source.get("attachments", []), ENTRY_FIELDS),
     }
+
+
+def layout_snapshot(layout):
+    result = projected(layout, SCAN_LAYOUT_FIELDS)
+    for key in LAYOUT_MAPS & layout.keys():
+        result[key] = {name: items for name, items in layout[key].items()}
+    if defaults := layout.get("content_defaults"):
+        result["content_defaults"] = projected(defaults, CONTENT_FIELDS | SECTIONS.keys())
+    return result
+
+
+def qr_content_audit(before, after):
+    def snapshot(row):
+        source = row["source_data"]
+        return {
+            **content_snapshot(row), "layout": layout_snapshot(row["layout"]),
+            "title_overrides": projected(source.get("scan_title_overrides", {}), SCAN_LAYOUT_FIELDS),
+        }
+
+    old, new = snapshot(before), snapshot(after)
+    keys = [key for key in old if old[key] != new[key]]
+    return {"before": {key: old[key] for key in keys}, "after": {key: new[key] for key in keys}}
+
+
+def translation_audit(locale, before, after):
+    old = {key: {name: scrub_audit_text(value) for name, value in values.items()} for key, values in before.items()}
+    new = {key: {name: scrub_audit_text(value) for name, value in values.items()} for key, values in after.items()}
+    fields = [key for key in new if new[key] != old.get(key)]
+    return {"locale": locale, "before": {key: old[key] for key in fields if key in old},
+            "after": {key: new[key] for key in fields}}
+
+
+def translation_changes(data):
+    locale = data.get("locale")
+    if not isinstance(locale, str):
+        return
+    states = (data.get("before", {}), data.get("after", {}))
+    snapshots = ({key: projected(value, {"text", "origin"}) for key, value in state.items()} for state in states)
+    yield from changes_between(*snapshots, ("translations", locale))
 
 
 async def revision_changes(cursor, event):
@@ -170,6 +248,8 @@ async def audit_detail(cursor, event, *, security):
     fields = MEMBER_FIELDS if security else ENTRY_FIELDS
     if action in {"brand_scan_template_create", "brand_scan_template_update", "brand_scan_template_restore"}:
         fields = SCAN_LAYOUT_FIELDS
+    elif action == "brand_seo_settings_update":
+        fields = frozenset({"verification_status", "verification_host"})
     root = ("attachments",) if action == "batch_attachment_update" else ()
     if action == "model_template_bind":
         data = {**data, **{
@@ -178,8 +258,19 @@ async def audit_detail(cursor, event, *, security):
         }}
     if action == "batch_delete_test" and "status" in data and "previous_status" in data:
         data = {**data, "before": {"status": data["previous_status"]}, "after": {"status": data["status"]}}
-    before = projected(data.get("before", MISSING), fields)
-    after = projected(data.get("after", MISSING), fields)
+    stored_before = data.get("before", MISSING)
+    stored_after = data.get("after", MISSING)
+    if action == "model_qr_content_update":
+        content_fields = {"locale", "basic_info", "sections", "custom_sections", "basic_measurements", "order",
+                          "basic_hidden", "removed_sections", "attachments", "layout", "title_overrides"}
+        before, after = ({key: item for key, item in state.items() if key in content_fields}
+                         if isinstance(state, dict) else state for state in (stored_before, stored_after))
+    elif action in {"model_qr_translation_edit", "brand_scan_template_translation_edit"}:
+        before, after = MISSING, MISSING
+    elif action in {"brand_scan_template_create", "brand_scan_template_update", "brand_scan_template_restore"}:
+        before, after = (layout_snapshot(state) if isinstance(state, dict) else state for state in (stored_before, stored_after))
+    else:
+        before, after = projected(stored_before, fields), projected(stored_after, fields)
     if security:
         for state in (before, after):
             if isinstance(state, dict):
@@ -195,6 +286,10 @@ async def audit_detail(cursor, event, *, security):
             values = data.get(name, {})
             changes.extend(changes_between(projected(values.get("before", MISSING), allowed),
                            projected(values.get("after", MISSING), allowed), (name,)))
+        for values in data.get("translations", []):
+            changes.extend(translation_changes(values))
+    if action in {"model_qr_translation_edit", "brand_scan_template_translation_edit"}:
+        changes.extend(translation_changes(data))
     metadata = projected(data, SECURITY_METADATA if security else BUSINESS_METADATA)
     if security and isinstance(metadata.get("missing_permissions"), list):
         metadata["missing_permissions"] = permission_labels(metadata["missing_permissions"])

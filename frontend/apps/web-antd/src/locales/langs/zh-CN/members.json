@@ -30,9 +30,9 @@
   },
   "authorization": {
     "title": "权限设置",
-    "pages": "页面权限",
-    "pagesHelp": "所有启用成员可查看文件库。勾选其他可访问的页面，按需分配操作权限。",
-    "pagesUnavailable": "当前后台还未提供页面权限设置。请确认后台已更新，再重新加载。",
+    "pages": "可查看的业务页面",
+    "pagesHelp": "所有启用的成员均可查看全部品牌的业务页面。",
+    "pagesUnavailable": "无法读取业务页面，请确认后台已更新后重新加载。",
     "operations": "操作权限",
     "administrators": "管理员专属",
     "administratorsHelp": "成员管理、网站绑定、审批、发布、回滚、提前出码和正式删除。",

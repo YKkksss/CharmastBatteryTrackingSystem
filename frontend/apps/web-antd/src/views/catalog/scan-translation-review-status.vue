@@ -5,6 +5,7 @@ import { computed } from 'vue';
 
 import { Tag } from 'ant-design-vue';
 
+import { scanTranslationErrorMessage } from '#/api/core/scan-translations';
 import { $t } from '#/locales';
 
 import { contentLanguageLabel } from './content-languages';
@@ -57,7 +58,7 @@ const summary = computed(() => {
           >{{ row.done }} / {{ row.total }}</span
         >
         <div v-if="row.error" class="break-words text-xs text-destructive">
-          {{ row.error }}
+          {{ scanTranslationErrorMessage(row.error) }}
         </div>
       </li>
     </ul>

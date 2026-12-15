@@ -19,6 +19,7 @@ from test_brand_configuration import BRANDS, brand_client
 from test_batch_reviews import other_admin
 from test_file_library import FILES, config, png_bytes, ready_upload, register
 from test_catalog_entries import create
+from scan_translation_fixtures import fill_qr_test_translations
 from test_staff_authentication import database_dsn, run
 
 
@@ -208,6 +209,7 @@ def test_model_qr_formal_review_freezes_page_and_requires_other_admin(database_d
             expected = {"If-Match": draft.headers["etag"]}
 
             assert (await owner.post(f"{path}/publish", headers=expected)).status_code == 409
+            await fill_qr_test_translations(owner, database_dsn, path)
             sent = await owner.post(f"{path}/reviews", headers=expected)
             assert sent.status_code == 201, sent.text
             assert sent.json()["data"]["review_status"] == "pending"
@@ -319,6 +321,7 @@ def test_qr_structured_draft_exchange_and_visible_requirement(database_dsn, tmp_
             draft_preview = await client.get(f"{target_path}/preview")
             assert "0001" in draft_preview.json()["data"]["html"]
             assert "10.0 Ah" in draft_preview.json()["data"]["html"]
+            await fill_qr_test_translations(client, database_dsn, target_path)
             accepted = await client.post(f"{target_path}/reviews", headers={"If-Match": destination.headers["etag"]})
             assert accepted.status_code == 201, accepted.text
             assert accepted.json()["data"]["url"] == target["url"]

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import httpx
 import psycopg
+from login_helpers import password_login
 import pytest
 from PIL import Image
 from PIL.PngImagePlugin import PngInfo
@@ -85,8 +86,7 @@ async def brand_client(dsn, *, settings=None):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
             assert (await client.get(BRANDS)).status_code == 401
             token = (await client.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
-            response = await client.post(
-                "/api/v1/auth/login", headers={"Origin": ORIGIN, "X-CSRF-Token": token},
+            response = await password_login(client, headers={"Origin": ORIGIN, "X-CSRF-Token": token},
                 json={"username": "brand-admin", "password": password},
             )
             assert response.status_code == 200

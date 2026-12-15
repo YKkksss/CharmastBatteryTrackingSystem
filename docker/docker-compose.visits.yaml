@@ -1,0 +1,36 @@
+services:
+  worker:
+    environment:
+      PBDMPS_VISIT_SPOOL: /run/pbdmps-visits
+      PBDMPS_VISIT_HASH_KEY: ${PBDMPS_VISIT_HASH_KEY:?请设置访问统计专用随机密钥}
+      PBDMPS_VISIT_COUNTRY_CSV: ${PBDMPS_VISIT_COUNTRY_CSV:-}
+    volumes:
+      - type: bind
+        source: ${PBDMPS_VISIT_SPOOL_DIRECTORY:?请设置访问统计临时队列目录}
+        target: /run/pbdmps-visits
+        bind:
+          create_host_path: false
+  public:
+    environment:
+      TZ: UTC
+    group_add:
+      - "10001"
+    entrypoint: ["/bin/sh", "/etc/nginx/visit-entrypoint.sh"]
+    command: []
+    configs:
+      - source: public-visit-log
+        target: /etc/nginx/pbdmps-visit/visits.conf
+      - source: public-visit-entrypoint
+        target: /etc/nginx/visit-entrypoint.sh
+    volumes:
+      - type: bind
+        source: ${PBDMPS_VISIT_SPOOL_DIRECTORY:?请设置访问统计临时队列目录}
+        target: /run/pbdmps-visits
+        bind:
+          create_host_path: false
+
+configs:
+  public-visit-log:
+    file: ./nginx/visit.conf
+  public-visit-entrypoint:
+    file: ./nginx/visit-entrypoint.sh

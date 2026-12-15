@@ -14,9 +14,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from psycopg.types.json import Jsonb
 from segno import DataOverflowError
 
-from app.modules.auth.permissions import effective_pages, effective_permissions, permitted_operations
+from app.modules.auth.permissions import effective_permissions
 from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, current_release
-from app.modules.catalog.publication_verification import VERIFY_SECONDS, verify_response
+from app.modules.catalog.publication_verification import OnlineVerificationError, VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
 from app.modules.catalog.qr_images import QR_ERROR_LEVEL, QR_IMAGE_STANDARD, QR_QUIET_ZONE, QrDecodeError, encode_qr, verify_qr
 from app.modules.catalog.qr_links import (
@@ -38,6 +38,8 @@ CSV_COLUMNS = (
     "publication_id", "exported_at", "test_only", "png_file", "png_sha256", "png_status",
     "svg_file", "svg_sha256", "svg_status", "sample_status",
     "qr_version", "qr_error_level", "qr_modules", "qr_quiet_zone", "purpose",
+    "brand_id", "model_id", "variant_id", "publication_generation", "manifest_sha256",
+    "sample_verified_at", "sample_http_status", "page_sha256",
 )
 
 
@@ -71,9 +73,7 @@ def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
     role, stored, stored_pages = account
     if "qr_ids" not in payload and role != "admin" and (payload.get("purpose") == "preprint" or not payload.get("issued_only")):
         return False
-    return qr_export_permission(payload["delivery"]) in permitted_operations(
-        effective_permissions(role, stored), effective_pages(role, stored_pages),
-    )
+    return qr_export_permission(payload["delivery"]) in effective_permissions(role, stored, stored_pages)
 
 
 def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: str | None = None) -> None:
@@ -133,19 +133,23 @@ def lock_selected(connection, batch_ids: list[str], *, preprint: bool) -> None:
 def sample_batch_ids(rows: list[dict]) -> set[UUID]:
     if len(rows) <= 10:
         return {row["batch_id"] for row in rows}
-    groups: dict[UUID, list[dict]] = {}
+    groups: dict[UUID, dict[UUID, list[dict]]] = {}
     for row in rows:
-        groups.setdefault(row["brand_id"], []).append(row)
+        variants = groups.setdefault(row["brand_id"], {})
+        variants.setdefault(row["variant_id"], []).append(row)
     samples = set()
-    for group in groups.values():
-        samples.add(group[0]["batch_id"])
-        other = next((row for row in group[1:] if row["variant_id"] != group[0]["variant_id"]), None)
-        if other:
-            samples.add(other["batch_id"])
+    for variants in groups.values():
+        model_colors = Counter(group[0]["model_id"] for group in variants.values())
+        primary = max(variants.values(), key=lambda group: (len(group) > 1, model_colors[group[0]["model_id"]] > 1))
+        samples.update(row["batch_id"] for row in primary[:2])
+        alternatives = [group[0] for group in variants.values() if group is not primary]
+        if alternatives:
+            second_color = max(alternatives, key=lambda row: row["model_id"] == primary[0]["model_id"])
+            samples.add(second_color["batch_id"])
     return samples
 
 
-def verify_online(row: dict, pin: dict, *, publication_root: Path, port: int, tls: ssl.SSLContext, deadline: float) -> None:
+def verify_online(row: dict, pin: dict, *, publication_root: Path, port: int, tls: ssl.SSLContext, deadline: float) -> dict:
     route = ReleaseRoute(row["host"], row["exact_path"])
     resource = {"kind": "qr_page", "batch_id": pin["batch_id"]}
     try:
@@ -160,13 +164,20 @@ def verify_online(row: dict, pin: dict, *, publication_root: Path, port: int, tl
             or sha256(manifest_bytes).hexdigest() != pin["manifest_sha256"]
         ):
             raise PublicationError("QR_SELECTION_CHANGED")
-        index_hash = json.loads(manifest_bytes)["pages"]["index.html"]
-        verify_response(
-            route, f'{route.path}?{row["issued_query"]}', resource, "text/html",
-            (release / "index.html").stat().st_size, index_hash, port=port, tls=tls, deadline=deadline,
-        )
-    except (PublicationError, OSError, ValueError, TypeError, KeyError) as error:
-        raise QrExportFailure(getattr(error, "code", "QR_PUBLICATION_MISSING")) from error
+        manifest = json.loads(manifest_bytes)
+        if (manifest["host"], manifest["path"], manifest["confirmation_id"]) != (
+            route.host, route.path, pin["publication_id"],
+        ):
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+        index_hash = manifest["pages"]["index.html"]
+        index_size = (release / "index.html").stat().st_size
+    except (OSError, ValueError, TypeError, KeyError) as error:
+        raise PublicationError("QR_PUBLICATION_MISSING") from error
+    verify_response(
+        route, pin["url"].removeprefix(f"https://{route.host}"), resource, "text/html",
+        index_size, index_hash, port=port, tls=tls, deadline=deadline,
+    )
+    return {"sample_http_status": 200, "page_sha256": index_hash}
 
 
 def csv_value(value):
@@ -212,7 +223,6 @@ def build_files(
             tls = ssl.create_default_context(cafile=str(verify_ca_file) if verify_ca_file else None)
         except OSError as error:
             raise QrExportFailure("PUBLICATION_ONLINE_TLS") from error
-    deadline = monotonic() + VERIFY_SECONDS
     exported_at = datetime.now(timezone.utc).isoformat()
     items: list[dict] = []
     failure_code = None
@@ -228,8 +238,11 @@ def build_files(
                 "brand": identity["brand_name"], "model": identity["model"], "color": identity["color"],
                 "manufacture_month": identity["manufacture_month"], "batch_code": identity["batch_code"],
                 "batch_id": pin["batch_id"], "url": pin["url"], "publication_id": pin.get("publication_id"),
+                "brand_id": pin["brand_id"], "model_id": str(row["model_id"]), "variant_id": str(row["variant_id"]),
+                "publication_generation": pin.get("generation"), "manifest_sha256": pin.get("manifest_sha256"),
                 "exported_at": exported_at, "test_only": test_only, "purpose": purpose,
                 "sample_status": "pending_publication" if preprint else "not_sampled",
+                "sample_verified_at": None, "sample_http_status": None, "page_sha256": None,
             }
             try:
                 images = encode_qr(pin["url"])
@@ -264,15 +277,26 @@ def build_files(
                     archive.writestr(name, image)
                 else:
                     (directory / f"batch.{file_format}").write_bytes(image)
-            if tls is not None and row["batch_id"] in samples:
-                try:
-                    verify_online(row, pin, publication_root=publication_root, port=verify_port, tls=tls, deadline=deadline)
-                    item["sample_status"] = "passed"
-                except QrExportFailure as error:
-                    item["sample_status"] = "failed"
-                    item["online_error"] = error.code
-                    failure_code = failure_code or error.code
             items.append(item)
+        if tls is not None:
+            deadline = monotonic() + VERIFY_SECONDS
+            for row, item in zip(rows, items, strict=True):
+                if row["batch_id"] not in samples or "qr_version" not in item:
+                    continue
+                item["sample_verified_at"] = datetime.now(timezone.utc).isoformat()
+                try:
+                    evidence = verify_online(
+                        row, selection_pin(row), publication_root=publication_root, port=verify_port, tls=tls, deadline=deadline,
+                    )
+                    item.update(evidence)
+                    item["sample_status"] = "passed"
+                except PublicationError as error:
+                    details = error.result if isinstance(error, OnlineVerificationError) else {}
+                    item.update({
+                        "sample_status": "failed", "online_error": error.code,
+                        "sample_http_status": details.get("http_status"),
+                    })
+                    failure_code = failure_code or error.code
         if failure_code:
             raise QrExportFailure(failure_code, items)
         write_manifests(directory, items)
@@ -282,7 +306,7 @@ def build_files(
             workbook_path = directory / "manifest.xlsx"
             write_qr_workbook(workbook_path, items, archive)
             archive.write(workbook_path, workbook_path.name)
-    return items, ["qr-export.zip", "manifest.csv"] if package else ["batch.png", "batch.svg"]
+    return items, ["qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"] if package else ["batch.png", "batch.svg"]
 
 
 def build_qr_export(

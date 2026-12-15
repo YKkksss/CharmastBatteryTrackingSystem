@@ -1,6 +1,7 @@
 import asyncio
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
+from functools import partial
 import re
 from uuid import UUID
 
@@ -9,7 +10,8 @@ import psycopg
 from app.config import AliyunMTSettings
 from app.modules.translation.aliyun_mt import AliyunMTError, translate, translate_batch
 from app.modules.translation.croatian import open_croatian_model, open_croatian_source_model
-from app.modules.translation.engine import active_job, matching_units, pending_fields, store_units
+from app.modules.translation.engine import matching_units, pending_fields, source_hash, store_units
+from app.modules.translation.job_permissions import TranslationJobObsolete, TranslationJobRejected, validate_translation_job
 
 
 PACK_LIMIT = 3_800
@@ -22,7 +24,7 @@ UNTYPED_VALUES = (
     r"https?://[^\s<>，。；！？]+",
     r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}",
     r"\{\{[^{}]+\}\}|\$\{[^{}]+\}|\{[A-Za-z_][\w.-]*\}",
-    r"\b(?:IEC|EN|ISO|UL|UN|CE|RoHS|REACH|FCC|WEEE|UKCA)\b(?:[ \t]+\d[\w.:/-]*)?",
+    r"\b(?:IEC|EN|ISO|UL|UN|CE|RoHS|(?-i:REACH)|FCC|WEEE|UKCA)\b(?:[ \t]+\d[\w.:/-]*)?",
     r"(?<![A-Za-z])(?:[A-Za-z]+[.-]?)?\d[\w]*(?:[./,:+-]\d[\w]*)*"
     r"(?:[ \t]*(?:mAh|Ah|Wh|kWh|mWh|kW|mW|W|mV|V|mA|A|mm|cm|m|kg|mg|g|L|mL|Hz|kHz|MHz"
     r"|GWh|GJ|MJ|kJ|J|bar|Pa|kPa|rpm|°[CF]|℃|℉|%|Ω|°)(?![A-Za-z]))?",
@@ -228,8 +230,12 @@ class TranslationRequests:
                     left, right = len(part) - len(part.lstrip()), len(part.rstrip())
                     parts[index] = part[:left] + mapped[part.strip()] + part[right:]
             self.native_cache[value] = "".join(parts)
-        if any(value not in self.native_cache for value in source):
-            raise AliyunMTError("provider_translation_failed")
+        for value in missing:
+            if value not in self.native_cache:
+                translated = self(value)
+                if not same_markers(value, translated):
+                    raise AliyunMTError("protected_values_changed")
+                self.native_cache[value] = translated
         return [self.native_cache[value] for value in source]
 
     def native_round(self, values: list[str]) -> dict[str, str]:
@@ -285,7 +291,74 @@ def translate_items(source_units: dict[str, str], protected: list[str],
     return {key: translated[original] for key, original in source_units.items()}
 
 
+def translate_with_field_fallback(units: dict[str, str], protected: list[str],
+                                  request: Callable[[str], str]) -> tuple[dict[str, str], AliyunMTError | None]:
+    try:
+        return translate_items(units, protected, request), None
+    except AliyunMTError as error:
+        if error.code != "provider_translation_failed":
+            raise
+    values = {}
+    incomplete_error = None
+    for key, original in units.items():
+        try:
+            values.update(translate_items({key: original}, protected, request))
+        except AliyunMTError as error:
+            incomplete_error = error
+    return values, incomplete_error
+
+
+async def cached_system_translations(connection, source: str, target: str, hashes: dict[str, str]) -> dict[str, str]:
+    rows = await connection.execute("""
+        SELECT field_key, source_hash, translated_text
+        FROM public.scan_system_translations
+        WHERE source_locale = %s AND locale = %s AND field_key = ANY(%s)
+    """, (source, target, list(hashes)))
+    return {key: text for key, digest, text in await rows.fetchall() if hashes[key] == digest}
+
+
+async def translate_system_units(connection, source: str, target: str, units: dict[str, str],
+                                 built_in: dict[str, str], request: Callable[[str], str],
+                                 verify_job: Callable[..., Awaitable[None]],
+                                 ) -> tuple[dict[str, str], AliyunMTError | None]:
+    values = {key: built_in[key] for key in units.keys() & built_in.keys()}
+    hashes = {key: source_hash(text) for key, text in units.items() if key not in values}
+    if not hashes:
+        return values, None
+
+    values.update(await cached_system_translations(connection, source, target, hashes))
+    missing_hashes = {key: digest for key, digest in hashes.items() if key not in values}
+    if not missing_hashes:
+        return values, None
+
+    async with connection.transaction():
+        await connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"scan-system-translation:{source}:{target}",)
+        )
+        values.update(await cached_system_translations(connection, source, target, missing_hashes))
+        missing = {key: units[key] for key in missing_hashes if key not in values}
+        await verify_job()
+        translated, error = translate_with_field_fallback(missing, [], request)
+        if translated:
+            await verify_job(lock=True)
+            async with connection.cursor() as cursor:
+                await cursor.executemany("""
+                    INSERT INTO public.scan_system_translations
+                        (source_locale, locale, field_key, source_hash, translated_text)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT DO NOTHING
+                """, [(source, target, key, hashes[key], text) for key, text in translated.items()])
+            values.update(translated)
+    return values, error
+
+
 async def execute_translation(dsn: str, job_id: UUID, payload: dict, settings: AliyunMTSettings) -> dict:
+    from app.modules.catalog.scan_translation import system_translation_units
+
+    try:
+        actor_id = UUID(payload.get("actor_id") or "")
+    except (ValueError, TypeError, AttributeError) as error:
+        raise TranslationJobRejected("translation_actor_missing") from error
     scope, subject_id = payload["scope"], UUID(payload["subject_id"])
     source_locale, locale, digest = payload["source_locale"], payload["locale"], payload["digest"]
     source_units = payload["source_units"]
@@ -293,45 +366,70 @@ async def execute_translation(dsn: str, job_id: UUID, payload: dict, settings: A
     if not source_units:
         return {"translated": 0}
     async with await psycopg.AsyncConnection.connect(dsn, autocommit=True) as connection:
-        identifiers = (scope, subject_id, locale, digest, job_id)
-        if not await active_job(connection, *identifiers):
-            return {"obsolete": True}
-        current, _, stale = await matching_units(connection, scope, subject_id, source_locale, source_units, locale,
+        verify_job = partial(validate_translation_job, connection, scope, subject_id, locale, digest, job_id, actor_id)
+        await verify_job()
+        current, _, stale, _ = await matching_units(connection, scope, subject_id, source_locale, source_units, locale,
                                                  field_source_locales=field_sources)
-        missing = pending_fields(source_units, current.get(locale, {}), stale.get(locale, {}))
+        expected = payload.get("replace_revisions")
+        replacement = {}
+        missing = source_units if expected is not None else pending_fields(
+            source_units, current.get(locale, {}), stale.get(locale, {}),
+        )
         by_source = {}
         for key, text in missing.items():
             by_source.setdefault(field_sources.get(key, source_locale), []).append((key, text))
         translated = 0
         incomplete_error = None
+        protected = payload["protected_values"]
+        system_pattern = protected_pattern([])
+        page_pattern = protected_pattern(protected)
+        target_copy = system_translation_units(locale)
         for actual_source, items in by_source.items():
             request = TranslationRequests(settings, actual_source, locale)
+            system_request = TranslationRequests(settings, actual_source, locale)
+            source_copy = system_translation_units(actual_source)
             for index in range(0, len(items), PACK_FIELDS):
-                if not await active_job(connection, *identifiers):
-                    return {"obsolete": True}
                 units = dict(items[index:index + PACK_FIELDS])
-                try:
-                    values = translate_items(units, payload["protected_values"], request)
-                except AliyunMTError as error:
-                    if error.code != "provider_translation_failed":
-                        raise
-                    values = {}
-                    for key, original in units.items():
-                        try:
-                            values.update(translate_items({key: original}, payload["protected_values"], request))
-                        except AliyunMTError as field_error:
-                            incomplete_error = field_error
+                shared = {key: text for key, text in units.items()
+                          if source_copy.get(key) == text and mask(text, page_pattern) == mask(text, system_pattern)}
+                system_values, system_error = await translate_system_units(
+                    connection, actual_source, locale, shared, target_copy, system_request, verify_job,
+                )
+                private_units = {key: text for key, text in units.items() if key not in shared}
+                if private_units:
+                    await verify_job()
+                private_values, private_error = translate_with_field_fallback(private_units, protected, request)
+                incomplete_error = private_error or system_error or incomplete_error
+                values = system_values | private_values
+                if expected is not None:
+                    replacement.update(values)
+                    continue
                 async with connection.transaction():
-                    if not await active_job(connection, *identifiers, lock=True):
-                        return {"obsolete": True}
+                    await verify_job(lock=True)
                     await store_units(connection, scope, subject_id, source_locale, units, locale, values, "automatic",
                                       field_source_locales=field_sources)
                 translated += len(values)
         if incomplete_error:
             raise incomplete_error
+        if expected is not None:
+            if replacement.keys() != source_units.keys():
+                raise AliyunMTError("provider_translation_failed")
+            async with connection.transaction():
+                await verify_job(lock=True)
+                _, _, _, revisions = await matching_units(
+                    connection, scope, subject_id, source_locale, source_units, locale, field_source_locales=field_sources,
+                )
+                if expected != {key: revisions.get(locale, {}).get(key) for key in source_units}:
+                    raise TranslationJobRejected("translation_revision_changed")
+                await store_units(connection, scope, subject_id, source_locale, source_units, locale, replacement,
+                                  "automatic", field_source_locales=field_sources, replace=True)
+                translated = len(replacement)
     return {"locale": locale, "translated": translated}
 
 
 def run_translation(_connection, job_id: UUID, payload: dict, *, dsn: str, settings: AliyunMTSettings) -> dict:
     with asyncio.Runner(loop_factory=asyncio.SelectorEventLoop) as runner:
-        return runner.run(execute_translation(dsn, job_id, payload, settings))
+        try:
+            return runner.run(execute_translation(dsn, job_id, payload, settings))
+        except TranslationJobObsolete:
+            return {"obsolete": True}

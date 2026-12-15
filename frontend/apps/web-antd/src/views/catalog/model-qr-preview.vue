@@ -8,6 +8,7 @@ import { Download } from '@vben/icons';
 import { Alert, Button, Modal, Select, Skeleton, Tag } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from './catalog-state';
@@ -18,6 +19,7 @@ type PreviewQr = Partial<
   > &
   Pick<ModelQr, 'id' | 'token' | 'url'>;
 
+const { allows } = useStaffPermissions();
 const selected = shallowRef<{
   brandId: string;
   modelId: string;
@@ -109,25 +111,27 @@ defineExpose({ open });
           </time>
         </div>
         <div class="flex max-w-full items-center justify-center gap-2">
-          <Button
-            v-for="format in ['png', 'svg'] as const"
-            :key="format"
-            type="link"
-            size="small"
-            class="!inline-flex !h-8 min-w-0 items-center justify-center gap-1.5 !whitespace-normal !px-1"
-            :href="
-              modelQrApi.download(
-                selected.brandId,
-                selected.modelId,
-                selected.qr.id,
-                format,
-              )
-            "
-            :download="`qr-${selected.qr.token}.${format}`"
-          >
-            <template #icon><Download class="size-4 shrink-0" /></template>
-            {{ $t('model-qr.download', { format: format.toUpperCase() }) }}
-          </Button>
+          <template v-if="allows('qr.export.single')">
+            <Button
+              v-for="format in ['png', 'svg'] as const"
+              :key="format"
+              type="link"
+              size="small"
+              class="!inline-flex !h-8 min-w-0 items-center justify-center gap-1.5 !whitespace-normal !px-1"
+              :href="
+                modelQrApi.download(
+                  selected.brandId,
+                  selected.modelId,
+                  selected.qr.id,
+                  format,
+                )
+              "
+              :download="`qr-${selected.qr.token}.${format}`"
+            >
+              <template #icon><Download class="size-4 shrink-0" /></template>
+              {{ $t('model-qr.download', { format: format.toUpperCase() }) }}
+            </Button>
+          </template>
           <Button
             v-if="selected.qr.published_at"
             class="!inline-flex !h-8 min-w-0 items-center justify-center !whitespace-normal !px-1"

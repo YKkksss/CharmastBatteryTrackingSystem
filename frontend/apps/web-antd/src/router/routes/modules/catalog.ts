@@ -20,18 +20,6 @@ const routes: RouteRecordRaw[] = [
     },
   },
   {
-    name: 'CatalogProductTemplates',
-    path: '/manage/product-templates',
-    component: () => import('#/views/catalog/product-templates.vue'),
-    meta: {
-      authority: ['page.templates'],
-      fullPathKey: false,
-      icon: 'lucide:file-stack',
-      order: 20.5,
-      title: $t('content-editor.templateList'),
-    },
-  },
-  {
     name: 'CatalogBatchesHome',
     path: '/manage/batches',
     component: batchList,

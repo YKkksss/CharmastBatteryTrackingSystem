@@ -4,6 +4,7 @@ from uuid import uuid4
 import psycopg
 
 from app.modules.catalog.entry_content import basic_info_view, entry_draft, save_entry_basics
+from legacy_product_template import legacy_template, link_legacy_template
 from test_batch_attachments import attachment, upload_file
 from test_batch_links import brand_row
 from test_batch_publication import publication_batch
@@ -30,12 +31,8 @@ def test_copy_model_freezes_current_data_and_creates_independent_colors(database
             photo = await upload_file(client, database_dsn, tmp_path, brand["id"], "battery.png", "image/png", png_bytes("navy"))
             data = content_form()
             data["attachments"] = [{**attachment(photo, "Product photo"), "role": "product_image"}]
-            templates_path = f"{prefix}/product-templates"
-            template = await response_data(await client.post(
-                templates_path, json={**data, "name": "Shared product data"}, headers={"Idempotency-Key": uuid4().hex},
-            ), 201)
-            await response_data(await client.put(f"{model_path}/product-template", json={"template_id": template["id"]},
-                                                 headers={"If-Match": '"1"'}))
+            template = await legacy_template(database_dsn, brand["id"], actor_id, data)
+            await link_legacy_template(database_dsn, brand["id"], model["id"], template["id"])
 
             copy_headers = {"Idempotency-Key": uuid4().hex}
             first, second = await asyncio.gather(

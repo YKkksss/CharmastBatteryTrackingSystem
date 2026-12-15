@@ -20,7 +20,7 @@ import { modelQrApi } from '#/api/core/model-qr';
 import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
-import { scanPreviewLanguageOptions } from './content-languages';
+import { modelQrComparisonLanguageOptions, scanPreviewLanguageOptions } from './content-languages';
 import ModelQrChangeList from './model-qr-change-list.vue';
 import ScanTranslationReviewStatus from './scan-translation-review-status.vue';
 
@@ -39,9 +39,9 @@ const preview = shallowRef<{ html: string; locales?: string[]; version: number }
 const previewTarget = shallowRef<ModelQrRelease>();
 const previewLocale = ref<string>();
 const previewLanguageOptions = computed(() =>
-  scanPreviewLanguageOptions(
-    (mode.value === 'comparison' ? comparison.value?.locales : preview.value?.locales) ?? [],
-  ),
+  mode.value === 'comparison'
+    ? modelQrComparisonLanguageOptions(comparison.value?.language_changes ?? [])
+    : scanPreviewLanguageOptions(preview.value?.locales ?? []),
 );
 const history = shallowRef<ModelQrRelease[]>([]);
 const active = ref<null | string>(null);
@@ -203,7 +203,13 @@ async function rollback() {
     @cancel="close"
   >
     <div class="dialog-form-section grid gap-3">
-      <Alert v-if="error" :message="error" type="error" show-icon />
+      <Alert v-if="error" :message="error" type="error" show-icon>
+        <template v-if="mode === 'comparison'" #action>
+          <Button size="small" @click="load('comparison', 1, previewLocale)">
+            {{ $t('catalog.reload') }}
+          </Button>
+        </template>
+      </Alert>
       <div v-if="mode === 'preview'" class="flex items-center gap-3">
         <Button size="small" @click="load('history', page)">
 {{
@@ -213,14 +219,14 @@ async function rollback() {
         <span v-if="preview">V{{ preview.version }}</span>
       </div>
       <Select
-        v-if="mode !== 'history' && previewLanguageOptions.length > 1"
-        :value="previewLocale"
+        v-if="mode === 'comparison' ? previewLanguageOptions.length : mode === 'preview' && previewLanguageOptions.length > 1"
+        :value="previewLocale ?? (mode === 'comparison' ? comparison?.locale : undefined)"
         :aria-label="$t('scan-translations.previewLanguage')"
         :disabled="loading"
         :options="previewLanguageOptions"
         :placeholder="$t('scan-translations.previewLanguage')"
-        class="w-48"
-        allow-clear
+        class="w-64 max-w-full"
+        :allow-clear="mode === 'preview'"
         @update:value="selectPreviewLocale(typeof $event === 'string' ? $event : undefined)"
       />
       <Skeleton v-if="loading" active />
@@ -254,7 +260,9 @@ async function rollback() {
             sandbox="allow-same-origin"
             class="h-[65vh] w-full rounded border border-border"
           ></iframe>
-          <p v-else>{{ $t('scan-template.noRelease') }}</p>
+          <p v-else>
+            {{ $t(comparison.current_version === null ? 'scan-template.noRelease' : 'model-qr.languageUnavailable') }}
+          </p>
         </section>
         <section class="min-w-0">
           <h3>
@@ -263,11 +271,13 @@ async function rollback() {
             }}
           </h3>
           <iframe
+            v-if="comparison.proposed_html"
             :srcdoc="comparison.proposed_html"
             :title="$t('scan-template.reviewRelease')"
             sandbox="allow-same-origin"
             class="h-[65vh] w-full rounded border border-border"
           ></iframe>
+          <p v-else>{{ $t('model-qr.languageUnavailable') }}</p>
         </section>
       </div>
       <template v-else-if="mode === 'history' && (!error || history.length)">

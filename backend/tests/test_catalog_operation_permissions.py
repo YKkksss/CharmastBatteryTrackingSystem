@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 import psycopg
 
+from login_helpers import password_login
 from app.config import read_settings
 from app.main import create_app
 from app.modules.auth.bootstrap import bootstrap_administrator
@@ -30,7 +31,7 @@ async def csrf_headers(client):
 
 
 async def login(client, name, password):
-    result = await client.post("/api/v1/auth/login", headers=await csrf_headers(client), json={
+    result = await password_login(client, headers=await csrf_headers(client), json={
         "username": name, "password": password,
     })
     assert result.status_code == 200, result.text
@@ -107,7 +108,7 @@ def test_import_checks_each_model_color_and_batch_write_before_mutation(database
 
 def test_qr_editor_is_limited_to_issued_routes_and_worker_rechecks_grant(database_dsn, tmp_path, monkeypatch):
     settings = replace(config(tmp_path), publication_review_required=False, emergency_publication_languages={"charmast": ("en",)})
-    monkeypatch.setattr(qr_tasks, "verify_online", lambda *args, **kwargs: None)
+    monkeypatch.setattr(qr_tasks, "verify_online", lambda *args, **kwargs: {"sample_http_status": 200})
 
     def work():
         handler = partial(

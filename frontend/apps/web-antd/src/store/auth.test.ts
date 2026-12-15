@@ -178,7 +178,9 @@ describe('员工登录会话恢复', () => {
     getSession.mockRejectedValueOnce({ response: { status: 502 } });
 
     await auth.authLogin({
-      password: 'test-password',
+      encrypted_password: 'test-ciphertext',
+      question: 'test-question',
+      answer: 9,
       username: 'test-editor',
     });
 

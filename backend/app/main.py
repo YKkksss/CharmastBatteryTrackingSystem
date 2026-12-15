@@ -22,7 +22,10 @@ from app.errors import (
 )
 from app.modules.audit_routes import router as audit_router
 from app.modules.auth.member_routes import router as member_router
-from app.modules.auth.routes import router as auth_router, staff_api_error_handler
+from app.modules.auth.profile_routes import router as profile_router
+from app.modules.auth.platform_routes import router as platform_router
+from app.modules.auth.registration import router as registration_router
+from app.modules.auth.routes import password_router, router as auth_router, staff_api_error_handler
 from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.batch_publication_routes import router as batch_publication_router
 from app.modules.catalog.batch_review_routes import router as batch_review_router
@@ -38,8 +41,11 @@ from app.modules.catalog.model_import_routes import router as model_import_route
 from app.modules.catalog.quick_model_import_routes import router as quick_model_import_router
 from app.modules.catalog.publication_history_routes import router as publication_history_router
 from app.modules.catalog.logos import router as logo_router
+from app.modules.catalog.management_requests_routes import router as management_requests_router
 from app.modules.catalog.routes import router as catalog_router
 from app.modules.catalog.scan_template_routes import review_router as scan_template_review_router
+from app.modules.catalog.visit_settings_routes import router as visit_settings_router
+from app.modules.catalog.visit_report_routes import router as visit_report_router
 from app.modules.files.routes import router as files_router
 
 
@@ -59,6 +65,7 @@ SECURITY_HEADERS = {
     "x-download-options": "noopen",
     "x-frame-options": "SAMEORIGIN",
     "x-permitted-cross-domain-policies": "none",
+    "x-robots-tag": "noindex",
     "x-xss-protection": "0",
 }
 
@@ -139,9 +146,18 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         )
     app.add_middleware(RequestMetadata)
     app.include_router(auth_router)
+    if config.email_login:
+        from app.modules.auth.email_login import router as email_router
+
+        app.include_router(email_router)
+    app.include_router(password_router)
     app.include_router(member_router)
+    app.include_router(profile_router)
+    app.include_router(platform_router)
+    app.include_router(registration_router)
     app.include_router(audit_router)
     app.include_router(catalog_router)
+    app.include_router(management_requests_router)
     app.include_router(scan_template_review_router)
     app.include_router(entry_router)
     app.include_router(model_import_router)
@@ -157,8 +173,10 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(bulk_router)
     app.include_router(bulk_exchange_router)
     app.include_router(qr_router)
+    app.include_router(visit_report_router)
     app.include_router(logo_router)
     app.include_router(files_router)
+    app.include_router(visit_settings_router)
 
     @app.api_route("/health/live", methods=["GET", "HEAD"])
     async def live() -> JSONResponse:

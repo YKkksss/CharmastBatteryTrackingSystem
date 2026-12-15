@@ -8,6 +8,14 @@
     "ui": "页面公共文案"
   },
   "checkUpdatedSource": "原文已有修改。请按当前原文检查译文。",
+  "conflict": {
+    "empty": "暂无译文",
+    "keepMine": "保留我的改动",
+    "latest": "最新保存的译文",
+    "message": "有字段的译文已被更新。请逐项确认后再保存。",
+    "mine": "我的未保存译文",
+    "useLatest": "采用最新版"
+  },
   "filter": "全部翻译状态",
   "failedCount": "{failed} 种翻译失败",
   "generate": "生成或更新译文",
@@ -30,7 +38,10 @@
   "proofread": "校对",
   "readyCount": "已就绪 {ready} / {total} 种语言",
   "reason": "处理结果",
-  "retry": "重试",
+  "translate": "翻译",
+  "retranslate": "重新翻译",
+  "confirmReplace": "重新翻译{language}？",
+  "overwrite": "成功后将覆盖该语言的全部译文，包括人工校对内容。其他语言不受影响。",
   "reviewProgress": "送审版本翻译进度",
   "save": "保存人工译文",
   "saved": "人工译文已保存",
@@ -50,5 +61,14 @@
   },
   "tab": "翻译",
   "target": "目标语言",
-  "translation": "译文"
+  "taskError": {
+    "provider": "翻译服务未完成，请稍后重试",
+    "language": "翻译服务不支持该语言",
+    "changed": "译文已更新，请刷新后重试",
+    "actorMissing": "任务缺少发起人记录。请由有权限的成员重新发起。",
+    "permissionRevoked": "任务发起人已停用或失去翻译权限。",
+    "targetUnavailable": "要翻译的草稿已不可编辑。"
+  },
+  "translation": "译文",
+  "viewProgress": "查看翻译进度"
 }

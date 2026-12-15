@@ -14,6 +14,7 @@ import { $t, setupI18n } from '#/locales';
 import { initComponentAdapter } from './adapter/component';
 import { initSetupVbenForm } from './adapter/form';
 import App from './app.vue';
+import { loadPlatform, platform } from './api/core/platform';
 import { router } from './router';
 import './styles/dialog-forms.css';
 import './styles/staff-tables.css';
@@ -69,15 +70,25 @@ async function bootstrap(namespace: string) {
 
   // 动态更新标题
   const documentTitle = useTitle();
+  void loadPlatform();
   watchEffect(() => {
+    const { title, name, favicon } = platform.value.appearance;
+    const icon =
+      document.querySelector<HTMLLinkElement>('link[rel="icon"]') ||
+      document.createElement('link');
+    icon.rel = 'icon';
+    if (favicon) {
+      icon.href = favicon;
+      if (!icon.isConnected) document.head.append(icon);
+    } else if (icon.href.startsWith('data:')) icon.remove();
     const route = router.currentRoute.value;
     const routeTitle =
       preferences.app.dynamicTitle && route.name !== 'Login'
         ? route.meta.title
         : undefined;
     documentTitle.value = routeTitle
-      ? `${$t(routeTitle)} - ${preferences.app.name}`
-      : preferences.app.name;
+      ? `${$t(routeTitle)} - ${title || name}`
+      : title || name;
   });
 
   app.mount('#app');

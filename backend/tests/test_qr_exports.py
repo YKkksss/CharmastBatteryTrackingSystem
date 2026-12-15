@@ -43,8 +43,9 @@ def assert_qr_artwork(images, url, version):
         assert {color for _, color in pixels.getcolors()} == {(0, 0, 0, 255), (255, 255, 255, 255)}
         assert ImageChops.invert(pixels.convert("L")).getbbox() == (40, 40, size - 40, size - 40)
         for image in (png, svg):
-            decoded = zxingcpp.read_barcode(image.convert("L"), formats=zxingcpp.BarcodeFormat.QRCode)
-            assert decoded is not None
+            matches = zxingcpp.read_barcodes(image.convert("L"), formats=zxingcpp.BarcodeFormat.QRCode)
+            assert len(matches) == 1
+            decoded = matches[0]
             assert decoded.bytes == url.encode("utf-8")
             assert decoded.ec_level == "H" and int(decoded.extra["Version"]) == version
 
@@ -117,6 +118,19 @@ def test_qr_image_validation_reads_both_formats():
         verify_qr("png", wrong_level.getvalue(), url)
 
 
+def test_batch_sampling_covers_same_model_different_colors_and_same_color_different_batches():
+    rows = [
+        {"batch_id": i, "brand_id": brand, "model_id": model, "variant_id": variant}
+        for i, (brand, model, variant) in enumerate([
+            (1, 1, 1), (1, 2, 6), (1, 1, 2), (1, 1, 2), (1, 1, 2), (1, 1, 3),
+            (2, 3, 4), (2, 3, 4), (2, 3, 4), (2, 3, 5), (2, 3, 5), (2, 3, 5),
+        ])
+    ]
+    assert qr_tasks.sample_batch_ids(rows) == {0, 2, 3, 6, 7, 9}
+    assert qr_tasks.sample_batch_ids(rows[:10]) == set(range(10))
+    assert qr_tasks.sample_batch_ids([{**rows[0], "batch_id": i} for i in range(11)]) == {0, 1}
+
+
 @pytest.mark.parametrize("test_only", [False, True])
 def test_batch_qr_export_pins_verified_publication_and_controls_download(database_dsn, tmp_path, monkeypatch, test_only):
     samples = []
@@ -128,6 +142,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
         assert row["host"] == "service.charmast.com"
         assert pin["url"].endswith("?source=qr")
         samples.append(pin["batch_id"])
+        return {"sample_http_status": 200, "page_sha256": "a" * 64}
 
     monkeypatch.setattr(qr_tasks, "verify_online", verify_online)
 

@@ -1,3 +1,4 @@
+import asyncio
 from uuid import uuid4
 
 import psycopg
@@ -9,6 +10,9 @@ from app.modules.auth.repository import StaffSession
 from app.modules.catalog.bulk_exchange_codec import read_exchange, write_exchange
 from app.modules.catalog.bulk_exchange_data import apply_exchange, validate_exchange
 from app.modules.catalog.bulk_exchange_export import export_exchange
+from app.modules.catalog.entry_content import append_entry_revision
+from app.modules.catalog.entry_repository import MODEL, insert_entry, update_catalog_entry
+from app.modules.catalog.entry_schemas import ModelCreate, ModelPatch
 from test_batch_links import brand_row
 from test_brand_configuration import brand_client
 from test_file_library import config, png_bytes, ready_upload, register
@@ -168,4 +172,96 @@ def test_basic_csv_update_preserves_omitted_values_and_clears_explicit_blanks(da
             await import_csv("products", "brand,model_key,brand_model,factory_model\ncharmast,basic-csv,改名型号,\n")
             await import_csv("batches", f"brand,model_key,id,owner_id,batch_code\ncharmast,basic-csv,{batch_id},,\n")
             assert await read_values() == ("", None, None, "2026-04", "production")
+    run(check())
+
+
+def test_bulk_created_model_inherits_same_revision_and_files_as_normal_create(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, user_id), await psycopg.AsyncConnection.connect(
+            database_dsn, autocommit=True,
+        ) as connection:
+            actor = await staff(connection, user_id)
+            brand = await brand_row(client, "charmast")
+            brand_id = brand["id"]
+            async with connection.transaction():
+                lookup = await connection.execute("""
+                    SELECT id, draft_revision_id FROM public.content_subjects
+                    WHERE brand_id = %s AND subject_kind = 'brand_template'
+                """, (brand_id,))
+                subject_id, previous_id = await lookup.fetchone()
+                effective_id = await append_entry_revision(
+                    connection, brand_id, subject_id, user_id, {"summary": {"example": "品牌资料"}}, "zh-CN",
+                    version=2, previous_id=previous_id, template_id=None, model_source_id=None, variant_source_id=None,
+                    schema_version=2, adopt=True,
+                )
+                await connection.execute("""
+                    INSERT INTO public.revision_file_refs
+                        (brand_id, revision_id, slot_key, role, display_name, visible, sort_order, external_url)
+                    VALUES (%s, %s, 'manual', 'manual', '示例说明书', false, 3, 'https://example.test/manual.pdf')
+                """, (brand_id, effective_id))
+                normal_id = await insert_entry(
+                    connection, MODEL, brand_id, None, ModelCreate(brand_model="普通创建"), user_id,
+                )
+            bulk = await confirm(connection, actor, {"models": [{
+                "source_row": 2, "brand": "charmast", "model_key": "set-inheritance", "brand_model": "批量创建",
+            }]}, "create_drafts")
+            result = await connection.execute("""
+                SELECT to_jsonb(r) - ARRAY['id', 'subject_id', 'created_at'] AS revision,
+                       to_jsonb(f) - ARRAY['id', 'revision_id'] AS file_ref,
+                       s.draft_version, s.effective_revision_id
+                FROM public.content_subjects s
+                JOIN public.content_revisions r ON r.brand_id = s.brand_id AND r.id = s.draft_revision_id
+                JOIN public.revision_file_refs f ON f.brand_id = r.brand_id AND f.revision_id = r.id
+                WHERE s.model_id = ANY(%s::uuid[])
+            """, ([str(normal_id), bulk[0]["resource_id"]],))
+            saved = await result.fetchall()
+            assert len(saved) == 2 and saved[0] == saved[1]
+            assert saved[0][0]["template_revision_id"] == str(effective_id)
+            assert saved[0][1]["external_url"] == "https://example.test/manual.pdf"
+    run(check())
+
+
+def test_import_runs_allow_edits_and_other_imports_for_unrelated_models(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, user_id), await psycopg.AsyncConnection.connect(
+            database_dsn, autocommit=True,
+        ) as first, await psycopg.AsyncConnection.connect(database_dsn, autocommit=True) as second:
+            actor = await staff(first, user_id)
+            brand = await brand_row(client, "charmast")
+            brand_id = brand["id"]
+            rows = [
+                {"source_row": index, "brand": "charmast", "model_key": f"model-{index}", "brand_model": f"型号 {index}"}
+                for index in range(2, 5)
+            ]
+            existing = await confirm(first, actor, {"models": rows}, "create_drafts")
+            unrelated_id = existing[1]["resource_id"]
+            first_tables = {"models": [{**rows[0], "brand_model": "第一项更新"}]}
+            second_tables = {"models": [{**rows[2], "brand_model": "第二项更新"}]}
+            plan = await validate_exchange(first, actor, first_tables, mode="update_drafts")
+            first_written = asyncio.Event()
+            release_first = asyncio.Event()
+
+            async def pause(_processed, _total):
+                first_written.set()
+                await release_first.wait()
+
+            async def write_first():
+                async with first.transaction():
+                    return await apply_exchange(first, actor, first_tables, mode="update_drafts",
+                                                validation_digest=plan.validation_digest, request_id=str(uuid4()),
+                                                run_id=uuid4(), progress=pause)
+
+            task = asyncio.create_task(write_first())
+            try:
+                await asyncio.wait_for(first_written.wait(), 5)
+                async with second.transaction():
+                    await second.execute("SET LOCAL lock_timeout = '500ms'")
+                    await update_catalog_entry(second, MODEL, brand_id, unrelated_id, ModelPatch(brand_model="普通编辑"),
+                                               1, actor, str(uuid4()))
+                    await confirm(second, actor, second_tables, "update_drafts")
+            finally:
+                release_first.set()
+                await task
+            result = await first.execute("SELECT brand_model FROM public.product_models ORDER BY model_key")
+            assert await result.fetchall() == [("第一项更新",), ("普通编辑",), ("第二项更新",)]
     run(check())

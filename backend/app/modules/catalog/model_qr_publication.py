@@ -23,7 +23,7 @@ def read_model_qr(connection, qr_id: UUID, *, locked: bool = False) -> dict:
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(f"""
             SELECT q.id, q.brand_id, q.host, q.path, q.token, q.url, q.job_id, q.deleted_at,
-                   q.published_release_id,
+                   q.published_release_id, q.published_version,
                    (m.status = 'active' AND m.deleted_at IS NULL AND w.status = 'active' AND w.deleted_at IS NULL
                     AND d.state = 'verified' AND d.tls_expires_at > CURRENT_TIMESTAMP) AS route_allowed
             FROM public.model_qr_codes q
@@ -94,9 +94,19 @@ def model_qr_audit(connection, job_id: UUID, qr_id: UUID, action: str, outcome: 
     connection.execute("""
         INSERT INTO public.audit_events
             (actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome, changes, correlation_id)
-        SELECT 'worker', '发布任务进程', brand_id, 'model_qr_codes', id::text, %s, %s, %s, %s
-        FROM public.model_qr_codes WHERE id = %s
-    """, (action, outcome, Jsonb(changes), job_id, qr_id))
+        SELECT 'worker', '发布任务进程', q.brand_id, 'model_qr_codes', q.id::text, %s, %s,
+            jsonb_strip_nulls(jsonb_build_object(
+                'job_id', j.id,
+                'review_id', COALESCE(j.payload->>'review_id', j.payload->>'withdrawal_review_id'),
+                'submitted_by', j.payload->>'submitted_by',
+                'requested_by', j.payload->>'confirmed_by',
+                'source_release_id', j.payload #>> '{rollback,source_release_id}',
+                'page_version', j.payload->'version'
+            )) || %s, %s
+        FROM public.model_qr_codes q LEFT JOIN public.background_jobs j ON j.id = %s
+            AND j.payload->>'qr_id' = q.id::text
+        WHERE q.id = %s
+    """, (action, outcome, Jsonb(changes), job_id, job_id, qr_id))
 
 
 def restore_model_qr_release(connection, root: Path, route: ModelQrReleaseRoute, row: dict, job_id: UUID,
@@ -173,7 +183,14 @@ def publish_model_qr(
             WHERE id = %s
         """, (payload["version"], job_id, qr_id))
         action = "model_qr_rollback" if rollback else "model_qr_publish"
-        changes = {**verification, "source_release_id": rollback["source_release_id"]} if rollback else verification
+        changes = {
+            **verification, "release_id": str(job_id),
+            "before": {
+                "published_release_id": str(row["published_release_id"]) if row["published_release_id"] else None,
+                "published_version": row["published_version"],
+            },
+            "after": {"published_release_id": str(job_id), "published_version": payload["version"]},
+        }
         model_qr_audit(connection, job_id, qr_id, action, "success", changes)
         return {"status": "verified", "verification": verification, "manifest_hash": manifest_hash}
     except Exception as error:
@@ -214,7 +231,13 @@ def withdraw_model_qr(connection, job_id: UUID, payload: dict, *, publication_ro
             SET deleted_at = COALESCE(deleted_at, CURRENT_TIMESTAMP),
                 published_at = NULL, published_version = NULL, published_release_id = NULL WHERE id = %s
         """, (qr_id,))
-        model_qr_audit(connection, job_id, qr_id, "model_qr_withdraw", "success", {"review_id": review_id} if review_id else {})
+        model_qr_audit(connection, job_id, qr_id, "model_qr_withdraw", "success", {
+            "before": {
+                "published_release_id": str(row["published_release_id"]) if row["published_release_id"] else None,
+                "published_version": row["published_version"],
+            },
+            "after": {"published_release_id": None, "published_version": None},
+        })
     except Exception:
         if previous is not None:
             point_to_release(publication_root, route, previous)

@@ -1,9 +1,16 @@
 <script lang="ts" setup>
 import { BatteryCharging } from '@vben/icons';
+defineProps<{ src?: string }>();
 </script>
 
 <template>
-  <span class="platform-mark" aria-hidden="true">
+  <img
+    v-if="src"
+    :src="src"
+    alt=""
+    class="size-[34px] shrink-0 rounded-md object-contain"
+  />
+  <span v-else class="platform-mark" aria-hidden="true">
     <BatteryCharging :size="19" />
   </span>
 </template>

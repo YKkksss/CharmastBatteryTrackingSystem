@@ -15,7 +15,7 @@ export default [
       authority,
       fullPathKey: false,
       icon: 'lucide:clipboard-check',
-      order: 21.5,
+      order: 23,
       title: $t('reviews.title'),
     },
   },

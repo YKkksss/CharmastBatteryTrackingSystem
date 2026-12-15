@@ -1,10 +1,6 @@
 import type { BatchBasicInfo } from './catalog';
 import type { BatchAttachment } from './files';
-import type {
-  ContentSection,
-  ProductContent,
-  ProductTemplate,
-} from './product-content';
+import type { ContentSection, ProductContent } from './product-content';
 
 import { requestClient } from '#/api/request';
 
@@ -50,10 +46,11 @@ export interface ModelImportPreviewRow extends ModelImportInput {
   warnings: string[];
 }
 
-export type ModelImportTemplate = Pick<
-  ProductTemplate,
-  'id' | 'name' | 'version'
->;
+export interface ModelImportTemplate {
+  id: string;
+  name: string;
+  version: number;
+}
 
 export interface ModelImportPreview {
   brand_id?: null | string;

@@ -4,6 +4,17 @@ import { $t } from '#/locales';
 
 export default [
   {
+    name: 'PlatformSettings',
+    path: '/manage/settings',
+    component: () => import('#/views/settings/index.vue'),
+    meta: {
+      authority: ['admin'],
+      icon: 'lucide:settings',
+      order: 61.5,
+      title: '系统设置',
+    },
+  },
+  {
     name: 'TeamMembers',
     path: '/manage/team/members',
     component: () => import('#/views/members/index.vue'),
