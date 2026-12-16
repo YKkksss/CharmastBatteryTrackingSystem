@@ -10,8 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.errors import ApiError
 from app.modules.auth.email_login import ConfirmLogin, code_digest
 from app.modules.auth.login_questions import Answer, consume_question, decrypt_password, password_key_pair
-from app.modules.auth.member_routes import Admin
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.invitations import check_access, router as invitation_router
 from app.modules.auth.platform_policy import load_policy
 from app.modules.auth.repository import AUDIT_SQL, StaffAccount, reserve_credential_attempt
 from app.modules.auth.routes import UsernameBody, auth_connection, complete_login, login_context, password_slots
@@ -22,6 +21,7 @@ from app.modules.auth.ses import mail_settings
 
 
 router = APIRouter(prefix="/api/v1", tags=["员工注册"])
+router.include_router(invitation_router)
 
 
 class Recipient(BaseModel):
@@ -46,42 +46,6 @@ def validate_registration_password(password: str, minimum: int) -> None:
         and any("0" <= char <= "9" for char in password)
     ):
         raise ApiError(400, "PASSWORD_POLICY", f"密码须为 {minimum} 至 30 个字符，同时包含大写英文字母、小写英文字母和数字。")
-
-
-@router.post("/team/invitations")
-async def invite(request: Request, body: Recipient, session: Admin):
-    token = token_urlsafe(32)
-    async with auth_connection(request) as conn, conn.transaction():
-        await lock_permissions(conn, session)
-        policy = await load_policy(conn, lock=True)
-        if not policy.invitations:
-            raise ApiError(403, "INVITES_DISABLED", "邀请注册已关闭。")
-        if await (await conn.execute("SELECT 1 FROM app_users WHERE lower(btrim(email))=%s", (body.email,))).fetchone():
-            raise ApiError(409, "EMAIL_EXISTS", "此邮箱已关联成员。")
-        result = await conn.execute("""
-            INSERT INTO staff_invitations (email, token_digest, issued_by, expires_at)
-            VALUES (%s,%s,%s,now()+make_interval(hours => %s))
-            ON CONFLICT (email) DO UPDATE SET token_digest=excluded.token_digest,
-                expires_at=excluded.expires_at, issued_by=excluded.issued_by
-            RETURNING expires_at
-        """, (body.email, cookie_digest(token), session.user_id, policy.invite_hours))
-        expires = (await result.fetchone())[0]
-        await conn.execute(AUDIT_SQL, (session.user_id, "employee", session.display_name,
-            "staff_invitation", body.email, "member_invite", "success", UUID(request.state.request_id)))
-    return success(request, {"token": token, "expires_at": expires})
-
-
-async def check_access(conn, rules, email, invitation):
-    if invitation:
-        result = await conn.execute("""
-            SELECT 1 FROM staff_invitations i JOIN app_users u ON u.id=i.issued_by
-            WHERE i.email=%s AND i.token_digest=%s AND i.expires_at>clock_timestamp()
-              AND u.role='admin' AND u.status='active' FOR UPDATE OF i
-        """, (email, invitation))
-        if not rules.invitations or not await result.fetchone():
-            raise ApiError(403, "INVITE_INVALID", "邀请已失效或邮箱与邀请不符。")
-    elif not rules.open or (rules.domains and email.split("@")[1] not in rules.domains):
-        raise ApiError(403, "REGISTRATION_CLOSED", "当前未向此邮箱开放注册，请联系管理员。")
 
 
 @router.post("/auth/register/request")
@@ -139,20 +103,31 @@ async def register(request: Request, body: Register):
         """, (body.email, cookie_digest(browser), cookie_digest(body.challenge)))
         row = await result.fetchone()
         if row and compare_digest(row[1], code_digest(body.challenge, body.code)):
-            await check_access(conn, rules, body.email, row[0])
+            role = await check_access(conn, rules, body.email, row[0])
             password = decrypt_password(row[2], body.challenge, body.encrypted_password)
             validate_registration_password(password, rules.password_length)
             async with password_slots(request):
                 hashed = await to_thread(hash_password, password)
             created = await conn.execute("""
                 INSERT INTO app_users (username, display_name, email, role, status, password_hash)
-                VALUES (%s,%s,%s,'editor','active',%s) ON CONFLICT DO NOTHING
+                VALUES (%s,%s,%s,%s,'active',%s) ON CONFLICT DO NOTHING
                 RETURNING id, username, display_name, role, status, password_hash, auth_version
-            """, (body.username, body.username, body.email, hashed))
+            """, (body.username, body.username, body.email, role, hashed))
             member = await created.fetchone()
             if not member:
                 raise ApiError(409, "ACCOUNT_EXISTS", "邮箱或用户名已被使用。")
-            await conn.execute("DELETE FROM staff_invitations WHERE email=%s", (body.email,))
+            if row[0]:
+                used = await conn.execute("""
+                    UPDATE staff_invitations SET used_at=clock_timestamp(), used_by=%s
+                    WHERE token_digest=%s AND used_at IS NULL AND revoked_at IS NULL
+                    AND expires_at>clock_timestamp()
+                """, (member[0], row[0]))
+                if not used.rowcount:
+                    raise ApiError(403, "INVITE_INVALID", "邀请已失效。")
+            await conn.execute("""
+                UPDATE staff_invitations SET revoked_at=clock_timestamp()
+                WHERE email=%s AND used_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+            """, (body.email,))
             await conn.execute("DELETE FROM registration_challenges WHERE email=%s", (body.email,))
             await conn.execute(AUDIT_SQL, (member[0], "employee", body.username, "app_user", str(member[0]),
                 "member_register", "success", UUID(request.state.request_id)))

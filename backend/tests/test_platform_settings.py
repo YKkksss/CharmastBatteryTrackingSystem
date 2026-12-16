@@ -1,3 +1,5 @@
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 from types import SimpleNamespace
 
@@ -5,9 +7,10 @@ import httpx
 import psycopg
 
 from login_helpers import password_login, seal_password, solve_question
-from app.modules.auth import registration, platform_routes
+from app.config import read_settings
+from app.modules.auth import invitations, registration, platform_routes, ses
 from test_brand_configuration import brand_client
-from test_staff_authentication import ORIGIN, database_dsn, run
+from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
 
 
 SETTINGS = "/api/v1/system/settings"
@@ -15,8 +18,10 @@ REGISTER = "/api/v1/auth/register"
 INVITE = "/api/v1/team/invitations"
 
 
-def test_settings_limits_and_registration(database_dsn, monkeypatch):
+def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
     sent = []
+    delivered = []
+    monkeypatch.setattr(invitations, "send_invitation", lambda *args: delivered.append(args))
 
     def capture(settings, recipient, action, code):
         sent.append((recipient, settings.mail_system_name, code))
@@ -25,7 +30,8 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch):
     password = "Aa9-" + uuid4().hex[:24]
 
     async def check():
-        async with brand_client(database_dsn) as (owner, _):
+        cfg = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), file_root=tmp_path)
+        async with brand_client(database_dsn, settings=cfg) as (owner, _):
             response = await owner.post("/api/v1/team/users", json={
                 "username": "second-admin", "password": password, "role": "admin",
             })
@@ -57,6 +63,7 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch):
 
                 assert (await send({"email": email})).status_code == 403
                 settings = (await admin.get(SETTINGS)).json()["data"]
+                assert settings["policy"]["registration_role"] == "editor"
                 body = {key: settings[key] for key in ("version", "appearance", "policy")}
                 body["appearance"]["name"] = "测试平台"
                 body["policy"].update({"registration": True, "domains": ["example.com"], "concurrent": False,
@@ -95,6 +102,8 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch):
                 assert (await guest.get(SETTINGS)).status_code == 403
                 assert (await guest.put(SETTINGS, json=body)).status_code == 403
                 assert (await guest.post(INVITE, json={"email": email})).status_code == 403
+                assert (await guest.get(INVITE)).status_code == 403
+                assert (await guest.post(f"{INVITE}/{uuid4()}/revoke")).status_code == 403
                 assert await login(owner, "new-staff") == 200
                 assert (await guest.get("/api/v1/auth/session")).status_code == 401
                 await csrf(guest)
@@ -108,7 +117,10 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch):
                 assert denied.status_code == 400 and denied.json()["code"] == "INVALID_CODE"
                 assert (await guest.get("/api/v1/auth/session")).status_code == 401
                 recipient = "invite@example.org"
-                token = (await admin.post(INVITE, json={"email": recipient})).json()["data"]["token"]
+                issued = (await admin.post(INVITE, json={"email": recipient, "role": "admin"})).json()["data"]
+                token = issued["token"]
+                assert issued["delivery"] == "sent" and issued["url"] == ORIGIN + "/#/auth/login#invite=" + token
+                assert delivered[0][1:3] == (recipient, issued["url"])
                 invitation = {"email": recipient, "invitation": token}
                 assert (await send({**invitation, "email": email})).status_code == 403
                 info = (await send(invitation)).json()["data"]
@@ -116,6 +128,11 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch):
                 enrolled = await guest.post(REGISTER, json={"username": "invited-editor", "email": recipient,
                     "encrypted_password": seal_password(password,challenge,info["public_key"]), "code": sent[-1][2], "challenge": challenge})
                 assert enrolled.json()["data"]["user"]["status"] == "active"
+                assert enrolled.json()["data"]["user"]["role"] == "admin"
+                record = (await admin.get(INVITE)).json()["data"]["items"][0]
+                assert record["status"] == "used" and record["registered_user"] == "invited-editor"
+                assert record["url"] is None and record["delivery"] == "sent"
+                assert (await admin.post(f"{INVITE}/{record['id']}/revoke")).status_code == 409
                 assert (await guest.get("/api/v1/auth/session")).json()["data"]["user"]["username"] == "invited-editor"
                 await csrf(guest)
                 assert (await send(invitation)).status_code == 403
@@ -125,6 +142,73 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch):
                         SELECT count(*) FROM user_sessions s JOIN app_users u ON s.user_id=u.id
                         WHERE username='new-staff' AND s.expires_at-s.created_at=interval '2 days'
                     """).fetchone()[0] == 2
+                body["version"] += 1
+                body["policy"].update(registration=True, registration_role="admin", invitations=False)
+                assert (await admin.post(INVITE, json={})).status_code == 200
+                assert (await admin.put(SETTINGS, json=body)).status_code == 200
+                assert (await admin.post(INVITE, json={})).status_code == 403
+                records = (await admin.get(INVITE)).json()["data"]["items"]
+                assert [i["status"] for i in records] == ["revoked", "used"]
+    run(check())
+
+
+def test_open_registration_and_single_use_links(database_dsn, monkeypatch, tmp_path):
+    codes = []
+    monkeypatch.setattr(registration, "send_code", lambda *args: codes.append(args[-1]))
+    def fail(*args):
+        raise ses.EmailDeliveryError("failed")
+    monkeypatch.setattr(invitations, "send_invitation", fail)
+
+    async def check():
+        cfg = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), file_root=tmp_path)
+        async with brand_client(database_dsn, settings=cfg) as (admin, _):
+            with psycopg.connect(database_dsn) as conn:
+                conn.execute("""UPDATE platform_settings SET policy='{"registration":true,"registration_role":"admin","invite_hours":168}'""")
+
+            async def signup(name, invite=None, revoke=False):
+                async with httpx.AsyncClient(transport=admin._transport, base_url=ORIGIN) as guest:
+                    guest.headers["Origin"] = ORIGIN
+                    guest.headers["X-CSRF-Token"] = (await guest.get("/api/v1/auth/csrf")).json()["data"]["csrf_token"]
+                    answer, _ = await solve_question(guest, "register")
+                    email = name + "@example.com"
+                    response = await guest.post(REGISTER + "/request", json={
+                        **answer, "email": email, "invitation": invite["token"] if invite else None})
+                    if response.status_code != 200:
+                        return response.json()["code"]
+                    if revoke:
+                        assert (await admin.post(f"{INVITE}/{invite['id']}/revoke")).status_code == 200
+                    data = response.json()["data"]
+                    challenge = data["challenge"]
+                    response = await guest.post(REGISTER, json={"username": name, "email": email,
+                        "code": codes[-1], "challenge": challenge,
+                        "encrypted_password": seal_password("Aa9-" + uuid4().hex[:22], challenge, data["public_key"])})
+                    return response.json()["data"]["user"]["role"] if response.status_code == 200 else response.json()["code"]
+
+            now = datetime.now(timezone.utc)
+            defaults = (await admin.get(INVITE + "/defaults")).json()["data"]
+            assert defaults == {"invite_hours": 168, "enabled": True}
+            assert (await admin.post(INVITE, json={"expires_at": now.isoformat()})).status_code == 400
+            assert (await admin.post(INVITE, json={"role": "other"})).status_code == 422
+            invite = (await admin.post(INVITE, json={"hash_router": False})).json()["data"]
+            assert invite["delivery"] == "none" and invite["url"] == ORIGIN + "/auth/login#invite=" + invite["token"]
+            assert abs(datetime.fromisoformat(invite["expires_at"]) - now - timedelta(days=7)) < timedelta(seconds=10)
+            record = (await admin.get(INVITE)).json()["data"]["items"][0]
+            assert record["url"] == invite["url"] and record["email"] is None and record["issuer"]
+            assert await signup("open-admin") == "admin"
+            assert await signup("link-editor", invite) == "editor"
+            assert await signup("reused", invite) == "INVITE_INVALID"
+            revoked = (await admin.post(INVITE, json={})).json()["data"]
+            assert await signup("revoked", revoked, True) == "INVITE_INVALID"
+            expiry = now + timedelta(days=2)
+            for _ in range(2):
+                failed = (await admin.post(INVITE, json={"email":"invite@example.com","expires_at":expiry.isoformat()})).json()["data"]
+                assert failed["delivery"] == "failed" and datetime.fromisoformat(failed["expires_at"]) == expiry
+            rows = (await admin.get(INVITE)).json()["data"]["items"]
+            assert rows[0]["url"] == failed["url"] and rows[1]["status"] == "revoked"
+            with psycopg.connect(database_dsn) as conn:
+                conn.execute("UPDATE staff_invitations SET expires_at=now() WHERE id=%s", (failed["id"],))
+            assert await signup("invite", failed) == "INVITE_INVALID"
+            assert (await admin.get(INVITE)).json()["data"]["items"][0]["status"] == "expired"
     run(check())
 
 

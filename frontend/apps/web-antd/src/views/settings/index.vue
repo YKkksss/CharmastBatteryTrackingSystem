@@ -39,6 +39,16 @@ import PlatformMark from '#/components/platform-mark.vue';
 import { displayTime } from '../catalog/catalog-state';
 
 const checking = ref('');
+const inviteDurations = [
+  ...Array.from({ length: 7 }, (_, i) => ({
+    value: (i + 1) * 24,
+    label: i + 1 + ' 天',
+  })),
+  ...Array.from({ length: 168 }, (_, i) => ({
+    value: i + 1,
+    label: i + 1 + ' 小时',
+  })).filter((option) => option.value % 24),
+];
 async function probe(service: string) {
   if (checking.value) return;
   checking.value = service;
@@ -335,15 +345,31 @@ function size(bytes: number) {
           <div class="row">
             <div>
               <b>开放自主注册</b>
-              <p>
-                邮箱验证成功后自动登录，默认角色为维护专员。留空域名将允许任意邮箱注册。
-              </p>
+              <p>邮箱验证成功后自动登录。留空域名将允许任意邮箱注册。</p>
             </div>
             <Switch
               v-model:checked="rules.registration"
               aria-label="开放自主注册"
             />
           </div>
+          <div class="row">
+            <b>新注册用户角色</b>
+            <Select
+              v-model:value="rules.registration_role"
+              aria-label="新注册用户角色"
+              style="width: 160px"
+              :options="[
+                { value: 'editor', label: '维护专员' },
+                { value: 'admin', label: '管理员' },
+              ]"
+            />
+          </div>
+          <Alert
+            v-if="rules.registration_role === 'admin'"
+            type="warning"
+            show-icon
+            message="开放注册后，所有符合条件的自主注册用户都会获得管理员权限，包括成员管理和系统设置权限。"
+          />
           <template v-if="rules.registration">
             <label
               >开放截止时间 · 留空长期开放<Input
@@ -366,9 +392,7 @@ function size(bytes: number) {
           <div class="row">
             <div>
               <b>允许邀请注册</b>
-              <p>
-                单次邀请仅限指定邮箱，完成验证后自动启用。关闭将撤销未使用的邀请。
-              </p>
+              <p>每条邀请限用一次，关闭后未使用的邀请将作废。</p>
             </div>
             <Switch
               v-model:checked="rules.invitations"
@@ -376,17 +400,18 @@ function size(bytes: number) {
             />
           </div>
           <div v-if="rules.invitations" class="row">
-            <span>邀请有效期</span
-            ><InputNumber
+            <span>邀请链接默认有效期</span>
+            <Select
               v-model:value="rules.invite_hours"
-              aria-label="邀请有效期"
-              :min="1"
-              :max="168"
-              addon-after="小时"
+              aria-label="邀请链接默认有效期"
+              style="width: 160px"
+              :options="inviteDurations"
+              show-search
+              option-filter-prop="label"
             />
           </div>
           <div class="row">
-            <span>待激活成员 · {{ status.pending }} 人</span
+            <span>待使用邀请 · {{ status.pending }} 条</span
             ><RouterLink to="/manage/team/members">成员角色管理 →</RouterLink>
           </div>
         </section>

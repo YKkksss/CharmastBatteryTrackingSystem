@@ -1,4 +1,5 @@
 import type { LoginResult } from './auth';
+import type { MemberRole } from './members';
 import { ref } from 'vue';
 import { authRequestClient, requestClient } from '#/api/request';
 
@@ -21,6 +22,7 @@ export interface Settings {
   appearance: typeof defaults;
   policy: {
     registration: boolean;
+    registration_role: MemberRole;
     until: string | null;
     domains: string[];
     invitations: boolean;
@@ -84,11 +86,46 @@ export function saveSettings(
     { showErrorMessage: false },
   );
 }
-export function inviteStaff(email: string) {
-  return requestClient.post<{ token: string; expires_at: string }>(
-    '/team/invitations',
-    { email },
+export function invitationDefaults() {
+  return requestClient.get<{ enabled: boolean; invite_hours: number }>(
+    '/team/invitations/defaults',
   );
+}
+export interface InvitationResult {
+  id: string;
+  url: string;
+  delivery: 'none' | 'sent' | 'failed' | 'sending';
+  expires_at: string;
+}
+export interface InvitationRecord extends Omit<InvitationResult, 'url'> {
+  url: string | null;
+  email: string | null;
+  role: MemberRole;
+  issuer: string;
+  created_at: string | null;
+  status: 'pending' | 'expired' | 'used' | 'revoked' | 'inactive';
+  registered_user: string | null;
+}
+export function inviteStaff(
+  role: MemberRole,
+  email?: string,
+  expires_at?: string,
+) {
+  return requestClient.post<InvitationResult>('/team/invitations', {
+    role,
+    email,
+    expires_at,
+    hash_router: import.meta.env.VITE_ROUTER_HISTORY === 'hash',
+  });
+}
+export function invitationRecords(page: number) {
+  return requestClient.get<{
+    items: InvitationRecord[];
+    total: number;
+  }>('/team/invitations', { params: { page } });
+}
+export function revokeInvitation(id: string) {
+  return requestClient.post(`/team/invitations/${id}/revoke`);
 }
 export function registerCode(
   email: string,

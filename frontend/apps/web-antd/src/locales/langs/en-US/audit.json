@@ -306,6 +306,7 @@
     "update_avatar": "Update avatar",
     "platform_update": "Update platform settings",
     "member_invite": "Invite member",
+    "member_invite_revoke": "Revoke invitation",
     "member_register": "Member registration",
     "bind_email": "Link or change email",
     "member_create": "Create member account",
