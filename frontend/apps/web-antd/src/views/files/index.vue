@@ -658,13 +658,15 @@ function refreshOptions() {
         type="error"
         show-icon
       />
-      <dl v-else-if="quota.data.value" class="grid grid-cols-2 gap-2">
+      <dl v-else-if="quota.data.value" class="grid grid-cols-2 gap-x-4 gap-y-5 py-4">
         <dt>{{ $t('files.quotaUsed') }}</dt>
         <dd>{{ formatSize(quota.data.value.used_bytes) }}</dd>
         <dt>{{ $t('files.quotaReserved') }}</dt>
         <dd>{{ formatSize(quota.data.value.reserved_bytes) }}</dd>
         <dt>{{ $t('files.quotaTotal') }}</dt>
-        <dd>{{ formatSize(quota.data.value.capacity_bytes) }}</dd>
+        <dd>{{ quota.data.value.capacity_bytes ? formatSize(quota.data.value.capacity_bytes) : $t('files.unlimited') }}</dd>
+        <dt>{{ $t('files.growthAlert') }}</dt>
+        <dd>100 GB</dd>
         <dt>{{ $t('files.quotaFile') }}</dt>
         <dd>{{ formatSize(quota.data.value.max_file_bytes) }}</dd>
         <dt>{{ $t('files.quotaBatch') }}</dt>

@@ -12,6 +12,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.config import FileMonitorSettings
+from app.modules.files.quota import CAPACITY_SQL
 from app.modules.catalog.publication_store import (
     MEDIA_EXTENSIONS, ModelQrReleaseRoute, PublicationError, ReleaseRoute, current_release,
 )
@@ -121,7 +122,8 @@ def record_health(connection, action: str, object_id: str, brand_id: UUID | None
 def check_file_health(connection, root: Path, capacity_bytes: int, settings: FileMonitorSettings, *,
                       port: int, ca_file: Path | None, enqueue, next_sample: int = 0) -> int:
     used_bytes = connection.execute("SELECT COALESCE(sum(byte_size), 0)::bigint FROM public.file_blobs").fetchone()[0]
-    capacity_reached = used_bytes * 100 >= capacity_bytes * settings.capacity_percent
+    capacity_bytes = connection.execute(CAPACITY_SQL, (capacity_bytes,)).fetchone()[0]
+    capacity_reached = bool(capacity_bytes) and used_bytes * 100 >= capacity_bytes * settings.capacity_percent
     record_health(connection, "file_capacity_alert", "capacity", None, capacity_reached, {
         "used_bytes": used_bytes, "capacity_bytes": capacity_bytes, "threshold_percent": settings.capacity_percent,
     }, enqueue=enqueue, webhook=settings.webhook)

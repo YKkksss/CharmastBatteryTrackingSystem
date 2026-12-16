@@ -194,6 +194,29 @@ def test_library_persists_private_pdf_and_images_with_stable_version_addresses(d
     run(check())
 
 
+def test_capacity_growth_and_reservations(database_dsn, tmp_path):
+    from app.modules.files.quota import STEP, notify_growth
+
+    async def check():
+        async with brand_client(database_dsn, settings=config(tmp_path, file_capacity_bytes=4096)) as (client, _):
+            pool = client._transport.app.state.database.pool
+            async with pool.connection() as db:
+                await db.execute("UPDATE platform_settings SET policy='{\"file_capacity_gb\":0}'")
+                await notify_growth(db, 0, STEP - 1)
+                assert not (await (await db.execute("SELECT count(*) FROM notifications")).fetchone())[0]
+                await notify_growth(db, STEP - 1, STEP)
+                await notify_growth(db, STEP - 1, STEP * 2)
+                assert (await (await db.execute("SELECT count(*) FROM notifications")).fetchone())[0] == 2
+            assert (await client.get(FILES+"/quota")).json()["data"]["capacity_bytes"] == 0
+            body = {"purpose":"library", "original_filename":"test.pdf","media_type":"application/pdf","byte_size":4096}
+            assert (await client.post(UPLOADS,json=body,headers=idempotency())).status_code == 201
+            async with pool.connection() as db:
+                await db.execute("UPDATE platform_settings SET policy='{}'")
+            denied = await client.post(UPLOADS,json=body,headers=idempotency())
+            assert denied.json()["code"] == "FILE_QUOTA_EXCEEDED"
+    run(check())
+
+
 def test_library_validates_size_content_and_upload_expiry(database_dsn, tmp_path):
     async def check():
         async with brand_client(database_dsn, settings=config(tmp_path, max_file_bytes=2048, file_capacity_bytes=4096)) as (client, _):

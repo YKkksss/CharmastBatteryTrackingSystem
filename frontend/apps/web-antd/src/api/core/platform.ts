@@ -21,6 +21,7 @@ export interface Settings {
   version: number;
   appearance: typeof defaults;
   policy: {
+    file_capacity_gb?: number | null;
     registration: boolean;
     registration_role: MemberRole;
     until: string | null;
@@ -43,6 +44,7 @@ export interface Settings {
     pending: number;
     capacity: number;
     file_max: number;
+    batch_max: number;
     retention: number;
     sender: null | string;
     template: number;

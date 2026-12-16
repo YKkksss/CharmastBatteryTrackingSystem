@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.errors import ApiError
+from app.modules.files.quota import GB, validate_capacity
 from app.modules.auth.member_routes import Admin, CurrentPassword, check_current_password
 from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.platform_policy import PlatformPolicy
@@ -93,7 +94,7 @@ async def settings(request: Request, session: Admin):
                 (SELECT count(*) FROM user_sessions WHERE revoked_at IS NULL AND expires_at > now()),
                 (SELECT count(*) FROM background_jobs WHERE state IN ('queued','running')),
                 (SELECT count(*) FROM background_jobs WHERE state = 'failed'),
-                (SELECT coalesce(sum(byte_size),0) FROM file_blobs WHERE state = 'ready'),
+                (SELECT coalesce(sum(byte_size),0) FROM file_blobs),
                 (SELECT max(name) FROM pbdmps_migrations),
                 (SELECT count(*) FROM staff_invitations i JOIN app_users u ON i.issued_by=u.id
                  WHERE i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now()
@@ -105,7 +106,8 @@ async def settings(request: Request, session: Admin):
         "policy": PlatformPolicy(**row[2]).model_dump(), "updated_at": row[3],
         "status": {"users": row[4], "sessions": row[5], "jobs": row[6], "failed": row[7],
                    "used": int(row[8]), "migration": row[9], "pending": row[10],
-                   "capacity": cfg.file_capacity_bytes, "file_max": cfg.max_file_bytes,
+                   "capacity": cfg.file_capacity_bytes if row[2].get("file_capacity_gb") is None else row[2]["file_capacity_gb"] * GB,
+                   "file_max": cfg.max_file_bytes, "batch_max": cfg.max_attachment_bytes,
                    "retention": cfg.file_trash_retention_days, "sender": cfg.ses_sender,
                    "template": TEMPLATE_ID, "region": cfg.aliyun_mt.region if cfg.aliyun_mt else None,
                    "bucket": cfg.cos.bucket if cfg.cos else None, "cos_region": cfg.cos.region if cfg.cos else None,
@@ -121,6 +123,8 @@ async def update_settings(request: Request, body: UpdateSettings, session: Admin
         raise ApiError(409, "VERSION_MISMATCH", "设置已被修改，请刷新后再保存。")
     before = Appearance(**old).model_dump()
     previous = PlatformPolicy(**policy)
+    if "file_capacity_gb" not in body.policy.model_fields_set:
+        body.policy.file_capacity_gb = previous.file_capacity_gb
     if previous != body.policy:
         if not body.password:
             raise ApiError(403, "PASSWORD_REQUIRED", "更改注册和安全策略需要验证管理员密码。")
@@ -132,6 +136,9 @@ async def update_settings(request: Request, body: UpdateSettings, session: Admin
     rules = body.policy.model_dump(mode="json")
     async with auth_connection(request) as conn, conn.transaction():
         await lock_permissions(conn, session)
+        if previous.file_capacity_gb != body.policy.file_capacity_gb:
+            gb = body.policy.file_capacity_gb
+            await validate_capacity(conn, request.app.state.settings.file_capacity_bytes if gb is None else gb * GB)
         updated = await conn.execute("""
             UPDATE platform_settings SET version = version + 1, appearance = %s, policy = %s, updated_at = now()
             WHERE version = %s
@@ -143,7 +150,7 @@ async def update_settings(request: Request, body: UpdateSettings, session: Admin
                 UPDATE staff_invitations SET revoked_at=clock_timestamp()
                 WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at>now()
             """)
-        if body.policy != previous:
+        if body.policy.model_dump(exclude={"file_capacity_gb"}) != previous.model_dump(exclude={"file_capacity_gb"}):
             await conn.execute("DELETE FROM registration_challenges")
         changes = {"before": snapshot(before, previous.model_dump(mode="json")), "after": snapshot(appearance, rules)}
         await conn.execute("""

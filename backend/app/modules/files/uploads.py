@@ -13,6 +13,7 @@ from starlette.requests import ClientDisconnect, Request
 
 from app.config import Settings
 from app.errors import ApiError
+from app.modules.files.quota import capacity
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.permissions import lock_permissions
 from app.modules.catalog.brand_support import brand_connection
@@ -120,7 +121,8 @@ async def create_upload(
     owned, total, temporary = await cursor.fetchone()
     if owned >= 4 or total >= 24:
         raise ApiError(409, "FILE_UPLOAD_LIMIT", "待完成的上传会话较多，请继续已有上传或稍后重试。")
-    if await library_size(connection) + temporary + body.byte_size > settings.file_capacity_bytes:
+    limit = await capacity(connection, settings)
+    if limit and await library_size(connection) + temporary + body.byte_size > limit:
         raise ApiError(409, "FILE_QUOTA_EXCEEDED", "文件库与正在上传的文件已达到存储额度。")
     result = await connection.execute("""
         INSERT INTO public.file_upload_sessions

@@ -63,14 +63,17 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
 
                 assert (await send({"email": email})).status_code == 403
                 settings = (await admin.get(SETTINGS)).json()["data"]
+                assert settings["status"]["capacity"] == 0
+                assert settings["status"]["batch_max"] == 1024**3
                 assert settings["policy"]["registration_role"] == "editor"
                 body = {key: settings[key] for key in ("version", "appearance", "policy")}
                 body["appearance"]["name"] = "测试平台"
                 body["policy"].update({"registration": True, "domains": ["example.com"], "concurrent": False,
-                                       "password_length": 14, "session_days": 2})
+                                       "password_length": 14, "session_days": 2, "file_capacity_gb": 300})
                 assert (await admin.put(SETTINGS, json=body)).status_code == 403
                 body["password"] = password
                 assert (await admin.put(SETTINGS, json=body)).status_code == 200
+                assert (await admin.get("/api/v1/files/quota")).json()["data"]["capacity_bytes"] == 300 * 1024**3
                 assert (await admin.put(SETTINGS, json=body)).status_code == 409
                 assert (await send({"email": "x@example.org"})).status_code == 403
                 wrong, _ = await solve_question(guest, "email")

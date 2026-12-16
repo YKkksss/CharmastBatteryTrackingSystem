@@ -22,7 +22,7 @@ class ConfigurationError(ValueError):
 DEFAULT_FILE_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-api-1/files"
 DEFAULT_PUBLICATION_ROOT = Path(__file__).resolve().parents[2] / "docker/volumes/pbdmps-public-1/published"
 DEFAULT_MAX_FILE_BYTES = 100 * 1024**2
-DEFAULT_FILE_CAPACITY_BYTES = 100 * 1024**3
+DEFAULT_FILE_CAPACITY_BYTES = 0
 DEFAULT_MAX_ATTACHMENT_BYTES = 1024**3
 DomainVerificationTargets = dict[str, dict[str, tuple[str, ...]]]
 ManagementRequestType = Literal[
@@ -170,6 +170,8 @@ def runtime_database_url(env: Mapping[str, str]) -> str:
 
 def read_byte_limit(env: Mapping[str, str], key: str, default: int) -> int:
     value = env.get(key, str(default)).strip()
+    if key == "PBDMPS_FILE_CAPACITY_BYTES" and value == "0":
+        return 0
     if not re.fullmatch(r"[0-9]{1,16}", value) or int(value) <= 0:
         raise ConfigurationError(f"{key} 必须是正整数，单位为字节。")
     return int(value)
@@ -338,7 +340,7 @@ def read_settings(env: Mapping[str, str]) -> Settings:
         raise ConfigurationError("PBDMPS_PUBLICATION_REVIEW_REQUIRED 只接受 0、1、false 或 true。")
     max_file_bytes = read_byte_limit(env, "PBDMPS_MAX_FILE_BYTES", DEFAULT_MAX_FILE_BYTES)
     file_capacity_bytes = read_byte_limit(env, "PBDMPS_FILE_CAPACITY_BYTES", DEFAULT_FILE_CAPACITY_BYTES)
-    if max_file_bytes > file_capacity_bytes:
+    if file_capacity_bytes and max_file_bytes > file_capacity_bytes:
         raise ConfigurationError("单文件额度不能超过文件库总额度。")
     cos = read_cos_settings(env)
     sender = env.get("PBDMPS_SES_FROM", "").strip() or None

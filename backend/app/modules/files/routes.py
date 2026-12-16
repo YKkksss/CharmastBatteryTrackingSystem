@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError
+from app.modules.files.quota import capacity
 from app.modules.auth.permissions import require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
@@ -105,6 +106,7 @@ async def get_file_quota(request: Request):
     settings = request.app.state.settings
     async with brand_connection(request) as connection:
         used = await library_size(connection)
+        limit = await capacity(connection, settings)
         reserved = await connection.execute("""
             SELECT COALESCE(sum(declared_byte_size), 0)::bigint FROM public.file_upload_sessions
             WHERE expires_at > CURRENT_TIMESTAMP AND status IN ('pending', 'uploaded', 'verifying', 'ready')
@@ -112,7 +114,7 @@ async def get_file_quota(request: Request):
         reserved_bytes = (await reserved.fetchone())[0]
     return success(request, {
         "max_file_bytes": settings.max_file_bytes, "max_batch_bytes": settings.max_attachment_bytes,
-        "capacity_bytes": settings.file_capacity_bytes, "used_bytes": used, "reserved_bytes": reserved_bytes,
+        "capacity_bytes": limit, "used_bytes": used, "reserved_bytes": reserved_bytes,
     })
 
 

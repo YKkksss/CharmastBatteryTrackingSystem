@@ -117,6 +117,8 @@
   "quotaUsed": "Storage used",
   "quotaReserved": "Reserved for uploads",
   "quotaTotal": "Library capacity",
+  "unlimited": "Unlimited",
+  "growthAlert": "Usage alert interval",
   "quotaFile": "Maximum file size",
   "quotaBatch": "Per-batch capacity",
   "logoWidth": "Logo display width (pixels)",
