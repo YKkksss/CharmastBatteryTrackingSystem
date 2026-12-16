@@ -1,0 +1,10 @@
+[Unit]
+Description=Site watch schedule
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=120s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

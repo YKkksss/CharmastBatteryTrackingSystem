@@ -1,0 +1,10 @@
+[Unit]
+Description=Site sweep schedule
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 Asia/Shanghai
+Persistent=true
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

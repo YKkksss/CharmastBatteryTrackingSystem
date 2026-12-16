@@ -1,0 +1,12 @@
+[Unit]
+Description=Site sweep
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/pbdmps-monitor/watch.py sweep
+UMask=0077
+TimeoutStartSec=125min
+PrivateTmp=yes
+NoNewPrivileges=yes
+Nice=10

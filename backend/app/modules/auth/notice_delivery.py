@@ -11,6 +11,7 @@ from secrets import token_bytes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app.modules.auth.ses import SYSTEM_NAME
+from app.modules.auth.notice_checks import incident, inspect_events
 
 PATTERN = re.compile(r"https://open\.feishu\.cn/open-apis/bot/v2/hook/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")
 ZONE = timezone(timedelta(hours=8))
@@ -78,7 +79,7 @@ def send(root, bot_id, endpoint, topic, title, body, stamp):
         client.close()
 
 
-async def emit(conn, source, topic, title, body, recipient=None, external=True):
+async def emit(conn, source, topic, title, body, recipient=None, external=True, delivered=()):
     row = await (await conn.execute("""
         INSERT INTO notifications(source,topic,title,body,recipient)
         VALUES (%s,%s,%s,%s,%s) ON CONFLICT(source) DO NOTHING RETURNING id
@@ -87,10 +88,11 @@ async def emit(conn, source, topic, title, body, recipient=None, external=True):
         await conn.execute("""
             INSERT INTO notification_outbox(bot_id,bot_name,notice_id,topic,title)
             SELECT id,name,%s,%s,%s FROM notification_bots WHERE enabled AND %s=ANY(topics)
-        """, (row[0], topic, title, topic))
+              AND NOT (id=ANY(%s::uuid[]))
+        """, (row[0], topic, title, topic, list(delivered)))
 
 
-async def harvest(conn, backup):
+async def harvest(conn, backup, watch=None):
     async with conn.transaction():
         row = await (await conn.execute("""
             SELECT started,greatest(started,checked-interval '5 minutes'),now()
@@ -99,13 +101,15 @@ async def harvest(conn, backup):
         if not row:
             return
         started, since, now = row
-        actions = [*REVIEWS, *DECISIONS, *HEALTH, *SECURITY]
+        actions = [*REVIEWS, *DECISIONS, *HEALTH, *SECURITY,"member_create","member_register","password_change","bind_email"]
         events = await (await conn.execute("""
-            SELECT a.id,a.action,a.outcome,a.object_kind,a.object_id,a.occurred_at,b.internal_name
+            SELECT a.id,a.action,a.outcome,a.object_kind,a.object_id,a.occurred_at,b.internal_name,
+                a.actor_id,coalesce(a.changes->'after'->>'role',u.role)
             FROM audit_events a LEFT JOIN brand_workspaces b ON a.brand_id=b.id
+            LEFT JOIN app_users u ON u.id=a.actor_id
             WHERE occurred_at >= %s AND action=ANY(%s) ORDER BY occurred_at
         """, (since, actions))).fetchall()
-        for uid, action, outcome, kind, target, at, brand in events:
+        for uid, action, outcome, kind, target, at, brand, actor_id, role in events:
             ref = (brand or "平台") + " · " + str(target)[:12]
             if action in HEALTH:
                 failed = outcome == "failure"
@@ -117,6 +121,11 @@ async def harvest(conn, backup):
                 await emit(conn, str(uid), "review", REVIEWS[action] + "待审核", ref + " · 请前往审核中心查看")
             elif action in SECURITY:
                 await emit(conn, str(uid), "security", SECURITY[action], "详情见业务操作日志")
+            elif action in ("member_create","member_register") and role=="admin":
+                await emit(conn,str(uid),"security","新增管理员账号","请核对成员角色管理及操作日志")
+            elif action in ("password_change","bind_email") and actor_id:
+                await emit(conn,str(uid),"security","您的密码已更新" if action=="password_change" else "您的绑定邮箱已变更",
+                           "如非本人操作，请立即联系管理员。",actor_id,False)
             elif action in DECISIONS:
                 original = DECISIONS[action]
                 actor = await (await conn.execute("""
@@ -126,12 +135,19 @@ async def harvest(conn, backup):
                 if actor and actor[0]:
                     state = "已退回" if "return" in action or "reject" in action else "审核通过"
                     await emit(conn, str(uid), "result", REVIEWS[original] + state, ref, actor[0], False)
-        jobs = await (await conn.execute("""
-            SELECT id,kind,finished_at FROM background_jobs WHERE state='failed' AND finished_at >= %s
-        """, (since,))).fetchall()
-        for uid, kind, at in jobs:
-            name = "资料发布" if "publi" in kind else "翻译任务" if "translat" in kind else "后台任务"
-            await emit(conn, f"job:{uid}:{at.timestamp()}", "alert", name + "失败", f"任务编号 · {uid}")
+        await inspect_events(conn,emit,since,now,backup)
+        if watch:
+            pending = {"watch:"+event["id"]:event for event in watch.get("events",[]) if event.get("published")}
+            if pending:
+                for source, in await (await conn.execute(
+                    "SELECT source FROM notifications WHERE source=ANY(%s)", (list(pending),)
+                )).fetchall():
+                    pending.pop(source)
+                for source, event in pending.items():
+                    await emit(conn,source,event["topic"],event["title"],
+                               event["at"]+" · "+event["body"],delivered=event["direct"])
+            await incident(conn,emit,"watch-stale",now.timestamp()-watch["timestamp"]>600,
+                           "独立巡检心跳中断","监控定时器心跳检查",watch["timestamp"])
         if backup and backup.get("records"):
             records = backup["records"]
             for entry in records:
@@ -140,13 +156,13 @@ async def harvest(conn, backup):
                                entry["id"] + " · " + entry["stage"])
             last = next((e for e in records if e["status"] == "success"), None)
             stale = not last or now - datetime.fromisoformat(last["start"]) > timedelta(minutes=195)
-            incident = await (await conn.execute("""
+            backup_incident = await (await conn.execute("""
                 SELECT topic FROM notifications WHERE source LIKE 'backup:%%' ORDER BY created_at DESC LIMIT 1
             """)).fetchone()
-            if stale and (not incident or incident[0] != "alert"):
+            if stale and (not backup_incident or backup_incident[0] != "alert"):
                 await emit(conn, "backup:late:"+(last or records[-1])["id"], "alert",
                            "备份超时", "超过 3 小时 15 分钟没有成功备份")
-            elif not stale and records[0]["status"] == "success" and incident and incident[0] == "alert":
+            elif not stale and records[0]["status"] == "success" and backup_incident and backup_incident[0] == "alert":
                 await emit(conn, "backup:ok:"+last["id"], "recovery", "备份恢复正常", last["id"])
         await conn.execute("UPDATE notification_clock SET checked=%s", (now,))
 
@@ -181,8 +197,13 @@ async def run_notices(pool, root):
                 backup = json.loads(path.read_text()) if path.exists() else None
             except (ValueError, OSError):
                 backup = None
+            watch_path=path.with_name("watch.json")
+            try:
+                watch=json.loads(watch_path.read_text()) if watch_path.exists() else None
+            except (ValueError,OSError):
+                watch=None
             async with pool.connection() as conn:
-                await harvest(conn, backup)
+                await harvest(conn, backup, watch)
         except Exception as exc:
             logging.warning("消息采集失败 %s", type(exc).__name__)
         for _ in range(5):
