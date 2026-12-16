@@ -25,6 +25,8 @@ from app.modules.auth.member_routes import router as member_router
 from app.modules.auth.profile_routes import router as profile_router
 from app.modules.auth.platform_routes import router as platform_router
 from app.modules.auth.backup_routes import router as backup_router
+from app.modules.auth.notice_routes import router as notice_router
+from app.modules.auth.notice_delivery import run_notices
 from app.modules.auth.registration import router as registration_router
 from app.modules.auth.routes import password_router, router as auth_router, staff_api_error_handler
 from app.modules.catalog.batch_link_routes import router as batch_link_router
@@ -126,9 +128,13 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         service = database if database is not None else Database(config.database_url)
         await service.open()
         app.state.database = service
+        sender = asyncio.create_task(run_notices(service.pool, config.file_root)) if database is None else None
         try:
             yield
         finally:
+            if sender:
+                sender.cancel()
+                await asyncio.gather(sender, return_exceptions=True)
             await service.close()
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, redirect_slashes=False)
@@ -156,6 +162,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(profile_router)
     app.include_router(platform_router)
     app.include_router(backup_router)
+    app.include_router(notice_router)
     app.include_router(registration_router)
     app.include_router(audit_router)
     app.include_router(catalog_router)
