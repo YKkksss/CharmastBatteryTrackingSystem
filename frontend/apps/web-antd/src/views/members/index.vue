@@ -47,6 +47,7 @@ import {
   useTableSearch,
 } from '../catalog/catalog-state';
 import CreateMemberDialog from './create-member-dialog.vue';
+import { memberInvitationsEnabled } from '#/api/core/platform';
 import InviteStaff from './invite-staff.vue';
 import MemberAccountDialog from './member-account-dialog.vue';
 import MemberPermissionsDialog from './member-permissions-dialog.vue';
@@ -228,7 +229,7 @@ function assignPermissions() {
         v-if="canManage && activeTab === 'members'"
         class="flex flex-wrap gap-2"
       >
-        <InviteStaff />
+        <InviteStaff v-if="memberInvitationsEnabled" />
         <Button type="primary" @click="editor?.open()">
           <template #icon><Plus aria-hidden="true" class="size-4" /></template>
           {{ $t('members.create') }}

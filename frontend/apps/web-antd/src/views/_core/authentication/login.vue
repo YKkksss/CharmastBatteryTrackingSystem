@@ -15,6 +15,7 @@ import { getLoginQuestion, sendLoginEmail } from '#/api/core/auth';
 import {
   platform,
   loadPlatform,
+  memberInvitationsEnabled,
   register,
   registerCode,
 } from '#/api/core/platform';
@@ -28,8 +29,10 @@ defineOptions({ name: 'Login' });
 const auth = useAuthStore();
 const route = useRoute();
 const router = useRouter();
-const invitation = computed(
-  () => new URLSearchParams(route.hash.slice(1)).get('invite') || undefined,
+const invitation = computed(() =>
+  memberInvitationsEnabled
+    ? new URLSearchParams(route.hash.slice(1)).get('invite') || undefined
+    : undefined,
 );
 const signup = ref(false);
 const registering = computed(
