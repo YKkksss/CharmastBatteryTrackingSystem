@@ -31,6 +31,7 @@ import {
   checkService,
   defaults,
   getSettings,
+  memberInvitationsEnabled,
   platform,
   saveSettings,
 } from '#/api/core/platform';
@@ -62,7 +63,7 @@ async function probe(service: string) {
 }
 const nav = [
   ['基础设置', LayoutGrid],
-  ['注册与邀请', UserRoundPen],
+  [memberInvitationsEnabled ? '注册与邀请' : '注册设置', UserRoundPen],
   ['登录与安全', LockKeyhole],
   ['第三方服务', Inbox],
   ['系统状态', Monitor],
@@ -392,7 +393,7 @@ function size(bytes: number) {
                 placeholder="不限域名"
             /></label>
           </template>
-          <div class="row">
+          <div v-if="memberInvitationsEnabled" class="row">
             <div>
               <b>允许邀请注册</b>
               <p>每条邀请限用一次，关闭后未使用的邀请将作废。</p>
@@ -402,7 +403,7 @@ function size(bytes: number) {
               aria-label="允许邀请注册"
             />
           </div>
-          <div v-if="rules.invitations" class="row">
+          <div v-if="memberInvitationsEnabled && rules.invitations" class="row">
             <span>邀请链接默认有效期</span>
             <Select
               v-model:value="rules.invite_hours"
@@ -413,7 +414,7 @@ function size(bytes: number) {
               option-filter-prop="label"
             />
           </div>
-          <div class="row">
+          <div v-if="memberInvitationsEnabled" class="row">
             <span>待使用邀请 · {{ status.pending }} 条</span
             ><RouterLink to="/manage/team/members">成员角色管理 →</RouterLink>
           </div>

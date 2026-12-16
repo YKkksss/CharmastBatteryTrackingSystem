@@ -86,6 +86,8 @@ export function saveSettings(
     { showErrorMessage: false },
   );
 }
+export const memberInvitationsEnabled = false;
+
 export function invitationDefaults() {
   return requestClient.get<{ enabled: boolean; invite_hours: number }>(
     '/team/invitations/defaults',
