@@ -23,6 +23,9 @@ def test_rated_capacity_preserves_identity_and_units(monkeypatch, locale, wrong,
 
 
 def test_limit_corrections_to_unambiguous_sources():
+    assert normalize_terms("et", "en", "Aku nimimahtuvus", "Battery rating") == "Battery rated capacity"
+    assert normalize_terms("et", "en", "Aku nimivõimsus", "Battery rating") == "Battery rating"
+    assert normalize_terms("et", "en", "Nimimahtuvus ja pinge", "Battery rating") == "Battery rating"
     assert normalize_terms("en", "et", "Rated power", "nimivõimsus") == "nimivõimsus"
     assert normalize_terms("zh-CN", "et", "额定功率与额定容量", "nimivõimsus") == "nimivõimsus"
     assert normalize_terms("en", "da", "Battery safety", "Batterisikkerhed:") == "Batterisikkerhed"

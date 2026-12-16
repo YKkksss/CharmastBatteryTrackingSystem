@@ -25,6 +25,9 @@ CAPACITY_TERMS = {
 
 
 def normalize_terms(source: str, target: str, original: str, translated: str) -> str:
+    if source == "et" and target == "en" and re.search(r"\bnimimahtuvus\b", original, re.I):
+        if not re.search(r"\b(?:nimivõimsus|nimipinge|võimsus|pinge)\b", original, re.I):
+            return re.sub(r"\b([Bb]attery) rating\b", r"\1 rated capacity", translated, count=1)
     if source not in {"en", "zh-CN"}:
         return translated
     if original.strip().casefold() == SAFETY_TITLES[source].casefold() and target in SAFETY_TITLES:
