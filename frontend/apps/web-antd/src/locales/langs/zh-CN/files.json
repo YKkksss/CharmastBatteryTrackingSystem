@@ -117,6 +117,8 @@
   "quotaUsed": "已使用",
   "quotaReserved": "上传预留",
   "quotaTotal": "文件库总额度",
+  "unlimited": "不限制",
+  "growthAlert": "用量提醒间隔",
   "quotaFile": "单文件上限",
   "quotaBatch": "单批次额度",
   "logoWidth": "Logo 展示宽度（像素）",

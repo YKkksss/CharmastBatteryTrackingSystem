@@ -15,6 +15,7 @@ from app.modules.catalog.entry_repository import read_brand_status
 from app.modules.catalog.entry_schemas import PaginationQuery
 from app.modules.files.schemas import FILE_DISPLAY_NAME_LIMIT, CategoryQuery, CreateFile, CreateVersion, FileQuery, VersionQuery
 from app.modules.files.storage import FILE_LIBRARY_LOCK, FORMATS, record_blob, storage_key
+from app.modules.files.quota import capacity, notify_growth
 from app.modules.files.uploads import (
     check_expiry, find_upload, library_size, request_digest, storage_unavailable, upload_conflict,
 )
@@ -317,8 +318,11 @@ async def ensure_file_blob(connection, upload_id: UUID, upload: dict, settings: 
     blob = await existing.fetchone()
     if blob and blob[1:4] != (byte_size, media_type, "ready"):
         raise storage_unavailable()
-    if not blob and await library_size(connection) + byte_size > settings.file_capacity_bytes:
-        raise ApiError(409, "FILE_QUOTA_EXCEEDED", "文件库可用容量不足。")
+    if not blob:
+        used = await library_size(connection)
+        limit = await capacity(connection, settings)
+        if limit and used + byte_size > limit:
+            raise ApiError(409, "FILE_QUOTA_EXCEEDED", "文件库可用容量不足。")
     backend = blob[4] if blob else upload["storage_backend"]
     try:
         await run_in_threadpool(record_blob, settings, upload_id, digest, byte_size, blob is not None,
@@ -331,6 +335,7 @@ async def ensure_file_blob(connection, upload_id: UUID, upload: dict, settings: 
         INSERT INTO public.file_blobs (sha256, byte_size, media_type, storage_key, storage_backend)
         VALUES (%s, %s, %s, %s, %s) RETURNING id
     """, (digest, byte_size, media_type, storage_key(digest), backend))
+    await notify_growth(connection, used, used + byte_size)
     return (await created.fetchone())[0], False
 
 

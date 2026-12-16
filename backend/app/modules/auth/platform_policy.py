@@ -19,6 +19,7 @@ class PlatformPolicy(BaseModel):
     concurrent: bool = True
     password_length: int = Field(default=12, ge=12, le=30)
     attempts: int = Field(default=6, ge=3, le=10)
+    file_capacity_gb: int | None = Field(default=None, ge=0, le=8_000_000, strict=True)
 
     @field_validator("domains")
     @classmethod

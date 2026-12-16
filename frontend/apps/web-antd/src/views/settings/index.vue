@@ -40,6 +40,7 @@ import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
 import BackupHistory from './backup-history.vue';
 import MessageChannels from './message-channels.vue';
+import { formatSize } from '../files/file-display';
 import PlatformMark from '#/components/platform-mark.vue';
 import { displayTime } from '../catalog/catalog-state';
 
@@ -88,6 +89,20 @@ const error = ref('');
 const draft = computed(() => data.value?.appearance);
 const rules = computed(() => data.value?.policy);
 const status = computed(() => data.value?.status);
+const gb = 1024 ** 3;
+const capacityLimit = computed(() =>
+  rules.value?.file_capacity_gb ?? (status.value?.capacity ?? 0) / gb,
+);
+function changeLimit(value: number | string | null) {
+  if (rules.value && typeof value === 'number' && value > 0)
+    rules.value.file_capacity_gb = value;
+}
+function toggleLimit() {
+  if (!rules.value || !status.value) return;
+  rules.value.file_capacity_gb = capacityLimit.value
+    ? 0
+    : Math.max(100, Math.ceil(status.value.used / gb));
+}
 const sensitive = computed(
   () => JSON.stringify(rules.value) !== JSON.stringify(original.value?.policy),
 );
@@ -522,10 +537,36 @@ function size(bytes: number) {
               >{{ size(status.file_max) }} / {{ status.retention }} 天</span
             >
           </div>
-          <p>已使用 {{ size(status.used) }} / {{ size(status.capacity) }}</p>
+          <div class="row">单批次附件上限<span>{{ size(status.batch_max) }}</span></div>
+          <h3>文件库容量</h3>
+          <div class="row">
+            <div>
+              <b>限制文件库总容量</b>
+              <p>每增长 100 GB 通知一次</p>
+            </div>
+            <Switch aria-label="限制文件库总容量" :checked="capacityLimit > 0" @change="toggleLimit" />
+          </div>
+          <div v-if="capacityLimit > 0" class="row">
+            <span>容量上限</span>
+            <InputNumber
+              aria-label="容量上限"
+              :value="capacityLimit"
+              :min="1"
+              :max="8000000"
+              :precision="0"
+              addon-after="GB"
+              style="width: 190px"
+              @change="changeLimit"
+            />
+          </div>
+          <div class="row">
+            <b>已使用 {{ formatSize(status.used) }}</b>
+            <span>{{ capacityLimit ? capacityLimit + ' GB' : '不限制' }}</span>
+          </div>
           <Progress
+            v-if="capacityLimit > 0"
             :percent="
-              Math.min(100, Math.round((status.used / status.capacity) * 100))
+              Math.min(100, Math.round((status.used / (capacityLimit * gb)) * 100))
             "
           />
         </section>
