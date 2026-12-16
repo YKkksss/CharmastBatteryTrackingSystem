@@ -9,6 +9,7 @@ import psycopg
 
 from app.config import AliyunMTSettings
 from app.modules.translation.aliyun_mt import AliyunMTError, translate, translate_batch
+from app.modules.translation.battery_terms import normalize_terms
 from app.modules.translation.croatian import open_croatian_model, open_croatian_source_model
 from app.modules.translation.engine import matching_units, pending_fields, source_hash, store_units
 from app.modules.translation.job_permissions import TranslationJobObsolete, TranslationJobRejected, validate_translation_job
@@ -287,6 +288,8 @@ def translate_items(source_units: dict[str, str], protected: list[str],
     translated = {}
     for original, (item, replacements) in masked.items():
         result = "".join((fragments.get(part) or part) + separator for part, separator in parts[item])
+        if isinstance(request, TranslationRequests):
+            result = normalize_terms(request.source, request.target, item, result)
         translated[original] = restore(result, replacements)
     return {key: translated[original] for key, original in source_units.items()}
 
