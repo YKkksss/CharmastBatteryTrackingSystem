@@ -1,0 +1,14 @@
+[Unit]
+Description=Database and public pages backup
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/pbdmps-backup/backup.py
+TimeoutStartSec=60min
+Nice=10
+MemoryMax=1G
+PrivateTmp=yes

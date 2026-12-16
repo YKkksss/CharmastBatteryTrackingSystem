@@ -1,0 +1,8 @@
+[Unit]
+Description=Backup requests
+
+[Path]
+PathExists=/var/lib/pbdmps-backup/inbox/request
+
+[Install]
+WantedBy=multi-user.target
