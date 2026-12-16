@@ -1,7 +1,7 @@
 <script lang="ts" setup>
 import { ArrowLeft, Check, History, RotateCw, Search } from '@vben/icons';
 
-import type { TableColumnsType } from 'ant-design-vue';
+import type { TableColumnsType, TableProps } from 'ant-design-vue';
 
 import type { AuthorizedFileVersion, LibraryFile } from '#/api/core/files';
 
@@ -10,7 +10,6 @@ import { computed, ref, shallowRef } from 'vue';
 import {
   Alert,
   Button,
-  Form,
   Input,
   Pagination,
   Select,
@@ -18,7 +17,6 @@ import {
 } from 'ant-design-vue';
 
 import { fileContentUrl, libraryApi } from '#/api/core/files';
-import { usePageRowSelection } from '#/composables/use-page-row-selection';
 import { $t } from '#/locales';
 import FileModelSelect from '#/views/files/file-model-select.vue';
 
@@ -46,7 +44,7 @@ const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(apply);
 const category = ref<string>();
 const format = ref<string>();
 const models = ref<string[]>([]);
-const selected = ref<Selection[]>([]);
+const selected = shallowRef<Selection[]>([]);
 const file = shallowRef<LibraryFile>();
 const categories = useCatalogLoad(
   computed(() => props.brandId),
@@ -98,18 +96,36 @@ const versions = useCatalogLoad(
       signal,
     ),
 );
-const { rowSelection: fileSelection } = usePageRowSelection(
-  () => library.data.value?.items,
-);
-const { rowSelection: versionSelection } = usePageRowSelection(
-  () => versions.data.value?.items,
-);
+const rowSelection = computed<TableProps['rowSelection']>(() => {
+  if (!props.multiple) return undefined;
+  const current = file.value;
+  const rows = current
+    ? (versions.data.value?.items ?? []).map((version) => ({ file: current, version }))
+    : (library.data.value?.items ?? []).map(latest);
+  const visible = new Set(rows.map(({ version }) => version.id));
+  return {
+    columnWidth: 46,
+    selectedRowKeys: selected.value.map(({ version }) => version.id).filter((id) => visible.has(id)),
+    getCheckboxProps: () => ({ disabled: props.disabled }),
+    onChange(keys) {
+      if (props.disabled) return;
+      const checked = new Set(keys);
+      const next = new Map(selected.value.map((item) => [item.version.id, item]));
+      for (const item of rows) {
+        const id = item.version.id;
+        if (checked.has(id)) next.set(id, item);
+        else next.delete(id);
+      }
+      selected.value = [...next.values()];
+    },
+  };
+});
 const fileColumns = computed<TableColumnsType<LibraryFile>>(() => [
   { title: $t('files.name'), key: 'name' },
   { title: $t('files.brand'), dataIndex: 'owner_brand_name', width: 120 },
   { title: $t('files.category'), dataIndex: 'category_name', width: 150 },
   { title: $t('files.version'), key: 'version', width: 108 },
-  { title: $t('files.actions'), key: 'actions', width: 240 },
+  { title: $t('files.actions'), key: 'actions', width: props.multiple ? 185 : 240 },
 ]);
 const versionColumns = computed<TableColumnsType<AuthorizedFileVersion>>(() => [
   { title: $t('files.version'), key: 'version', width: 140 },
@@ -133,58 +149,79 @@ function paginate(current: number) {
   else applySearch();
 }
 
-function toggle(file: LibraryFile, version: AuthorizedFileVersion) {
-  if (!props.multiple) {
-    emit('select', file, version);
-    return;
-  }
-  if (selected.value.some((item) => item.version.id === version.id)) {
-    selected.value = selected.value.filter(
-      (item) => item.version.id !== version.id,
-    );
-  } else {
-    selected.value.push({ file, version });
-  }
+function latest(file: LibraryFile): Selection {
+  return { file, version: { ...file.current_version, grant_id: file.grant_id } };
+}
+
+function versionKey(record: LibraryFile) {
+  return record.current_version.id;
 }
 
 function selectLatest(record: LibraryFile) {
-  toggle(record, {
-    ...record.current_version,
-    grant_id: record.grant_id,
-  });
-}
-
-function selectVersion(version: AuthorizedFileVersion) {
-  if (file.value) toggle(file.value, version);
+  emit('select', record, latest(record).version);
 }
 
 function acceptAll() {
   if (!selected.value.length || props.disabled) return;
   emit('selectMany', [...selected.value]);
-  selected.value = [];
 }
 </script>
 
 <template>
-  <div class="grid gap-4">
-    <div v-if="multiple" class="flex justify-end">
+  <div class="attachment-picker grid min-w-0 grid-cols-1 gap-4">
+    <div class="picker-toolbar">
+      <div v-if="file" class="flex min-w-0 flex-wrap items-center gap-3">
+        <Button @click="file = undefined">
+          <template #icon><ArrowLeft aria-hidden="true" class="size-4" /></template>
+          {{ $t('attachments.backToLibrary') }}
+        </Button>
+        <strong class="break-all">{{ file.display_name }}</strong>
+      </div>
+      <form v-else class="picker-filters" @submit.prevent="applySearch">
+        <Input
+          v-model:value="query"
+          :aria-label="$t('files.search')"
+          :placeholder="$t('files.search')"
+          :maxlength="120"
+          allow-clear
+          @update:value="() => scheduleSearch()"
+        />
+        <Select
+          v-model:value="category"
+          :aria-label="$t('files.category')"
+          :placeholder="$t('files.category')"
+          :options="options"
+          allow-clear
+          show-search
+          option-filter-prop="label"
+          @change="applySearch"
+        />
+        <FileModelSelect v-model="models" @update:model-value="applySearch" />
+        <Select
+          v-model:value="format"
+          :aria-label="$t('files.format')"
+          :placeholder="$t('files.format')"
+          :options="formats"
+          allow-clear
+          @change="applySearch"
+        />
+        <Button html-type="submit">
+          <template #icon><Search aria-hidden="true" class="size-4" /></template>
+          {{ $t('files.apply') }}
+        </Button>
+      </form>
       <Button
+        v-if="multiple"
         type="primary"
+        class="justify-self-end"
         :disabled="disabled || !selected.length"
         @click="acceptAll"
       >
+        <template #icon><Check aria-hidden="true" class="size-4" /></template>
         {{ $t('files.applySelection', { count: selected.length }) }}
       </Button>
     </div>
     <template v-if="file">
-      <div class="flex flex-wrap items-center gap-3">
-        <Button size="small" @click="file = undefined"
-          ><template #icon
-            ><ArrowLeft aria-hidden="true" class="size-4" /></template
-          >{{ $t('attachments.backToLibrary') }}</Button
-        >
-        <strong class="break-all">{{ file.display_name }}</strong>
-      </div>
       <Alert
         v-if="versions.error.value"
         :message="versions.error.value"
@@ -201,7 +238,8 @@ function acceptAll() {
       </Alert>
       <Table
         :columns="versionColumns"
-        :row-selection="versionSelection"
+        :row-selection="rowSelection"
+        :scroll="{ x: 560 }"
         :data-source="versions.data.value?.items ?? []"
         :loading="versions.loading.value"
         :pagination="false"
@@ -225,18 +263,14 @@ function acceptAll() {
               >{{ $t('files.preview') }}</a
             >
             <Button
+              v-if="!multiple"
               size="small"
               :disabled="disabled"
-              :type="
-                selected.some((item) => item.version.id === record.id)
-                  ? 'primary'
-                  : 'default'
-              "
-              @click="selectVersion(record as AuthorizedFileVersion)"
+              @click="emit('select', file, record as AuthorizedFileVersion)"
               ><template #icon
                 ><Check aria-hidden="true" class="size-4" /></template
               >{{
-                $t(multiple ? 'files.multiSelect' : 'attachments.selectFile')
+                $t('attachments.selectFile')
               }}</Button
             >
           </div>
@@ -252,48 +286,6 @@ function acceptAll() {
       />
     </template>
     <template v-else>
-      <Form layout="inline" class="gap-y-2" @finish="applySearch">
-        <Input
-          v-model:value="query"
-          :aria-label="$t('files.search')"
-          :placeholder="$t('files.search')"
-          :maxlength="120"
-          class="!w-56"
-          allow-clear
-          @press-enter.prevent="applySearch"
-          @update:value="() => scheduleSearch()"
-        />
-        <Select
-          v-model:value="category"
-          :aria-label="$t('files.category')"
-          :placeholder="$t('files.category')"
-          :options="options"
-          class="w-44"
-          allow-clear
-          show-search
-          option-filter-prop="label"
-          @change="applySearch"
-        />
-        <FileModelSelect
-          v-model="models"
-          class="w-40"
-          @update:model-value="applySearch"
-        />
-        <Select
-          v-model:value="format"
-          :aria-label="$t('files.format')"
-          :placeholder="$t('files.format')"
-          :options="formats"
-          class="w-28"
-          allow-clear
-          @change="applySearch"
-        />
-        <Button html-type="submit"
-          ><template #icon
-            ><Search aria-hidden="true" class="size-4" /></template
-          >{{ $t('files.apply') }}</Button
-        >
-      </Form>
       <Alert
         v-if="library.error.value || categories.error.value"
         :message="library.error.value || categories.error.value"
@@ -310,13 +302,13 @@ function acceptAll() {
       </Alert>
       <Table
         :columns="fileColumns"
-        :row-selection="fileSelection"
+        :row-selection="rowSelection"
         :data-source="library.data.value?.items ?? []"
         :loading="library.loading.value"
         :pagination="false"
         :locale="{ emptyText: $t('attachments.noEligibleFiles') }"
-        :scroll="{ x: 710 }"
-        row-key="id"
+        :scroll="{ x: 840 }"
+        :row-key="versionKey"
         size="small"
       >
         <template #bodyCell="{ column, record }">
@@ -350,20 +342,14 @@ function acceptAll() {
               >{{ $t('attachments.versions') }}</Button
             >
             <Button
+              v-if="!multiple"
               size="small"
               :disabled="disabled"
-              :type="
-                selected.some(
-                  (item) => item.version.id === record.current_version.id,
-                )
-                  ? 'primary'
-                  : 'default'
-              "
               @click="selectLatest(record as LibraryFile)"
               ><template #icon
                 ><Check aria-hidden="true" class="size-4" /></template
               >{{
-                $t(multiple ? 'files.multiSelect' : 'attachments.selectFile')
+                $t('attachments.selectFile')
               }}</Button
             >
           </div>
@@ -381,3 +367,38 @@ function acceptAll() {
     </template>
   </div>
 </template>
+
+<style scoped>
+.attachment-picker {
+  container-type: inline-size;
+}
+.picker-toolbar,
+.picker-filters {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+}
+.picker-toolbar {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding-block: 8px 4px;
+}
+.picker-filters {
+  grid-template-columns: 1.5fr 1fr 1fr 0.7fr auto;
+}
+.picker-filters > * {
+  min-width: 0;
+}
+@container (max-width: 940px) {
+  .picker-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 760px) {
+  .picker-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .picker-filters > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+</style>
