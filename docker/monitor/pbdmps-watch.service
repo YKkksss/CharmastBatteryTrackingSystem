@@ -1,0 +1,12 @@
+[Unit]
+Description=Site watch
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/pbdmps-monitor/watch.py watch
+UMask=0077
+TimeoutStartSec=4min
+PrivateTmp=yes
+NoNewPrivileges=yes
+Nice=10

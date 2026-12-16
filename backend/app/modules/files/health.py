@@ -26,7 +26,7 @@ ATTACHMENT_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,200}")
 ATTACHMENT_TYPES = {f".{extension}": mime for mime, extension in MEDIA_EXTENSIONS.items()}
 
 
-def published_file_samples(connection) -> list[dict]:
+def published_file_samples(connection, *, full=False) -> list[dict]:
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute("""
             WITH targets AS (
@@ -49,13 +49,16 @@ def published_file_samples(connection) -> list[dict]:
                 JOIN public.brand_workspaces w ON w.id = h.brand_id AND w.status = 'active' AND w.deleted_at IS NULL
                 WHERE d.state = 'verified' AND r.state = 'serving' AND h.verified_at IS NOT NULL
             )
-            SELECT DISTINCT ON (brand_id, kind) * FROM targets
-            ORDER BY brand_id, kind, has_files DESC NULLS LAST, published_at DESC, object_id
-        """)
+            SELECT * FROM (
+                SELECT targets.*,row_number() OVER (PARTITION BY brand_id,kind
+                    ORDER BY has_files DESC NULLS LAST,published_at DESC,object_id) AS rn
+                FROM targets
+            ) ranked WHERE %s OR rn=1 ORDER BY brand_id,kind,rn
+        """, (full,))
         return cursor.fetchall()
 
 
-def check_sample(target: dict, root: Path, *, port: int, tls: ssl.SSLContext, deadline: float) -> dict:
+def check_sample(target: dict, root: Path, *, port: int, tls: ssl.SSLContext, deadline: float, full=False) -> dict:
     host, path = target["host"], target["path"]
     route = ModelQrReleaseRoute(host, path, target["token"]) if target["kind"] == "model_qr" else ReleaseRoute(host, path)
     checked = {"host": host, "publication_id": str(target["release_id"]), "sample_id": str(target["object_id"])}
@@ -75,8 +78,7 @@ def check_sample(target: dict, root: Path, *, port: int, tls: ssl.SSLContext, de
         if not files and manifest.get("logo_sha256"):
             digest = manifest["logo_sha256"]
             files[f"logo-{digest}.png"] = digest
-        if files:
-            name = min(files)
+        for name in sorted(files)[:None if full else 1]:
             media_type = ATTACHMENT_TYPES.get(Path(name).suffix)
             if not media_type or not ATTACHMENT_NAME.fullmatch(name):
                 raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
@@ -85,6 +87,7 @@ def check_sample(target: dict, root: Path, *, port: int, tls: ssl.SSLContext, de
                 raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
             verify_response(route, route.file_path(name), {"kind": "attachment"}, media_type, asset.stat().st_size,
                             files[name], port=port, tls=tls, deadline=deadline, headers_only=True)
+            checked["checked_files"] = checked.get("checked_files", 0) + 1
     except OnlineVerificationError as error:
         return {**checked, "error": error.code, "resource_kind": error.result["resource"]["kind"],
                 "http_status": error.result["http_status"]}
