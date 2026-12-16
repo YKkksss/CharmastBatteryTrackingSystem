@@ -1,0 +1,13 @@
+[Unit]
+Description=Administrator requested backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=/usr/bin/python3 -B /opt/pbdmps-backup/backup.py --manual
+TimeoutStartSec=60min
+Nice=10
+MemoryMax=1G
+PrivateTmp=yes

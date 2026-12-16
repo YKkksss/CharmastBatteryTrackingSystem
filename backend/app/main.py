@@ -24,6 +24,7 @@ from app.modules.audit_routes import router as audit_router
 from app.modules.auth.member_routes import router as member_router
 from app.modules.auth.profile_routes import router as profile_router
 from app.modules.auth.platform_routes import router as platform_router
+from app.modules.auth.backup_routes import router as backup_router
 from app.modules.auth.registration import router as registration_router
 from app.modules.auth.routes import password_router, router as auth_router, staff_api_error_handler
 from app.modules.catalog.batch_link_routes import router as batch_link_router
@@ -154,6 +155,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(member_router)
     app.include_router(profile_router)
     app.include_router(platform_router)
+    app.include_router(backup_router)
     app.include_router(registration_router)
     app.include_router(audit_router)
     app.include_router(catalog_router)

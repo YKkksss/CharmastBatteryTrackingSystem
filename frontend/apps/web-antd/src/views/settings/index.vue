@@ -4,6 +4,7 @@ import { computed, onMounted, ref } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import {
   Inbox,
+  History,
   LayoutGrid,
   LockKeyhole,
   Monitor,
@@ -35,6 +36,7 @@ import {
 } from '#/api/core/platform';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
+import BackupHistory from './backup-history.vue';
 import PlatformMark from '#/components/platform-mark.vue';
 import { displayTime } from '../catalog/catalog-state';
 
@@ -64,6 +66,7 @@ const nav = [
   ['登录与安全', LockKeyhole],
   ['第三方服务', Inbox],
   ['系统状态', Monitor],
+  ['数据备份', History],
 ] as const;
 const images = [
   ['logo', '平台 Logo'],
@@ -223,7 +226,7 @@ function size(bytes: number) {
       <main>
         <div class="heading">
           <h2>{{ nav[active]?.[0] }}</h2>
-          <small>{{
+          <small v-if="active !== 5">{{
             dirty
               ? '有未保存的修改'
               : '上次更新 ' + displayTime(data.updated_at)
@@ -522,6 +525,7 @@ function size(bytes: number) {
             "
           />
         </section>
+        <BackupHistory v-else-if="active === 5" :key="data.updated_at" />
         <section v-else>
           <div class="row">
             <b>应用接口与数据库</b
