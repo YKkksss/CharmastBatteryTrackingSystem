@@ -8,7 +8,7 @@
   "mismatch": "Passwords do not match",
   "policy": "{minimum}–30 characters, including uppercase and lowercase English letters and a number",
   "registerEmail": "Enter email address",
-  "inviteEmail": "Enter invited email",
+  "inviteEmail": "Enter your registration email",
   "registerSent": "Registration code sent. Valid for 10 minutes.",
   "register": "Register",
   "back": "Back to sign in",

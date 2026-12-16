@@ -306,6 +306,7 @@
     "update_avatar": "更新头像",
     "platform_update": "更新系统设置",
     "member_invite": "邀请成员",
+    "member_invite_revoke": "作废成员邀请",
     "member_register": "成员注册",
     "bind_email": "绑定或更换邮箱",
     "member_create": "新增成员账号",

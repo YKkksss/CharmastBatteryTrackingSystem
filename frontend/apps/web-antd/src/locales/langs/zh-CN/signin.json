@@ -8,7 +8,7 @@
   "mismatch": "两次输入的密码不一致",
   "policy": "{minimum}–30 个字符，须包含大写英文、小写英文和数字",
   "registerEmail": "请输入邮箱地址",
-  "inviteEmail": "请输入受邀邮箱",
+  "inviteEmail": "请输入注册邮箱",
   "registerSent": "注册验证码已发送，10 分钟内有效。",
   "register": "注册",
   "back": "返回登录",

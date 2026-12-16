@@ -52,7 +52,7 @@ BUSINESS_ACTIONS = [
     "model_qr_withdraw_submit", "model_qr_withdraw_approved", "model_qr_withdraw_returned",
 ]
 SECURITY_ACTIONS = [
-    "platform_update", "member_invite", "member_register",
+    "platform_update", "member_invite", "member_invite_revoke", "member_register",
     "update_avatar", "bind_email",
     "login", "logout", "login_failed", "password_change", "member_create", "member_permissions_update",
     "member_access_update", "member_password_reset", "permission_denied",

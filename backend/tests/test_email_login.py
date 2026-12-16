@@ -1,6 +1,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -40,6 +41,25 @@ def test_ses_template(monkeypatch, action):
 
     monkeypatch.setattr(ses.ses_client.SesClient, "SendEmail", capture)
     assert ses.send_code(settings, "recipient@example.com", action, ses.generate_code()) == "test-id"
+
+
+def test_invitation_template(monkeypatch):
+    settings = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), cos=COS, ses_sender="sender@example.com")
+    monkeypatch.setattr(ses, "read_credentials", lambda config: ("dummy-id", "dummy-key"))
+    url = ORIGIN + "/#/auth/login#invite=test"
+
+    def capture(client, message):
+        payload = json.loads(message.to_json_string())
+        assert payload["Destination"] == ["recipient@example.com"]
+        assert payload["Template"]["TemplateID"] == 75332
+        assert json.loads(payload["Template"]["TemplateData"]) == {
+            "system_name": settings.mail_system_name, "invite_url": url, "expire_time": "2026-12-23 12:00:00 (UTC+8)",
+        }
+        return SimpleNamespace(MessageId="test-id")
+
+    monkeypatch.setattr(ses.ses_client.SesClient, "SendEmail", capture)
+    expiry = datetime(2026, 12, 23, 4, tzinfo=timezone.utc)
+    assert ses.send_invitation(settings, "recipient@example.com", url, expiry) == "test-id"
 
 
 def test_email_login_defaults_off():

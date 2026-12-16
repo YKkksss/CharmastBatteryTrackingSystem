@@ -1,5 +1,7 @@
 import json
 import re
+from datetime import datetime, timedelta, timezone
+from html import escape
 from dataclasses import replace
 from enum import StrEnum
 from secrets import randbelow
@@ -18,6 +20,7 @@ from app.modules.files.cos import read_credentials
 
 SYSTEM_NAME = "超麦电池追踪系统"
 TEMPLATE_ID = 75310
+INVITATION_TEMPLATE_ID = 75332
 EXPIRE_MINUTES = 10
 
 
@@ -52,18 +55,32 @@ def send_code(settings: Settings, recipient: str, action: EmailAction, code: str
         raise EmailDeliveryError("未配置邮件服务。")
     if not isinstance(action, EmailAction) or not re.fullmatch(r"[0-9]{6}", code):
         raise ValueError("验证码或操作类型无效。")
-    template = models.Template()
-    template.TemplateID = TEMPLATE_ID
-    template.TemplateData = json.dumps({
+    return send_template(settings, recipient, TEMPLATE_ID, f"{action.value}验证码", {
         "system_name": settings.mail_system_name,
         "action": action.value,
         "code": code,
         "expire_minutes": str(EXPIRE_MINUTES),
-    }, ensure_ascii=False)
+    })
+
+
+def send_invitation(settings: Settings, recipient: str, url: str, expires: datetime) -> str:
+    if not settings.ses_sender or not (settings.cos or settings.allow_insecure_local_auth):
+        raise EmailDeliveryError("未配置邮件服务。")
+    return send_template(settings, recipient, INVITATION_TEMPLATE_ID, "成员注册邀请", {
+        "system_name": escape(settings.mail_system_name),
+        "invite_url": url,
+        "expire_time": expires.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S (UTC+8)"),
+    })
+
+
+def send_template(settings: Settings, recipient: str, template_id: int, subject: str, variables: dict) -> str:
+    template = models.Template()
+    template.TemplateID = template_id
+    template.TemplateData = json.dumps(variables, ensure_ascii=False)
     message = models.SendEmailRequest()
     message.FromEmailAddress = mailbox(settings.ses_sender)
     message.Destination = [mailbox(recipient)]
-    message.Subject = f"【{settings.mail_system_name}】{action.value}验证码"
+    message.Subject = f"【{settings.mail_system_name}】{subject}"
     message.Template = template
     message.TriggerType = 1
     try:

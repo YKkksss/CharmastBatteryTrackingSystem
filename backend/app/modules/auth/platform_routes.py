@@ -95,7 +95,9 @@ async def settings(request: Request, session: Admin):
                 (SELECT count(*) FROM background_jobs WHERE state = 'failed'),
                 (SELECT coalesce(sum(byte_size),0) FROM file_blobs WHERE state = 'ready'),
                 (SELECT max(name) FROM pbdmps_migrations),
-                (SELECT count(*) FROM app_users WHERE status = 'invited')
+                (SELECT count(*) FROM staff_invitations i JOIN app_users u ON i.issued_by=u.id
+                 WHERE i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now()
+                 AND u.role='admin' AND u.status='active')
             FROM platform_settings
         """)).fetchone()
     return success(request, {
@@ -137,7 +139,10 @@ async def update_settings(request: Request, body: UpdateSettings, session: Admin
         if not updated.rowcount:
             raise ApiError(409, "VERSION_MISMATCH", "设置已被修改，请刷新后再保存。")
         if not body.policy.invitations:
-            await conn.execute("DELETE FROM staff_invitations")
+            await conn.execute("""
+                UPDATE staff_invitations SET revoked_at=clock_timestamp()
+                WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at>now()
+            """)
         if body.policy != previous:
             await conn.execute("DELETE FROM registration_challenges")
         changes = {"before": snapshot(before, previous.model_dump(mode="json")), "after": snapshot(appearance, rules)}

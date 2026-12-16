@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
@@ -9,6 +10,7 @@ from app.modules.auth.ses import mailbox
 class PlatformPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     registration: bool = False
+    registration_role: Literal["editor", "admin"] = "editor"
     until: AwareDatetime | None = None
     domains: list[str] = Field(default_factory=list, max_length=30)
     invitations: bool = True
