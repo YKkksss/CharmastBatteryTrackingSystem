@@ -12,6 +12,7 @@ import { useEventListener } from '@vueuse/core';
 
 import ChangePasswordDialog from '#/components/change-password-dialog.vue';
 import PlatformMark from '#/components/platform-mark.vue';
+import MessageBell from '#/components/message-bell.vue';
 import { $t } from '#/locales';
 import { staffHomePath } from '#/router/page-access';
 import { useAuthStore } from '#/store';
@@ -116,6 +117,7 @@ watch(
       </span>
     </template>
     <template #user-dropdown>
+      <MessageBell />
       <UserDropdown
         :avatar
         :menus="userMenus"
