@@ -25,6 +25,7 @@
   },
   "sectionNavigation": "资料栏目",
   "sectionTitle": "栏目标题",
+  "englishTitleWarning": "当前资料语言为英语，标题中含有汉字。请确认是否保留，系统不会自动翻译。",
   "visible": "公开显示",
   "invalidLink": "{field} 请填写完整的 HTTPS 地址，例如 https://www.example.com",
   "missingFileName": "{section} 请填写附件显示名称",

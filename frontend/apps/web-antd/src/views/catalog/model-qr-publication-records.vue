@@ -3,6 +3,7 @@ import type { ModelQrComparison, ModelQrRelease } from '#/api/core/model-qr';
 
 import { computed, onScopeDispose, ref, shallowRef } from 'vue';
 
+import { History, InspectionPanel } from '@vben/icons';
 import { useI18n } from '@vben/locales';
 
 import {
@@ -173,16 +174,14 @@ async function rollback() {
 </script>
 
 <template>
-  <Space wrap>
-    <Button v-if="reviewing" size="small" @click="load('comparison')">
-      {{ $t('scan-template.compareRelease') }}
-    </Button>
-    <Button size="small" @click="load('history')">
-{{
-      $t('scan-template.publicationHistory')
-    }}
-</Button>
-  </Space>
+  <Button v-if="reviewing" style="--tool-color: var(--comparison)" @click="load('comparison')">
+    <template #icon><InspectionPanel aria-hidden="true" class="size-4" /></template>
+    {{ $t('scan-template.compareRelease') }}
+  </Button>
+  <Button style="--tool-color: var(--history)" @click="load('history')">
+    <template #icon><History aria-hidden="true" class="size-4" /></template>
+    {{ $t('scan-template.publicationHistory') }}
+  </Button>
   <Modal
     :open="!!mode"
     :width="

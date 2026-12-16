@@ -25,6 +25,7 @@
   },
   "sectionNavigation": "Content sections",
   "sectionTitle": "Section title",
+  "englishTitleWarning": "This English title contains Chinese characters. Check the wording before saving. It will not be translated automatically.",
   "visible": "Show publicly",
   "invalidLink": "{field} requires a full HTTPS URL such as https://www.example.com",
   "missingFileName": "Enter an attachment name in {section}",

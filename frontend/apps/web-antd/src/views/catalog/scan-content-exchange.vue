@@ -6,6 +6,8 @@ import type {
 
 import { onScopeDispose, ref, shallowRef, useTemplateRef } from 'vue';
 
+import { ArrowRightLeft } from '@vben/icons';
+
 import { Alert, Button, Modal, Space } from 'ant-design-vue';
 import { modelQrApi } from '#/api/core/model-qr';
 import { getApiMessage } from '#/api/request';
@@ -100,9 +102,10 @@ function apply() {
 </script>
 
 <template>
-  <Button size="small" @click="open = true">{{
-    $t('scan-template.exchange')
-  }}</Button>
+  <Button style="--tool-color: var(--exchange)" @click="open = true">
+    <template #icon><ArrowRightLeft aria-hidden="true" class="size-4" /></template>
+    {{ $t('scan-template.exchange') }}
+  </Button>
   <Modal
     :open="open"
     :title="$t('scan-template.exchange')"

@@ -1,5 +1,16 @@
 export const complianceKeys = ['declaration', 'reports'];
 
+export function documentTitle(title: string | undefined, locale: string) {
+  return complianceTitle(
+    title,
+    locale === 'zh-CN' ? '相关合规文件' : 'Related compliance documents',
+  );
+}
+
+export function hasChineseTitle(title: string, locale?: string) {
+  return locale === 'en' && /\p{Script=Han}/u.test(title);
+}
+
 export function complianceTitle(title: string | undefined, fallback: string) {
   const value = title?.trim();
   return value && ![
