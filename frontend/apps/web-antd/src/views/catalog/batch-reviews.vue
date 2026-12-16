@@ -34,6 +34,7 @@ import { $t } from '#/locales';
 
 import ManagementList from '../management-requests/index.vue';
 import BatchReviewStatusTag from './batch-review-status.vue';
+import { businessReviews } from './business-reviews';
 import CatalogPagination from './catalog-pagination.vue';
 import {
   displayTime,
@@ -68,6 +69,8 @@ const kindOptions = computed(() => {
   ];
   if (personal.value) {
     options.unshift({ label: $t('management-requests.title'), value: 'management' });
+  } else {
+    options.unshift({ label: $t('reviews.allTypes'), value: 'all' });
   }
   return options;
 });
@@ -80,7 +83,8 @@ const page = computed(() => pageIn(route.query.page));
 const size = computed(() => pageSizeIn(route.query.page_size));
 const kind = computed(() => {
   const value = route.query.kind;
-  return value === 'template' || value === 'modelQr' ? value : 'batch';
+  if (value === 'template' || value === 'modelQr' || value === 'batch') return value;
+  return personal.value ? 'batch' : 'all';
 });
 const templateReviews = computed(() => kind.value === 'template');
 const modelQrReviews = computed(() => kind.value === 'modelQr');
@@ -141,8 +145,25 @@ const query = computed<BatchReviewQuery | undefined>(() =>
       },
 );
 const list = useCatalogLoad(
-  computed(() => (kind.value === 'batch' ? query.value : undefined)),
-  (query, signal) => batchReviewApi.list(query, signal),
+  computed(() =>
+    query.value && (kind.value === 'all' || kind.value === 'batch')
+      ? { query: query.value, kind: kind.value }
+      : undefined,
+  ),
+  async ({ query, kind }, signal) => {
+    if (kind === 'all') {
+      return businessReviews(query, signal, {
+        batch: batchReviewApi.list,
+        modelQr: modelQrReviewApi.list,
+        template: scanTemplateReviewApi.list,
+      });
+    }
+    const data = await batchReviewApi.list(query, signal);
+    return {
+      items: data.items.map((item) => ({ ...item, type: 'batch' as const, rowKey: item.id })),
+      total: data.total,
+    };
+  },
 );
 const templates = useCatalogLoad(
   computed(() => (templateReviews.value ? query.value : undefined)),
@@ -153,11 +174,12 @@ const qrReviews = useCatalogLoad(
   modelQrReviewApi.list,
 );
 const visibleList = computed(
-  () => ({ batch: list, modelQr: qrReviews, template: templates })[kind.value],
+  () => ({ all: list, batch: list, modelQr: qrReviews, template: templates })[kind.value],
 );
 const searchPlaceholder = computed(
   () =>
     ({
+      all: 'reviews.allFilterPlaceholder',
       batch: 'reviews.filterPlaceholder',
       modelQr: 'reviews.modelQrFilterPlaceholder',
       template: 'reviews.templateFilterPlaceholder',
@@ -175,7 +197,7 @@ function changeKind(nextKind: string) {
       ...route.query,
       source: personal.value ? 'business' : undefined,
       brand_id: currentBrand.value,
-      kind: nextKind === 'batch' ? undefined : nextKind,
+      kind: nextKind === 'all' ? undefined : nextKind,
       page: undefined,
       q: undefined,
     },
@@ -189,7 +211,7 @@ function navigate(nextTab = tab.value, nextPage = 1, nextSize = size.value) {
       section: section.value,
       source: route.query.source,
       brand_id: brand.value,
-      kind: kind.value === 'batch' ? undefined : kind.value,
+      kind: kind.value === 'all' ? undefined : kind.value,
       mine: mine.value ? '1' : undefined,
       page: nextPage === 1 ? undefined : String(nextPage),
       page_size: nextSize === 20 ? undefined : String(nextSize),
@@ -384,31 +406,60 @@ function reset() {
         :data-source="list.data.value?.items ?? []"
         :loading="list.loading.value"
         :pagination="false"
-        :scroll="{ x: 800 }"
-        row-key="id"
+        :scroll="{ x: kind === 'all' ? 1050 : 800 }"
+        row-key="rowKey"
         size="middle"
       >
         <template #emptyText>
           <Empty :description="$t('reviews.empty')" />
         </template>
-        <Table.Column key="batch" :title="$t('catalog.batchCode')">
+        <Table.Column v-if="kind === 'all'" key="type" :title="$t('reviews.reviewType')">
           <template #default="{ record }">
-            <div class="font-medium">{{ record.identity.batch_code }}</div>
-            <div class="text-xs text-muted-foreground">
-              {{
-                [
-                  record.identity.brand_name,
-                  record.identity.model,
-                  record.identity.color,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              }}
+            <Tag :color="record.type === 'batch' ? 'blue' : record.type === 'modelQr' ? 'cyan' : 'purple'">
+              {{ $t(`reviews.${record.type}Tab`) }}
+            </Tag>
+            <div v-if="record.type === 'modelQr'" class="mt-1 text-xs text-muted-foreground">
+              {{ $t(`reviews.modelQrOperation.${record.review_kind}`) }}
+            </div>
+            <div v-if="record.type === 'template'" class="mt-1 text-xs text-muted-foreground">
+              {{ $t(`reviews.templateOperation.${record.activate_on_approval ? 'contentAndActivate' : record.operation}`) }}
             </div>
           </template>
         </Table.Column>
+        <Table.Column key="batch" :title="$t(kind === 'all' ? 'reviews.subject' : 'catalog.batchCode')">
+          <template #default="{ record }">
+            <template v-if="record.type === 'modelQr'">
+              <div class="font-medium">{{ record.model_name }}</div>
+              <div class="text-xs text-muted-foreground">
+                {{ record.brand_name }} · {{ record.token.slice(0, 8) }}
+              </div>
+            </template>
+            <template v-else-if="record.type === 'template'">
+              <div class="font-medium">
+                {{ record.is_default ? $t('scan-template.defaultTemplate') : record.template_name }}
+              </div>
+              <div class="text-xs text-muted-foreground">{{ record.brand_name }}</div>
+            </template>
+            <template v-else>
+              <div class="font-medium">{{ record.identity.batch_code }}</div>
+              <div class="text-xs text-muted-foreground">
+                {{
+                  [
+                    record.identity.brand_name,
+                    record.identity.model,
+                    record.identity.color,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                }}
+              </div>
+            </template>
+          </template>
+        </Table.Column>
         <Table.Column key="staff" :title="$t('reviews.submittedBy')">
-          <template #default="{ record }">{{ record.submitted_name }}</template>
+          <template #default="{ record }">
+            {{ record.type === 'template' ? record.submitted_by_name : record.submitted_name }}
+          </template>
         </Table.Column>
         <Table.Column key="date" :title="$t('reviews.submittedAt')">
           <template #default="{ record }">
@@ -434,12 +485,20 @@ function reset() {
         </Table.Column>
         <Table.Column key="publish" :title="$t('reviews.publicationStatus')">
           <template #default="{ record }">
-            <BatchReviewStatusTag :review="record" publication />
+            <BatchReviewStatusTag v-if="record.type === 'batch'" :review="record" publication />
+            <span v-else>{{ record.publication_status ? $t(`reviews.${record.publication_status}`) : '—' }}</span>
           </template>
         </Table.Column>
         <Table.Column key="actions" :title="$t('reviews.actions')">
           <template #default="{ record }">
+            <Button v-if="record.type === 'modelQr'" type="link" class="px-0" @click="selectedModelQrReview = record">
+              {{ $t('catalog.view') }}
+            </Button>
+            <Button v-else-if="record.type === 'template'" type="link" class="px-0" @click="selectedReview = record">
+              {{ $t('catalog.view') }}
+            </Button>
             <RouterLink
+              v-else
               :to="{
                 name: 'BatchReview',
                 params: { reviewId: record.id },
@@ -461,13 +520,13 @@ function reset() {
       v-if="selectedReview"
       :review="selectedReview"
       @close="selectedReview = undefined"
-      @updated="templates.reload"
+      @updated="visibleList.reload"
     />
     <ModelQrReviewDialog
       v-if="selectedModelQrReview"
       :review-id="selectedModelQrReview.id"
       @close="selectedModelQrReview = undefined"
-      @updated="qrReviews.reload"
+      @updated="visibleList.reload"
     />
     </template>
   </StaffPage>

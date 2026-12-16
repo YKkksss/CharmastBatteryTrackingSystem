@@ -319,22 +319,24 @@ defineExpose({ open });
         <Button v-if="stale || qr.version > version" @click="refresh">
           {{ $t('catalog.reload') }}
         </Button>
-        <ModelQrPublicationRecords
-          v-if="target && (qr.published_at || reviewPending)"
-          :key="qr.id"
-          :brand-id="target.brandId"
-          :model-id="target.modelId"
-          :qr-id="qr.id"
-          :reviewing="reviewPending"
-          :rollback-allowed="
-            isAdmin &&
-            !reviewPending &&
-            !withdrawalPending &&
-            qr.status !== 'publishing'
-          "
-          @queued="refresh"
-        />
       </template>
+    </template>
+    <template #qr-actions>
+      <ModelQrPublicationRecords
+        v-if="target && qr && (qr.published_at || reviewPending)"
+        :key="qr.id"
+        :brand-id="target.brandId"
+        :model-id="target.modelId"
+        :qr-id="qr.id"
+        :reviewing="reviewPending"
+        :rollback-allowed="
+          isAdmin &&
+          !reviewPending &&
+          !withdrawalPending &&
+          qr.status !== 'publishing'
+        "
+        @queued="refresh"
+      />
     </template>
     <template #qr-before-save="{ version, blocked }">
       <ModelQrWithdrawal

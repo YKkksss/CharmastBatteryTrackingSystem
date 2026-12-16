@@ -19,6 +19,7 @@ import ScanDefaultFields from './scan-default-fields.vue';
 import {
   complianceKeys,
   complianceTitle,
+  documentTitle,
   expandHidden,
   expandSections,
   groupedHidden,
@@ -30,6 +31,7 @@ import ScanPageTitleFields from './scan-page-title-fields.vue';
 
 const props = defineProps<{
   disabled?: boolean;
+  displayLocale?: string;
   hideTitles?: boolean;
   includeEmptySections?: boolean;
   sections?: ScanPageLayoutSection[];
@@ -52,10 +54,12 @@ const sections = computed(() => {
   if (!members.value.length) return items;
   const primary = members.value[0]!;
   const entry = items.find(({ key }) => key === primary)!;
-  const title = complianceTitle(
-    props.useBrandWebsite ? value.value.content_defaults?.[primary]?.title : entry.label,
-    $t('content-editor.compliance'),
-  );
+  const title = props.displayLocale
+    ? documentTitle(entry.label, props.displayLocale)
+    : complianceTitle(
+        props.useBrandWebsite ? value.value.content_defaults?.[primary]?.title : entry.label,
+        $t('content-editor.compliance'),
+      );
   return groupedSectionKeys(items.map(({ key }) => key)).map((key) =>
     key === primary
       ? { ...entry, label: title, originalLabel: title, number: '11' }

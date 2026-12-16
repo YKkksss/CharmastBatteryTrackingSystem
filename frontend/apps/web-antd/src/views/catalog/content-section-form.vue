@@ -47,7 +47,7 @@ import { $t } from '#/locales';
 import ReadonlyValue from '#/components/readonly-value.vue';
 
 import BasicInfoFields from './basic-info-fields.vue';
-import { complianceKeys, complianceTitle } from './compliance-section';
+import { complianceKeys, documentTitle, hasChineseTitle } from './compliance-section';
 import { contentAttachmentRole } from './content-attachment-role';
 import ContentAttachments from './content-attachments.vue';
 import ContentImageField from './content-image-field.vue';
@@ -140,13 +140,16 @@ const visible = computed({
 });
 const titleValue = computed(() => {
   if (isCompliance.value)
-    return titleInput.value ?? (props.disabled ? props.units?.[`sections.${props.active}.title`] : undefined) ?? complianceTitle(selected.value?.title, props.displayLocale === 'en' ? 'Related compliance documents' : $t('content-editor.compliance'));
+    return titleInput.value ?? documentTitle(selected.value?.title, props.displayLocale ?? locale.value);
   return (
     titleInput.value ??
     (selected.value?.title.trim() ||
       (descriptor.value ? label(descriptor.value) : ''))
   );
 });
+const titleWarning = computed(() =>
+  !props.disabled && hasChineseTitle(titleValue.value, props.displayLocale),
+);
 watch(selected, () => {
   titleInput.value = undefined;
   moreFields.value = false;
@@ -299,7 +302,11 @@ function addField(block: ContentSection | CustomSection) {
   <div v-if="selected" class="grid gap-4">
     <Card v-if="!continuation" size="small" class="dialog-form-section">
       <Form layout="vertical" :disabled="disabled" class="dialog-form-fields">
-        <FormItem :label="$t('content-editor.sectionTitle')">
+        <FormItem
+          :label="$t('content-editor.sectionTitle')"
+          :validate-status="titleWarning ? 'warning' : undefined"
+          :help="titleWarning ? $t('content-editor.englishTitleWarning') : undefined"
+        >
           <div class="flex items-center gap-2">
             <Input
               :aria-label="$t('content-editor.sectionTitle')"

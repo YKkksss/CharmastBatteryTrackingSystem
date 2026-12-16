@@ -94,7 +94,7 @@ import {
 } from './content-languages';
 import ContentSectionForm from './content-section-form.vue';
 import { contentIssue } from './content-validation';
-import { complianceKeys, complianceTitle, groupedSectionKeys } from './compliance-section';
+import { complianceKeys, documentTitle, groupedSectionKeys } from './compliance-section';
 import ModelIdentificationFields from './model-identification-fields.vue';
 import {
   effectiveQrLayout,
@@ -207,6 +207,9 @@ const resources = useCatalogLoad(target, async (record, signal) => {
 });
 const layout = computed(() => resources.data.value?.layout);
 const isQrEditor = computed(() => target.value?.mode === 'qr');
+const contentLocale = computed(() =>
+  isQrEditor.value ? previewLocale.value ?? form.value?.locale ?? 'en' : locale.value,
+);
 const hasLayoutTab = computed(() => !isQrEditor.value);
 const currentInheritedLayout = computed(() =>
   adoptLayout.value
@@ -216,7 +219,7 @@ const currentInheritedLayout = computed(() =>
 const layoutSections = computed(() =>
   scanPageSections(
     translatedView.value?.schema ?? layout.value,
-    locale.value,
+    contentLocale.value,
     translatedView.value?.draft ?? form.value,
     target.value?.mode === 'qr' ? 'qr' : undefined,
   ),
@@ -431,7 +434,7 @@ const nav = computed(() => {
   const entries = ['summary', ...order].flatMap((key, position) => {
     const item = labels.get(key);
     if (item && isQrEditor.value && complianceKeys.includes(key)) {
-      item.label = displayUnits.value?.[`sections.${key}.title`] ?? complianceTitle(draft.sections[key]?.title, $t('content-editor.compliance'));
+      item.label = documentTitle(draft.sections[key]?.title, contentLocale.value);
       item.visible = complianceKeys.some((id) => draft.sections[id]?.visible);
     }
     const number =
@@ -515,7 +518,7 @@ const [Drawer, api] = useVbenDrawer({
 });
 
 function displayLabel(item: Labelled) {
-  return locale.value === 'zh-CN' ? item.zh : item.en;
+  return contentLocale.value === 'zh-CN' ? item.zh : item.en;
 }
 
 function completeContent(
@@ -1206,7 +1209,8 @@ defineExpose({
     >
       <div class="content-edit-area min-w-0 overflow-auto">
         <div
-          class="content-edit-header grid gap-3 border-b border-border px-5 py-4"
+          class="content-edit-header grid grid-cols-1 border-b border-border px-5 py-4"
+          :class="isQrEditor ? 'gap-4' : 'gap-3'"
         >
           <div class="flex flex-wrap items-center gap-2">
             <strong>{{ target.brandName }}</strong>
@@ -1225,8 +1229,9 @@ defineExpose({
             <Tag v-if="changed" color="orange">{{
               $t('content-editor.unsaved')
             }}</Tag>
+          </div>
+          <div v-if="target.mode === 'qr'" class="qr-tools flex flex-wrap items-center gap-3">
             <ScanContentExchange
-              v-if="target.mode === 'qr'"
               :key="target.id"
               :brand-id="target.brandId"
               :model-id="target.modelId"
@@ -1235,6 +1240,7 @@ defineExpose({
               :import-disabled="contentDisabled"
               @imported="applyImportedContent"
             />
+            <slot name="qr-actions"></slot>
           </div>
           <slot
             v-if="target.mode === 'model'"
@@ -1247,7 +1253,7 @@ defineExpose({
             :version="version"
           ></slot>
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <label class="flex items-center gap-3">
+            <label class="flex max-w-full flex-wrap items-center gap-3">
               {{ $t('content-editor.sourceLanguage') }}
               <Select
                 :value="previewLocale ?? form.locale"
@@ -1491,7 +1497,7 @@ defineExpose({
                   :model-value="translatedView?.draft.content ?? form.content"
                   :attachments="translatedView?.draft.attachments ?? form.attachments"
                   :units="displayUnits"
-                  :display-locale="isQrEditor ? previewLocale ?? form.locale : undefined"
+                  :display-locale="isQrEditor ? contentLocale : undefined"
                   @update:model-value="!translatedView && (form.content = $event)"
                   @update:attachments="!translatedView && (form.attachments = $event)"
                   :active="sectionKey"
@@ -1539,6 +1545,7 @@ defineExpose({
               :model-value="currentPageLayout"
               :disabled="contentDisabled"
               :sections="layoutSections"
+              :display-locale="isQrEditor ? contentLocale : undefined"
               hide-titles
               :include-empty-sections="isQrEditor"
               :section="isQrEditor ? selectedSection : undefined"
@@ -1713,6 +1720,38 @@ defineExpose({
 </template>
 
 <style scoped>
+.qr-tools :deep(.ant-btn) {
+  display: inline-flex;
+  gap: 0.45rem;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  height: auto;
+  min-height: 2.125rem;
+  padding: 0.35rem 0.75rem;
+  white-space: normal;
+  color: var(--tool-color);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-color: color-mix(in srgb, currentColor 26%, transparent);
+  box-shadow: none;
+}
+.qr-tools :deep(.ant-btn:hover) {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-color: currentColor;
+}
+.qr-tools :deep(.ant-btn svg) {
+  flex-shrink: 0;
+}
+.qr-tools {
+  --exchange: #087567;
+  --comparison: #1d5db4;
+  --history: #7141ae;
+}
+:global(.dark .qr-tools) {
+  --exchange: #5eead4;
+  --comparison: #93c5fd;
+  --history: #c4b5fd;
+}
 .content-editor-embedded {
   container-type: inline-size;
 }
