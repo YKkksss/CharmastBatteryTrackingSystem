@@ -121,13 +121,16 @@ function addExternal(item: BatchAttachment) {
 }
 
 function select(file: LibraryFile, version: AuthorizedFileVersion) {
-  if (props.disabled) return;
-  const type = version.media_type;
-  if (
+  selectMany([{ file, version }]);
+}
+
+function selectMany(choices: { file: LibraryFile; version: AuthorizedFileVersion }[]) {
+  if (props.disabled || !choices.length) return;
+  if ((replacing.value || singleDeclaration.value) && choices.length > 1) return;
+  if (choices.some(({ version: { media_type: type } }) =>
     (props.role === 'declaration' && type !== 'application/pdf') ||
-    (['product_image', 'symbol'].includes(props.role) &&
-      !type.startsWith('image/'))
-  ) {
+    (['product_image', 'symbol'].includes(props.role) && !type.startsWith('image/')),
+  )) {
     error.value = $t('content-editor.fileMismatch');
     return;
   }
@@ -135,16 +138,17 @@ function select(file: LibraryFile, version: AuthorizedFileVersion) {
     (item) => item.slot_key === replacing.value,
   );
   if (singleDeclaration.value && !previous && items.value.length > 0) return;
-  if (!previous && attachments.value.length >= 100) {
+  if (!previous && attachments.value.length + choices.length > 100) {
     error.value = $t('content-editor.fileLimit');
     return;
   }
-  const item = attachmentFromLibrary(file, version, props.role, previous);
-  attachments.value = previous
-    ? attachments.value.map((entry) =>
-        entry.slot_key === previous.slot_key ? item : entry,
-      )
-    : [...attachments.value, item];
+  const next = [...attachments.value];
+  for (const { file, version } of choices) {
+    const item = attachmentFromLibrary(file, version, props.role, previous);
+    if (previous) next[next.indexOf(previous)] = item;
+    else next.push(item);
+  }
+  attachments.value = next;
   choosing.value = false;
 }
 
@@ -323,8 +327,9 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
     v-if="canUseLibrary"
     v-model:open="choosing"
     :title="$t('content-editor.addAttachment')"
-    width="min(960px, calc(100vw - 32px))"
-    :body-style="{ maxHeight: '66dvh', overflowY: 'auto' }"
+    centered
+    width="min(1200px, calc(100vw - 32px))"
+    :body-style="{ maxHeight: 'min(78dvh, calc(100dvh - 120px))', overflowY: 'auto' }"
     :footer="null"
     :z-index="1150"
     destroy-on-close
@@ -342,11 +347,7 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
       :disabled="disabled"
       :multiple="!replacing && !singleDeclaration"
       @select="select"
-      @select-many="
-        (choices) => {
-          for (const { file, version } of choices) select(file, version);
-        }
-      "
+      @select-many="selectMany"
     />
   </Modal>
   <ExternalAttachmentDialog
