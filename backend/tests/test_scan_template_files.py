@@ -1,6 +1,8 @@
 from contextlib import AsyncExitStack
 from uuid import uuid4
 
+import psycopg
+
 from test_batch_attachments import attachment, upload_file
 from test_batch_links import brand_row
 from test_batch_reviews import other_admin
@@ -20,6 +22,20 @@ def test_template_file_inheritance(database_dsn, tmp_path):
             template = f"{base}/scan-template"
             model = await create(client, f"{base}/models", brand_model="Template-File-01")
             codes = f"{base}/models/{model['id']}/qr-codes"
+
+            def snapshot(qr):
+                with psycopg.connect(database_dsn) as conn:
+                    row = conn.execute("""
+                        SELECT to_jsonb(m), to_jsonb(q), to_jsonb(p)
+                        FROM product_models m JOIN model_qr_codes q ON q.model_id=m.id
+                        JOIN model_qr_pages p ON p.qr_id=q.id
+                        WHERE m.id=%s AND q.id=%s
+                    """, (model["id"], qr["id"])).fetchone()
+                    assert row and row[1]["url"] == qr["url"]
+                    return row
+
+            old = await create_code(client, codes)
+            before = snapshot(old)
             pdf = await upload_file(client, database_dsn, tmp_path, brand, "report.pdf", "application/pdf", pdf_bytes())
             photo = await upload_file(client, database_dsn, tmp_path, brand, "photo.png", "image/png", png_bytes("navy"))
             report = {**attachment(pdf, "Default document"), "role": "report"}
@@ -52,10 +68,13 @@ def test_template_file_inheritance(database_dsn, tmp_path):
             assert denied.status_code == 409 and "FILE_IN_USE" in denied.text, denied.text
             pending = await client.post(f"{template}/reviews", headers=version(draft))
             assert pending.status_code == 201, pending.text
-            old = await create_code(client, codes)
+            assert snapshot(old) == before
+            assert not await files(await create_code(client, codes))
             approved = await reviewer.post(f"{template}/reviews/decision", headers=version(pending), json={"decision": "approve"})
             assert approved.status_code == 200, approved.text
             new = await create_code(client, codes)
+            assert snapshot(old) == before
+            with_files = snapshot(new)
             assert not await files(old)
             inherited = await files(new)
             assert [f["file_version_id"] for f in inherited] == [report["file_version_id"], image["file_version_id"]]
@@ -69,5 +88,7 @@ def test_template_file_inheritance(database_dsn, tmp_path):
             assert approved.status_code == 200, approved.text
             assert not await files(await create_code(client, codes))
             assert await files(new) == inherited
+            assert snapshot(old) == before
+            assert snapshot(new) == with_files
 
     run(check())
