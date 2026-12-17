@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from hashlib import blake2s
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from pathlib import Path
+from urllib.parse import quote, urlencode
 from socket import AF_INET, AF_INET6, inet_pton
 from uuid import UUID
 
@@ -63,6 +64,17 @@ class Visit:
     @property
     def route_key(self) -> tuple[str, str, str]:
         return self.host, self.path, self.token
+
+    @property
+    def page_url(self) -> str:
+        query = {}
+        if self.token:
+            query["qr"] = self.token
+        elif self.source == "qr":
+            query["source"] = "qr"
+        if self.language != "index":
+            query["lang"] = self.language
+        return f"https://{self.host}{quote(self.path)}" + ("?" + urlencode(query) if query else "")
 
 
 class IncompleteVisitSegment(ValueError):
@@ -258,6 +270,7 @@ def default_language(visit: Visit, root: Path | None, brand_code: str) -> str:
 def write_visits(connection, visits, config, publication_root, countries) -> None:
     routes = find_routes(connection, visits)
     totals = {}
+    details = []
     languages = {}
     for visit in visits:
         route = routes.get(visit.route_key)
@@ -277,10 +290,17 @@ def write_visits(connection, visits, config, publication_root, countries) -> Non
             visit_date, brand_id, model_id, batch_id, qr_id, visit.source,
             country_for(visit.address, countries), language, browser, device,
         )
+        details.append((visit.time, visit.address, visit.page_url, *dimensions))
         pv, bitmap = totals.get(dimensions, (0, 0))
         totals[dimensions] = pv + 1, bitmap | visitor_bit(visit, visit_date, brand_id, config.hash_key)
     if totals:
         with connection.cursor() as cursor:
+            cursor.executemany("""
+                INSERT INTO public.public_visit_details
+                    (visited_at, ip, url, visit_date, brand_id, model_id, batch_id, model_qr_id, source, region,
+                     language, browser, device)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            """, details)
             cursor.executemany("""
                 INSERT INTO public.public_visit_daily AS previous
                     (visit_date, brand_id, model_id, batch_id, model_qr_id, source, region, language, browser,
@@ -338,8 +358,8 @@ def collect_visits(connection, config, publication_root, countries, *, now: date
     safe_through = min(now.replace(second=0, microsecond=0) - MINUTE, newest + MINUTE)
     processed_segment = None
     with connection.transaction():
-        enabled_at, processed_through, coverage_start, enabled = connection.execute("""
-            SELECT enabled_at, processed_through_at, coverage_start, enabled
+        enabled_at, processed_through, coverage_start, enabled, detail_started = connection.execute("""
+            SELECT enabled_at, processed_through_at, coverage_start, enabled, detail_started_at
             FROM public.visit_statistics_settings WHERE singleton FOR UPDATE
         """).fetchone()
         pause = config.spool / "paused"
@@ -369,6 +389,10 @@ def collect_visits(connection, config, publication_root, countries, *, now: date
                 SET enabled_at = %s, coverage_start = %s, processed_through_at = %s WHERE singleton
             """, (enabled_at, coverage_start, processed_through))
         minute = max(processed_through, oldest_available)
+        if detail_started is None and enabled:
+            connection.execute("""
+                UPDATE public.visit_statistics_settings SET detail_started_at=%s WHERE singleton
+            """, (max(minute, enabled_at),))
         if minute >= safe_through:
             return
         if minute > processed_through:
