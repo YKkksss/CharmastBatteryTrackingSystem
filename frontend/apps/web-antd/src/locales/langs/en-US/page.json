@@ -92,6 +92,9 @@
     "viewBatches": "View batches",
     "workspace": "Dashboard"
   },
+  "messages": {
+    "title": "Message center"
+  },
   "team": {
     "membersAndRoles": "Members and roles"
   }

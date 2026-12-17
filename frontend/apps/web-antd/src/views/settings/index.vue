@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Settings } from '#/api/core/platform';
-import { computed, onMounted, ref } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import {
   Inbox,
   History,
@@ -80,6 +80,14 @@ const images = [
   ['background', '登录页背景'],
 ] as const;
 const active = ref(0);
+const route = useRoute();
+function openSection() {
+  if (route.path !== '/manage/settings') return;
+  if (route.query.section === 'backups') active.value = 5;
+  if (route.query.section === 'channels') active.value = 6;
+}
+watch(() => route.fullPath, openSection, { immediate: true });
+onActivated(openSection);
 const data = ref<Settings>();
 const original = ref<Settings>();
 const password = ref('');

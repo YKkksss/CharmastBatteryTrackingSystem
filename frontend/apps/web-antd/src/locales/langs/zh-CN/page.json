@@ -92,6 +92,9 @@
     "viewBatches": "查看批次",
     "workspace": "工作台"
   },
+  "messages": {
+    "title": "消息中心"
+  },
   "team": {
     "membersAndRoles": "成员角色管理"
   }
