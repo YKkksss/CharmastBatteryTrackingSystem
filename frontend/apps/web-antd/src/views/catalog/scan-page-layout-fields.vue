@@ -16,6 +16,8 @@ import { scanPageColorKeys } from '#/api/core/brand-page-template';
 import { $t } from '#/locales';
 
 import ScanDefaultFields from './scan-default-fields.vue';
+import ContentAttachments from './content-attachments.vue';
+import { contentAttachmentRole } from './content-attachment-role';
 import {
   complianceKeys,
   complianceTitle,
@@ -30,6 +32,7 @@ import ScanLayoutItemList from './scan-layout-item-list.vue';
 import ScanPageTitleFields from './scan-page-title-fields.vue';
 
 const props = defineProps<{
+  brandId?: string;
   disabled?: boolean;
   displayLocale?: string;
   hideTitles?: boolean;
@@ -39,6 +42,14 @@ const props = defineProps<{
 }>();
 
 const value = defineModel<ScanPageLayout>({ required: true });
+function attachmentRole(key: string) {
+  return props.brandId && props.useBrandWebsite ? contentAttachmentRole[key] : undefined;
+}
+function sampleAttachments(section: ScanPageLayoutSection) {
+  if (!props.useBrandWebsite) return section.attachments;
+  const defaults = new Set(value.value.default_attachments?.map((item) => item.slot_key));
+  return section.attachments.filter((item) => !defaults.has(item.key));
+}
 const fieldSection = defineModel<string>('section');
 const panel = ref<'content' | 'layout'>('content');
 const summarySection = computed(() =>
@@ -338,6 +349,16 @@ function setSummaryVisible(visible: boolean) {
       />
     </FormItem>
     <template v-for="(part, index) in selectedParts" :key="part.key">
+    <ContentAttachments
+      v-if="brandId && attachmentRole(part.key)"
+      :brand-id="brandId"
+      :disabled="!!disabled"
+      :model-value="value.default_attachments ?? []"
+      :role="attachmentRole(part.key)!"
+      library-only
+      class="mb-4"
+      @update:model-value="value = { ...value, default_attachments: $event }"
+    />
     <ScanDefaultFields
       v-if="hasDefaults && (!index || value.content_defaults?.[part.key]?.items.length)"
       :continuation="index > 0"
@@ -410,7 +431,7 @@ function setSummaryVisible(visible: boolean) {
       />
       <ScanLayoutItemList
         :label="$t('content-editor.attachments')"
-        :items="part.attachments"
+        :items="sampleAttachments(part)"
         :order="value.attachment_order"
         :hidden="value.hidden_attachments"
         :disabled="disabled"

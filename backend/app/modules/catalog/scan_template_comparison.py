@@ -154,6 +154,13 @@ def layout_entries(version: dict | None, materials: dict | None) -> dict:
     for key, value in layout.get("colors", {}).items():
         entries[("colors", key)] = ("颜色", COLOR_FIELDS.get(key, key), value)
     defaults = template_defaults(layout)
+    roles = {"product_image": "产品图片", "symbol": "回收标识", "declaration": "符合性声明", "report": "报告"}
+    for index, item in enumerate(layout.get("default_attachments", []), 1):
+        label = roles[item["role"]]
+        detail = " · ".join(filter(None, (str(index), label, item["display_name"], item.get("original_filename"),
+            item.get("version_label") or str(item.get("version_no") or ""), display_value(item["visible"]),
+            item.get("description"), item["file_version_id"])))
+        entries[("attachment", item["slot_key"])] = ("默认附件", label, detail)
     item_names = {}
     for section, content in defaults.items():
         label = section_label(section)

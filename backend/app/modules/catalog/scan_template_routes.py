@@ -3,6 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
+from fastapi.encoders import jsonable_encoder
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, StrictBool, StringConstraints
@@ -22,7 +23,7 @@ from app.modules.catalog.content_routes import render_scan_preview
 from app.modules.catalog.entry_content import with_basic_info
 from app.modules.catalog.entry_repository import read_brand_status, resource_not_found
 from app.modules.catalog.entry_schemas import EntryInput
-from app.modules.catalog.model_qr_repository import model_document, page_files, page_identity
+from app.modules.catalog.model_qr_repository import inherit_template_files, model_document, page_files, page_identity
 from app.modules.catalog.model_qr_routes import qr_translation_page
 from app.modules.catalog.named_scan_templates import (
     audit_template, create_template, decide_template_review, ensure_review_not_pending, legacy_template_id,
@@ -150,12 +151,24 @@ async def get_named_scan_template(request: Request, brand_id: UUID, template_id:
     return version_response(request, template_view(row, session))
 
 
+async def checked_layout(connection, request, brand_id, layout):
+    if not layout or not layout.get("default_attachments"):
+        return layout
+    refs = await inherit_template_files(connection, brand_id, layout, [], request.app.state.settings.max_attachment_bytes)
+    files = await page_files(connection, brand_id, {"attachments": refs})
+    metadata = ("file_id", "original_filename", "version_label", "version_no", "media_type", "available", "category_name")
+    return {**layout, "default_attachments": [
+        {**item, **jsonable_encoder({key: file[key] for key in metadata})}
+        for item, file in zip(layout["default_attachments"], files, strict=True)
+    ]}
+
+
 @router.post("/templates", status_code=201)
 async def post_named_scan_template(request: Request, brand_id: UUID, body: TemplateCreate, session: Editor):
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "brand.draft.edit")
-        row = await create_template(connection, brand_id, body.name, body.layout.model_dump(mode="json", exclude_none=True),
-                                    session, request.state.request_id)
+        layout = await checked_layout(connection, request, brand_id, body.layout.model_dump(mode="json", exclude_none=True))
+        row = await create_template(connection, brand_id, body.name, layout, session, request.state.request_id)
     return version_response(request, template_view(row, session), status_code=201)
 
 
@@ -320,7 +333,8 @@ async def save_template_reply(
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "brand.draft.edit")
         row = await lock_template(connection, brand_id, template_id, version)
-        await save_template(connection, row, body.layout.model_dump(mode="json", exclude_none=True), session, request.state.request_id)
+        layout = await checked_layout(connection, request, brand_id, body.layout.model_dump(mode="json", exclude_none=True))
+        await save_template(connection, row, layout, session, request.state.request_id)
         updated = await named_template(connection, brand_id, row["id"])
         if updated["version"] != row["version"]:
             locale, units = template_source(updated)
@@ -346,6 +360,8 @@ async def submit_template_reply(
             ):
                 raise ApiError(409, "SCAN_TRANSLATION_RUNNING", "请等当前翻译任务完成后再提交。")
             translations = {key: progress[key] for key in ("source_locale", "source_units", "units", "origins", "languages")}
+        if body.operation != "delete":
+            await checked_layout(connection, request, brand_id, row["draft" if body.operation == "content" else "approved"])
         submitted = await submit_template_review(connection, row, body.operation, body.activate_on_approval,
                                                  session, request.state.request_id, body.impact_digest, translations)
         updated = await named_template(connection, brand_id, row["id"])
@@ -362,6 +378,9 @@ async def decide_template_reply(
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session)
         row = await lock_template(connection, brand_id, template_id, version)
+        if approved and row["operation"] != "delete" and row["revision_id"]:
+            frozen = await scan_template_revision(connection, brand_id, row["revision_id"])
+            await checked_layout(connection, request, brand_id, frozen["layout"])
         await decide_template_review(connection, row, review_id, approved, body.reason, session, request.state.request_id)
         updated = await named_template(connection, brand_id, row["id"])
     return write_reply(request, template_id, updated, session)
@@ -432,6 +451,9 @@ async def preview_template(connection, brand_id: UUID, layout: dict, sample_qr_i
             "color": "Blue", "manufacture_month": "2026-11",
         }
         document = with_basic_info(document, {"product_name": "Demo battery"})
+    if layout.get("default_attachments"):
+        merged = await inherit_template_files(connection, brand_id, layout, files)
+        files = await page_files(connection, brand_id, {"attachments": merged})
     layout_sample = {
         "content": {**ProductContent().model_dump(), **(document.get("product_content") or {})},
         "attachments": [{"slot_key": item["slot_key"], "role": item.get("role") or "attachment",

@@ -802,6 +802,7 @@ function reload() {
           v-else
           :key="selectedId ?? 'new'"
           v-model="draft"
+          :brand-id="brandId"
           :sections="sections"
           :disabled="!canEditLayout || busy"
           use-brand-website

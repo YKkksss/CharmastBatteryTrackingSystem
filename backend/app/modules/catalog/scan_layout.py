@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import AfterValidator, Field, StrictBool, StringConstraints, field_validator
 
 from app.modules.catalog.brand_support import validate_display_text
+from app.modules.catalog.batch_attachments import BatchAttachment
 from app.modules.catalog.entry_content import BASIC_FIELDS
 from app.modules.catalog.entry_schemas import EntryInput
 from app.modules.catalog.product_content import CAPACITY, IDENTITY, NUMBERED_SECTIONS, SECTIONS, SUMMARY_REFERENCES, secure_url
@@ -125,8 +126,32 @@ class BrandScanLayout(ScanPageLayout):
         return value
 
 
+class TemplateAttachment(BatchAttachment):
+    available: bool | None = Field(None, exclude=True)
+    file_id: UUID | None = Field(None, exclude=True)
+    original_filename: str | None = Field(None, max_length=1024, exclude=True)
+    version_label: str | None = Field(None, max_length=256, exclude=True)
+    version_no: int | None = Field(None, exclude=True)
+    media_type: str | None = Field(None, max_length=256, exclude=True)
+    category_name: str | None = Field(None, max_length=256, exclude=True)
+
+
 class BrandTemplateLayout(BrandScanLayout):
     content_defaults: dict[str, SectionDefaults] | None = None
+    default_attachments: Annotated[list[TemplateAttachment], Field(max_length=100)] | None = None
+
+    @field_validator("default_attachments")
+    @classmethod
+    def check_attachments(cls, value):
+        items = value or []
+        unique_items([item.slot_key for item in items])
+        if any(item.external_url or item.role not in {"report", "declaration", "product_image", "symbol"} for item in items):
+            raise ValueError("模板附件须选择文件库中的图片、声明或报告。")
+        if sum(item.role == "declaration" for item in items) > 1:
+            raise ValueError("只能选择一份符合性声明。")
+        if len({(item.role, item.file_version_id) for item in items}) != len(items):
+            raise ValueError("同一用途不能重复添加相同文件版本。")
+        return value
 
     @field_validator("content_defaults")
     @classmethod
@@ -167,7 +192,8 @@ def apply_default_sections(document: dict, layout: dict) -> dict:
 
 
 def page_layout(layout: dict) -> dict:
-    return {key: value for key, value in layout.items() if key not in {"section_order", "hidden_sections", "content_defaults"}}
+    return {key: value for key, value in layout.items()
+            if key not in {"section_order", "hidden_sections", "content_defaults", "default_attachments"}}
 
 
 def brand_template_layout(layout: dict) -> dict:

@@ -30,7 +30,7 @@ from app.modules.catalog.entry_schemas import BatchCreate, BatchPatch, EntryKey,
 from app.modules.catalog.identity import production_host
 from app.modules.catalog.model_import_parser import key_text
 from app.modules.catalog.model_qr_repository import (
-    check_withdrawal_idle, create_qr, one_qr, persist_page_update, prepare_page_update, read_qr_domain,
+    check_withdrawal_idle, create_qr, missing_template_files, one_qr, persist_page_update, prepare_page_update, read_qr_domain,
 )
 from app.modules.catalog.model_qr_routes import ModelQrContentEdit, check_not_pending, qr_translation_page, sync_qr_translation_source
 from app.modules.catalog.product_content import apply_form, content_image_slots
@@ -453,8 +453,13 @@ def prevent_batch_conflicts(rows: list[ExchangeRow]) -> None:
             row.problem("batch_code", "DUPLICATE_IN_FILE", "同一型号内的批号与文件中的另一条批次冲突。")
 
 
-async def exchanged_qr_draft(connection, row: ExchangeRow, record: dict, max_bytes: int | None) -> dict:
+async def exchanged_qr_draft(connection, row: ExchangeRow, record: dict, max_bytes: int | None, *, defaults=()) -> dict:
     body = row.content
+    if defaults:
+        inherited = missing_template_files(defaults, [item.model_dump() for item in body.attachments])
+        if len(body.attachments) + len(inherited) > 100:
+            raise ApiError(422, "ATTACHMENT_LIMIT", "合并品牌模板后附件超过 100 个，请减少附件。")
+        body = body.model_copy(update={"attachments": [*body.attachments, *inherited]})
     document, layout = await prepare_page_update(
         connection, row.brand_id, record, body, max_bytes=max_bytes,
         layout=None if body.layout is None else body.layout.model_dump(exclude_none=True),
@@ -699,6 +704,7 @@ async def write_entry(connection, row, model_id, color_ids, session, request_id,
 
 async def write_qr(connection, row, model_id, session, request_id, context, max_bytes, *, with_content: bool) -> UUID:
     brand_id = row.brand_id
+    defaults = []
     if row.target and row.sheet == "qr_pages":
         record = await one_qr(connection, brand_id, model_id, row.target["id"], locked=True)
         check_not_pending(record)
@@ -708,7 +714,11 @@ async def write_qr(connection, row, model_id, session, request_id, context, max_
     else:
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
         key = f"bulk-exchange:{context['bulk_run_id']}:{row.sheet}:{row.raw['source_row']}"
-        record, created = await create_qr(connection, brand_id, model, session.user_id, key)
+        record, created = await create_qr(connection, brand_id, model, session.user_id, key, max_bytes=max_bytes)
+        if created and with_content and record.get("template_revision_id"):
+            from app.modules.catalog.scan_templates import scan_template_revision
+            revision = await scan_template_revision(connection, brand_id, record["template_revision_id"])
+            defaults = revision["layout"].get("default_attachments", [])
         if created:
             await write_brand_audit(
                 connection, request_id, session, brand_id, action="model_qr_create",
@@ -716,7 +726,7 @@ async def write_qr(connection, row, model_id, session, request_id, context, max_
                 changes={**context, "model_id": model_id, "url": record["url"]},
             )
     if with_content:
-        draft = await exchanged_qr_draft(connection, row, record, max_bytes)
+        draft = await exchanged_qr_draft(connection, row, record, max_bytes, defaults=defaults)
         changed = any(draft[key] != record[key] for key in ("source_data", "source_locale", "layout"))
         translation_count, translations = 0, []
         if row.scan_translations and row.scan_translations.units:

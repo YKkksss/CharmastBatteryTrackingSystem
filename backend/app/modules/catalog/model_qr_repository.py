@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from segno import DataOverflowError
 
 from app.errors import ApiError
-from app.modules.catalog.batch_attachments import list_revision_refs, resolve_refs
+from app.modules.catalog.batch_attachments import BatchAttachment, attachment_fields, list_revision_refs, resolve_refs
 from app.modules.catalog.brand_profiles import load_profile
 from app.modules.catalog.entry_repository import add_search, page_result, resource_not_found
 from app.modules.catalog.identity import production_host
@@ -192,9 +192,35 @@ async def read_qr_domain(connection, brand_id: UUID, *, locked: bool = False) ->
     return await result.fetchone()
 
 
+def missing_template_files(defaults, existing):
+    slots = {str(item["slot_key"]) for item in existing}
+    versions = {(file_section(item), str(item.get("file_version_id"))) for item in existing}
+    has_declaration = any(item.get("role") == "declaration" for item in existing)
+    return [BatchAttachment.model_validate(attachment_fields(item)) for item in defaults
+            if str(item["slot_key"]) not in slots
+            and (file_section(item), str(item["file_version_id"])) not in versions
+            and not (item["role"] == "declaration" and has_declaration)]
+
+
+async def inherit_template_files(connection, brand_id, layout, existing, max_bytes=None):
+    defaults = layout.get("default_attachments") or []
+    if not defaults:
+        return existing
+    selected = missing_template_files(defaults, existing)
+    if len(existing) + len(selected) > 100:
+        raise ApiError(422, "ATTACHMENT_LIMIT", "合并品牌模板后附件超过 100 个，请减少附件。")
+    if existing and max_bytes is not None:
+        hydrated = await page_files(connection, brand_id, {"attachments": existing})
+        max_bytes -= sum(item.get("byte_size", 0) for item in hydrated)
+    resolved = await resolve_refs(connection, brand_id, selected, [], max_bytes=max_bytes)
+    for index, item in enumerate(resolved, len(existing)):
+        item["sort_order"] = index
+    return [*existing, *resolved]
+
+
 async def create_qr(
     connection, brand_id: UUID, model: dict, user_id: UUID, key: str, *,
-    imported_page: ContentEdit | None = None, template: dict | None = None,
+    imported_page: ContentEdit | None = None, template: dict | None = None, max_bytes: int | None = None,
 ) -> tuple[dict, bool]:
     model_id = UUID(str(model["id"]))
     result = await connection.execute("""
@@ -241,6 +267,7 @@ async def create_qr(
         page = apply_form(page, imported_page)
         locale = imported_page.locale
     attachments = await list_revision_refs(connection, brand_id, source["id"])
+    attachments = await inherit_template_files(connection, brand_id, scan_layout, attachments, max_bytes)
     document = {
         **initial_scan_document(page, scan_layout, locale), "attachments": jsonable_encoder(attachments),
         "scan_title_defaults": qr_title_values(scan_layout), "scan_title_overrides": {},
