@@ -5,7 +5,12 @@ import { $t } from '#/locales';
 
 import { pageSizes } from './catalog-state';
 
-defineProps<{ current: number; pageSize: number; total: number }>();
+defineProps<{
+  current: number;
+  pageSize: number;
+  total: number;
+  sizes?: string[];
+}>();
 const emit = defineEmits<{ change: [page: number, size: number] }>();
 const pageSizeOptions = pageSizes.map(String);
 </script>
@@ -17,7 +22,7 @@ const pageSizeOptions = pageSizes.map(String);
     <Pagination
       :current="current"
       :page-size="pageSize"
-      :page-size-options="pageSizeOptions"
+      :page-size-options="sizes ?? pageSizeOptions"
       :show-total="(count) => $t('catalog.resultCount', { total: count })"
       :total="total"
       show-size-changer
