@@ -9,6 +9,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.errors import ApiError
+from app.modules.auth.login_events import LoginAttempt
 from app.modules.auth.repository import StaffAccount, find_account, reserve_credential_attempt
 from app.modules.auth.login_questions import Answer, consume_question
 from app.modules.auth.platform_policy import load_policy
@@ -108,6 +109,7 @@ async def request_code(request: Request, body: StartLogin) -> Response:
 @router.post("/verify")
 async def verify_code(request: Request, body: VerifyLogin) -> Response:
     secure, browser, previous = await login_context(request)
+    request.state.login_attempt = LoginAttempt(body.email, "email_code")
     async with auth_connection(request) as connection, connection.transaction():
         async with connection.cursor(row_factory=dict_row) as cursor:
             await cursor.execute("""

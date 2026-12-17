@@ -1,12 +1,16 @@
 import csv
+import gzip
 import json
 import re
+import zlib
+from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from hashlib import blake2s
 from ipaddress import IPv4Address, IPv6Address, ip_address, ip_network
 from pathlib import Path
+from socket import AF_INET, AF_INET6, inet_pton
 from uuid import UUID
 
 from app.config import PUBLICATION_LOCALES, VisitCollectionSettings
@@ -100,7 +104,24 @@ def parse_visit(line: bytes, minute: datetime) -> Visit | None:
         return None
 
 
-def read_country_prefixes(path: Path) -> dict[int, dict[int, dict[int, str]]]:
+def read_country_prefixes(path: Path) -> dict[int, dict[int, dict[int, str]] | bytearray]:
+    if path.name.lower().endswith(".csv.gz"):
+        ranges = {4: bytearray(), 6: bytearray()}
+        previous_end = {4: b"", 6: b""}
+        try:
+            with gzip.open(path, "rt", encoding="ascii", newline="") as source:
+                for start, end, code in csv.reader(source):
+                    version, family = (6, AF_INET6) if ":" in start else (4, AF_INET)
+                    first, last = inet_pton(family, start), inet_pton(family, end)
+                    if first > last or first <= previous_end[version] or not COUNTRY.fullmatch(code):
+                        raise ValueError
+                    ranges[version].extend(first + last + code.encode("ascii"))
+                    previous_end[version] = last
+            if not any(ranges.values()):
+                raise ValueError
+        except (ValueError, csv.Error, EOFError, zlib.error) as error:
+            raise OSError("访问统计地区表无效") from error
+        return ranges
     countries = {4: defaultdict(dict), 6: defaultdict(dict)}
     try:
         with path.open(encoding="utf-8-sig", newline="") as source:
@@ -122,13 +143,24 @@ def read_country_prefixes(path: Path) -> dict[int, dict[int, dict[int, str]]]:
 
 
 def country_for(address, countries: dict) -> str:
-    if not address.is_global or address.is_multicast:
+    if not address.is_global or address.is_multicast or address.is_reserved:
         return "unknown"
+    index = countries.get(address.version, {})
+    if isinstance(index, bytearray):
+        packed = address.packed
+        width = len(packed)
+        stride = width * 2 + 2
+        position = bisect_right(range(0, len(index), stride), packed, key=lambda i: index[i:i + width])
+        offset = position * stride
+        if not position or packed > index[offset - width - 2:offset - 2]:
+            return "unknown"
+        code = index[offset - 2:offset].decode("ascii")
+        return code if code != "ZZ" else "unknown"
     number = int(address)
-    for length, blocks in countries.get(address.version, {}).items():
+    for length, blocks in index.items():
         code = blocks.get(number >> (address.max_prefixlen - length))
         if code:
-            return code
+            return code if code != "ZZ" else "unknown"
     return "unknown"
 
 
@@ -306,10 +338,21 @@ def collect_visits(connection, config, publication_root, countries, *, now: date
     safe_through = min(now.replace(second=0, microsecond=0) - MINUTE, newest + MINUTE)
     processed_segment = None
     with connection.transaction():
-        enabled_at, processed_through, coverage_start = connection.execute("""
-            SELECT enabled_at, processed_through_at, coverage_start
+        enabled_at, processed_through, coverage_start, enabled = connection.execute("""
+            SELECT enabled_at, processed_through_at, coverage_start, enabled
             FROM public.visit_statistics_settings WHERE singleton FOR UPDATE
         """).fetchone()
+        pause = config.spool / "paused"
+        if enabled:
+            pause.unlink(missing_ok=True)
+        elif not pause.exists():
+            pause.touch()
+        if now - newest < MINUTE * 2:
+            connection.execute("""
+                UPDATE public.visit_statistics_settings SET collector_at=now(), collecting=enabled, geo_ready=%s
+                WHERE singleton AND (collector_at IS NULL OR collector_at < now()-interval '15 seconds'
+                  OR collecting<>enabled OR geo_ready<>%s)
+            """, (bool(countries), bool(countries)))
         if enabled_at is None:
             first = min(markers)
             activation = config.spool / "activated-at"
@@ -333,6 +376,12 @@ def collect_visits(connection, config, publication_root, countries, *, now: date
             connection.execute("""
                 UPDATE public.visit_statistics_settings SET processed_through_at = %s WHERE singleton
             """, (minute,))
+        pauses = connection.execute("""
+            SELECT paused_at, resumed_at FROM public.visit_statistics_pauses
+            WHERE paused_at < %s AND (resumed_at IS NULL OR resumed_at > %s)
+        """, (safe_through, minute)).fetchall()
+        for start, end in pauses:
+            mark_partial(connection, max(start, minute), min(end or safe_through, safe_through))
         while minute < safe_through:
             segment = f"{minute:{SEGMENT_FORMAT}}"
             path = config.spool / f"visits-{segment}.jsonl"
@@ -351,7 +400,9 @@ def collect_visits(connection, config, publication_root, countries, *, now: date
                     complete = True
                 else:
                     write_visits(connection, [visit for visit in visits
-                                              if visit.time >= enabled_at and local_date(visit.time) >= coverage_start],
+                                              if visit.time >= enabled_at and local_date(visit.time) >= coverage_start
+                                              and not any(start <= visit.time and (end is None or visit.time < end)
+                                                          for start, end in pauses)],
                                  config, publication_root, countries)
                     if not complete:
                         connection.execute("""
@@ -378,6 +429,7 @@ def expire_visit_statistics(connection) -> None:
             FROM public.visit_statistics_settings WHERE singleton AND enabled_at IS NOT NULL FOR UPDATE
         """).fetchone()
         if coverage_start:
+            connection.execute("DELETE FROM public.visit_statistics_pauses WHERE resumed_at < %s", coverage_start)
             connection.execute("DELETE FROM public.public_visit_daily WHERE visit_date < %s", coverage_start)
             connection.execute("DELETE FROM public.visit_statistics_partial_days WHERE visit_date < %s", coverage_start)
             connection.execute("""

@@ -9,6 +9,7 @@ import { analyticsApi } from '#/api/core/analytics';
 import { $t } from '#/locales';
 
 import { useCatalogLoad, useTableSearch } from '../catalog/catalog-state';
+import { regionLabel } from './statistics-format';
 
 const props = defineProps<{
   kind: OptionKind;
@@ -20,7 +21,10 @@ const text = ref('');
 const query = ref('');
 const selected = ref<{ label: string; value: string }>();
 const parameters = computed(() =>
-  opened.value || (value.value && selected.value?.value !== value.value)
+  opened.value ||
+  (props.kind !== 'region' &&
+    value.value &&
+    selected.value?.value !== value.value)
     ? {
         ...props.scope,
         kind: props.kind,
@@ -31,6 +35,14 @@ const parameters = computed(() =>
 const result = useCatalogLoad(parameters, analyticsApi.options);
 const options = computed(() => {
   const list = result.data.value ?? [];
+  if (props.kind === 'region') {
+    const codes = new Set(list.map((item) => item.value));
+    if (value.value) codes.add(value.value);
+    return [...codes].map((code) => ({
+      label: regionLabel(code),
+      value: code,
+    }));
+  }
   if (value.value && !list.some((item) => item.value === value.value)) {
     return [
       {
@@ -55,6 +67,7 @@ function select(next: unknown) {
 }
 
 function searchText(next: string) {
+  if (props.kind === 'region') return;
   text.value = next;
   if (next) search.schedule();
   else search.apply();
@@ -70,7 +83,7 @@ function toggle(next: boolean) {
   <Select
     v-model:value="value"
     :aria-label="label"
-    :filter-option="false"
+    :filter-option="kind === 'region'"
     :loading="result.loading.value"
     :not-found-content="
       result.error.value ? $t('analytics.optionsFailed') : undefined
@@ -78,6 +91,7 @@ function toggle(next: boolean) {
     :options="options"
     :placeholder="label"
     allow-clear
+    option-filter-prop="label"
     show-search
     @dropdown-visible-change="toggle"
     @search="searchText"

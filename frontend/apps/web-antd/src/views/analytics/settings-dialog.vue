@@ -15,7 +15,7 @@ import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
 import { useCatalogLoad } from '../catalog/catalog-state';
-import { statisticsTime } from './statistics-format';
+import { collectionStatus, statisticsTime } from './statistics-format';
 
 const open = defineModel<boolean>('open', { required: true });
 const emit = defineEmits<{ saved: [] }>();
@@ -61,6 +61,7 @@ async function save() {
       data?.can_edit && changed ? $t('analytics.save') : $t('analytics.close')
     "
     :title="$t('analytics.policy')"
+    centered
     width="650px"
     @ok="save"
   >
@@ -74,7 +75,10 @@ async function save() {
     <Spin :spinning="loading">
       <Descriptions :column="1" bordered size="small">
         <DescriptionsItem :label="$t('analytics.enabledAt')">
-          {{ statisticsTime(data?.enabled_at) || $t('analytics.disabled') }}
+          {{
+            statisticsTime(data?.enabled_at) ||
+            (data ? $t('analytics.' + collectionStatus(data)) : '')
+          }}
         </DescriptionsItem>
         <DescriptionsItem :label="$t('analytics.timezone')"
           >Asia/Shanghai</DescriptionsItem

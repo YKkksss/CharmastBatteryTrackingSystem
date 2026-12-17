@@ -67,9 +67,13 @@ export interface VisitReport {
 
 export interface VisitSettings {
   can_edit: boolean;
+  collecting: boolean;
   coverage_start: null | string;
+  enabled: boolean;
   enabled_at: null | string;
+  geo_ready: boolean;
   processed_through_at: null | string;
+  ready: boolean;
   retention_days: number;
 }
 
@@ -110,6 +114,13 @@ export const analyticsApi = {
   settings(signal: AbortSignal) {
     return requestClient.get<VisitSettings>('/analytics/settings', {
       signal,
+      showErrorMessage: false,
+    });
+  },
+  updateCollection(enabled: boolean) {
+    return requestClient.request<VisitSettings>('/analytics/settings', {
+      method: 'PATCH',
+      data: { enabled },
       showErrorMessage: false,
     });
   },

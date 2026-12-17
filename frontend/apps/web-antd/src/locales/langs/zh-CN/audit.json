@@ -3,6 +3,35 @@
   "businessScope": "业务操作日志",
   "securityScope": "成员与安全日志",
   "securitySubtitle": "查询账号、权限、登录及访问拦截记录。",
+  "login": {
+    "title": "登录日志",
+    "subtitle": "员工账号最近 90 天的登录记录，包括成功和失败的尝试。",
+    "account": "登录账号",
+    "ip": "登录 IP",
+    "region": "所属国家或地区",
+    "time": "登录时间",
+    "outcome": "登录结果",
+    "method": "登录方式",
+    "methods": {
+      "password": "密码",
+      "email_code": "邮箱验证码"
+    },
+    "browsers": {
+      "chrome": "Chrome",
+      "edge": "Edge",
+      "firefox": "Firefox",
+      "opera": "Opera",
+      "safari": "Safari",
+      "samsung": "三星浏览器",
+      "wechat": "微信",
+      "other": "其他"
+    },
+    "devices": {
+      "desktop": "电脑",
+      "mobile": "手机",
+      "tablet": "平板电脑"
+    }
+  },
   "actorName": "操作者名称",
   "changes": "变更明细",
   "field": "字段",

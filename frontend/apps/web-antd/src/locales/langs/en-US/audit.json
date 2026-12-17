@@ -3,6 +3,35 @@
   "businessScope": "Business activity",
   "securityScope": "Member and security log",
   "securitySubtitle": "Review account, permission, sign-in and access denial events.",
+  "login": {
+    "title": "Sign-in log",
+    "subtitle": "Successful and failed staff sign-ins in the last 90 days.",
+    "account": "Account",
+    "ip": "Sign-in IP",
+    "region": "Country or region",
+    "time": "Sign-in time",
+    "outcome": "Result",
+    "method": "Sign-in method",
+    "methods": {
+      "password": "Password",
+      "email_code": "Email code"
+    },
+    "browsers": {
+      "chrome": "Chrome",
+      "edge": "Edge",
+      "firefox": "Firefox",
+      "opera": "Opera",
+      "safari": "Safari",
+      "samsung": "Samsung Internet",
+      "wechat": "WeChat",
+      "other": "Other"
+    },
+    "devices": {
+      "desktop": "Desktop",
+      "mobile": "Mobile",
+      "tablet": "Tablet"
+    }
+  },
   "actorName": "Operator name",
   "changes": "Change details",
   "field": "Field",

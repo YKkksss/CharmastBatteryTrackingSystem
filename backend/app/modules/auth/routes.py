@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.config import ConfigurationError, read_origins
 from app.errors import ApiError, api_error_handler
+from app.modules.auth.login_events import LoginAttempt
 from app.modules.auth.repository import (
     StaffSession,
     create_session,
@@ -176,6 +177,13 @@ async def require_staff(request: Request) -> StaffSession:
 
 
 async def staff_api_error_handler(request: Request, exc: ApiError) -> Response:
+    attempt = getattr(request.state, "login_attempt", None)
+    if attempt is not None and exc.code in {"INVALID_CREDENTIALS", "INVALID_PASSWORD_ENVELOPE"}:
+        try:
+            async with auth_connection(request) as connection:
+                await attempt.record(connection, request, "failure")
+        except (ApiError, DatabaseError):
+            getLogger(__name__).warning("写入登录日志失败，关联编号 %s", request.state.request_id)
     session = getattr(request.state, "audit_session", None)
     account = getattr(request.state, "audit_login_account", None)
     access_denied = exc.code in {"ACCESS_DENIED", "PAGE_ACCESS_DENIED"}
@@ -257,6 +265,7 @@ async def login(request: Request, body: LoginBody) -> Response:
             account_limit=(await load_policy(connection)).attempts,
         )
 
+    request.state.login_attempt = LoginAttempt(body.username, "password")
     usable = account is not None and account.role in {"admin", "editor"} and account.status == "active"
     async with password_slots(request):
         password = decrypt_password(private, body.question, body.encrypted_password)
@@ -265,7 +274,7 @@ async def login(request: Request, body: LoginBody) -> Response:
         request.state.audit_login_account = account
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")
 
-    async with auth_connection(request) as connection:
+    async with auth_connection(request) as connection, connection.transaction():
         return await complete_login(request, connection, account, secure, previous)
 
 
@@ -279,6 +288,8 @@ async def complete_login(request: Request, connection, account, secure: bool, pr
     )
     if created is None:
         raise ApiError(401, "INVALID_CREDENTIALS", "用户名或密码不正确。")
+    if attempt := getattr(request.state, "login_attempt", None):
+        await attempt.record(connection, request, "success")
     current, expires_at = created
     response = success(request, {"step": "authenticated", "user": current.summary(), "expires_at": expires_at})
     set_cookie(response, session_name, token, duration, secure)

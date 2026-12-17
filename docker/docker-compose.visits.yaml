@@ -1,4 +1,7 @@
 services:
+  api:
+    environment:
+      PBDMPS_VISIT_COUNTRY_CSV: ${PBDMPS_VISIT_COUNTRY_CSV:-}
   worker:
     environment:
       PBDMPS_VISIT_SPOOL: /run/pbdmps-visits
