@@ -17,7 +17,7 @@ export type LoginParams =
     }
   | { email: string; challenge: string; code: string };
 
-export function getLoginQuestion(purpose: 'password' | 'email' | 'register') {
+export function getLoginQuestion(purpose: 'password' | 'email' | 'register' | 'reset') {
   return authRequestClient.post<LoginQuestion>('/auth/question', { purpose });
 }
 
@@ -31,6 +31,24 @@ export function sendLoginEmail(
     expires_at: string;
     resend_after: number;
   }>('/auth/email-login/request', { email, question, answer });
+}
+
+export function sendResetEmail(email: string, question: string, answer: number) {
+  return authRequestClient.post<{
+    challenge: string;
+    expires_at: string;
+    public_key: string;
+    resend_after: number;
+  }>('/auth/password-reset/request', { email, question, answer });
+}
+
+export function resetPassword(data: {
+  challenge: string;
+  code: string;
+  email: string;
+  encrypted_password: string;
+}) {
+  return authRequestClient.post<{ reset: boolean }>('/auth/password-reset', data);
 }
 
 export interface StaffUser {

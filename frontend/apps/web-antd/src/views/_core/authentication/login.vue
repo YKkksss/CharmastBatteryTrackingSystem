@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { LoginQuestion } from '#/api/core/auth';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Inbox, LockKeyhole, RotateCw } from '@vben/icons';
 import {
@@ -11,7 +11,7 @@ import {
   Modal,
   Segmented,
 } from 'ant-design-vue';
-import { getLoginQuestion, sendLoginEmail } from '#/api/core/auth';
+import { getLoginQuestion, resetPassword, sendLoginEmail, sendResetEmail } from '#/api/core/auth';
 import {
   platform,
   loadPlatform,
@@ -35,12 +35,16 @@ const invitation = computed(() =>
     : undefined,
 );
 const signup = ref(false);
+const recovering = ref(false);
+const resetDone = ref(false);
 const registering = computed(
   () => !!invitation.value || (signup.value && platform.value.registration),
 );
+const settingPassword = computed(() => registering.value || recovering.value);
 const registrationFields = ref<InstanceType<typeof StaffRegister>>();
 const registrationKey = ref('');
 function back() {
+  recovering.value = false;
   signup.value = false;
   if (invitation.value) void router.replace({ name: 'Login' });
 }
@@ -97,7 +101,7 @@ const ready = computed(() =>
     ? account.value.trim() && password.value && solved.value
     : pending.value &&
       /^\d{6}$/.test(code.value) &&
-      (!registering.value ||
+      (!settingPassword.value ||
         (registrationFields.value?.valid && !!registrationKey.value)),
 );
 let timer: number;
@@ -135,10 +139,12 @@ onUnmounted(() => {
   window.clearInterval(timer);
   sequence++;
 });
-watch([registering, invitation], () => {
+watch([registering, invitation, recovering], () => {
   sequence++;
+  resetDone.value = false;
+  const previousEmail = mode.value === 'password' ? account.value : email.value;
   mode.value = 'email';
-  email.value = '';
+  email.value = recovering.value && previousEmail.includes('@') ? previousEmail.trim() : '';
   code.value = '';
   password.value = '';
   error.value = '';
@@ -148,7 +154,7 @@ watch([registering, invitation], () => {
   until.value = 0;
   verifying.value = false;
   loading.value = false;
-  if (!registering.value) restorePending();
+  if (!settingPassword.value) restorePending();
 });
 watch(email, () => {
   code.value = '';
@@ -176,7 +182,7 @@ async function refresh() {
   challengeError.value = '';
   try {
     const q = await getLoginQuestion(
-      registering.value ? 'register' : mode.value,
+      recovering.value ? 'reset' : registering.value ? 'register' : mode.value,
     );
     if (id === sequence) puzzle.value = q;
   } catch (e) {
@@ -209,7 +215,7 @@ async function send() {
           Number(answer.value),
           invitation.value,
         )
-      : await sendLoginEmail(
+      : await (recovering.value ? sendResetEmail : sendLoginEmail)(
           target,
           puzzle.value.question,
           Number(answer.value),
@@ -225,7 +231,7 @@ async function send() {
     until.value = now.value + result.resend_after * 1000;
     code.value = '';
     verifying.value = false;
-    if (registering.value) return;
+    if (settingPassword.value) return;
     try {
       sessionStorage.setItem(
         key,
@@ -250,9 +256,10 @@ async function send() {
 }
 async function submit() {
   if (!ready.value || busy.value) return;
+  resetDone.value = false;
   error.value = '';
   auth.sessionError = '';
-  if (registering.value) {
+  if (settingPassword.value) {
     if (!registrationFields.value) return;
     sealing.value = true;
     try {
@@ -260,6 +267,27 @@ async function submit() {
         token.value,
         registrationKey.value,
       );
+      if (recovering.value) {
+        const target = email.value.trim();
+        try {
+          await resetPassword({
+            email: target,
+            encrypted_password: credentials.encrypted_password,
+            challenge: token.value,
+            code: code.value,
+          });
+        } catch (e) {
+          error.value = getApiMessage(e, $t('signin.resetFailed'));
+          return;
+        }
+        clearPending();
+        back();
+        await nextTick();
+        account.value = target;
+        mode.value = 'password';
+        resetDone.value = true;
+        return;
+      }
       await auth.authenticate(() =>
         register({
           ...credentials,
@@ -306,11 +334,13 @@ async function submit() {
 }
 </script>
 <template>
-  <section class="login-panel" :class="{ registration: registering }">
+  <section class="login-panel" :class="{ registration: settingPassword }">
     <h1 class="text-[28px] font-semibold leading-tight">
       {{
         $t(
-          invitation
+          recovering
+            ? 'signin.recover'
+            : invitation
             ? 'signin.invited'
             : registering
               ? 'signin.join'
@@ -319,7 +349,7 @@ async function submit() {
       }}
     </h1>
     <Segmented
-      v-if="!registering"
+      v-if="!settingPassword"
       v-model:value="mode"
       :options="options"
       block
@@ -327,6 +357,7 @@ async function submit() {
       :disabled="busy"
       class="login-modes"
     />
+    <Alert v-if="resetDone" show-icon type="success" :message="$t('signin.resetDone')" />
     <Alert
       v-if="auth.sessionError || error"
       :message="auth.sessionError || error"
@@ -397,9 +428,10 @@ async function submit() {
             role="status"
             class="mt-2 text-xs text-muted-foreground"
           >
-            {{ $t(registering ? 'signin.registerSent' : 'signin.sent') }}
+            {{ $t(recovering ? 'signin.resetSent' : registering ? 'signin.registerSent' : 'signin.sent') }}
           </p>
         </div>
+        <StaffRegister v-if="recovering" ref="registrationFields" :busy="busy" reset />
       </template>
       <template v-else>
         <div>
@@ -499,17 +531,20 @@ async function submit() {
         :loading="auth.loginLoading || sealing"
         :disabled="!ready || sending"
         class="submit-login"
-        >{{ $t(registering ? 'signin.register' : 'signin.submit') }}</Button
+        >{{ $t(recovering ? 'signin.reset' : registering ? 'signin.register' : 'signin.submit') }}</Button
       >
     </form>
-    <Button
-      v-if="registering || platform.registration"
-      block
-      type="link"
-      :disabled="busy"
-      @click="registering ? back() : (signup = true)"
-      >{{ $t(registering ? 'signin.back' : 'signin.join') }}</Button
-    >
+    <Button v-if="settingPassword" block type="link" :disabled="busy" @click="back">
+      {{ $t('signin.back') }}
+    </Button>
+    <div v-else class="flex flex-wrap items-center justify-between">
+      <Button v-if="platform.registration" type="link" :disabled="busy" @click="signup = true">
+        {{ $t('signin.join') }}
+      </Button>
+      <Button class="ms-auto" type="link" :disabled="busy" @click="recovering = true">
+        {{ $t('signin.forgot') }}
+      </Button>
+    </div>
   </section>
 </template>
 <style scoped>

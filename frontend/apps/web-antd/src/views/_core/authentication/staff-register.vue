@@ -6,7 +6,7 @@ import { platform } from '#/api/core/platform';
 import { $t } from '#/locales';
 import { sealPassword } from './seal-password';
 
-defineProps<{ busy: boolean }>();
+const props = defineProps<{ busy: boolean; reset?: boolean }>();
 const username = ref('');
 const password = ref('');
 const confirmation = ref('');
@@ -30,7 +30,7 @@ const mismatch = computed(
 );
 const valid = computed(
   () =>
-    nameOK.value && passwordOK.value && password.value === confirmation.value,
+    (props.reset || nameOK.value) && passwordOK.value && password.value === confirmation.value,
 );
 async function credentials(challenge: string, publicKey: string) {
   if (!valid.value) throw new Error('invalid');
@@ -46,7 +46,7 @@ defineExpose({ valid, credentials });
 </script>
 
 <template>
-  <div>
+  <div v-if="!reset">
     <label for="register-username">{{ $t('signin.username') }}</label>
     <Input
       id="register-username"
@@ -70,7 +70,7 @@ defineExpose({ valid, credentials });
     </p>
   </div>
   <div>
-    <label for="register-password">{{ $t('signin.password') }}</label>
+    <label for="register-password">{{ $t(reset ? 'signin.newPassword' : 'signin.password') }}</label>
     <InputPassword
       id="register-password"
       v-model:value="password"

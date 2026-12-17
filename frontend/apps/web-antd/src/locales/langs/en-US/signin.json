@@ -1,4 +1,11 @@
 {
+  "forgot": "Forgot password?",
+  "recover": "Recover your account",
+  "newPassword": "New password",
+  "reset": "Reset password",
+  "resetDone": "Password reset. Sign in with your new password.",
+  "resetFailed": "Unable to reset your password. Try again later.",
+  "resetSent": "If an active account uses this address, a reset code will arrive shortly. Use it here within 10 minutes. Never share the code.",
   "join": "Create staff account",
   "invited": "Accept invitation",
   "username": "Username",

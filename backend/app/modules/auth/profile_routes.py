@@ -161,6 +161,7 @@ async def verify_binding(request: Request, body: ConfirmBinding, session: Staff)
                 UPDATE public.email_binding_challenges SET delivered = false WHERE user_id = %s
             """, (session.user_id,))
             await connection.execute("DELETE FROM public.email_login_challenges WHERE user_id = %s", (session.user_id,))
+            await connection.execute("UPDATE public.password_reset_challenges SET private_key=NULL WHERE user_id=%s", (session.user_id,))
             await audit(connection, session, request, "bind_email")
             return success(request, {"email": row[0]})
         if row:
