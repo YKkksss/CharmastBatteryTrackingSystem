@@ -16,7 +16,7 @@ from app.modules.auth.security import cookie_digest
 
 class QuestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    purpose: Literal["password", "email", "register"]
+    purpose: Literal["password", "email", "register", "reset"]
 
 
 class Answer(BaseModel):

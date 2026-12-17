@@ -30,6 +30,7 @@ from app.modules.auth.backup_routes import router as backup_router
 from app.modules.auth.notice_routes import router as notice_router
 from app.modules.auth.notice_delivery import run_notices
 from app.modules.auth.registration import router as registration_router
+from app.modules.auth.password_reset import router as password_reset_router
 from app.modules.auth.routes import password_router, router as auth_router, staff_api_error_handler
 from app.modules.catalog.batch_link_routes import router as batch_link_router
 from app.modules.catalog.batch_publication_routes import router as batch_publication_router
@@ -168,6 +169,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(backup_router)
     app.include_router(notice_router)
     app.include_router(registration_router)
+    app.include_router(password_reset_router)
     app.include_router(audit_router)
     app.include_router(catalog_router)
     app.include_router(management_requests_router)
