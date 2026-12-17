@@ -80,22 +80,14 @@ async def inspect_events(conn, emit, since, now, backup):
             ("待办分布", "、".join(f"{name} {count} 项" for name,count,_ in pending)),
             ("最早提交时间", time_text(min(row[2] for row in pending))),
         ))
-    login, codes, total = await (await conn.execute("""
-        SELECT (SELECT coalesce(max(n),0) FROM (SELECT count(*) AS n FROM audit_events WHERE action='login_failed'
-          AND occurred_at > now()-interval '5 minutes' GROUP BY actor_id) a),
-          (SELECT coalesce(max(n),0) FROM (SELECT sum(attempts) AS n FROM auth_login_limits
+    await inspect_login_failures(conn, emit, since, now)
+    codes, total = await (await conn.execute("""
+        SELECT (SELECT coalesce(max(n),0) FROM (SELECT sum(attempts) AS n FROM auth_login_limits
           WHERE window_start>now()-interval '5 minutes' AND (bucket LIKE 'registration:ip:%%' OR bucket LIKE 'email:%%')
           GROUP BY bucket) b),
           (SELECT count(*) FROM login_email_cooldowns WHERE requested_at>now()-interval '5 minutes')
     """)).fetchone()
     window = str(int(now.timestamp())//900)
-    if login >= 5:
-        await emit(conn, "rate:login:"+window, "security", "账号连续登录失败", details(
-            "登录安全", "最近 5 分钟登录失败次数达到提醒阈值。",
-            "可能是凭据输入错误或异常尝试，不代表账号已被登录。",
-            "在业务操作日志 → 登录日志核对失败来源和后续成功登录，异常时联系账号负责人。",
-            ("单组最高失败次数", f"{login} 次"), ("提醒阈值", "5 次 / 5 分钟"),
-        ))
     if codes >= 10 or total >= 30:
         await emit(conn, "rate:code:"+window, "security", "验证码请求频率异常", details(
             "注册与邮箱验证", "最近 5 分钟认证请求频率达到提醒阈值。",
@@ -104,3 +96,34 @@ async def inspect_events(conn, emit, since, now, backup):
             ("登录邮箱冷却记录", f"{total} 条，阈值 30 条"),
         ))
     await inspect_backups(conn, emit, incident, since, now, backup)
+
+
+async def inspect_login_failures(conn, emit, since, now):
+    rows = await (await conn.execute("""
+        WITH attempts AS (
+            SELECT actor_id, id, occurred_at,
+                   lag(occurred_at, 4) OVER recent AS first_at,
+                   bool_and(action = 'login_failed') OVER recent AS consecutive
+            FROM audit_events
+            WHERE actor_id IS NOT NULL AND action IN ('login', 'login_failed')
+              AND occurred_at BETWEEN %s::timestamptz - interval '60 seconds' AND %s
+            WINDOW recent AS (PARTITION BY actor_id ORDER BY occurred_at, id ROWS BETWEEN 4 PRECEDING AND CURRENT ROW)
+        )
+        SELECT DISTINCT ON (actor_id) actor_id, id, first_at, occurred_at
+        FROM attempts
+        WHERE consecutive AND occurred_at >= %s AND occurred_at - first_at <= interval '60 seconds'
+          AND NOT EXISTS (
+              SELECT 1 FROM notifications n
+              WHERE n.created_at >= %s::timestamptz - interval '15 minutes'
+                AND n.source LIKE 'rate:login:' || attempts.actor_id::text || ':%%'
+          )
+        ORDER BY actor_id, occurred_at DESC, id DESC
+    """, (since, now, since, now))).fetchall()
+    for actor, event, first, last in rows:
+        await emit(conn, f"rate:login:{actor}:{event}", "security", "账号连续登录失败", details(
+            "登录安全", "同一账号在 1 分钟内连续登录失败 5 次。",
+            "可能是凭据输入错误或异常尝试，不代表账号已被登录。",
+            "在业务操作日志核对失败来源和后续成功登录，异常时联系账号负责人。",
+            ("账号编号尾号", str(actor)[-8:]), ("首次失败", time_text(first)),
+            ("触发时间", time_text(last)), ("提醒阈值", "连续 5 次 / 1 分钟"),
+        ))
