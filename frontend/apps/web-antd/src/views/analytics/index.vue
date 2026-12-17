@@ -11,7 +11,7 @@ import type {
 } from '#/api/core/analytics';
 
 import { computed, reactive, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { RouterLink, useRoute, useRouter } from 'vue-router';
 
 import {
   Alert,
@@ -43,7 +43,9 @@ import {
 import FilterSelect from './filter-select.vue';
 import SettingsDialog from './settings-dialog.vue';
 import {
+  collectionStatus,
   defaultRange,
+  regionLabel,
   shiftDate,
   statisticsTime,
   validRange,
@@ -142,10 +144,34 @@ const criteria = computed(
       page_size: pageSize.value,
     },
 );
-const { data, error, loading, reload } = useCatalogLoad(
-  criteria,
-  analyticsApi.report,
+const {
+  data,
+  error,
+  loading,
+  reload: reloadReport,
+} = useCatalogLoad(criteria, analyticsApi.report);
+const {
+  data: settings,
+  error: settingsError,
+  reload: reloadSettings,
+} = useCatalogLoad(
+  computed(() =>
+    route.name === 'CatalogAnalyticsHome' ? route.fullPath : undefined,
+  ),
+  (_active, signal) => analyticsApi.settings(signal),
 );
+const notice = computed(() => {
+  if (!settings.value) return undefined;
+  if (!settings.value.collecting) return collectionStatus(settings.value);
+  if (!data.value?.enabled_at) return 'pending';
+  return undefined;
+});
+
+function reload() {
+  reloadReport();
+  reloadSettings();
+}
+
 const dimensionOptions = computed(() =>
   dimensions.map((value) => ({
     label: $t('analytics.dimensions.' + value),
@@ -235,6 +261,8 @@ function groupLabel(item: VisitItem) {
   if (filters.value?.group_by === 'source')
     return $t('analytics.sources.' + (item.key ?? 'unknown'));
   if (item.key === 'unknown') return $t('analytics.unknown');
+  if (filters.value?.group_by === 'region' && item.key)
+    return regionLabel(item.key);
   return item.label ?? $t('analytics.unassigned');
 }
 
@@ -300,11 +328,18 @@ async function download(format: 'csv' | 'xlsx') {
     </header>
 
     <Alert
-      v-if="error || context.brandError.value || invalidBrand || filterIssue"
+      v-if="
+        error ||
+        context.brandError.value ||
+        invalidBrand ||
+        filterIssue ||
+        settingsError
+      "
       :message="
         error ||
         context.brandError.value ||
         filterIssue ||
+        settingsError ||
         $t('catalog.brandMissing')
       "
       class="mb-4"
@@ -370,21 +405,26 @@ async function download(format: 'csv' | 'xlsx') {
     <Spin :spinning="loading || context.brandLoading.value">
       <div v-if="data">
         <Alert
-          v-if="!data.enabled_at || data.coverage !== 'complete'"
-          :message="
-            $t(
-              !data.enabled_at
-                ? 'analytics.disabled'
-                : 'analytics.status.' + data.coverage,
-            )
-          "
-          :description="
-            $t(
-              !data.enabled_at
-                ? 'analytics.disabledHint'
-                : 'analytics.coverageHint',
-            )
-          "
+          v-if="notice"
+          :message="$t('analytics.' + notice)"
+          class="mb-4"
+          show-icon
+          :type="notice === 'unconfigured' ? 'warning' : 'info'"
+        >
+          <template #description>
+            {{ $t('analytics.' + notice + 'Hint') }}
+            <RouterLink
+              v-if="settings?.can_edit"
+              class="text-primary"
+              to="/manage/settings?section=analytics"
+              >{{ $t('analytics.settings') }}</RouterLink
+            >
+          </template>
+        </Alert>
+        <Alert
+          v-else-if="data.coverage !== 'complete'"
+          :message="$t('analytics.status.' + data.coverage)"
+          :description="$t('analytics.coverageHint')"
           class="mb-4"
           show-icon
           type="info"
@@ -487,6 +527,11 @@ async function download(format: 'csv' | 'xlsx') {
         </section>
       </div>
     </Spin>
+    <footer class="mt-4 text-end text-xs text-muted-foreground">
+      <a href="https://db-ip.com" target="_blank" rel="noreferrer">
+        IP Geolocation by DB-IP
+      </a>
+    </footer>
     <SettingsDialog v-model:open="showPolicy" @saved="reload" />
   </StaffPage>
 </template>

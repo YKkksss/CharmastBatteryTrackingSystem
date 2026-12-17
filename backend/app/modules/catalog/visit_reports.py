@@ -305,8 +305,8 @@ async def visit_options(connection, query: VisitOptions):
         params.extend([query.q, query.q])
     statement = sql.SQL("""
         SELECT DISTINCT value, label FROM ({candidates}) v
-        WHERE {conditions} ORDER BY label, value LIMIT 40
+        WHERE {conditions} ORDER BY label, value LIMIT %s
     """).format(candidates=candidates, conditions=sql.SQL(" AND ").join(map(sql.SQL, clauses)))
     async with connection.cursor(row_factory=dict_row) as cursor:
-        await cursor.execute(statement, params)
+        await cursor.execute(statement, [*params, 300 if query.kind == "region" else 40])
         return await cursor.fetchall()

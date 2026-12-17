@@ -3,6 +3,19 @@ import type { CatalogPage, CatalogQuery } from './catalog';
 import { requestClient } from '#/api/request';
 
 export type AuditScope = 'business' | 'security';
+
+export interface LoginEvent {
+  account: string;
+  browser: string;
+  device: string;
+  id: string;
+  ip: null | string;
+  method: 'email_code' | 'password';
+  occurred_at: string;
+  outcome: 'failure' | 'success';
+  region: string;
+}
+
 export type AuditValue =
   | AuditValue[]
   | boolean
@@ -49,6 +62,15 @@ export function queryAudit(params: CatalogQuery, signal: AbortSignal) {
   return requestClient.get<
     CatalogPage<AuditRecord> & { available_actions: string[] }
   >('/audit-events', { params, signal });
+}
+
+export function queryLoginEvents(params: CatalogQuery, signal: AbortSignal) {
+  return requestClient.get<CatalogPage<LoginEvent>>('/auth/login-events', {
+    headers: { 'Cache-Control': 'no-store' },
+    params,
+    signal,
+    showErrorMessage: false,
+  });
 }
 
 export function readAudit(

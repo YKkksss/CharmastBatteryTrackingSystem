@@ -21,6 +21,8 @@ from app.errors import (
     validation_error_handler,
 )
 from app.modules.audit_routes import router as audit_router
+from app.modules.auth.login_event_routes import router as login_event_router
+from app.modules.auth.login_events import load_login_countries
 from app.modules.auth.member_routes import router as member_router
 from app.modules.auth.profile_routes import router as profile_router
 from app.modules.auth.platform_routes import router as platform_router
@@ -125,6 +127,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.login_countries = await asyncio.to_thread(load_login_countries)
         service = database if database is not None else Database(config.database_url)
         await service.open()
         app.state.database = service
@@ -158,6 +161,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
 
         app.include_router(email_router)
     app.include_router(password_router)
+    app.include_router(login_event_router)
     app.include_router(member_router)
     app.include_router(profile_router)
     app.include_router(platform_router)

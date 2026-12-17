@@ -1,4 +1,12 @@
+import type { VisitSettings } from '#/api/core/analytics';
+
+import { computed } from 'vue';
+
+import { preferences } from '@vben/preferences';
+
 import dayjs from 'dayjs';
+
+import { $t } from '#/locales';
 
 const timeZone = 'Asia/Shanghai';
 const dateFormat = 'YYYY-MM-DD';
@@ -8,6 +16,24 @@ const dateTime = new Intl.DateTimeFormat('sv-SE', {
   timeStyle: 'medium',
   timeZone,
 });
+const regionNames = computed(
+  () => new Intl.DisplayNames(preferences.app.locale, { type: 'region' }),
+);
+
+export function regionLabel(code: string) {
+  if (code === 'unknown') return $t('analytics.unknown');
+  if (!/^[A-Z]{2}$/.test(code)) return code;
+  const name = regionNames.value.of(code);
+  return name && name !== code ? `${name} (${code})` : code;
+}
+
+export function collectionStatus(settings: VisitSettings) {
+  if (!settings.ready) return 'unconfigured';
+  if (settings.collecting && settings.enabled) return 'collecting';
+  if (settings.collecting) return 'pausing';
+  if (settings.enabled) return 'pending';
+  return settings.enabled_at ? 'paused' : 'disabled';
+}
 
 export function statisticsTime(value?: null | string) {
   return value ? dateTime.format(new Date(value)) : '';

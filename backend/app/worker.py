@@ -20,6 +20,7 @@ from app.config import (
     FileMonitorSettings, VisitCollectionSettings,
     get_settings,
 )
+from app.modules.auth.login_events import expire_login_events
 from app.modules.catalog.brand_domain_verification import DOMAIN_VERIFY_JOB, run_brand_domain_verification
 from app.modules.catalog.bulk_exchange_runs import EXCHANGE_JOB, expire_exchange_files
 from app.modules.catalog.bulk_exchange_worker import run_exchange
@@ -264,6 +265,7 @@ def serve(
                         if monotonic() >= next_cleanup:
                             next_cleanup = monotonic() + 60
                             expire_visit_statistics(connection)
+                            expire_login_events(connection)
                             try:
                                 expire_exchange_files(connection)
                                 if file_root is not None:

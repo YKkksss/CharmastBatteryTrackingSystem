@@ -3,6 +3,7 @@ import type { Settings } from '#/api/core/platform';
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave, useRoute } from 'vue-router';
 import {
+  Eye,
   Inbox,
   History,
   MessageSquareCode,
@@ -28,6 +29,7 @@ import {
   Upload,
   message,
 } from 'ant-design-vue';
+import { analyticsApi } from '#/api/core/analytics';
 import {
   checkService,
   defaults,
@@ -38,11 +40,17 @@ import {
 } from '#/api/core/platform';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
+import { $t } from '#/locales';
 import BackupHistory from './backup-history.vue';
 import MessageChannels from './message-channels.vue';
+import SettingsDialog from '../analytics/settings-dialog.vue';
+import {
+  collectionStatus,
+  statisticsTime,
+} from '../analytics/statistics-format';
 import { formatSize } from '../files/file-display';
 import PlatformMark from '#/components/platform-mark.vue';
-import { displayTime } from '../catalog/catalog-state';
+import { displayTime, useCatalogLoad } from '../catalog/catalog-state';
 
 const checking = ref('');
 const inviteDurations = [
@@ -72,6 +80,7 @@ const nav = [
   ['系统状态', Monitor],
   ['数据备份', History],
   ['第三方消息发送', MessageSquareCode],
+  ['访问统计', Eye],
 ] as const;
 const images = [
   ['logo', '平台 Logo'],
@@ -85,6 +94,7 @@ function openSection() {
   if (route.path !== '/manage/settings') return;
   if (route.query.section === 'backups') active.value = 5;
   if (route.query.section === 'channels') active.value = 6;
+  if (route.query.section === 'analytics') active.value = 7;
 }
 watch(() => route.fullPath, openSection, { immediate: true });
 onActivated(openSection);
@@ -97,6 +107,43 @@ const error = ref('');
 const draft = computed(() => data.value?.appearance);
 const rules = computed(() => data.value?.policy);
 const status = computed(() => data.value?.status);
+const showPolicy = ref(false);
+const {
+  data: visits,
+  error: visitsError,
+  loading: visitsLoading,
+  reload: reloadVisits,
+} = useCatalogLoad(
+  computed(() =>
+    active.value === 7 && route.name === 'PlatformSettings'
+      ? data.value
+      : undefined,
+  ),
+  (_settings, signal) => analyticsApi.settings(signal),
+);
+
+watch(visits, (value, _, onCleanup) => {
+  if (!value || active.value !== 7) return;
+  const delay = value.ready && value.enabled !== value.collecting ? 3000 : 30000;
+  const timer = setTimeout(reloadVisits, delay);
+  onCleanup(() => clearTimeout(timer));
+});
+async function toggleCollection() {
+  if (!visits.value?.can_edit || busy.value || visitsLoading.value) return;
+  busy.value = true;
+  visitsError.value = '';
+  try {
+    visits.value = await analyticsApi.updateCollection(!visits.value.enabled);
+    message.success(
+      visits.value.enabled ? '已提交开启请求' : '已提交暂停请求',
+    );
+  } catch (error_) {
+    visitsError.value = getApiMessage(error_, '更新访问统计开关失败');
+  } finally {
+    busy.value = false;
+  }
+}
+
 const gb = 1024 ** 3;
 const capacityLimit = computed(() =>
   rules.value?.file_capacity_gb ?? (status.value?.capacity ?? 0) / gb,
@@ -580,6 +627,72 @@ function size(bytes: number) {
         </section>
         <BackupHistory v-else-if="active === 5" :key="data.updated_at" />
         <section v-else-if="active === 6"><MessageChannels /></section>
+        <section v-else-if="active === 7">
+          <Alert
+            v-if="visitsError"
+            :message="visitsError"
+            type="error"
+            show-icon
+          />
+          <Skeleton v-if="visitsLoading && !visits" active />
+          <template v-if="visits">
+            <div class="row">
+              <div>
+                <b>启用访问统计</b>
+                <p>
+                  对所有品牌生效。关闭后停止采集新访问，历史统计按保留期限清理。
+                </p>
+              </div>
+              <Switch
+                aria-label="启用访问统计"
+                :checked="visits.ready && visits.enabled"
+                :disabled="!visits.can_edit || !visits.ready || busy || visitsLoading"
+                @change="toggleCollection"
+              />
+            </div>
+            <div class="row">
+              <b>采集状态</b>
+              <span :class="{ 'text-emerald-600': visits.collecting }">
+                {{ $t('analytics.' + collectionStatus(visits)) }}
+              </span>
+            </div>
+            <div class="row">
+              采集环境
+              <span>{{
+                visits.ready ? '已就绪' : '未就绪，请联系运维人员检查配置'
+              }}</span>
+            </div>
+            <div class="row">
+              国家或地区离线库
+              <span>{{
+                visits.geo_ready ? '已加载' : '未加载，地区显示为未知'
+              }}</span>
+            </div>
+            <div class="row">
+              采集启用时间（北京时间）
+              <span>{{ statisticsTime(visits.enabled_at) || '尚未开始' }}</span>
+            </div>
+            <div class="row">
+              最新统计时间（北京时间）
+              <span>{{
+                statisticsTime(visits.processed_through_at) || '暂无统计'
+              }}</span>
+            </div>
+            <div class="row">
+              保留期限
+              <div class="flex flex-wrap items-center gap-3">
+                <span>{{ visits.retention_days }} 天</span>
+                <Button
+                  :disabled="busy || visitsLoading"
+                  @click="showPolicy = true"
+                >
+                  统计口径与保留设置
+                </Button>
+              </div>
+            </div>
+            <SettingsDialog v-model:open="showPolicy" @saved="reloadVisits" />
+          </template>
+        </section>
         <section v-else>
           <div class="row">
             <b>应用接口与数据库</b

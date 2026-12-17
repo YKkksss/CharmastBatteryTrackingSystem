@@ -107,6 +107,7 @@ def test_only_administrators_configure_retention(database_dsn):
             assert response.json()["data"] == {
                 "enabled_at": None, "coverage_start": None, "processed_through_at": None,
                 "retention_days": 90, "can_edit": False,
+                "enabled": True, "ready": False, "collecting": False, "geo_ready": False,
             }
             assert (await editor.patch(url, json={"retention_days": 30})).status_code == 403
             for invalid in (0, 366, "30"):
@@ -121,3 +122,52 @@ def test_only_administrators_configure_retention(database_dsn):
         assert connection.execute("""
             SELECT changes FROM public.audit_events WHERE action = 'update_visit_retention'
         """).fetchone() == ({"retention_days": {"before": 90, "after": 30}},)
+
+
+def test_collection_switch(database_dsn, tmp_path):
+    config = VisitCollectionSettings(tmp_path, b"test-key")
+    now = datetime.now(UTC)
+    (tmp_path / f"ready-{now:%Y%m%d%H%M}").touch()
+
+    def synchronize():
+        with psycopg.connect(database_dsn, autocommit=True) as conn:
+            visit_collection.collect_visits(conn, config, None, {4: {}}, now=now)
+
+    async def check():
+        url = "/api/v1/analytics/settings"
+        async with catalog_users(database_dsn) as (admin, editor, _):
+            assert (await editor.patch(url, json={"enabled": False})).status_code == 403
+            assert (await admin.patch(url, json={"enabled": "false"})).status_code == 422
+            assert (await admin.patch(url, json={"enabled": True})).status_code == 409
+            synchronize()
+            for enabled in (False, False, True):
+                assert (await admin.patch(url, json={"enabled": enabled})).status_code == 200
+                synchronize()
+                result = (await admin.get(url)).json()["data"]
+                assert result["ready"] and result["geo_ready"]
+                assert result["collecting"] == result["enabled"] == enabled
+                assert (tmp_path / "paused").exists() != enabled
+    run(check())
+    with psycopg.connect(database_dsn) as conn:
+        assert conn.execute("SELECT count(*) FROM visit_statistics_pauses WHERE resumed_at IS NOT NULL").fetchone() == (1,)
+        assert conn.execute("SELECT count(*) FROM audit_events WHERE action='update_visit_collection'").fetchone() == (2,)
+
+
+def test_reenable_never_replays_paused_visits(database_dsn, tmp_path, monkeypatch):
+    start = datetime.now(UTC).replace(second=0, microsecond=0) - timedelta(minutes=5)
+    marker = tmp_path / f"ready-{start:%Y%m%d%H%M}"
+    marker.touch()
+    utime(marker, (start.timestamp(), start.timestamp()))
+    rows = [visit_collection.Visit(start + timedelta(seconds=s), "example.org", "/", "", "qr", "en",
+                                   "Chrome", ip_address("1.0.1.1"), "") for s in (5, 10, 16, 20, 25)]
+    (tmp_path / f"visits-{start:%Y%m%d%H%M}.jsonl").touch()
+    monkeypatch.setattr(visit_collection, "read_segment", lambda *_: (0, rows, True))
+    accepted = []
+    monkeypatch.setattr(visit_collection, "write_visits", lambda conn, items, *_: accepted.extend(items))
+    with psycopg.connect(database_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO visit_statistics_pauses VALUES (%s, %s)",
+                     (rows[1].time, rows[3].time))
+        visit_collection.collect_visits(conn, VisitCollectionSettings(tmp_path, b"key"), None, {},
+                                        now=start + timedelta(minutes=3))
+        assert accepted == [rows[0], rows[3], rows[4]]
+        assert conn.execute("SELECT count(*) FROM visit_statistics_partial_days").fetchone() == (1,)

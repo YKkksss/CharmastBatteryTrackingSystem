@@ -1,8 +1,6 @@
 <script lang="ts" setup>
-import { ArrowLeft, Eraser, ListFilter, RotateCw, Search } from '@vben/icons';
-
-import type { Dayjs } from 'dayjs';
 import type { TableColumnsType } from 'ant-design-vue';
+import type { Dayjs } from 'dayjs';
 
 import type {
   AuditDifference,
@@ -11,12 +9,14 @@ import type {
   AuditValue,
 } from '#/api/core/audit';
 
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 
+import { ArrowLeft, Eraser, ListFilter, RotateCw, Search } from '@vben/icons';
 import { $te } from '@vben/locales';
 import { useUserStore } from '@vben/stores';
 
+import { useMediaQuery } from '@vueuse/core';
 import {
   Alert,
   Button,
@@ -51,6 +51,7 @@ import {
   useCatalogLoad,
   useTableSearch,
 } from '../catalog/catalog-state';
+import LoginEvents from './login-events.vue';
 
 const { RangePicker } = DatePicker;
 const route = useRoute();
@@ -59,8 +60,16 @@ const user = useUserStore();
 const isAdmin = computed(
   () => user.userInfo?.roles?.includes('admin') ?? false,
 );
+const compact = useMediaQuery('(max-width: 640px)');
+const loginEvents = useTemplateRef('loginEvents');
+const login = computed(
+  () =>
+    isAdmin.value &&
+    route.name === 'AuditEvents' &&
+    route.query.scope === 'login',
+);
 const scope = computed<AuditScope>(() =>
-  route.query.scope === 'security' ? 'security' : 'business',
+  isAdmin.value && route.query.scope === 'security' ? 'security' : 'business',
 );
 const security = computed(() => scope.value === 'security');
 const id = computed(() => paramText(route.params.eventId) || undefined);
@@ -88,7 +97,8 @@ const filters = computed(() => readFilters(route.query));
 const form = reactive(readFilters({}));
 watch(filters, (value) => Object.assign(form, value), { immediate: true });
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(() => {
-  if (route.name === 'AuditEvents') navigate();
+  if (login.value) loginEvents.value?.apply();
+  else if (route.name === 'AuditEvents') navigate();
 });
 const range = computed<[Dayjs, Dayjs] | undefined>(() => {
   const start = dayjs(form.from);
@@ -100,7 +110,7 @@ const range = computed<[Dayjs, Dayjs] | undefined>(() => {
 
 const list = useCatalogLoad(
   computed(() =>
-    id.value
+    id.value || login.value
       ? undefined
       : {
           ...Object.fromEntries(
@@ -118,7 +128,7 @@ const detail = useCatalogLoad(
   readAudit,
 );
 const brands = useCatalogLoad(
-  computed(() => (security.value ? undefined : true)),
+  computed(() => (security.value || login.value ? undefined : true)),
   async (_enabled, signal) => {
     const items = [];
     for (let next = 1; ; next += 1) {
@@ -201,7 +211,17 @@ const outcomes = computed(() =>
 const scopes = computed(() => [
   { label: $t('audit.businessScope'), value: 'business' },
   { label: $t('audit.securityScope'), value: 'security' },
+  { label: $t('audit.login.title'), value: 'login' },
 ]);
+const title = computed(() => {
+  if (id.value) return $t('audit.details');
+  if (login.value) return $t('audit.login.title');
+  return $t(security.value ? 'audit.securityScope' : 'audit.title');
+});
+const subtitle = computed(() => {
+  if (login.value) return $t('audit.login.subtitle');
+  return $t(security.value ? 'audit.securitySubtitle' : 'audit.subtitle');
+});
 const changeColumns = computed<TableColumnsType<AuditDifference>>(() => [
   { title: $t('audit.field'), key: 'field', width: 230 },
   { title: $t('audit.before'), key: 'before' },
@@ -240,11 +260,12 @@ function actionText(record: AuditRecord) {
   });
 }
 
-function selectScope(value: number | string) {
+function selectScope(value: unknown) {
+  if (value !== 'business' && value !== 'security' && value !== 'login') return;
   scheduleSearch.cancel();
   void router.push({
     name: 'AuditEvents',
-    query: value === 'security' ? { scope: 'security' } : {},
+    query: value === 'business' ? {} : { scope: value },
   });
 }
 
@@ -301,7 +322,7 @@ function formatChange(value: AuditDifference['before'], field?: string) {
     : $t('audit.notPresent');
 }
 function changeRange(
-  value: [Dayjs | string | null, Dayjs | string | null] | null,
+  value: [Dayjs | null | string, Dayjs | null | string] | null,
 ) {
   form.from = value?.[0] ? dayjs(value[0]).toISOString() : '';
   form.to = value?.[1] ? dayjs(value[1]).toISOString() : '';
@@ -343,6 +364,7 @@ function paginate(next: number, perPage: number) {
 }
 
 function reset() {
+  if (login.value) return loginEvents.value?.reset();
   Object.assign(form, readFilters({}));
   navigate();
 }
@@ -357,59 +379,77 @@ function reload() {
     <header class="mb-5 flex flex-wrap items-start justify-between gap-3">
       <div>
         <h1 class="text-[26px] font-semibold leading-tight">
-          {{
-            $t(
-              id
-                ? 'audit.details'
-                : security
-                  ? 'audit.securityScope'
-                  : 'audit.title',
-            )
-          }}
+          {{ title }}
         </h1>
         <p v-if="!id" class="mt-2 text-sm text-muted-foreground">
-          {{ $t(security ? 'audit.securitySubtitle' : 'audit.subtitle') }}
+          {{ subtitle }}
         </p>
       </div>
       <Button
         v-if="id"
         @click="router.push({ name: 'AuditEvents', query: route.query })"
-        ><template #icon
-          ><ArrowLeft aria-hidden="true" class="size-4"
-        /></template>
+        >
+<template #icon>
+<ArrowLeft aria-hidden="true" class="size-4" />
+</template>
         {{ $t('audit.back') }}
       </Button>
-      <div v-else class="flex gap-2">
-        <Button @click="reset"
-          ><template #icon
-            ><Eraser aria-hidden="true" class="size-4" /></template
-          >{{ $t('audit.reset') }}</Button
+      <div v-else class="flex flex-wrap gap-2">
+        <Button
+          v-if="login"
+          :aria-label="$t('catalog.reload')"
+          :title="$t('catalog.reload')"
+          :loading="loginEvents?.loading"
+          @click="loginEvents?.reload()"
         >
-        <Button type="primary" @click="applySearch"
-          ><template #icon
-            ><Search aria-hidden="true" class="size-4" /></template
-          >{{ $t('audit.apply') }}</Button
-        >
+          <template #icon>
+<RotateCw aria-hidden="true" class="size-4" />
+</template>
+        </Button>
+        <Button @click="reset">
+<template #icon>
+<Eraser aria-hidden="true" class="size-4" />
+</template>{{ $t('audit.reset') }}
+</Button>
+        <Button type="primary" @click="applySearch">
+<template #icon>
+<Search aria-hidden="true" class="size-4" />
+</template>{{ $t('audit.apply') }}
+</Button>
       </div>
     </header>
-    <Segmented
-      v-if="!id && isAdmin"
+    <Select
+      v-if="!id && isAdmin && compact"
       :aria-label="$t('audit.scope')"
       :options="scopes"
-      :value="scope"
+      :value="login ? 'login' : scope"
+      class="mb-4 w-full"
+      @change="selectScope"
+    />
+    <Segmented
+      v-else-if="!id && isAdmin"
+      :aria-label="$t('audit.scope')"
+      :options="scopes"
+      :value="login ? 'login' : scope"
       class="mb-4"
       @change="selectScope"
     />
     <Alert v-if="error" class="mb-3" :message="error" show-icon type="error">
       <template #action>
-        <Button size="small" @click="reload"
-          ><template #icon
-            ><RotateCw aria-hidden="true" class="size-4" /></template
-          >{{ $t('catalog.reload') }}</Button
-        >
+        <Button size="small" @click="reload">
+<template #icon>
+<RotateCw aria-hidden="true" class="size-4" />
+</template>{{ $t('catalog.reload') }}
+</Button>
       </template>
     </Alert>
-    <template v-if="id">
+    <LoginEvents
+      v-if="login"
+      ref="loginEvents"
+      :key="user.userInfo?.userId"
+      :compact="compact"
+    />
+    <template v-else-if="id">
       <Skeleton v-if="loading && !event" active />
       <div v-else-if="event" class="space-y-4">
         <div class="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
@@ -441,8 +481,9 @@ function reload() {
               <DescriptionsItem :label="$t('audit.outcome')">
                 <Tag
                   :color="event.outcome === 'success' ? 'green' : 'orange'"
-                  >{{ label('outcomes', event.outcome) }}</Tag
-                >
+                  >
+{{ label('outcomes', event.outcome) }}
+</Tag>
               </DescriptionsItem>
             </Descriptions>
           </Card>
@@ -599,12 +640,16 @@ function reload() {
           />
         </template>
         <template #bodyCell="{ column, record }">
-          <template v-if="column.key === 'time'">{{
+          <template v-if="column.key === 'time'">
+{{
             displayTime(record.occurred_at)
-          }}</template>
-          <template v-else-if="column.key === 'brand'">{{
+          }}
+</template>
+          <template v-else-if="column.key === 'brand'">
+{{
             brandName(record.brand_id)
-          }}</template>
+          }}
+</template>
           <template v-else-if="column.key === 'actor'">
             <Button
               v-if="record.actor.id"
@@ -618,9 +663,10 @@ function reload() {
                   actor_id_contains: '',
                 })
               "
-              ><template #icon
-                ><ListFilter aria-hidden="true" class="size-4"
-              /></template>
+              >
+<template #icon>
+<ListFilter aria-hidden="true" class="size-4" />
+</template>
               {{ record.actor.name }}
             </Button>
             <span v-else>{{ record.actor.name }}</span>
