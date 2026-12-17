@@ -1,4 +1,5 @@
 from app.errors import ApiError
+from app.modules.auth.notice_format import details
 from app.modules.files.storage import FILE_LIBRARY_LOCK
 
 GB = 1024**3
@@ -31,4 +32,7 @@ async def notify_growth(connection, previous, current):
 
     for step in range(previous // STEP + 1, current // STEP + 1):
         await emit(connection, f"file-growth:{step}", "alert", f"文件库已达到 {step * 100} GB",
-                   f"当前存储量 {current / GB:.2f} GB，请核对存储用量及费用。")
+                   details("文件库 / 存储容量", f"存储量跨过 {step * 100} GB 提醒线，每增长 100 GB 提醒一次。",
+                           "这是用量提醒，不代表已达到管理员设置的容量上限。",
+                           "在文件库 → 查看额度核对使用量、容量上限及对象存储费用。",
+                           ("变更前", f"{previous / GB:.2f} GB"), ("当前存储量", f"{current / GB:.2f} GB")))

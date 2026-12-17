@@ -1,15 +1,42 @@
 from dataclasses import replace
+from datetime import datetime, timezone
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import httpx
 from app.config import read_settings
 from app.modules.auth import notice_delivery as d
+from app.modules.auth.notice_format import safe_label
+from app.modules.files.quota import GB, notify_growth
 from login_helpers import password_login
 from test_brand_configuration import brand_client
 from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
 
 
 PATH = "/api/v1/notifications"
+
+
+def test_feishu_card_and_sensitive_labels():
+    stamp = datetime(2026, 12, 17, 8, 52, 20, tzinfo=timezone.utc)
+    body = d.details("扫码页", "默认页校验失败", "上一版仍可用", "请检查发布记录", ("型号", "K14E"))
+    for topic, color in (("alert", "red"), ("recovery", "green"), ("security", "orange"), ("review", "blue")):
+        card = d.notification_card(topic, "测试", body, stamp)["card"]
+        assert card["header"]["template"] == color
+        assert d.SYSTEM_NAME in card["header"]["title"]["content"]
+        assert "型号 · K14E" in card["elements"][0]["text"]["content"]
+        assert "处理建议" in card["elements"][1]["text"]["content"]
+        assert "2026-12-17 16:52:20" in card["elements"][-1]["elements"][0]["content"]
+    for text in ("hello@example.org", "https://secret.example", "Token:abc", "AccessKeyId=foo", "a"*32):
+        assert safe_label(text) == "已隐藏"
+
+
+def test_storage_growth_details(monkeypatch):
+    emit = AsyncMock()
+    monkeypatch.setattr(d, "emit", emit)
+    run(notify_growth(None, 99 * GB, 101 * GB))
+    emit.assert_awaited_once()
+    body = emit.await_args.args[-1]
+    assert all(field in body for field in ("文件库", "99.00 GB", "101.00 GB", "不代表", "查看额度"))
 
 
 async def idle(*args):
