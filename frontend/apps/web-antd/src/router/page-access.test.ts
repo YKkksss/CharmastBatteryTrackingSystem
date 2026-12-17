@@ -1,6 +1,6 @@
 import type { StaffSession } from '#/api/core/auth';
 
-import { createApp } from 'vue';
+import { computed, createApp } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 import { updatePreferences } from '@vben/preferences';
@@ -9,6 +9,7 @@ import { initStores, useAccessStore, useTabbarStore } from '@vben/stores';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSessionApi, logoutApi } from '#/api/core/auth';
+import { unreadCount } from '#/api/core/notifications';
 import { routes } from '#/router/routes';
 import { useAuthStore } from '#/store';
 
@@ -41,6 +42,7 @@ vi.mock('#/router/routes', async (importOriginal) => {
 
 const workspace = '/dashboard/workspace';
 const tutorial = '/manage/help';
+const messages = '/manage/messages';
 const getSession = vi.mocked(getSessionApi);
 
 function staffSession(
@@ -94,6 +96,39 @@ beforeEach(() => {
 });
 
 describe('工作台页面权限', () => {
+  it('未获页面授权的维护专员可直达消息中心，未读徽标随消息状态变化', async () => {
+    getSession.mockResolvedValue(staffSession([]));
+    const { access, router } = await setup();
+
+    await router.push(messages);
+    expect(router.currentRoute.value.name).toBe('MessageCenter');
+    expect(router.currentRoute.value.meta.title).toBe('page.messages.title');
+    const menu = access.getMenuByPath(messages);
+    expect(menu?.name).toBe('page.messages.title');
+    const badge = computed(() => menu?.badge);
+    unreadCount.value = 5;
+    expect(badge.value).toBe('5');
+    unreadCount.value = 100;
+    expect(badge.value).toBe('99+');
+    unreadCount.value = 0;
+    expect(badge.value).toBeUndefined();
+  });
+
+  it('管理员侧栏在文件库与成员角色管理之间显示消息中心', async () => {
+    getSession.mockResolvedValue(staffSession([], 'admin'));
+    const { access, router } = await setup();
+
+    await router.push(messages);
+    expect(router.currentRoute.value.name).toBe('MessageCenter');
+    const paths = access.accessMenus.map((menu) => menu.path);
+    const index = paths.indexOf(messages);
+    expect(paths.slice(index - 1, index + 2)).toEqual([
+      '/manage/files',
+      messages,
+      '/manage/team/members',
+    ]);
+  });
+
   it('旧会话带部分页面许可时仍能访问品牌业务页面', async () => {
     getSession.mockResolvedValue(staffSession(['page.tutorial']));
     const { access, router } = await setup();
