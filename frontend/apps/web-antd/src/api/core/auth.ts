@@ -33,22 +33,34 @@ export function sendLoginEmail(
   }>('/auth/email-login/request', { email, question, answer });
 }
 
-export function sendResetEmail(email: string, question: string, answer: number) {
-  return authRequestClient.post<{
-    challenge: string;
-    expires_at: string;
-    public_key: string;
-    resend_after: number;
-  }>('/auth/password-reset/request', { email, question, answer });
+interface ResetChallenge {
+  challenge: string;
+  expires_at: string;
+  public_key: string;
+  resend_after: number;
 }
 
-export function resetPassword(data: {
+interface ResetCredentials {
   challenge: string;
   code: string;
   email: string;
   encrypted_password: string;
-}) {
+}
+
+export function sendResetEmail(email: string, question: string, answer: number) {
+  return authRequestClient.post<ResetChallenge>('/auth/password-reset/request', { email, question, answer });
+}
+
+export function resetPassword(data: ResetCredentials) {
   return authRequestClient.post<{ reset: boolean }>('/auth/password-reset', data);
+}
+
+export function sendPersonalResetEmail(email: string) {
+  return requestClient.post<ResetChallenge>('/me/password-reset/request', { email }, { showErrorMessage: false });
+}
+
+export function resetPersonalPassword(data: ResetCredentials) {
+  return requestClient.post<{ reset: boolean }>('/me/password-reset', data, { showErrorMessage: false });
 }
 
 export interface StaffUser {

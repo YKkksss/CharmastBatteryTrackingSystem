@@ -219,7 +219,7 @@ async function endSession(id: string) {
               <h3>{{ $t('account-security.password') }}</h3>
               <p>{{ $t('account-security.sessionNotice') }}</p>
             </div>
-            <Button @click="password?.open()">
+            <Button @click="password?.open(data.email)">
               <template #icon><LockKeyhole class="size-4" /></template>
               {{ $t('account-security.changePassword') }}
             </Button>

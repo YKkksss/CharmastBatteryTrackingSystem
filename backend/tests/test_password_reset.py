@@ -113,3 +113,57 @@ def test_password_reset(database_dsn, monkeypatch, case):
             assert (await login(client, new)).status_code == 200
 
     run(check())
+
+
+def test_profile_email_reset(database_dsn, monkeypatch):
+    old, new = ("Ab9" + uuid4().hex[:20] for _ in range(2))
+    uid = bootstrap_administrator(database_dsn, USERNAME, "测试管理员", old)
+    app = create_app(replace(read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=database_dsn))
+    path = "/api/v1/me/password-reset"
+    sent = []
+
+    def capture(settings, recipient, action, code):
+        assert recipient == EMAIL and action == ses.EmailAction.RESET_PASSWORD
+        sent.append(code)
+
+    monkeypatch.setattr(password_reset, "send_code", capture)
+
+    async def check():
+        transport = httpx.ASGITransport(app=app)
+        async with app.router.lifespan_context(app), httpx.AsyncClient(transport=transport, base_url=ORIGIN) as client, \
+                httpx.AsyncClient(transport=transport, base_url=ORIGIN) as other:
+            async def headers(browser):
+                csrf = (await browser.get(ROOT + "/csrf")).json()["data"]["csrf_token"]
+                return {"Origin": ORIGIN, "X-CSRF-Token": csrf}
+
+            async def login(browser, password):
+                return await password_login(browser, headers=await headers(browser),
+                                            json={"username": USERNAME, "password": password})
+
+            async def start(email):
+                return await client.post(path + "/request", headers=await headers(client), json={"email": email})
+
+            assert (await start(EMAIL)).status_code == 401
+            assert (await login(client, old)).status_code == 200
+            assert (await start(EMAIL)).status_code == 400
+            with psycopg.connect(database_dsn) as conn:
+                conn.execute("UPDATE app_users SET email=%s WHERE id=%s", (EMAIL, uid))
+            assert (await start("other@example.com")).status_code == 400 and not sent
+            result = await start(EMAIL.upper())
+            assert result.status_code == 200, result.text
+            assert (await start(EMAIL)).status_code == 429 and len(sent) == 1
+            data = result.json()["data"]
+            body = {"email": EMAIL, "code": sent[0], "challenge": data["challenge"],
+                    "encrypted_password": seal_password(new, data["challenge"], data["public_key"])}
+            assert (await login(other, old)).status_code == 200
+            assert (await other.post(path, headers=await headers(other), json=body)).status_code == 400
+            assert (await client.post(RESET, headers=await headers(client), json=body)).status_code == 400
+            wrong = {**body, "email": "other@example.com"}
+            assert (await client.post(path, headers=await headers(client), json=wrong)).status_code == 400
+            assert (await client.post(path, headers=await headers(client), json=body)).status_code == 200
+            for browser in (client, other):
+                assert (await browser.get(ROOT + "/session")).status_code == 401
+            assert (await login(client, old)).status_code == 401
+            assert (await login(client, new)).status_code == 200
+
+    run(check())
