@@ -154,6 +154,9 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
             public = httpx.get(origin + path, headers=headers, trust_env=False)
             staged = httpx.get(origin + path, headers={**headers, "X-Pbdmps-Release-Verify": probe_token}, trust_env=False)
             assert staged.status_code == 200
+            for invalid in ("invalid", "0" * 64):
+                rejected = httpx.get(origin + path, headers={**headers, "X-Pbdmps-Release-Verify": invalid}, trust_env=False)
+                assert rejected.status_code == 404
             if current_release(root, route) is None:
                 assert public.status_code == 404
             else:
