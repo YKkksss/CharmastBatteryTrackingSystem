@@ -1,4 +1,5 @@
 {
+  "alreadyAdded": "This file version is already in this section.",
   "title": "Batch attachments",
   "edit": "Edit batch attachments",
   "help": "Choose file versions available to this brand, then save their display details to this batch draft.",

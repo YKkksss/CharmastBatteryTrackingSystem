@@ -48,6 +48,7 @@ const props = defineProps<{
   contentOnly?: boolean;
   disabled: boolean;
   excludedSlots?: ReadonlySet<string>;
+  libraryOnly?: boolean;
   role: ContentAttachmentRole;
 }>();
 const attachments = defineModel<BatchAttachment[]>({ required: true });
@@ -62,7 +63,7 @@ const pickerVersion = ref(0);
 const error = ref('');
 const replacing = ref<string>();
 const singleDeclaration = computed(
-  () => props.contentOnly && props.role === 'declaration',
+  () => (props.contentOnly || props.libraryOnly) && props.role === 'declaration',
 );
 const items = computed(() =>
   attachments.value.filter(
@@ -78,7 +79,7 @@ const compact = computed(
 const sources = computed(() =>
   [
     {
-      enabled: allows('file.upload'),
+      enabled: !props.libraryOnly && allows('file.upload'),
       label: 'content-editor.upload',
       icon: Upload,
       open: () => (uploading.value = true),
@@ -90,7 +91,7 @@ const sources = computed(() =>
       open: () => openPicker(),
     },
     {
-      enabled: props.role === 'report',
+      enabled: !props.libraryOnly && props.role === 'report',
       label: 'files.externalLink',
       icon: Link2,
       open: () => (addingExternal.value = true),
@@ -144,12 +145,24 @@ function selectMany(choices: { file: LibraryFile; version: AuthorizedFileVersion
   }
   const next = [...attachments.value];
   for (const { file, version } of choices) {
+    if (props.libraryOnly && next.some((item) =>
+      item !== previous && item.role === props.role && item.file_version_id === version.id,
+    )) {
+      error.value = $t('attachments.alreadyAdded');
+      return;
+    }
     const item = attachmentFromLibrary(file, version, props.role, previous);
     if (previous) next[next.indexOf(previous)] = item;
     else next.push(item);
   }
   attachments.value = next;
   choosing.value = false;
+}
+
+function edit(item: BatchAttachment, changes: Partial<BatchAttachment>) {
+  attachments.value = attachments.value.map((entry) =>
+    entry.slot_key === item.slot_key ? { ...entry, ...changes } : entry,
+  );
 }
 
 function move(item: BatchAttachment, neighbor?: BatchAttachment) {
@@ -282,13 +295,14 @@ function move(item: BatchAttachment, neighbor?: BatchAttachment) {
           class="dialog-form-fields sm:grid-cols-2"
         >
           <FormItem :label="$t('files.name')" :data-content-field="item.slot_key" required>
-            <Input v-model:value="item.display_name" :maxlength="160" />
+            <Input :value="item.display_name" :maxlength="160" @update:value="edit(item, { display_name: $event })" />
           </FormItem>
           <FormItem :label="$t('attachments.description')">
-            <Input v-model:value="item.description" :maxlength="500" />
+            <Input :value="item.description" :maxlength="500" @update:value="edit(item, { description: $event })" />
           </FormItem>
           <ContentVisibility
-            v-model:checked="item.visible"
+            :checked="item.visible"
+            @update:checked="edit(item, { visible: $event })"
             v-model:hidden="hidden"
             :item-key="item.slot_key"
             :label="

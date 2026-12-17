@@ -683,6 +683,7 @@ async def save_import_item(
 async def save_import_model(
     connection, brand_id: UUID, model_id: UUID | None, model: ModelCreate, source: dict, session: StaffSession,
     request_id: str, key: str, *, page: ContentEdit | None = None, template: dict | None = None,
+    max_bytes: int | None = None,
 ) -> dict:
     record = {**source, "reused_model": model_id is not None, "batch_ids": []}
     if model_id is None:
@@ -696,6 +697,7 @@ async def save_import_model(
         qr_key = sha256(f"model-import-qr:{key}".encode()).hexdigest()
         qr, new = await create_qr(
             connection, brand_id, {"id": model_id}, session.user_id, qr_key, imported_page=page, template=template,
+            max_bytes=max_bytes,
         )
         if new:
             await write_brand_audit(
@@ -710,6 +712,7 @@ async def save_import_rows(
     connection, rows: Iterable[tuple[ModelImportItem, ValidImport]], session: StaffSession,
     request_id: str, key: str, generate_qr: bool | None,
     *, scoped_brand: UUID | None = None, template: dict | None = None,
+    max_bytes: int | None = None,
 ) -> dict:
     created = []
     model_ids = {}
@@ -724,7 +727,7 @@ async def save_import_rows(
             record = await save_import_model(
                 connection, brand_id, model_id, validated.model, item.source(), session, request_id,
                 f"{scoped_brand or 'global'}:{key}:{index}",
-                page=validated.draft if generate_qr else None, template=template,
+                page=validated.draft if generate_qr else None, template=template, max_bytes=max_bytes,
             )
             model_ids[model_key] = record["model_id"]
             created_qrs += int(generate_qr)
@@ -798,6 +801,7 @@ async def post_global_model_import(request: Request, session: ModelImporter):
         response = await save_import_rows(
             connection, ((item, validated[index]) for index, item in enumerate(body.items)), session,
             request.state.request_id, key, body.generate_qr,
+            max_bytes=request.app.state.settings.max_attachment_bytes,
         )
         await store_catalog_create_request(connection, session.user_id, proposed_ids[0], request_key, digest, response)
     return success(request, response, status_code=201)
@@ -835,7 +839,7 @@ async def post_model_import(request: Request, brand_id: UUID, session: ModelImpo
         await lock_permissions(connection, session, *sorted(required))
         response = await save_import_rows(
             connection, zip(body.items, valid, strict=True), session, request.state.request_id, key, body.generate_qr,
-            scoped_brand=brand_id, template=template,
+            scoped_brand=brand_id, template=template, max_bytes=request.app.state.settings.max_attachment_bytes,
         )
         await store_catalog_create_request(connection, session.user_id, brand_id, key, digest, response)
     return success(request, response, status_code=201)

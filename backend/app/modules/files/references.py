@@ -45,6 +45,21 @@ REFERENCES = """
         CROSS JOIN LATERAL jsonb_to_recordset(c.review_data->'attachments') x(file_version_id text, grant_id uuid)
         WHERE x.file_version_id = v.id::text
           AND (h.confirmation_id = c.id OR published.confirmation_id IS NOT NULL OR j.state IN ('queued', 'running'))
+    ), template_links AS (
+        SELECT v.id, x.grant_id, t.brand_id, t.id, 'brand_template', t.id, t.name, 'draft'
+        FROM target_versions v
+        JOIN public.named_brand_scan_templates t ON (t.draft->'default_attachments') @> v.filter
+        CROSS JOIN LATERAL jsonb_to_recordset(t.draft->'default_attachments') x(file_version_id uuid, grant_id uuid)
+        WHERE t.archived_at IS NULL AND x.file_version_id = v.id
+        UNION ALL
+        SELECT v.id, x.grant_id, t.brand_id, r.id, 'brand_template', t.id, t.name,
+               CASE WHEN b.active_revision_id = r.id THEN 'current' ELSE 'history' END
+        FROM target_versions v
+        JOIN public.brand_scan_template_revisions r ON (r.layout->'default_attachments') @> v.filter
+        JOIN public.named_brand_scan_templates t ON t.id = r.template_id AND t.archived_at IS NULL
+        LEFT JOIN public.brand_scan_templates b ON b.brand_id = t.brand_id
+        CROSS JOIN LATERAL jsonb_to_recordset(r.layout->'default_attachments') x(file_version_id uuid, grant_id uuid)
+        WHERE r.status = 'approved' AND x.file_version_id = v.id
     ), qr_drafts AS (
         SELECT v.id, x.grant_id, q.brand_id, q.id, 'model_qr', q.id, m.brand_model, 'draft'
         FROM target_versions v
@@ -78,6 +93,7 @@ REFERENCES = """
             OR (j.state IN ('queued', 'running') AND q.deleted_at IS NULL AND q.job_id = j.id))
     ), all_references AS (
         SELECT * FROM revision_links
+        UNION SELECT * FROM template_links
         UNION SELECT * FROM batch_links
         UNION SELECT * FROM qr_drafts
         UNION SELECT * FROM qr_review_links

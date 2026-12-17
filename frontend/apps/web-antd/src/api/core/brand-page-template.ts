@@ -1,4 +1,4 @@
-import type { BatchAttachmentInput } from './files';
+import type { BatchAttachment, BatchAttachmentInput } from './files';
 import type { ProductContent } from './product-content';
 
 import { requestClient } from '#/api/request';
@@ -34,6 +34,7 @@ export interface ScanPageLayout {
   attachment_order?: string[];
   colors?: Partial<Record<ScanPageColorKey, string>>;
   content_defaults?: ScanContentDefaults;
+  default_attachments?: BatchAttachment[];
   field_order?: Record<string, string[]>;
   h1?: string;
   hidden_attachments?: string[];

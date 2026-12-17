@@ -133,7 +133,8 @@ async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, sessio
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "model.qr.create")
         model = await writable_model(connection, brand_id, model_id)
-        row, created = await create_qr(connection, brand_id, model, session.user_id, key)
+        row, created = await create_qr(connection, brand_id, model, session.user_id, key,
+                                       max_bytes=request.app.state.settings.max_attachment_bytes)
         if created:
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_create",
                                     object_kind="model_qr_codes", object_id=row["id"], changes={

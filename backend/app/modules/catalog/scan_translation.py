@@ -150,7 +150,7 @@ def template_translation_page(layout: dict, locale: str) -> dict:
     document = initial_scan_document({}, layout, locale)
     page_settings = page_layout(layout)
     return {
-        "locale": locale, "layout": page_settings, "basic_info": [], "attachments": [],
+        "locale": locale, "layout": page_settings, "basic_info": [], "attachments": layout.get("default_attachments", []),
         "page_content": project_for_page(document, [], {}, locale, draft_preview=True, layout=page_settings),
     }
 
