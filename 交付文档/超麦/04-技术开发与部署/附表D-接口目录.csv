@@ -1,0 +1,247 @@
+﻿模块,方法,路径,参数,声明请求体,声明响应码,接口标识
+管理变更申请,GET,/api/v1/admin-change-requests,page (query)；page_size (query)；request_type (query)；brand_id (query)；state (query)；mine (query),,"200,422",index_api_v1_admin_change_requests_get
+管理变更申请,POST,/api/v1/admin-change-requests,,application/json ,"201,422",create_api_v1_admin_change_requests_post
+管理变更申请,GET,/api/v1/admin-change-requests/active,brand_id (query),,"200,422",active_api_v1_admin_change_requests_active_get
+管理变更申请,GET,/api/v1/admin-change-requests/{request_id},request_id (path 必填),,"200,422",detail_api_v1_admin_change_requests__request_id__get
+管理变更申请,POST,/api/v1/admin-change-requests/{request_id}/apply,request_id (path 必填),application/json Application,"200,422",apply_api_v1_admin_change_requests__request_id__apply_post
+管理变更申请,POST,/api/v1/admin-change-requests/{request_id}/decision,request_id (path 必填),application/json Decision,"200,422",decision_api_v1_admin_change_requests__request_id__decision_post
+管理变更申请,POST,/api/v1/admin-change-requests/{request_id}/withdraw,request_id (path 必填),,"200,422",withdraw_api_v1_admin_change_requests__request_id__withdraw_post
+访问统计,POST,/api/v1/analytics/exports,,application/json VisitExport,"200,422",post_visits_export_api_v1_analytics_exports_post
+访问统计,GET,/api/v1/analytics/options,kind (query 必填)；brand_id (query)；model_id (query)；q (query)；from_date (query 必填)；to_date (query 必填),,"200,422",get_visit_options_api_v1_analytics_options_get
+访问统计,GET,/api/v1/analytics/settings,,,200,visit_settings_api_v1_analytics_settings_get
+访问统计,PATCH,/api/v1/analytics/settings,,application/json ,"200,422",update_visit_retention_api_v1_analytics_settings_patch
+访问统计,GET,/api/v1/analytics/visit-details,from_date (query 必填)；to_date (query 必填)；brand_id (query)；model_id (query)；batch_id (query)；qr_key (query)；region (query)；language (query)；browser (query)；device (query)；source (query)；group_by (query)；page (query)；page_size (query),,"200,422",get_visit_details_api_v1_analytics_visit_details_get
+访问统计,GET,/api/v1/analytics/visits,from_date (query 必填)；to_date (query 必填)；brand_id (query)；model_id (query)；batch_id (query)；qr_key (query)；region (query)；language (query)；browser (query)；device (query)；source (query)；group_by (query)；page (query)；page_size (query),,"200,422",get_visits_api_v1_analytics_visits_get
+操作审计,GET,/api/v1/audit-events,page (query)；page_size (query)；scope (query)；brand_id (query)；actor_id (query)；actor_id_contains (query)；actor_name_contains (query)；object_kind (query)；object_id (query)；object_id_contains (query)；action (query)；outcome (query)；from (query)；to (query),,"200,422",list_audit_events_api_v1_audit_events_get
+操作审计,GET,/api/v1/audit-events/{event_id},event_id (path 必填)；scope (query),,"200,422",get_audit_event_api_v1_audit_events__event_id__get
+员工认证,GET,/api/v1/auth/csrf,,,200,get_csrf_api_v1_auth_csrf_get
+邮箱登录,POST,/api/v1/auth/email-login/request,,application/json StartLogin,"200,422",request_code_api_v1_auth_email_login_request_post
+邮箱登录,POST,/api/v1/auth/email-login/verify,,application/json VerifyLogin,"200,422",verify_code_api_v1_auth_email_login_verify_post
+员工认证,POST,/api/v1/auth/login,,application/json LoginBody,"200,422",login_api_v1_auth_login_post
+员工登录日志,GET,/api/v1/auth/login-events,page (query)；page_size (query)；account_contains (query)；ip_contains (query)；method (query)；outcome (query)；from (query)；to (query),,"200,422",list_login_events_api_v1_auth_login_events_get
+员工认证,POST,/api/v1/auth/logout,,,204,logout_api_v1_auth_logout_post
+找回密码,POST,/api/v1/auth/password-reset,,application/json ResetPassword,"200,422",reset_password_api_v1_auth_password_reset_post
+找回密码,POST,/api/v1/auth/password-reset/request,,application/json StartLogin,"200,422",request_reset_api_v1_auth_password_reset_request_post
+系统设置,GET,/api/v1/auth/platform,,,200,public_settings_api_v1_auth_platform_get
+员工认证,POST,/api/v1/auth/question,,application/json QuestionRequest,"200,422",question_api_v1_auth_question_post
+员工注册,POST,/api/v1/auth/register,,application/json Register,"200,422",register_api_v1_auth_register_post
+员工注册,POST,/api/v1/auth/register/request,,application/json Start,"200,422",request_code_api_v1_auth_register_request_post
+员工认证,GET,/api/v1/auth/session,,,200,get_current_session_api_v1_auth_session_get
+批次链接,GET,/api/v1/batch-links,page (query)；page_size (query)；brand_id (query)；include_preview (query)；model_id (query)；variant_id (query)；q (query)；state (query)；verification_status (query),,"200,422",get_batch_links_api_v1_batch_links_get
+批次链接,GET,/api/v1/batch-links/{batch_id},batch_id (path 必填),,"200,422",get_batch_qr_link_api_v1_batch_links__batch_id__get
+批次审核,GET,/api/v1/batch-reviews,page (query)；page_size (query)；q (query)；brand_id (query)；status (query)；mine (query),,"200,422",get_batch_reviews_api_v1_batch_reviews_get
+批次审核,GET,/api/v1/batch-reviews/{review_id},review_id (path 必填),,"200,422",get_batch_review_api_v1_batch_reviews__review_id__get
+批次审核,POST,/api/v1/batch-reviews/{review_id}/decision,review_id (path 必填),application/json DecideBatchReview,"200,422",post_batch_review_decision_api_v1_batch_reviews__review_id__decision_post
+网站绑定,GET,/api/v1/brand-domains,brand_id (query)；host (query)；platform (query)；state (query)；page (query)；page_size (query),,"200,422",list_domains_api_v1_brand_domains_get
+网站绑定,GET,/api/v1/brand-domains/{domain_id},domain_id (path 必填)；brand_id (query),,"200,422",get_domain_api_v1_brand_domains__domain_id__get
+品牌管理,GET,/api/v1/brands,page (query)；page_size (query)；q (query)；status (query),,"200,422",list_brands_api_v1_brands_get
+品牌管理,POST,/api/v1/brands,,application/json BrandCreate,"201,422",add_brand_api_v1_brands_post
+品牌管理,POST,/api/v1/brands/settings,,,201,create_settings_api_v1_brands_settings_post
+品牌管理,DELETE,/api/v1/brands/{brand_id},brand_id (path 必填),,"200,422",remove_brand_api_v1_brands__brand_id__delete
+品牌管理,GET,/api/v1/brands/{brand_id},brand_id (path 必填),,"200,422",read_brand_api_v1_brands__brand_id__get
+品牌管理,PATCH,/api/v1/brands/{brand_id},brand_id (path 必填),application/json BrandPatch,"200,422",edit_brand_api_v1_brands__brand_id__patch
+访问统计,POST,/api/v1/brands/{brand_id}/analytics/exports,brand_id (path 必填),application/json VisitExport,"200,422",post_brand_visits_export_api_v1_brands__brand_id__analytics_exports_post
+访问统计,GET,/api/v1/brands/{brand_id}/analytics/visits,brand_id (path 必填)；from_date (query 必填)；to_date (query 必填)；brand_id (query)；model_id (query)；batch_id (query)；qr_key (query)；region (query)；language (query)；browser (query)；device (query)；source (query)；group_by (query)；page (query)；page_size (query),,"200,422",get_brand_visits_api_v1_brands__brand_id__analytics_visits_get
+生产批次,GET,/api/v1/brands/{brand_id}/batches,brand_id (path 必填)；page (query)；page_size (query)；q (query)；model_id (query)；variant_id (query)；month_from (query)；month_to (query)；owner_id (query)；unassigned (query)；usage_class (query)；status (query)；published_state (query)；publication_job_state (query)；draft_state (query)；sort (query),,"200,422",get_batches_api_v1_brands__brand_id__batches_get
+生产批次,POST,/api/v1/brands/{brand_id}/batches,brand_id (path 必填),application/json BatchCreate,"201,422",post_batch_api_v1_brands__brand_id__batches_post
+型号与批次草稿,POST,/api/v1/brands/{brand_id}/batches/attachments/bulk,brand_id (path 必填),application/json BulkBatchAttachments,"200,422",post_bulk_batch_attachments_api_v1_brands__brand_id__batches_attachments_bulk_post
+生产批次,GET,/api/v1/brands/{brand_id}/batches/{batch_id},brand_id (path 必填)；batch_id (path 必填),,"200,422",get_batch_api_v1_brands__brand_id__batches__batch_id__get
+生产批次,PATCH,/api/v1/brands/{brand_id}/batches/{batch_id},brand_id (path 必填)；batch_id (path 必填),application/json BatchPatch,"200,422",patch_batch_api_v1_brands__brand_id__batches__batch_id__patch
+批次发布准备,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/confirm-publish,brand_id (path 必填)；batch_id (path 必填),application/json ConfirmPublication,"201,422",post_confirm_publication_api_v1_brands__brand_id__batches__batch_id__confirm_publish_post
+生产批次,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/delete-test,brand_id (path 必填)；batch_id (path 必填),,"200,422",get_test_batch_delete_eligibility_api_v1_brands__brand_id__batches__batch_id__delete_test_get
+生产批次,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/delete-test,brand_id (path 必填)；batch_id (path 必填),application/json DeleteTestBatch,"204,422",post_delete_test_batch_api_v1_brands__brand_id__batches__batch_id__delete_test_post
+生产批次,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/draft/attachments,brand_id (path 必填)；batch_id (path 必填),,"200,422",get_batch_attachments_api_v1_brands__brand_id__batches__batch_id__draft_attachments_get
+生产批次,PUT,/api/v1/brands/{brand_id}/batches/{batch_id}/draft/attachments,brand_id (path 必填)；batch_id (path 必填),application/json BatchAttachmentsWrite,"200,422",put_batch_attachments_api_v1_brands__brand_id__batches__batch_id__draft_attachments_put
+型号与批次草稿,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/draft/content,brand_id (path 必填)；batch_id (path 必填),,"200,422",get_batch_content_api_v1_brands__brand_id__batches__batch_id__draft_content_get
+型号与批次草稿,PUT,/api/v1/brands/{brand_id}/batches/{batch_id}/draft/content,brand_id (path 必填)；batch_id (path 必填),application/json BatchContentEdit,"200,422",put_batch_content_api_v1_brands__brand_id__batches__batch_id__draft_content_put
+型号与批次草稿,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/draft/content-preview,brand_id (path 必填)；batch_id (path 必填),application/json BatchContentPreview,"200,422",post_batch_live_preview_api_v1_brands__brand_id__batches__batch_id__draft_content_preview_post
+批次发布准备,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/publication-confirmations/{confirmation_id}/retry,brand_id (path 必填)；batch_id (path 必填)；confirmation_id (path 必填),,"202,422",post_retry_publication_api_v1_brands__brand_id__batches__batch_id__publication_confirmations__confirmation_id__retry_post
+批次公开版本,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/publication-history,brand_id (path 必填)；batch_id (path 必填)；page (query)；page_size (query),,"200,422",get_publication_history_api_v1_brands__brand_id__batches__batch_id__publication_history_get
+批次公开版本,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/publication-history/{release_id},brand_id (path 必填)；batch_id (path 必填)；release_id (path 必填),,"200,422",get_publication_version_api_v1_brands__brand_id__batches__batch_id__publication_history__release_id__get
+批次公开版本,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/publication-history/{release_id}/rollback,brand_id (path 必填)；batch_id (path 必填)；release_id (path 必填),application/json RollbackPublication,"202,422",post_publication_rollback_api_v1_brands__brand_id__batches__batch_id__publication_history__release_id__rollback_post
+批次发布准备,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/publication-preview,brand_id (path 必填)；batch_id (path 必填),,"200,422",get_publication_preview_api_v1_brands__brand_id__batches__batch_id__publication_preview_get
+批次审核,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/reviews,brand_id (path 必填)；batch_id (path 必填),application/json SubmitBatchReview,"201,422",post_batch_review_api_v1_brands__brand_id__batches__batch_id__reviews_post
+批次审核,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/reviews/latest,brand_id (path 必填)；batch_id (path 必填),,"200,422",get_latest_batch_review_api_v1_brands__brand_id__batches__batch_id__reviews_latest_get
+生产批次,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/route,brand_id (path 必填)；batch_id (path 必填),,"200,422",get_batch_link_api_v1_brands__brand_id__batches__batch_id__route_get
+生产批次,PUT,/api/v1/brands/{brand_id}/batches/{batch_id}/route,brand_id (path 必填)；batch_id (path 必填),application/json ReserveBatchLink,"201,422",put_batch_link_api_v1_brands__brand_id__batches__batch_id__route_put
+生产批次,GET,/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases,brand_id (path 必填)；batch_id (path 必填)；page (query)；page_size (query)；q (query),,"200,422",get_legacy_links_api_v1_brands__brand_id__batches__batch_id__route_aliases_get
+生产批次,POST,/api/v1/brands/{brand_id}/batches/{batch_id}/route/aliases,brand_id (path 必填)；batch_id (path 必填),application/json RegisterLegacyRoute,"201,422",post_legacy_link_api_v1_brands__brand_id__batches__batch_id__route_aliases_post
+网站绑定,POST,/api/v1/brands/{brand_id}/domains,brand_id (path 必填),application/json DomainCreate,"201,422",add_domain_api_v1_brands__brand_id__domains_post
+网站绑定,GET,/api/v1/brands/{brand_id}/domains/{domain_id},domain_id (path 必填)；brand_id (path 必填),,"200,422",get_domain_api_v1_brands__brand_id__domains__domain_id__get
+网站绑定,PATCH,/api/v1/brands/{brand_id}/domains/{domain_id},brand_id (path 必填)；domain_id (path 必填),application/json DomainPatch,"200,422",edit_domain_api_v1_brands__brand_id__domains__domain_id__patch
+网站绑定,POST,/api/v1/brands/{brand_id}/domains/{domain_id}/verify,brand_id (path 必填)；domain_id (path 必填),,"202,422",verify_domain_api_v1_brands__brand_id__domains__domain_id__verify_post
+型号选项,GET,/api/v1/brands/{brand_id}/model-options,brand_id (path 必填)；page (query)；page_size (query)；q (query)；status (query)；sort (query),,"200,422",get_model_options_api_v1_brands__brand_id__model_options_get
+型号选项,GET,/api/v1/brands/{brand_id}/model-options/{model_id},brand_id (path 必填)；model_id (path 必填),,"200,422",get_model_option_api_v1_brands__brand_id__model_options__model_id__get
+型号选项,GET,/api/v1/brands/{brand_id}/model-options/{model_id}/variant-options,brand_id (path 必填)；model_id (path 必填)；page (query)；page_size (query)；q (query)；status (query)；sort (query),,"200,422",get_variant_options_api_v1_brands__brand_id__model_options__model_id__variant_options_get
+型号选项,GET,/api/v1/brands/{brand_id}/model-options/{model_id}/variant-options/{variant_id},brand_id (path 必填)；model_id (path 必填)；variant_id (path 必填),,"200,422",get_variant_option_api_v1_brands__brand_id__model_options__model_id__variant_options__variant_id__get
+型号管理,GET,/api/v1/brands/{brand_id}/models,brand_id (path 必填)；page (query)；page_size (query)；q (query)；status (query)；sort (query),,"200,422",get_models_api_v1_brands__brand_id__models_get
+型号管理,POST,/api/v1/brands/{brand_id}/models,brand_id (path 必填),application/json ModelCreate,"201,422",post_model_api_v1_brands__brand_id__models_post
+型号资料导入,POST,/api/v1/brands/{brand_id}/models/import,brand_id (path 必填),,"201,422",post_model_import_api_v1_brands__brand_id__models_import_post
+型号资料导入,POST,/api/v1/brands/{brand_id}/models/import-preview,brand_id (path 必填),,"200,422",post_model_import_preview_api_v1_brands__brand_id__models_import_preview_post
+型号资料导入,POST,/api/v1/brands/{brand_id}/models/import-validate,brand_id (path 必填),,"200,422",post_model_import_validate_api_v1_brands__brand_id__models_import_validate_post
+型号管理,DELETE,/api/v1/brands/{brand_id}/models/{model_id},brand_id (path 必填)；model_id (path 必填),,"204,422",delete_catalog_model_api_v1_brands__brand_id__models__model_id__delete
+型号管理,GET,/api/v1/brands/{brand_id}/models/{model_id},brand_id (path 必填)；model_id (path 必填),,"200,422",get_model_api_v1_brands__brand_id__models__model_id__get
+型号管理,PATCH,/api/v1/brands/{brand_id}/models/{model_id},brand_id (path 必填)；model_id (path 必填),application/json ModelPatch,"200,422",patch_model_api_v1_brands__brand_id__models__model_id__patch
+型号管理,GET,/api/v1/brands/{brand_id}/models/{model_id}/batch-defaults,brand_id (path 必填)；model_id (path 必填),,"200,422",get_model_batch_defaults_api_v1_brands__brand_id__models__model_id__batch_defaults_get
+生产批次,POST,/api/v1/brands/{brand_id}/models/{model_id}/batches,brand_id (path 必填)；model_id (path 必填),application/json ModelBatchCreate,"201,422",post_model_batches_api_v1_brands__brand_id__models__model_id__batches_post
+型号管理,POST,/api/v1/brands/{brand_id}/models/{model_id}/copy,brand_id (path 必填)；model_id (path 必填),,"201,422",post_model_copy_api_v1_brands__brand_id__models__model_id__copy_post
+型号管理,GET,/api/v1/brands/{brand_id}/models/{model_id}/default-basics,brand_id (path 必填)；model_id (path 必填),,"200,422",get_model_defaults_api_v1_brands__brand_id__models__model_id__default_basics_get
+型号管理,PATCH,/api/v1/brands/{brand_id}/models/{model_id}/default-basics,brand_id (path 必填)；model_id (path 必填),application/json ModelDefaultsPatch,"200,422",patch_model_defaults_api_v1_brands__brand_id__models__model_id__default_basics_patch
+型号与批次草稿,GET,/api/v1/brands/{brand_id}/models/{model_id}/draft/content,brand_id (path 必填)；model_id (path 必填),,"200,422",get_model_content_api_v1_brands__brand_id__models__model_id__draft_content_get
+型号与批次草稿,PUT,/api/v1/brands/{brand_id}/models/{model_id}/draft/content,brand_id (path 必填)；model_id (path 必填),application/json ModelContentEdit,"200,422",put_model_content_api_v1_brands__brand_id__models__model_id__draft_content_put
+型号与批次草稿,POST,/api/v1/brands/{brand_id}/models/{model_id}/draft/content-preview,brand_id (path 必填)；model_id (path 必填),application/json ModelContentPreview,"200,422",post_model_live_preview_api_v1_brands__brand_id__models__model_id__draft_content_preview_post
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes,brand_id (path 必填)；model_id (path 必填)；page (query)；page_size (query)；q (query),,"200,422",list_model_qrs_api_v1_brands__brand_id__models__model_id__qr_codes_get
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes,brand_id (path 必填)；model_id (path 必填),,"201,422",post_model_qr_api_v1_brands__brand_id__models__model_id__qr_codes_post
+型号二维码,DELETE,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id},brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"200,422",delete_model_qr_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__delete
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/content,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"200,422",get_model_qr_content_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__content_get
+型号二维码,PUT,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/content,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),application/json ModelQrContentEdit,"200,422",put_model_qr_content_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__content_put
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/content/exchange/{file_format},brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；file_format (path 必填),,"200,422",export_model_qr_draft_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__content_exchange__file_format__get
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/content/exchange/{file_format}/preview,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；file_format (path 必填),,"200,422",import_model_qr_draft_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__content_exchange__file_format__preview_post
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/content/preview,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；locale (query),application/json ModelQrContentPreview,"200,422",post_model_qr_preview_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__content_preview_post
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/download/{file_format},brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；file_format (path 必填),,"200,422",download_model_qr_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__download__file_format__get
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/image,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"200,422",get_model_qr_image_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__image_get
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/preview,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；locale (query),,"200,422",get_model_qr_preview_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__preview_get
+二维码公开版本,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/publication-history,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；page (query)；page_size (query),,"200,422",get_model_qr_publication_history_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__publication_history_get
+二维码公开版本,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/publication-history/{release_id},brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；release_id (path 必填)；locale (query),,"200,422",get_model_qr_publication_version_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__publication_history__release_id__get
+二维码公开版本,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/publication-history/{release_id}/rollback,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；release_id (path 必填),application/json RollbackModelQr,"202,422",post_model_qr_rollback_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__publication_history__release_id__rollback_post
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/publication-jobs/{job_id}/retry,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；job_id (path 必填),,"202,422",retry_model_qr_publication_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__publication_jobs__job_id__retry_post
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/publish,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"202,422",publish_model_qr_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__publish_post
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/reviews,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"201,422",submit_model_qr_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__reviews_post
+二维码公开版本,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/reviews/comparison,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填)；locale (query),,"200,422",get_model_qr_review_comparison_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__reviews_comparison_get
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/reviews/decision,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),application/json ModelQrDecision,"200,422",decide_model_qr_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__reviews_decision_post
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/thumbnail,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"200,422",get_model_qr_thumbnail_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__thumbnail_get
+型号二维码,GET,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/translations,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),,"200,422",get_qr_translations_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__translations_get
+型号二维码,PATCH,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/translations,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),application/json ,"200,422",write_qr_translations_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__translations_patch
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/translations,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),application/json ,"200,422",write_qr_translations_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__translations_post
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/withdrawal-reviews,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),application/json ModelQrWithdrawalRequest,"201,422",submit_model_qr_withdrawal_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__withdrawal_reviews_post
+型号二维码,POST,/api/v1/brands/{brand_id}/models/{model_id}/qr-codes/{qr_id}/withdrawal-reviews/decision,brand_id (path 必填)；model_id (path 必填)；qr_id (path 必填),application/json ModelQrWithdrawalDecision,"200,422",decide_model_qr_withdrawal_api_v1_brands__brand_id__models__model_id__qr_codes__qr_id__withdrawal_reviews_decision_post
+型号与批次草稿,GET,/api/v1/brands/{brand_id}/models/{model_id}/scan-page-preview,brand_id (path 必填)；model_id (path 必填),,"200,422",get_model_scan_page_preview_api_v1_brands__brand_id__models__model_id__scan_page_preview_get
+型号管理,GET,/api/v1/brands/{brand_id}/models/{model_id}/variants,brand_id (path 必填)；model_id (path 必填)；page (query)；page_size (query)；q (query)；status (query)；sort (query),,"200,422",get_variants_api_v1_brands__brand_id__models__model_id__variants_get
+型号管理,POST,/api/v1/brands/{brand_id}/models/{model_id}/variants,brand_id (path 必填)；model_id (path 必填),application/json VariantCreate,"201,422",post_variant_api_v1_brands__brand_id__models__model_id__variants_post
+型号管理,GET,/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id},brand_id (path 必填)；model_id (path 必填)；variant_id (path 必填),,"200,422",get_variant_api_v1_brands__brand_id__models__model_id__variants__variant_id__get
+型号管理,PATCH,/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id},brand_id (path 必填)；model_id (path 必填)；variant_id (path 必填),application/json VariantPatch,"200,422",patch_variant_api_v1_brands__brand_id__models__model_id__variants__variant_id__patch
+型号管理,GET,/api/v1/brands/{brand_id}/models/{model_id}/variants/{variant_id}/batch-defaults,brand_id (path 必填)；model_id (path 必填)；variant_id (path 必填),,"200,422",get_batch_defaults_api_v1_brands__brand_id__models__model_id__variants__variant_id__batch_defaults_get
+品牌管理,GET,/api/v1/brands/{brand_id}/profile-draft,brand_id (path 必填),,"200,422",read_brand_profile_api_v1_brands__brand_id__profile_draft_get
+品牌管理,PATCH,/api/v1/brands/{brand_id}/profile-draft,brand_id (path 必填),application/json BrandProfilePatch,"200,422",edit_brand_profile_api_v1_brands__brand_id__profile_draft_patch
+品牌标识,PUT,/api/v1/brands/{brand_id}/profile-draft/logo,brand_id (path 必填),,"200,422",upload_draft_logo_api_v1_brands__brand_id__profile_draft_logo_put
+品牌标识,GET,/api/v1/brands/{brand_id}/profile-draft/logo-files/{file_id},brand_id (path 必填)；file_id (path 必填),,"200,422",read_draft_logo_api_v1_brands__brand_id__profile_draft_logo_files__file_id__get
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template,brand_id (path 必填),,"200,422",get_scan_template_api_v1_brands__brand_id__scan_template_get
+品牌扫码页模板,PUT,/api/v1/brands/{brand_id}/scan-template,brand_id (path 必填),application/json TemplateWrite,"200,422",put_scan_template_api_v1_brands__brand_id__scan_template_put
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/preview,brand_id (path 必填)；locale (query),application/json TemplatePreview,"200,422",post_scan_template_preview_api_v1_brands__brand_id__scan_template_preview_post
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template/review-impact,brand_id (path 必填)；operation (query 必填)；activate_on_approval (query),,"200,422",get_template_review_impact_api_v1_brands__brand_id__scan_template_review_impact_get
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/reviews,brand_id (path 必填),,"201,422",post_scan_template_review_api_v1_brands__brand_id__scan_template_reviews_post
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/reviews/decision,brand_id (path 必填),application/json TemplateDecision,"200,422",post_scan_template_decision_api_v1_brands__brand_id__scan_template_reviews_decision_post
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template/revisions,brand_id (path 必填),,"200,422",get_scan_template_revisions_api_v1_brands__brand_id__scan_template_revisions_get
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/revisions/{revision_id}/preview,brand_id (path 必填)；revision_id (path 必填)；locale (query),application/json TemplateRevisionPreview,"200,422",post_scan_template_revision_preview_api_v1_brands__brand_id__scan_template_revisions__revision_id__preview_post
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/revisions/{revision_id}/restore,brand_id (path 必填)；revision_id (path 必填),application/json TemplateRestore,"200,422",post_scan_template_restore_api_v1_brands__brand_id__scan_template_revisions__revision_id__restore_post
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template/templates,brand_id (path 必填),,"200,422",get_named_scan_templates_api_v1_brands__brand_id__scan_template_templates_get
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/templates,brand_id (path 必填),application/json TemplateCreate,"201,422",post_named_scan_template_api_v1_brands__brand_id__scan_template_templates_post
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template/templates/{template_id},brand_id (path 必填)；template_id (path 必填),,"200,422",get_named_scan_template_api_v1_brands__brand_id__scan_template_templates__template_id__get
+品牌扫码页模板,PUT,/api/v1/brands/{brand_id}/scan-template/templates/{template_id},brand_id (path 必填)；template_id (path 必填),application/json TemplateWrite,"200,422",put_named_scan_template_api_v1_brands__brand_id__scan_template_templates__template_id__put
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/reviews,brand_id (path 必填)；template_id (path 必填),application/json TemplateReview,"201,422",post_named_scan_template_review_api_v1_brands__brand_id__scan_template_templates__template_id__reviews_post
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/reviews/{review_id}/decision,brand_id (path 必填)；template_id (path 必填)；review_id (path 必填),application/json TemplateDecision,"200,422",post_named_scan_template_decision_api_v1_brands__brand_id__scan_template_templates__template_id__reviews__review_id__decision_post
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/revisions,brand_id (path 必填)；template_id (path 必填),,"200,422",get_named_scan_template_revisions_api_v1_brands__brand_id__scan_template_templates__template_id__revisions_get
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/revisions/{revision_id}/restore,brand_id (path 必填)；template_id (path 必填)；revision_id (path 必填),application/json TemplateRestore,"200,422",post_named_scan_template_restore_api_v1_brands__brand_id__scan_template_templates__template_id__revisions__revision_id__restore_post
+品牌扫码页模板,GET,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/translations,brand_id (path 必填)；template_id (path 必填),,"200,422",get_template_translations_api_v1_brands__brand_id__scan_template_templates__template_id__translations_get
+品牌扫码页模板,PATCH,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/translations,brand_id (path 必填)；template_id (path 必填),application/json ,"200,422",write_template_translations_api_v1_brands__brand_id__scan_template_templates__template_id__translations_patch
+品牌扫码页模板,POST,/api/v1/brands/{brand_id}/scan-template/templates/{template_id}/translations,brand_id (path 必填)；template_id (path 必填),application/json ,"200,422",write_template_translations_api_v1_brands__brand_id__scan_template_templates__template_id__translations_post
+品牌 SEO,GET,/api/v1/brands/{brand_id}/seo-settings,brand_id (path 必填),,"200,422",get_settings_api_v1_brands__brand_id__seo_settings_get
+品牌 SEO,PATCH,/api/v1/brands/{brand_id}/seo-settings,brand_id (path 必填),application/json SeoPatch,"200,422",update_settings_api_v1_brands__brand_id__seo_settings_patch
+品牌管理,PUT,/api/v1/brands/{brand_id}/settings,brand_id (path 必填),,"200,422",update_settings_api_v1_brands__brand_id__settings_put
+批量资料导入导出,POST,/api/v1/bulk-exchange/exports,,application/json ExportParams,"202,422",post_export_api_v1_bulk_exchange_exports_post
+批量资料导入导出,POST,/api/v1/bulk-exchange/imports,dataset (query 必填)；format (query 必填)；mode (query),,"202,422",post_import_api_v1_bulk_exchange_imports_post
+批量资料导入导出,GET,/api/v1/bulk-exchange/runs,page (query)；page_size (query),,"200,422",get_runs_api_v1_bulk_exchange_runs_get
+批量资料导入导出,GET,/api/v1/bulk-exchange/runs/{run_id},run_id (path 必填),,"200,422",get_run_api_v1_bulk_exchange_runs__run_id__get
+批量资料导入导出,GET,/api/v1/bulk-exchange/runs/{run_id}/artifacts/{file_id},run_id (path 必填)；file_id (path 必填),,"200,422",get_artifact_api_v1_bulk_exchange_runs__run_id__artifacts__file_id__get
+批量资料导入导出,POST,/api/v1/bulk-exchange/runs/{run_id}/confirm,run_id (path 必填),application/json BulkConfirm,"202,422",post_confirm_api_v1_bulk_exchange_runs__run_id__confirm_post
+批量资料导入导出,GET,/api/v1/bulk-exchange/runs/{run_id}/rows,run_id (path 必填)；page (query)；page_size (query),,"200,422",get_rows_api_v1_bulk_exchange_runs__run_id__rows_get
+批量资料导入导出,GET,/api/v1/bulk-exchange/templates/{dataset},dataset (path 必填)；format (query 必填)；example (query),,"200,422",get_template_api_v1_bulk_exchange_templates__dataset__get
+批量业务,POST,/api/v1/bulk-runs/imports,,application/json BulkImport,"201,422",post_import_api_v1_bulk_runs_imports_post
+批量业务,POST,/api/v1/bulk-runs/qr-exports,,application/json ,"202,422",create_qr_export_api_v1_bulk_runs_qr_exports_post
+批量业务,GET,/api/v1/bulk-runs/qr-exports/{run_id},run_id (path 必填),,"200,422",get_qr_export_api_v1_bulk_runs_qr_exports__run_id__get
+批量业务,GET,/api/v1/bulk-runs/{run_id},run_id (path 必填),,"200,422",get_import_api_v1_bulk_runs__run_id__get
+批量业务,POST,/api/v1/bulk-runs/{run_id}/confirm,run_id (path 必填),application/json BulkConfirm,"200,422",post_import_confirm_api_v1_bulk_runs__run_id__confirm_post
+批量业务,GET,/api/v1/bulk-runs/{run_id}/qr-artifacts/{artifact_id},run_id (path 必填)；artifact_id (path 必填)；preview (query),,"200,422",download_qr_artifact_api_v1_bulk_runs__run_id__qr_artifacts__artifact_id__get
+批量业务,GET,/api/v1/bulk-runs/{run_id}/qr-items,run_id (path 必填)；page (query)；page_size (query)；decode_status (query)；sample_status (query),,"200,422",get_qr_items_api_v1_bulk_runs__run_id__qr_items_get
+批量业务,GET,/api/v1/bulk-runs/{run_id}/rows,run_id (path 必填)；page (query)；page_size (query),,"200,422",get_import_rows_api_v1_bulk_runs__run_id__rows_get
+批量业务,GET,/api/v1/bulk-templates/batches,format (query)；schema_version (query),,"200,422",get_batch_template_api_v1_bulk_templates_batches_get
+资料目录,GET,/api/v1/catalog/batches,page (query)；page_size (query)；q (query)；model_id (query)；variant_id (query)；month_from (query)；month_to (query)；owner_id (query)；unassigned (query)；usage_class (query)；status (query)；published_state (query)；publication_job_state (query)；draft_state (query)；sort (query),,"200,422",get_catalog_batches_api_v1_catalog_batches_get
+资料目录,GET,/api/v1/catalog/brand-options,page (query)；page_size (query),,"200,422",list_brand_options_api_v1_catalog_brand_options_get
+资料目录,GET,/api/v1/catalog/brand-options/{brand_id},brand_id (path 必填),,"200,422",read_brand_option_api_v1_catalog_brand_options__brand_id__get
+型号与批次草稿,GET,/api/v1/catalog/content-layout,,,200,get_content_layout_api_v1_catalog_content_layout_get
+资料目录,GET,/api/v1/catalog/models,page (query)；page_size (query)；q (query)；status (query)；sort (query),,"200,422",get_catalog_models_api_v1_catalog_models_get
+资料目录,GET,/api/v1/catalog/owners,page (query)；page_size (query)；q (query),,"200,422",get_owners_api_v1_catalog_owners_get
+工作台,GET,/api/v1/dashboard/summary,,,200,get_dashboard_summary_api_v1_dashboard_summary_get
+文件库,GET,/api/v1/file-categories,page (query)；page_size (query)；is_active (query),,"200,422",get_categories_api_v1_file_categories_get
+文件库,POST,/api/v1/file-categories,,application/json CreateCategory,"201,422",post_category_api_v1_file_categories_post
+文件库,PATCH,/api/v1/file-categories/{category_id},category_id (path 必填),application/json UpdateCategory,"200,422",patch_category_api_v1_file_categories__category_id__patch
+文件库,POST,/api/v1/file-upload-sessions,,application/json StartUpload,"201,422",post_upload_api_v1_file_upload_sessions_post
+文件库,GET,/api/v1/file-upload-sessions/{upload_id},upload_id (path 必填),,"200,422",get_upload_api_v1_file_upload_sessions__upload_id__get
+文件库,POST,/api/v1/file-upload-sessions/{upload_id}/complete,upload_id (path 必填),application/json FinishUpload,"202,422",post_complete_api_v1_file_upload_sessions__upload_id__complete_post
+文件库,PUT,/api/v1/file-upload-sessions/{upload_id}/content,upload_id (path 必填),,"204,422",put_upload_api_v1_file_upload_sessions__upload_id__content_put
+文件库,GET,/api/v1/files,page (query)；page_size (query)；q (query)；owner_brand_id (query)；use_brand_id (query)；category_id (query)；format (query)；model_id (query)；trashed (query),,"200,422",get_files_api_v1_files_get
+文件库,POST,/api/v1/files,,application/json CreateFile,"201,422",post_file_api_v1_files_post
+文件库,GET,/api/v1/files/quota,,,200,get_file_quota_api_v1_files_quota_get
+文件库,DELETE,/api/v1/files/{file_id},file_id (path 必填),,"200,422",delete_file_api_v1_files__file_id__delete
+文件库,GET,/api/v1/files/{file_id},file_id (path 必填),,"200,422",get_file_api_v1_files__file_id__get
+文件库,PATCH,/api/v1/files/{file_id},file_id (path 必填),application/json UpdateFile,"200,422",patch_file_api_v1_files__file_id__patch
+文件库,POST,/api/v1/files/{file_id}/purge,file_id (path 必填),,"204,422",post_file_purge_api_v1_files__file_id__purge_post
+文件库,GET,/api/v1/files/{file_id}/references,file_id (path 必填)；page (query)；page_size (query)；version_id (query),,"200,422",get_references_api_v1_files__file_id__references_get
+文件库,POST,/api/v1/files/{file_id}/restore,file_id (path 必填),,"200,422",restore_file_api_v1_files__file_id__restore_post
+文件库,GET,/api/v1/files/{file_id}/versions,file_id (path 必填)；page (query)；page_size (query)；use_brand_id (query)；trashed (query),,"200,422",get_versions_api_v1_files__file_id__versions_get
+文件库,POST,/api/v1/files/{file_id}/versions,file_id (path 必填),application/json CreateVersion,"201,422",post_version_api_v1_files__file_id__versions_post
+文件库,DELETE,/api/v1/files/{file_id}/versions/{version_id},file_id (path 必填)；version_id (path 必填),,"200,422",delete_version_api_v1_files__file_id__versions__version_id__delete
+文件库,GET,/api/v1/files/{file_id}/versions/{version_id},file_id (path 必填)；version_id (path 必填),,"200,422",get_version_api_v1_files__file_id__versions__version_id__get
+文件库,GET,/api/v1/files/{file_id}/versions/{version_id}/content,file_id (path 必填)；version_id (path 必填)；disposition (query),,"200,422",get_content_api_v1_files__file_id__versions__version_id__content_get
+文件库,HEAD,/api/v1/files/{file_id}/versions/{version_id}/content,file_id (path 必填)；version_id (path 必填)；disposition (query),,"200,422",get_content_api_v1_files__file_id__versions__version_id__content_head
+文件库,GET,/api/v1/files/{file_id}/versions/{version_id}/grants,file_id (path 必填)；version_id (path 必填),,"200,422",get_version_grants_api_v1_files__file_id__versions__version_id__grants_get
+文件库,POST,/api/v1/files/{file_id}/versions/{version_id}/grants,file_id (path 必填)；version_id (path 必填),application/json GrantBrand,"200,422",post_version_grant_api_v1_files__file_id__versions__version_id__grants_post
+文件库,DELETE,/api/v1/files/{file_id}/versions/{version_id}/grants/{grant_id},file_id (path 必填)；version_id (path 必填)；grant_id (path 必填),,"200,422",delete_version_grant_api_v1_files__file_id__versions__version_id__grants__grant_id__delete
+文件库,POST,/api/v1/files/{file_id}/versions/{version_id}/purge,file_id (path 必填)；version_id (path 必填),,"204,422",post_version_purge_api_v1_files__file_id__versions__version_id__purge_post
+文件库,POST,/api/v1/files/{file_id}/versions/{version_id}/restore,file_id (path 必填)；version_id (path 必填),,"200,422",restore_version_api_v1_files__file_id__versions__version_id__restore_post
+文件库,GET,/api/v1/files/{file_id}/versions/{version_id}/thumbnail,file_id (path 必填)；version_id (path 必填),,"200,422",get_thumbnail_api_v1_files__file_id__versions__version_id__thumbnail_get
+个人信息,DELETE,/api/v1/me/avatar,,,200,update_avatar_api_v1_me_avatar_delete
+个人信息,PUT,/api/v1/me/avatar,,,200,update_avatar_api_v1_me_avatar_put
+个人信息,POST,/api/v1/me/email/request,,application/json RequestBinding,"200,422",request_binding_api_v1_me_email_request_post
+个人信息,POST,/api/v1/me/email/verify,,application/json ConfirmBinding,"200,422",verify_binding_api_v1_me_email_verify_post
+成员管理,POST,/api/v1/me/password,,application/json ChangePasswordBody,"204,422",post_password_api_v1_me_password_post
+找回密码,POST,/api/v1/me/password-reset,,application/json ResetPassword,"200,422",reset_personal_password_api_v1_me_password_reset_post
+找回密码,POST,/api/v1/me/password-reset/request,,application/json Recipient,"200,422",request_personal_reset_api_v1_me_password_reset_request_post
+成员管理,GET,/api/v1/me/profile,,,200,get_personal_profile_api_v1_me_profile_get
+成员管理,DELETE,/api/v1/me/sessions/{session_id},session_id (path 必填),,"200,422",end_personal_session_api_v1_me_sessions__session_id__delete
+型号二维码,GET,/api/v1/model-qr-codes,page (query)；page_size (query)；q (query)；brand_id (query)；model_id (query),,"200,422",list_all_model_qrs_api_v1_model_qr_codes_get
+型号二维码审核中心,GET,/api/v1/model-qr-reviews,page (query)；page_size (query)；q (query)；brand_id (query)；status (query)；mine (query),,"200,422",get_model_qr_reviews_api_v1_model_qr_reviews_get
+型号二维码审核中心,GET,/api/v1/model-qr-reviews/{review_id},review_id (path 必填)；locale (query),,"200,422",get_model_qr_review_api_v1_model_qr_reviews__review_id__get
+型号资料导入,POST,/api/v1/models/import,,,201,post_global_model_import_api_v1_models_import_post
+型号资料导入,POST,/api/v1/models/import-preview,,,200,post_auto_model_import_preview_api_v1_models_import_preview_post
+快速建档,POST,/api/v1/models/quick-import,,,201,post_quick_model_import_api_v1_models_quick_import_post
+快速建档,POST,/api/v1/models/quick-import-preview,,,200,post_quick_model_import_preview_api_v1_models_quick_import_preview_post
+消息中心,GET,/api/v1/notifications,page (query)；page_size (query)；topic (query)；category (query)；unread (query)；read_state (query)；q (query)；start_date (query)；end_date (query),,"200,422",inbox_api_v1_notifications_get
+消息中心,GET,/api/v1/notifications/bots,,,200,settings_api_v1_notifications_bots_get
+消息中心,PUT,/api/v1/notifications/bots,bot_id (query),application/json Bot,"200,422",configure_api_v1_notifications_bots_put
+消息中心,POST,/api/v1/notifications/bots/{bot_id}/{action},bot_id (path 必填)；action (path 必填)；version (query 必填),,"200,422",operate_api_v1_notifications_bots__bot_id___action__post
+消息中心,POST,/api/v1/notifications/read,notice_id (query),,"200,422",mark_read_api_v1_notifications_read_post
+消息中心,POST,/api/v1/notifications/read-batch,,application/json ReadBatch,"200,422",mark_batch_read_api_v1_notifications_read_batch_post
+品牌扫码页模板审核,GET,/api/v1/scan-template-reviews,page (query)；page_size (query)；q (query)；brand_id (query)；status (query)；mine (query),,"200,422",get_scan_template_reviews_api_v1_scan_template_reviews_get
+品牌扫码页模板审核,GET,/api/v1/scan-template-reviews/{review_id}/comparison,review_id (path 必填)；locale (query),,"200,422",get_frozen_template_review_comparison_api_v1_scan_template_reviews__review_id__comparison_get
+品牌扫码页模板审核,GET,/api/v1/scan-template-reviews/{review_id}/impact,review_id (path 必填),,"200,422",get_frozen_template_review_impact_api_v1_scan_template_reviews__review_id__impact_get
+系统设置,GET,/api/v1/system/backups,,,200,history_api_v1_system_backups_get
+系统设置,POST,/api/v1/system/backups,,,200,trigger_api_v1_system_backups_post
+系统设置,PUT,/api/v1/system/backups/notification,,application/json Notification,"200,422",notify_api_v1_system_backups_notification_put
+系统设置,POST,/api/v1/system/check/{service},service (path 必填),,"200,422",test_service_api_v1_system_check__service__post
+系统设置,GET,/api/v1/system/settings,,,200,settings_api_v1_system_settings_get
+系统设置,PUT,/api/v1/system/settings,,application/json UpdateSettings,"200,422",update_settings_api_v1_system_settings_put
+员工注册,GET,/api/v1/team/invitations,page (query),,"200,422",invitations_api_v1_team_invitations_get
+员工注册,POST,/api/v1/team/invitations,,application/json Invitation,"200,422",invite_api_v1_team_invitations_post
+员工注册,GET,/api/v1/team/invitations/defaults,,,200,defaults_api_v1_team_invitations_defaults_get
+员工注册,POST,/api/v1/team/invitations/{invitation_id}/revoke,invitation_id (path 必填),,"200,422",revoke_api_v1_team_invitations__invitation_id__revoke_post
+成员管理,GET,/api/v1/team/users,q (query)；role (query)；status (query)；page (query)；page_size (query),,"200,422",get_members_api_v1_team_users_get
+成员管理,POST,/api/v1/team/users,,application/json CreateMemberBody,"201,422",post_member_api_v1_team_users_post
+成员管理,PATCH,/api/v1/team/users/{member_id}/access,member_id (path 必填),application/json UpdateAccessBody,"200,422",patch_member_access_api_v1_team_users__member_id__access_patch
+成员管理,GET,/api/v1/team/users/{member_id}/permissions,member_id (path 必填),,"200,422",get_member_permissions_api_v1_team_users__member_id__permissions_get
+成员管理,PUT,/api/v1/team/users/{member_id}/permissions,member_id (path 必填),application/json UpdatePermissionsBody,"200,422",put_member_permissions_api_v1_team_users__member_id__permissions_put
+成员管理,POST,/api/v1/team/users/{member_id}/reset-password,member_id (path 必填),application/json ResetPasswordBody,"204,422",post_member_password_reset_api_v1_team_users__member_id__reset_password_post
+健康检查,GET,/health/live,,,200,live_health_live_get
+健康检查,HEAD,/health/live,,,200,live_health_live_head
+健康检查,GET,/health/ready,,,200,ready_health_ready_get
+健康检查,HEAD,/health/ready,,,200,ready_health_ready_head

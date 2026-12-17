@@ -1,0 +1,819 @@
+﻿表名,类型,对象名,定义
+app_users,主键,app_users_pkey,PRIMARY KEY (id)
+app_users,唯一约束,app_users_username_key,UNIQUE (username)
+app_users,校验,app_users_auth_version_check,CHECK ((auth_version > 0))
+app_users,校验,app_users_check,CHECK (((status <> 'active'::text) OR (password_hash IS NOT NULL)))
+app_users,校验,app_users_check1,CHECK (((status = 'disabled'::text) = (disabled_at IS NOT NULL)))
+app_users,校验,app_users_display_name_check,CHECK (((length(btrim(display_name)) >= 1) AND (length(btrim(display_name)) <= 120)))
+app_users,校验,app_users_operation_permissions_no_nulls,"CHECK ((array_position(operation_permissions, NULL::text) IS NULL))"
+app_users,校验,app_users_page_permissions_no_nulls,"CHECK ((array_position(page_permissions, NULL::text) IS NULL))"
+app_users,校验,app_users_permissions_version_check,CHECK ((permissions_version > 0))
+app_users,校验,app_users_role_check,"CHECK ((role = ANY (ARRAY['admin'::text, 'editor'::text])))"
+app_users,校验,app_users_status_check,"CHECK ((status = ANY (ARRAY['invited'::text, 'active'::text, 'disabled'::text])))"
+app_users,校验,app_users_username_check,"CHECK (((username COLLATE ""C"") ~ '^[a-z0-9][a-z0-9._-]{2,63}$'::text))"
+app_users,索引,app_users_email_unique,CREATE UNIQUE INDEX app_users_email_unique ON public.app_users USING btree (lower(btrim(email))) WHERE ((email IS NOT NULL) AND (btrim(email) <> ''::text))
+app_users,索引,app_users_pkey,CREATE UNIQUE INDEX app_users_pkey ON public.app_users USING btree (id)
+app_users,索引,app_users_username_key,CREATE UNIQUE INDEX app_users_username_key ON public.app_users USING btree (username)
+audit_events,主键,audit_events_pkey,PRIMARY KEY (id)
+audit_events,外键,audit_events_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+audit_events,外键,audit_events_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+audit_events,校验,audit_events_actor_kind_check,"CHECK ((actor_kind = ANY (ARRAY['employee'::text, 'worker'::text, 'system'::text])))"
+audit_events,校验,audit_events_changes_check,CHECK ((jsonb_typeof(changes) = 'object'::text))
+audit_events,索引,audit_events_actor_idx,"CREATE INDEX audit_events_actor_idx ON public.audit_events USING btree (actor_id, occurred_at DESC)"
+audit_events,索引,audit_events_brand_idx,"CREATE INDEX audit_events_brand_idx ON public.audit_events USING btree (brand_id, occurred_at DESC)"
+audit_events,索引,audit_events_business_time_idx,"CREATE INDEX audit_events_business_time_idx ON public.audit_events USING btree (occurred_at DESC, id) WHERE (brand_id IS NOT NULL)"
+audit_events,索引,audit_events_correlation_idx,CREATE INDEX audit_events_correlation_idx ON public.audit_events USING btree (correlation_id)
+audit_events,索引,audit_events_object_idx,"CREATE INDEX audit_events_object_idx ON public.audit_events USING btree (object_kind, object_id, occurred_at DESC)"
+audit_events,索引,audit_events_pkey,CREATE UNIQUE INDEX audit_events_pkey ON public.audit_events USING btree (id)
+audit_events,触发器,audit_events_append_only,CREATE TRIGGER audit_events_append_only BEFORE DELETE OR UPDATE OR TRUNCATE ON public.audit_events FOR EACH STATEMENT EXECUTE FUNCTION reject_audit_event_mutation()
+auth_login_limits,主键,auth_login_limits_pkey,"PRIMARY KEY (bucket, window_start)"
+auth_login_limits,校验,auth_login_limits_attempts_check,CHECK ((attempts > 0))
+auth_login_limits,索引,auth_login_limits_pkey,"CREATE UNIQUE INDEX auth_login_limits_pkey ON public.auth_login_limits USING btree (bucket, window_start)"
+auth_login_limits,索引,auth_login_limits_window_idx,CREATE INDEX auth_login_limits_window_idx ON public.auth_login_limits USING btree (window_start)
+background_jobs,主键,background_jobs_pkey,PRIMARY KEY (id)
+background_jobs,唯一约束,background_jobs_idempotency_key_key,UNIQUE (idempotency_key)
+background_jobs,校验,background_jobs_attempts_check,CHECK ((attempts >= 0))
+background_jobs,校验,background_jobs_idempotency_key_check,CHECK (((idempotency_key IS NULL) OR (length(TRIM(BOTH FROM idempotency_key)) > 0)))
+background_jobs,校验,background_jobs_max_attempts_check,CHECK (((max_attempts >= 1) AND (max_attempts <= 20)))
+background_jobs,校验,background_jobs_payload_check,CHECK ((jsonb_typeof(payload) = 'object'::text))
+background_jobs,校验,background_jobs_state_check,"CHECK ((state = ANY (ARRAY['queued'::text, 'running'::text, 'succeeded'::text, 'failed'::text])))"
+background_jobs,索引,background_jobs_brand_domain_verification_idx,"CREATE INDEX background_jobs_brand_domain_verification_idx ON public.background_jobs USING btree (((payload ->> 'domain_id'::text)), created_at DESC, id DESC) WHERE (kind = 'brand.domain.verify'::text)"
+background_jobs,索引,background_jobs_idempotency_key_key,CREATE UNIQUE INDEX background_jobs_idempotency_key_key ON public.background_jobs USING btree (idempotency_key)
+background_jobs,索引,background_jobs_pkey,CREATE UNIQUE INDEX background_jobs_pkey ON public.background_jobs USING btree (id)
+background_jobs,索引,background_jobs_queued_idx,"CREATE INDEX background_jobs_queued_idx ON public.background_jobs USING btree (available_at, created_at, id) WHERE (state = 'queued'::text)"
+background_jobs,索引,background_jobs_running_idx,CREATE INDEX background_jobs_running_idx ON public.background_jobs USING btree (id) WHERE (state = 'running'::text)
+background_jobs,索引,file_refs_model_qr_publish_idx,"CREATE INDEX file_refs_model_qr_publish_idx ON public.background_jobs USING gin (((payload #> '{approved,attachments}'::text[])) jsonb_path_ops) WHERE (kind = 'model_qr.publish'::text)"
+background_jobs,索引,model_qr_review_job_lookup_idx,"CREATE INDEX model_qr_review_job_lookup_idx ON public.background_jobs USING btree (((payload ->> 'qr_id'::text)), kind, created_at DESC, id DESC) WHERE (kind = ANY (ARRAY['model_qr.publish'::text, 'model_qr.withdraw'::text]))"
+batch_publication_heads,主键,batch_publication_heads_pkey,"PRIMARY KEY (brand_id, batch_id)"
+batch_publication_heads,外键,batch_publication_heads_brand_id_batch_id_confirmation_id_fkey,"FOREIGN KEY (brand_id, batch_id, confirmation_id) REFERENCES emergency_publication_confirmations(brand_id, batch_id, id)"
+batch_publication_heads,校验,batch_publication_heads_generation_check,CHECK ((generation > 0))
+batch_publication_heads,校验,batch_publication_heads_manifest_sha256_check,CHECK ((manifest_sha256 ~ '^[0-9a-f]{64}$'::text))
+batch_publication_heads,索引,batch_publication_heads_pkey,"CREATE UNIQUE INDEX batch_publication_heads_pkey ON public.batch_publication_heads USING btree (brand_id, batch_id)"
+batch_publication_versions,主键,batch_publication_versions_pkey,"PRIMARY KEY (brand_id, batch_id, confirmation_id)"
+batch_publication_versions,唯一约束,batch_publication_versions_brand_id_batch_id_generation_key,"UNIQUE (brand_id, batch_id, generation)"
+batch_publication_versions,外键,batch_publication_versions_brand_id_batch_id_confirmation__fkey,"FOREIGN KEY (brand_id, batch_id, confirmation_id) REFERENCES emergency_publication_confirmations(brand_id, batch_id, id)"
+batch_publication_versions,校验,batch_publication_versions_generation_check,CHECK ((generation > 0))
+batch_publication_versions,校验,batch_publication_versions_manifest_sha256_check,CHECK ((manifest_sha256 ~ '^[0-9a-f]{64}$'::text))
+batch_publication_versions,索引,batch_publication_versions_brand_id_batch_id_generation_key,"CREATE UNIQUE INDEX batch_publication_versions_brand_id_batch_id_generation_key ON public.batch_publication_versions USING btree (brand_id, batch_id, generation)"
+batch_publication_versions,索引,batch_publication_versions_pkey,"CREATE UNIQUE INDEX batch_publication_versions_pkey ON public.batch_publication_versions USING btree (brand_id, batch_id, confirmation_id)"
+batch_reviews,主键,batch_reviews_pkey,PRIMARY KEY (id)
+batch_reviews,唯一约束,batch_reviews_brand_id_batch_id_submitted_by_request_key_key,"UNIQUE (brand_id, batch_id, submitted_by, request_key)"
+batch_reviews,唯一约束,batch_reviews_confirmation_id_key,UNIQUE (confirmation_id)
+batch_reviews,外键,batch_reviews_brand_id_batch_id_confirmation_id_fkey,"FOREIGN KEY (brand_id, batch_id, confirmation_id) REFERENCES emergency_publication_confirmations(brand_id, batch_id, id)"
+batch_reviews,外键,batch_reviews_brand_id_batch_id_route_id_fkey,"FOREIGN KEY (brand_id, batch_id, route_id) REFERENCES batch_routes(brand_id, batch_id, id)"
+batch_reviews,外键,batch_reviews_brand_id_brand_revision_id_fkey,"FOREIGN KEY (brand_id, brand_revision_id) REFERENCES content_revisions(brand_id, id)"
+batch_reviews,外键,batch_reviews_brand_id_subject_id_batch_id_fkey,"FOREIGN KEY (brand_id, subject_id, batch_id) REFERENCES content_subjects(brand_id, id, batch_id)"
+batch_reviews,外键,batch_reviews_brand_id_subject_id_draft_revision_id_fkey,"FOREIGN KEY (brand_id, subject_id, draft_revision_id) REFERENCES content_revisions(brand_id, subject_id, id)"
+batch_reviews,外键,batch_reviews_decided_by_fkey,FOREIGN KEY (decided_by) REFERENCES app_users(id)
+batch_reviews,外键,batch_reviews_submitted_by_fkey,FOREIGN KEY (submitted_by) REFERENCES app_users(id)
+batch_reviews,校验,batch_reviews_check,"CHECK ((participants @> jsonb_build_array(jsonb_build_object('id', submitted_by))))"
+batch_reviews,校验,batch_reviews_check1,"CHECK (((decided_by IS NULL) OR (NOT (participants @> jsonb_build_array(jsonb_build_object('id', decided_by))))))"
+batch_reviews,校验,batch_reviews_check2,CHECK ((((status = 'pending'::text) AND (decided_by IS NULL) AND (decided_name IS NULL) AND (decided_at IS NULL) AND (decision_reason IS NULL) AND (confirmation_id IS NULL)) OR ((status = 'returned'::text) AND (decided_by IS NOT NULL) AND (decided_name IS NOT NULL) AND (decided_at IS NOT NULL) AND (decision_reason IS NOT NULL) AND (confirmation_id IS NULL)) OR ((status = 'approved'::text) AND (decided_by IS NOT NULL) AND (decided_name IS NOT NULL) AND (decided_at IS NOT NULL) AND (confirmation_id IS NOT NULL))))
+batch_reviews,校验,batch_reviews_decision_reason_check,CHECK (((length(btrim(decision_reason)) >= 1) AND (length(btrim(decision_reason)) <= 500)))
+batch_reviews,校验,batch_reviews_draft_version_check,CHECK ((draft_version > 0))
+batch_reviews,校验,batch_reviews_participants_check,CHECK ((jsonb_typeof(participants) = 'array'::text))
+batch_reviews,校验,batch_reviews_preview_digest_check,CHECK ((preview_digest ~ '^[0-9a-f]{64}$'::text))
+batch_reviews,校验,batch_reviews_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+batch_reviews,校验,batch_reviews_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+batch_reviews,校验,batch_reviews_review_data_check,CHECK ((jsonb_typeof(review_data) = 'object'::text))
+batch_reviews,校验,batch_reviews_source_data_check,CHECK ((jsonb_typeof(source_data) = 'object'::text))
+batch_reviews,校验,batch_reviews_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'returned'::text])))"
+batch_reviews,索引,batch_reviews_brand_id_batch_id_submitted_by_request_key_key,"CREATE UNIQUE INDEX batch_reviews_brand_id_batch_id_submitted_by_request_key_key ON public.batch_reviews USING btree (brand_id, batch_id, submitted_by, request_key)"
+batch_reviews,索引,batch_reviews_confirmation_id_key,CREATE UNIQUE INDEX batch_reviews_confirmation_id_key ON public.batch_reviews USING btree (confirmation_id)
+batch_reviews,索引,batch_reviews_history_idx,"CREATE INDEX batch_reviews_history_idx ON public.batch_reviews USING btree (brand_id, batch_id, submitted_at DESC, id DESC)"
+batch_reviews,索引,batch_reviews_pending_idx,"CREATE UNIQUE INDEX batch_reviews_pending_idx ON public.batch_reviews USING btree (brand_id, batch_id) WHERE (status = 'pending'::text)"
+batch_reviews,索引,batch_reviews_pkey,CREATE UNIQUE INDEX batch_reviews_pkey ON public.batch_reviews USING btree (id)
+batch_reviews,索引,batch_reviews_queue_idx,"CREATE INDEX batch_reviews_queue_idx ON public.batch_reviews USING btree (status, submitted_at DESC, id DESC)"
+batch_routes,主键,batch_routes_pkey,PRIMARY KEY (id)
+batch_routes,唯一约束,batch_routes_brand_id_batch_id_id_key,"UNIQUE (brand_id, batch_id, id)"
+batch_routes,唯一约束,batch_routes_brand_id_id_key,"UNIQUE (brand_id, id)"
+batch_routes,唯一约束,batch_routes_domain_id_exact_path_key,"UNIQUE (domain_id, exact_path)"
+batch_routes,外键,batch_routes_brand_id_batch_id_fkey,"FOREIGN KEY (brand_id, batch_id) REFERENCES production_batches(brand_id, id)"
+batch_routes,外键,batch_routes_brand_id_domain_id_host_fkey,"FOREIGN KEY (brand_id, domain_id, host) REFERENCES brand_domains(brand_id, id, host)"
+batch_routes,外键,batch_routes_qr_confirmation_fk,"FOREIGN KEY (brand_id, batch_id, qr_confirmation_id) REFERENCES emergency_publication_confirmations(brand_id, batch_id, id)"
+batch_routes,校验,batch_routes_exact_path_check,CHECK ((((length(exact_path) >= 2) AND (length(exact_path) <= 2048)) AND (exact_path ~ '^/[^?#[:space:][:cntrl:]]+$'::text)))
+batch_routes,校验,batch_routes_issued_query_check,CHECK ((issued_query !~ '[#[:space:][:cntrl:]]'::text))
+batch_routes,校验,batch_routes_kind_check,"CHECK ((kind = ANY (ARRAY['primary'::text, 'alias'::text])))"
+batch_routes,校验,batch_routes_preprint_state,CHECK (((preprinted_at IS NULL) OR ((kind = 'primary'::text) AND (state <> 'tombstone'::text))))
+batch_routes,校验,batch_routes_primary_format,"CHECK (((kind <> 'primary'::text) OR ((issued_query = 'source=qr'::text) AND ((exact_path ~ '^/battery-info/[a-z0-9]{12}/[a-z0-9]{12}$'::text) OR ((exact_path ~ '^/battery-info/m-[0-9a-f]{32}/b-[0-9a-f]{32}$'::text) AND (""right""(exact_path, 32) = replace((batch_id)::text, '-'::text, ''::text)))))))"
+batch_routes,校验,batch_routes_qr_verification_pair,CHECK (((qr_verified_at IS NULL) = (qr_confirmation_id IS NULL)))
+batch_routes,校验,batch_routes_state_check,"CHECK ((state = ANY (ARRAY['reserved'::text, 'serving'::text, 'tombstone'::text])))"
+batch_routes,校验,batch_routes_version_check,CHECK ((version > 0))
+batch_routes,索引,batch_routes_brand_id_batch_id_id_key,"CREATE UNIQUE INDEX batch_routes_brand_id_batch_id_id_key ON public.batch_routes USING btree (brand_id, batch_id, id)"
+batch_routes,索引,batch_routes_brand_id_id_key,"CREATE UNIQUE INDEX batch_routes_brand_id_id_key ON public.batch_routes USING btree (brand_id, id)"
+batch_routes,索引,batch_routes_domain_id_exact_path_key,"CREATE UNIQUE INDEX batch_routes_domain_id_exact_path_key ON public.batch_routes USING btree (domain_id, exact_path)"
+batch_routes,索引,batch_routes_pkey,CREATE UNIQUE INDEX batch_routes_pkey ON public.batch_routes USING btree (id)
+batch_routes,索引,batch_routes_primary_idx,"CREATE UNIQUE INDEX batch_routes_primary_idx ON public.batch_routes USING btree (brand_id, batch_id) WHERE (kind = 'primary'::text)"
+batch_routes,触发器,batch_routes_batch_lifecycle,CREATE TRIGGER batch_routes_batch_lifecycle BEFORE INSERT OR UPDATE ON public.batch_routes FOR EACH ROW EXECUTE FUNCTION guard_batch_route_lifecycle()
+batch_routes,触发器,batch_routes_guard_legacy,CREATE TRIGGER batch_routes_guard_legacy BEFORE INSERT ON public.batch_routes FOR EACH ROW WHEN ((new.kind = 'primary'::text)) EXECUTE FUNCTION guard_primary_batch_route()
+batch_routes,触发器,batch_routes_preserve_address,CREATE TRIGGER batch_routes_preserve_address BEFORE DELETE OR UPDATE ON public.batch_routes FOR EACH ROW EXECUTE FUNCTION preserve_batch_route_address()
+batch_routes,触发器,batch_routes_preserve_preprint,CREATE TRIGGER batch_routes_preserve_preprint BEFORE UPDATE OF preprinted_at ON public.batch_routes FOR EACH ROW WHEN ((old.preprinted_at IS DISTINCT FROM new.preprinted_at)) EXECUTE FUNCTION protect_batch_preprint()
+batch_routes,触发器,batch_routes_require_short_address,CREATE TRIGGER batch_routes_require_short_address BEFORE INSERT ON public.batch_routes FOR EACH ROW WHEN ((new.kind = 'primary'::text)) EXECUTE FUNCTION require_short_batch_address()
+brand_create_requests,主键,brand_create_requests_pkey,"PRIMARY KEY (actor_id, request_key)"
+brand_create_requests,外键,brand_create_requests_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+brand_create_requests,外键,brand_create_requests_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+brand_create_requests,校验,brand_create_requests_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+brand_create_requests,校验,brand_create_requests_request_key_check,"CHECK (((request_key COLLATE ""C"") ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+brand_create_requests,校验,brand_create_requests_response_data_check,CHECK ((jsonb_typeof(response_data) = 'object'::text))
+brand_create_requests,索引,brand_create_requests_pkey,"CREATE UNIQUE INDEX brand_create_requests_pkey ON public.brand_create_requests USING btree (actor_id, request_key)"
+brand_domain_create_requests,主键,brand_domain_create_requests_pkey,"PRIMARY KEY (actor_id, request_key)"
+brand_domain_create_requests,外键,brand_domain_create_requests_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+brand_domain_create_requests,外键,brand_domain_create_requests_domain_id_fkey,FOREIGN KEY (domain_id) REFERENCES brand_domains(id)
+brand_domain_create_requests,校验,brand_domain_create_requests_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+brand_domain_create_requests,索引,brand_domain_create_requests_pkey,"CREATE UNIQUE INDEX brand_domain_create_requests_pkey ON public.brand_domain_create_requests USING btree (actor_id, request_key)"
+brand_domains,主键,brand_domains_pkey,PRIMARY KEY (id)
+brand_domains,唯一约束,brand_domains_brand_id_host_key,"UNIQUE (brand_id, host)"
+brand_domains,唯一约束,brand_domains_brand_id_id_host_key,"UNIQUE (brand_id, id, host)"
+brand_domains,唯一约束,brand_domains_brand_id_id_key,"UNIQUE (brand_id, id)"
+brand_domains,唯一约束,brand_domains_host_key,UNIQUE (host)
+brand_domains,外键,brand_domains_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+brand_domains,校验,brand_domains_check,CHECK (((state <> 'verified'::text) OR ((dns_verified_at IS NOT NULL) AND (tls_verified_at IS NOT NULL) AND (tls_expires_at IS NOT NULL))))
+brand_domains,校验,brand_domains_check1,CHECK (((NOT active_for_new_routes) OR (state = 'verified'::text)))
+brand_domains,校验,brand_domains_host_check,"CHECK (((length(host) <= 253) AND ((host COLLATE ""C"") ~ '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$'::text)))"
+brand_domains,校验,brand_domains_lock_version_check,CHECK ((lock_version > 0))
+brand_domains,校验,brand_domains_official_site_url_check,CHECK ((official_site_url ~~ 'https://%'::text))
+brand_domains,校验,brand_domains_platform_check,"CHECK ((platform = ANY (ARRAY['shopify'::text, 'wordpress'::text, 'custom'::text])))"
+brand_domains,校验,brand_domains_state_check,"CHECK ((state = ANY (ARRAY['pending'::text, 'verified'::text, 'failed'::text, 'retired'::text])))"
+brand_domains,索引,brand_domains_brand_id_host_key,"CREATE UNIQUE INDEX brand_domains_brand_id_host_key ON public.brand_domains USING btree (brand_id, host)"
+brand_domains,索引,brand_domains_brand_id_id_host_key,"CREATE UNIQUE INDEX brand_domains_brand_id_id_host_key ON public.brand_domains USING btree (brand_id, id, host)"
+brand_domains,索引,brand_domains_brand_id_id_key,"CREATE UNIQUE INDEX brand_domains_brand_id_id_key ON public.brand_domains USING btree (brand_id, id)"
+brand_domains,索引,brand_domains_host_key,CREATE UNIQUE INDEX brand_domains_host_key ON public.brand_domains USING btree (host)
+brand_domains,索引,brand_domains_new_routes_idx,CREATE UNIQUE INDEX brand_domains_new_routes_idx ON public.brand_domains USING btree (brand_id) WHERE active_for_new_routes
+brand_domains,索引,brand_domains_pkey,CREATE UNIQUE INDEX brand_domains_pkey ON public.brand_domains USING btree (id)
+brand_domains,触发器,domain_pending_brand_delete,CREATE TRIGGER domain_pending_brand_delete BEFORE INSERT ON public.brand_domains FOR EACH ROW EXECUTE FUNCTION guard_brand_pending_deletion()
+brand_logo_files,主键,brand_logo_files_pkey,PRIMARY KEY (id)
+brand_logo_files,唯一约束,brand_logo_files_brand_id_id_key,"UNIQUE (brand_id, id)"
+brand_logo_files,唯一约束,brand_logo_files_brand_id_sha256_key,"UNIQUE (brand_id, sha256)"
+brand_logo_files,外键,brand_logo_files_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+brand_logo_files,外键,brand_logo_files_created_by_fkey,FOREIGN KEY (created_by) REFERENCES app_users(id)
+brand_logo_files,校验,brand_logo_files_check,CHECK ((((octet_length(data) >= 1) AND (octet_length(data) <= 2097152)) AND (sha256 = sha256(data))))
+brand_logo_files,校验,brand_logo_files_sha256_check,CHECK ((octet_length(sha256) = 32))
+brand_logo_files,索引,brand_logo_files_brand_id_id_key,"CREATE UNIQUE INDEX brand_logo_files_brand_id_id_key ON public.brand_logo_files USING btree (brand_id, id)"
+brand_logo_files,索引,brand_logo_files_brand_id_sha256_key,"CREATE UNIQUE INDEX brand_logo_files_brand_id_sha256_key ON public.brand_logo_files USING btree (brand_id, sha256)"
+brand_logo_files,索引,brand_logo_files_pkey,CREATE UNIQUE INDEX brand_logo_files_pkey ON public.brand_logo_files USING btree (id)
+brand_scan_template_reviews,主键,brand_scan_template_reviews_pkey,PRIMARY KEY (id)
+brand_scan_template_reviews,外键,brand_scan_template_reviews_brand_id_template_id_fkey,"FOREIGN KEY (brand_id, template_id) REFERENCES named_brand_scan_templates(brand_id, id)"
+brand_scan_template_reviews,外键,brand_scan_template_reviews_brand_id_template_id_revision__fkey,"FOREIGN KEY (brand_id, template_id, revision_id) REFERENCES brand_scan_template_revisions(brand_id, template_id, id)"
+brand_scan_template_reviews,外键,brand_scan_template_reviews_decided_by_fkey,FOREIGN KEY (decided_by) REFERENCES app_users(id)
+brand_scan_template_reviews,外键,brand_scan_template_reviews_submitted_by_fkey,FOREIGN KEY (submitted_by) REFERENCES app_users(id)
+brand_scan_template_reviews,校验,brand_scan_template_reviews_check,CHECK (((operation <> 'content'::text) OR (NOT (revision_id IS DISTINCT FROM id))))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_check1,CHECK (((operation = 'content'::text) OR (NOT activate_on_approval)))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_check2,CHECK (((status = 'pending'::text) = (decided_by IS NULL)))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_check3,CHECK (((decided_at IS NULL) = (decided_by IS NULL)))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_check4,CHECK (((decided_by IS NULL) OR (NOT (decided_by = ANY (participants)))))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_comparison_snapshot_check,CHECK (((comparison_snapshot IS NULL) OR (jsonb_typeof(comparison_snapshot) = 'object'::text)))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_impact_snapshot_check,CHECK ((jsonb_typeof(impact_snapshot) = 'object'::text))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_operation_check,"CHECK ((operation = ANY (ARRAY['content'::text, 'activate'::text, 'delete'::text])))"
+brand_scan_template_reviews,校验,brand_scan_template_reviews_participants_check,CHECK ((cardinality(participants) > 0))
+brand_scan_template_reviews,校验,brand_scan_template_reviews_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'returned'::text])))"
+brand_scan_template_reviews,索引,brand_scan_template_activation_pending_idx,CREATE UNIQUE INDEX brand_scan_template_activation_pending_idx ON public.brand_scan_template_reviews USING btree (brand_id) WHERE ((status = 'pending'::text) AND ((operation = 'activate'::text) OR activate_on_approval))
+brand_scan_template_reviews,索引,brand_scan_template_review_latest_idx,"CREATE INDEX brand_scan_template_review_latest_idx ON public.brand_scan_template_reviews USING btree (brand_id, template_id, submitted_at DESC, id DESC)"
+brand_scan_template_reviews,索引,brand_scan_template_review_pending_idx,"CREATE UNIQUE INDEX brand_scan_template_review_pending_idx ON public.brand_scan_template_reviews USING btree (brand_id, template_id) WHERE (status = 'pending'::text)"
+brand_scan_template_reviews,索引,brand_scan_template_reviews_pkey,CREATE UNIQUE INDEX brand_scan_template_reviews_pkey ON public.brand_scan_template_reviews USING btree (id)
+brand_scan_template_revisions,主键,brand_scan_template_revisions_pkey,PRIMARY KEY (id)
+brand_scan_template_revisions,唯一约束,brand_scan_template_revisions_brand_id_id_key,"UNIQUE (brand_id, id)"
+brand_scan_template_revisions,唯一约束,brand_scan_template_revisions_brand_id_template_id_id_key,"UNIQUE (brand_id, template_id, id)"
+brand_scan_template_revisions,唯一约束,brand_scan_template_revisions_brand_id_template_id_revision_key,"UNIQUE (brand_id, template_id, revision_number)"
+brand_scan_template_revisions,外键,brand_scan_template_revisions_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+brand_scan_template_revisions,外键,brand_scan_template_revisions_brand_id_restored_from_revis_fkey,"FOREIGN KEY (brand_id, restored_from_revision_id) REFERENCES brand_scan_template_revisions(brand_id, id)"
+brand_scan_template_revisions,外键,brand_scan_template_revisions_brand_id_template_id_fkey,"FOREIGN KEY (brand_id, template_id) REFERENCES named_brand_scan_templates(brand_id, id)"
+brand_scan_template_revisions,外键,brand_scan_template_revisions_decided_by_fkey,FOREIGN KEY (decided_by) REFERENCES app_users(id)
+brand_scan_template_revisions,外键,brand_scan_template_revisions_restored_by_fkey,FOREIGN KEY (restored_by) REFERENCES app_users(id)
+brand_scan_template_revisions,外键,brand_scan_template_revisions_submitted_by_fkey,FOREIGN KEY (submitted_by) REFERENCES app_users(id)
+brand_scan_template_revisions,校验,brand_scan_template_revisions_check,CHECK (((status = 'pending'::text) = (decided_by IS NULL)))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_check1,CHECK (((decided_at IS NULL) = (decided_by IS NULL)))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_check2,CHECK (((decided_by IS NULL) OR (NOT (decided_by = ANY (participants)))))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_check3,CHECK ((((restored_from_revision_id IS NULL) = (restored_by IS NULL)) AND ((restored_by IS NULL) = (restored_at IS NULL))))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_layout_check,CHECK ((jsonb_typeof(layout) = 'object'::text))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_participants_check,CHECK ((cardinality(participants) > 0))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_revision_number_check,CHECK ((revision_number > 0))
+brand_scan_template_revisions,校验,brand_scan_template_revisions_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'returned'::text])))"
+brand_scan_template_revisions,校验,brand_scan_template_revisions_translations_check,CHECK ((jsonb_typeof(translations) = 'object'::text))
+brand_scan_template_revisions,索引,brand_scan_template_history_idx,"CREATE INDEX brand_scan_template_history_idx ON public.brand_scan_template_revisions USING btree (brand_id, submitted_at DESC, id DESC)"
+brand_scan_template_revisions,索引,brand_scan_template_pending_idx,"CREATE UNIQUE INDEX brand_scan_template_pending_idx ON public.brand_scan_template_revisions USING btree (brand_id, template_id) WHERE (status = 'pending'::text)"
+brand_scan_template_revisions,索引,brand_scan_template_revisions_brand_id_id_key,"CREATE UNIQUE INDEX brand_scan_template_revisions_brand_id_id_key ON public.brand_scan_template_revisions USING btree (brand_id, id)"
+brand_scan_template_revisions,索引,brand_scan_template_revisions_brand_id_template_id_id_key,"CREATE UNIQUE INDEX brand_scan_template_revisions_brand_id_template_id_id_key ON public.brand_scan_template_revisions USING btree (brand_id, template_id, id)"
+brand_scan_template_revisions,索引,brand_scan_template_revisions_brand_id_template_id_revision_key,"CREATE UNIQUE INDEX brand_scan_template_revisions_brand_id_template_id_revision_key ON public.brand_scan_template_revisions USING btree (brand_id, template_id, revision_number)"
+brand_scan_template_revisions,索引,brand_scan_template_revisions_pkey,CREATE UNIQUE INDEX brand_scan_template_revisions_pkey ON public.brand_scan_template_revisions USING btree (id)
+brand_scan_templates,主键,brand_scan_templates_pkey,PRIMARY KEY (brand_id)
+brand_scan_templates,外键,brand_scan_templates_brand_id_active_revision_id_fkey,"FOREIGN KEY (brand_id, active_revision_id) REFERENCES brand_scan_template_revisions(brand_id, id)"
+brand_scan_templates,外键,brand_scan_templates_brand_id_draft_restored_from_revision_fkey,"FOREIGN KEY (brand_id, draft_restored_from_revision_id) REFERENCES brand_scan_template_revisions(brand_id, id)"
+brand_scan_templates,外键,brand_scan_templates_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+brand_scan_templates,外键,brand_scan_templates_brand_id_legacy_template_id_fkey,"FOREIGN KEY (brand_id, legacy_template_id) REFERENCES named_brand_scan_templates(brand_id, id)"
+brand_scan_templates,外键,brand_scan_templates_draft_restored_by_fkey,FOREIGN KEY (draft_restored_by) REFERENCES app_users(id)
+brand_scan_templates,校验,brand_scan_templates_check,CHECK ((((draft_restored_from_revision_id IS NULL) = (draft_restored_by IS NULL)) AND ((draft_restored_by IS NULL) = (draft_restored_at IS NULL))))
+brand_scan_templates,校验,brand_scan_templates_draft_check,CHECK ((jsonb_typeof(draft) = 'object'::text))
+brand_scan_templates,校验,brand_scan_templates_version_check,CHECK ((version > 0))
+brand_scan_templates,索引,brand_scan_templates_pkey,CREATE UNIQUE INDEX brand_scan_templates_pkey ON public.brand_scan_templates USING btree (brand_id)
+brand_seo_settings,主键,brand_seo_settings_pkey,PRIMARY KEY (brand_id)
+brand_seo_settings,外键,brand_seo_settings_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+brand_seo_settings,外键,brand_seo_settings_brand_id_verification_host_fkey,"FOREIGN KEY (brand_id, verification_host) REFERENCES brand_domains(brand_id, host)"
+brand_seo_settings,外键,brand_seo_settings_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+brand_seo_settings,校验,brand_seo_settings_batch_policy_check,CHECK ((batch_policy = 'noindex'::text))
+brand_seo_settings,校验,brand_seo_settings_check,CHECK (((NOT support_indexable) OR support_enabled))
+brand_seo_settings,校验,brand_seo_settings_check1,CHECK (((verification_status <> 'verified'::text) OR ((verification_host IS NOT NULL) AND (verification_note IS NOT NULL))))
+brand_seo_settings,校验,brand_seo_settings_lock_version_check,CHECK ((lock_version > 0))
+brand_seo_settings,校验,brand_seo_settings_verification_note_check,CHECK (((char_length(verification_note) >= 1) AND (char_length(verification_note) <= 500)))
+brand_seo_settings,校验,brand_seo_settings_verification_status_check,"CHECK ((verification_status = ANY (ARRAY['not_started'::text, 'pending'::text, 'verified'::text])))"
+brand_seo_settings,索引,brand_seo_settings_pkey,CREATE UNIQUE INDEX brand_seo_settings_pkey ON public.brand_seo_settings USING btree (brand_id)
+brand_workspaces,主键,brand_workspaces_pkey,PRIMARY KEY (id)
+brand_workspaces,外键,brand_workspaces_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+brand_workspaces,校验,brand_workspaces_deleted_archived,CHECK (((deleted_at IS NULL) OR (status = 'archived'::text)))
+brand_workspaces,校验,brand_workspaces_lock_version_check,CHECK ((lock_version > 0))
+brand_workspaces,校验,brand_workspaces_status_check,"CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text])))"
+brand_workspaces,索引,brand_workspaces_code_key,CREATE UNIQUE INDEX brand_workspaces_code_key ON public.brand_workspaces USING btree (code)
+brand_workspaces,索引,brand_workspaces_pkey,CREATE UNIQUE INDEX brand_workspaces_pkey ON public.brand_workspaces USING btree (id)
+brand_workspaces,触发器,brand_default_scan_template,CREATE TRIGGER brand_default_scan_template AFTER INSERT ON public.brand_workspaces FOR EACH ROW EXECUTE FUNCTION seed_default_brand_scan_template()
+brand_workspaces,触发器,brand_share_file_library,CREATE TRIGGER brand_share_file_library AFTER INSERT ON public.brand_workspaces FOR EACH ROW EXECUTE FUNCTION share_library_with_brand()
+bulk_exchange_files,主键,bulk_exchange_files_pkey,"PRIMARY KEY (run_id, id)"
+bulk_exchange_files,外键,bulk_exchange_files_run_id_fkey,FOREIGN KEY (run_id) REFERENCES bulk_exchange_runs(id) ON DELETE CASCADE
+bulk_exchange_files,校验,bulk_exchange_files_id_check,"CHECK ((id = ANY (ARRAY['source'::text, 'data'::text, 'errors'::text])))"
+bulk_exchange_files,索引,bulk_exchange_file_expiry_idx,CREATE INDEX bulk_exchange_file_expiry_idx ON public.bulk_exchange_files USING btree (expires_at)
+bulk_exchange_files,索引,bulk_exchange_files_pkey,"CREATE UNIQUE INDEX bulk_exchange_files_pkey ON public.bulk_exchange_files USING btree (run_id, id)"
+bulk_exchange_runs,主键,bulk_exchange_runs_pkey,PRIMARY KEY (id)
+bulk_exchange_runs,唯一约束,bulk_exchange_runs_actor_id_idempotency_key_key,"UNIQUE (actor_id, idempotency_key)"
+bulk_exchange_runs,外键,bulk_exchange_runs_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+bulk_exchange_runs,外键,bulk_exchange_runs_job_id_fkey,FOREIGN KEY (job_id) REFERENCES background_jobs(id)
+bulk_exchange_runs,校验,bulk_exchange_runs_check,CHECK (((operation = 'import'::text) = (mode IS NOT NULL)))
+bulk_exchange_runs,校验,bulk_exchange_runs_dataset_check,"CHECK ((dataset = ANY (ARRAY['products'::text, 'batches'::text, 'full'::text, 'links'::text])))"
+bulk_exchange_runs,校验,bulk_exchange_runs_format_check,"CHECK ((format = ANY (ARRAY['csv'::text, 'xlsx'::text])))"
+bulk_exchange_runs,校验,bulk_exchange_runs_mode_check,"CHECK ((mode = ANY (ARRAY['create_drafts'::text, 'update_drafts'::text])))"
+bulk_exchange_runs,校验,bulk_exchange_runs_operation_check,"CHECK ((operation = ANY (ARRAY['import'::text, 'export'::text])))"
+bulk_exchange_runs,校验,bulk_exchange_runs_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'ready'::text, 'invalid'::text, 'executing'::text, 'succeeded'::text, 'failed'::text])))"
+bulk_exchange_runs,索引,bulk_exchange_actor_idx,"CREATE INDEX bulk_exchange_actor_idx ON public.bulk_exchange_runs USING btree (actor_id, created_at DESC, id DESC)"
+bulk_exchange_runs,索引,bulk_exchange_expiry_idx,CREATE INDEX bulk_exchange_expiry_idx ON public.bulk_exchange_runs USING btree (expires_at)
+bulk_exchange_runs,索引,bulk_exchange_runs_actor_id_idempotency_key_key,"CREATE UNIQUE INDEX bulk_exchange_runs_actor_id_idempotency_key_key ON public.bulk_exchange_runs USING btree (actor_id, idempotency_key)"
+bulk_exchange_runs,索引,bulk_exchange_runs_pkey,CREATE UNIQUE INDEX bulk_exchange_runs_pkey ON public.bulk_exchange_runs USING btree (id)
+bulk_rows,主键,bulk_rows_pkey,"PRIMARY KEY (run_id, source_row)"
+bulk_rows,外键,bulk_rows_brand_id_batch_id_fkey,"FOREIGN KEY (brand_id, batch_id) REFERENCES production_batches(brand_id, id)"
+bulk_rows,外键,bulk_rows_brand_id_existing_batch_id_fkey,"FOREIGN KEY (brand_id, existing_batch_id) REFERENCES production_batches(brand_id, id)"
+bulk_rows,外键,bulk_rows_brand_id_model_id_variant_id_fkey,"FOREIGN KEY (brand_id, model_id, variant_id) REFERENCES model_variants(brand_id, model_id, id)"
+bulk_rows,外键,bulk_rows_brand_id_run_id_fkey,"FOREIGN KEY (brand_id, run_id) REFERENCES bulk_runs(brand_id, id)"
+bulk_rows,外键,bulk_rows_brand_id_source_revision_id_fkey,"FOREIGN KEY (brand_id, source_revision_id) REFERENCES content_revisions(brand_id, id)"
+bulk_rows,校验,bulk_rows_check,CHECK (((model_id IS NULL) = (variant_id IS NULL)))
+bulk_rows,校验,bulk_rows_check1,CHECK (((outcome = 'applied'::text) = (batch_id IS NOT NULL)))
+bulk_rows,校验,bulk_rows_check2,"CHECK (((outcome = ANY (ARRAY['valid'::text, 'applied'::text])) OR (jsonb_array_length(issues) > 0)))"
+bulk_rows,校验,bulk_rows_check3,CHECK (((existing_batch_id IS NULL) OR (outcome = 'duplicate'::text)))
+bulk_rows,校验,bulk_rows_issues_check,CHECK ((jsonb_typeof(issues) = 'array'::text))
+bulk_rows,校验,bulk_rows_outcome_check,"CHECK ((outcome = ANY (ARRAY['valid'::text, 'invalid'::text, 'duplicate'::text, 'applied'::text])))"
+bulk_rows,校验,bulk_rows_payload_check,CHECK ((jsonb_typeof(payload) = 'object'::text))
+bulk_rows,校验,bulk_rows_source_row_check,CHECK ((source_row > 0))
+bulk_rows,索引,bulk_rows_pkey,"CREATE UNIQUE INDEX bulk_rows_pkey ON public.bulk_rows USING btree (run_id, source_row)"
+bulk_runs,主键,bulk_runs_pkey,PRIMARY KEY (id)
+bulk_runs,唯一约束,bulk_runs_brand_id_id_key,"UNIQUE (brand_id, id)"
+bulk_runs,唯一约束,bulk_runs_requested_by_request_key_key,"UNIQUE (requested_by, request_key)"
+bulk_runs,外键,bulk_runs_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+bulk_runs,外键,bulk_runs_requested_by_fkey,FOREIGN KEY (requested_by) REFERENCES app_users(id)
+bulk_runs,校验,bulk_runs_check,CHECK (((status = 'succeeded'::text) = (confirm_key IS NOT NULL)))
+bulk_runs,校验,bulk_runs_check1,CHECK (((status = 'succeeded'::text) = (confirm_version IS NOT NULL)))
+bulk_runs,校验,bulk_runs_check2,CHECK (((status = 'succeeded'::text) = (confirmed_at IS NOT NULL)))
+bulk_runs,校验,bulk_runs_confirm_key_check,"CHECK ((confirm_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+bulk_runs,校验,bulk_runs_confirm_version_check,CHECK ((confirm_version > 0))
+bulk_runs,校验,bulk_runs_dataset_check,CHECK ((dataset = 'batches'::text))
+bulk_runs,校验,bulk_runs_format_check,CHECK ((format = 'form'::text))
+bulk_runs,校验,bulk_runs_input_digest_check,CHECK ((input_digest ~ '^[0-9a-f]{64}$'::text))
+bulk_runs,校验,bulk_runs_mode_check,CHECK ((mode = 'create_drafts'::text))
+bulk_runs,校验,bulk_runs_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+bulk_runs,校验,bulk_runs_schema_version_check,CHECK (((length(schema_version) >= 1) AND (length(schema_version) <= 30)))
+bulk_runs,校验,bulk_runs_status_check,"CHECK ((status = ANY (ARRAY['ready'::text, 'invalid'::text, 'succeeded'::text])))"
+bulk_runs,校验,bulk_runs_summary_check,CHECK ((jsonb_typeof(summary) = 'object'::text))
+bulk_runs,校验,bulk_runs_validation_digest_check,CHECK ((validation_digest ~ '^[0-9a-f]{64}$'::text))
+bulk_runs,校验,bulk_runs_version_check,CHECK ((version > 0))
+bulk_runs,索引,bulk_runs_brand_id_id_key,"CREATE UNIQUE INDEX bulk_runs_brand_id_id_key ON public.bulk_runs USING btree (brand_id, id)"
+bulk_runs,索引,bulk_runs_pkey,CREATE UNIQUE INDEX bulk_runs_pkey ON public.bulk_runs USING btree (id)
+bulk_runs,索引,bulk_runs_requested_by_request_key_key,"CREATE UNIQUE INDEX bulk_runs_requested_by_request_key_key ON public.bulk_runs USING btree (requested_by, request_key)"
+catalog_create_requests,主键,catalog_create_requests_pkey,"PRIMARY KEY (actor_id, brand_id, request_key)"
+catalog_create_requests,外键,catalog_create_requests_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+catalog_create_requests,外键,catalog_create_requests_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+catalog_create_requests,校验,catalog_create_requests_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+catalog_create_requests,校验,catalog_create_requests_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+catalog_create_requests,校验,catalog_create_requests_response_data_check,CHECK ((jsonb_typeof(response_data) = 'object'::text))
+catalog_create_requests,索引,catalog_create_requests_pkey,"CREATE UNIQUE INDEX catalog_create_requests_pkey ON public.catalog_create_requests USING btree (actor_id, brand_id, request_key)"
+content_revisions,主键,content_revisions_pkey,PRIMARY KEY (id)
+content_revisions,唯一约束,content_revisions_brand_id_id_key,"UNIQUE (brand_id, id)"
+content_revisions,唯一约束,content_revisions_brand_id_subject_id_id_key,"UNIQUE (brand_id, subject_id, id)"
+content_revisions,唯一约束,content_revisions_brand_id_subject_id_revision_no_key,"UNIQUE (brand_id, subject_id, revision_no)"
+content_revisions,外键,content_revisions_brand_id_logo_file_id_fkey,"FOREIGN KEY (brand_id, logo_file_id) REFERENCES brand_logo_files(brand_id, id)"
+content_revisions,外键,content_revisions_brand_id_model_source_revision_id_fkey,"FOREIGN KEY (brand_id, model_source_revision_id) REFERENCES content_revisions(brand_id, id)"
+content_revisions,外键,content_revisions_brand_id_product_template_source_revisio_fkey,"FOREIGN KEY (brand_id, product_template_source_revision_id) REFERENCES content_revisions(brand_id, id)"
+content_revisions,外键,content_revisions_brand_id_subject_id_fkey,"FOREIGN KEY (brand_id, subject_id) REFERENCES content_subjects(brand_id, id)"
+content_revisions,外键,content_revisions_brand_id_subject_id_parent_revision_id_fkey,"FOREIGN KEY (brand_id, subject_id, parent_revision_id) REFERENCES content_revisions(brand_id, subject_id, id)"
+content_revisions,外键,content_revisions_brand_id_template_revision_id_fkey,"FOREIGN KEY (brand_id, template_revision_id) REFERENCES content_revisions(brand_id, id)"
+content_revisions,外键,content_revisions_brand_id_variant_source_revision_id_fkey,"FOREIGN KEY (brand_id, variant_source_revision_id) REFERENCES content_revisions(brand_id, id)"
+content_revisions,外键,content_revisions_created_by_fkey,FOREIGN KEY (created_by) REFERENCES app_users(id)
+content_revisions,校验,content_revisions_check,CHECK ((parent_revision_id IS DISTINCT FROM id))
+content_revisions,校验,content_revisions_content_hash_check,CHECK ((octet_length(content_hash) = 32))
+content_revisions,校验,content_revisions_revision_kind_check,"CHECK ((revision_kind = ANY (ARRAY['draft'::text, 'submission'::text, 'template_target'::text])))"
+content_revisions,校验,content_revisions_revision_no_check,CHECK ((revision_no > 0))
+content_revisions,校验,content_revisions_schema_version_check,CHECK ((schema_version > 0))
+content_revisions,校验,content_revisions_source_data_check,CHECK ((jsonb_typeof(source_data) = 'object'::text))
+content_revisions,索引,content_revisions_brand_id_id_key,"CREATE UNIQUE INDEX content_revisions_brand_id_id_key ON public.content_revisions USING btree (brand_id, id)"
+content_revisions,索引,content_revisions_brand_id_subject_id_id_key,"CREATE UNIQUE INDEX content_revisions_brand_id_subject_id_id_key ON public.content_revisions USING btree (brand_id, subject_id, id)"
+content_revisions,索引,content_revisions_brand_id_subject_id_revision_no_key,"CREATE UNIQUE INDEX content_revisions_brand_id_subject_id_revision_no_key ON public.content_revisions USING btree (brand_id, subject_id, revision_no)"
+content_revisions,索引,content_revisions_pkey,CREATE UNIQUE INDEX content_revisions_pkey ON public.content_revisions USING btree (id)
+content_subjects,主键,content_subjects_pkey,PRIMARY KEY (id)
+content_subjects,唯一约束,content_subjects_brand_id_id_batch_id_key,"UNIQUE (brand_id, id, batch_id)"
+content_subjects,唯一约束,content_subjects_brand_id_id_key,"UNIQUE (brand_id, id)"
+content_subjects,外键,content_subjects_brand_id_batch_id_fkey,"FOREIGN KEY (brand_id, batch_id) REFERENCES production_batches(brand_id, id)"
+content_subjects,外键,content_subjects_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+content_subjects,外键,content_subjects_brand_id_id_draft_revision_id_fkey,"FOREIGN KEY (brand_id, id, draft_revision_id) REFERENCES content_revisions(brand_id, subject_id, id)"
+content_subjects,外键,content_subjects_brand_id_id_effective_revision_id_fkey,"FOREIGN KEY (brand_id, id, effective_revision_id) REFERENCES content_revisions(brand_id, subject_id, id)"
+content_subjects,外键,content_subjects_brand_id_model_id_fkey,"FOREIGN KEY (brand_id, model_id) REFERENCES product_models(brand_id, id)"
+content_subjects,外键,content_subjects_brand_id_product_template_id_fkey,"FOREIGN KEY (brand_id, product_template_id) REFERENCES product_content_templates(brand_id, id)"
+content_subjects,外键,content_subjects_brand_id_variant_id_fkey,"FOREIGN KEY (brand_id, variant_id) REFERENCES model_variants(brand_id, id)"
+content_subjects,校验,content_subjects_check,CHECK (((draft_version = 0) = (draft_revision_id IS NULL)))
+content_subjects,校验,content_subjects_draft_version_check,CHECK ((draft_version >= 0))
+content_subjects,校验,content_subjects_owner_check,"CHECK ((((subject_kind = 'brand_template'::text) AND (num_nonnulls(model_id, variant_id, batch_id, product_template_id) = 0)) OR ((subject_kind = 'model_default'::text) AND (model_id IS NOT NULL) AND (num_nonnulls(variant_id, batch_id, product_template_id) = 0)) OR ((subject_kind = 'variant_default'::text) AND (variant_id IS NOT NULL) AND (num_nonnulls(model_id, batch_id, product_template_id) = 0)) OR ((subject_kind = 'batch'::text) AND (batch_id IS NOT NULL) AND (num_nonnulls(model_id, variant_id, product_template_id) = 0) AND (effective_revision_id IS NULL)) OR ((subject_kind = 'product_template'::text) AND (product_template_id IS NOT NULL) AND (num_nonnulls(model_id, variant_id, batch_id) = 0))))"
+content_subjects,索引,brand_template_subject_idx,CREATE UNIQUE INDEX brand_template_subject_idx ON public.content_subjects USING btree (brand_id) WHERE (subject_kind = 'brand_template'::text)
+content_subjects,索引,content_subjects_batch_owner_idx,"CREATE UNIQUE INDEX content_subjects_batch_owner_idx ON public.content_subjects USING btree (brand_id, batch_id) WHERE (batch_id IS NOT NULL)"
+content_subjects,索引,content_subjects_brand_id_id_batch_id_key,"CREATE UNIQUE INDEX content_subjects_brand_id_id_batch_id_key ON public.content_subjects USING btree (brand_id, id, batch_id)"
+content_subjects,索引,content_subjects_brand_id_id_key,"CREATE UNIQUE INDEX content_subjects_brand_id_id_key ON public.content_subjects USING btree (brand_id, id)"
+content_subjects,索引,content_subjects_model_owner_idx,"CREATE UNIQUE INDEX content_subjects_model_owner_idx ON public.content_subjects USING btree (brand_id, model_id) WHERE (model_id IS NOT NULL)"
+content_subjects,索引,content_subjects_pkey,CREATE UNIQUE INDEX content_subjects_pkey ON public.content_subjects USING btree (id)
+content_subjects,索引,content_subjects_product_template_idx,"CREATE UNIQUE INDEX content_subjects_product_template_idx ON public.content_subjects USING btree (brand_id, product_template_id) WHERE (product_template_id IS NOT NULL)"
+content_subjects,索引,content_subjects_variant_owner_idx,"CREATE UNIQUE INDEX content_subjects_variant_owner_idx ON public.content_subjects USING btree (brand_id, variant_id) WHERE (variant_id IS NOT NULL)"
+email_binding_challenges,主键,email_binding_challenges_pkey,PRIMARY KEY (user_id)
+email_binding_challenges,唯一约束,email_binding_challenges_challenge_digest_key,UNIQUE (challenge_digest)
+email_binding_challenges,外键,email_binding_challenges_session_id_fkey,FOREIGN KEY (session_id) REFERENCES user_sessions(id) ON DELETE CASCADE
+email_binding_challenges,外键,email_binding_challenges_user_id_fkey,FOREIGN KEY (user_id) REFERENCES app_users(id) ON DELETE CASCADE
+email_binding_challenges,校验,email_binding_challenges_failures_check,CHECK (((failures >= 0) AND (failures <= 5)))
+email_binding_challenges,索引,email_binding_challenges_challenge_digest_key,CREATE UNIQUE INDEX email_binding_challenges_challenge_digest_key ON public.email_binding_challenges USING btree (challenge_digest)
+email_binding_challenges,索引,email_binding_challenges_pkey,CREATE UNIQUE INDEX email_binding_challenges_pkey ON public.email_binding_challenges USING btree (user_id)
+email_login_challenges,主键,email_login_challenges_pkey,PRIMARY KEY (user_id)
+email_login_challenges,唯一约束,email_login_challenges_challenge_digest_key,UNIQUE (challenge_digest)
+email_login_challenges,外键,email_login_challenges_user_id_fkey,FOREIGN KEY (user_id) REFERENCES app_users(id) ON DELETE CASCADE
+email_login_challenges,校验,email_login_challenges_failures_check,CHECK (((failures >= 0) AND (failures <= 5)))
+email_login_challenges,索引,email_login_challenges_challenge_digest_key,CREATE UNIQUE INDEX email_login_challenges_challenge_digest_key ON public.email_login_challenges USING btree (challenge_digest)
+email_login_challenges,索引,email_login_challenges_pkey,CREATE UNIQUE INDEX email_login_challenges_pkey ON public.email_login_challenges USING btree (user_id)
+emergency_publication_confirmations,主键,emergency_publication_confirmations_pkey,PRIMARY KEY (id)
+emergency_publication_confirmations,唯一约束,emergency_publication_confirm_brand_id_batch_id_confirmed_b_key,"UNIQUE (brand_id, batch_id, confirmed_by, request_key)"
+emergency_publication_confirmations,唯一约束,emergency_publication_confirm_brand_id_batch_id_preview_dig_key,"UNIQUE (brand_id, batch_id, preview_digest)"
+emergency_publication_confirmations,唯一约束,emergency_publication_confirmations_brand_id_batch_id_id_key,"UNIQUE (brand_id, batch_id, id)"
+emergency_publication_confirmations,唯一约束,emergency_publication_confirmations_publication_job_id_key,UNIQUE (publication_job_id)
+emergency_publication_confirmations,外键,emergency_publication_confirm_brand_id_batch_id_rollback_s_fkey,"FOREIGN KEY (brand_id, batch_id, rollback_source_id) REFERENCES batch_publication_versions(brand_id, batch_id, confirmation_id)"
+emergency_publication_confirmations,外键,emergency_publication_confirm_brand_id_subject_id_batch_id_fkey,"FOREIGN KEY (brand_id, subject_id, batch_id) REFERENCES content_subjects(brand_id, id, batch_id)"
+emergency_publication_confirmations,外键,emergency_publication_confirm_brand_id_subject_id_draft_re_fkey,"FOREIGN KEY (brand_id, subject_id, draft_revision_id) REFERENCES content_revisions(brand_id, subject_id, id)"
+emergency_publication_confirmations,外键,emergency_publication_confirmat_brand_id_batch_id_route_id_fkey,"FOREIGN KEY (brand_id, batch_id, route_id) REFERENCES batch_routes(brand_id, batch_id, id)"
+emergency_publication_confirmations,外键,emergency_publication_confirmat_brand_id_brand_revision_id_fkey,"FOREIGN KEY (brand_id, brand_revision_id) REFERENCES content_revisions(brand_id, id)"
+emergency_publication_confirmations,外键,emergency_publication_confirmations_confirmed_by_fkey,FOREIGN KEY (confirmed_by) REFERENCES app_users(id)
+emergency_publication_confirmations,外键,emergency_publication_confirmations_publication_job_id_fkey,FOREIGN KEY (publication_job_id) REFERENCES background_jobs(id)
+emergency_publication_confirmations,校验,emergency_publication_confirmations_check,CHECK ((((rollback_source_id IS NULL) AND (rollback_expected_generation IS NULL)) OR ((rollback_source_id IS NOT NULL) AND (rollback_source_id <> id) AND (rollback_expected_generation IS NOT NULL) AND (rollback_expected_generation > 0))))
+emergency_publication_confirmations,校验,emergency_publication_confirmations_draft_version_check,CHECK ((draft_version > 0))
+emergency_publication_confirmations,校验,emergency_publication_confirmations_preview_digest_check,CHECK ((preview_digest ~ '^[0-9a-f]{64}$'::text))
+emergency_publication_confirmations,校验,emergency_publication_confirmations_reason_check,CHECK (((length(btrim(reason)) >= 1) AND (length(btrim(reason)) <= 500)))
+emergency_publication_confirmations,校验,emergency_publication_confirmations_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+emergency_publication_confirmations,校验,emergency_publication_confirmations_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+emergency_publication_confirmations,校验,emergency_publication_confirmations_review_data_check,CHECK ((jsonb_typeof(review_data) = 'object'::text))
+emergency_publication_confirmations,索引,emergency_publication_confirm_brand_id_batch_id_confirmed_b_key,"CREATE UNIQUE INDEX emergency_publication_confirm_brand_id_batch_id_confirmed_b_key ON public.emergency_publication_confirmations USING btree (brand_id, batch_id, confirmed_by, request_key)"
+emergency_publication_confirmations,索引,emergency_publication_confirm_brand_id_batch_id_preview_dig_key,"CREATE UNIQUE INDEX emergency_publication_confirm_brand_id_batch_id_preview_dig_key ON public.emergency_publication_confirmations USING btree (brand_id, batch_id, preview_digest)"
+emergency_publication_confirmations,索引,emergency_publication_confirmations_brand_id_batch_id_id_key,"CREATE UNIQUE INDEX emergency_publication_confirmations_brand_id_batch_id_id_key ON public.emergency_publication_confirmations USING btree (brand_id, batch_id, id)"
+emergency_publication_confirmations,索引,emergency_publication_confirmations_latest_idx,"CREATE INDEX emergency_publication_confirmations_latest_idx ON public.emergency_publication_confirmations USING btree (brand_id, batch_id, confirmed_at DESC, id DESC)"
+emergency_publication_confirmations,索引,emergency_publication_confirmations_pkey,CREATE UNIQUE INDEX emergency_publication_confirmations_pkey ON public.emergency_publication_confirmations USING btree (id)
+emergency_publication_confirmations,索引,emergency_publication_confirmations_publication_job_id_key,CREATE UNIQUE INDEX emergency_publication_confirmations_publication_job_id_key ON public.emergency_publication_confirmations USING btree (publication_job_id)
+emergency_publication_confirmations,索引,file_refs_batch_publication_idx,CREATE INDEX file_refs_batch_publication_idx ON public.emergency_publication_confirmations USING gin (((review_data -> 'attachments'::text)) jsonb_path_ops)
+file_blobs,主键,file_blobs_pkey,PRIMARY KEY (id)
+file_blobs,唯一约束,file_blobs_sha256_key,UNIQUE (sha256)
+file_blobs,唯一约束,file_blobs_storage_key_key,UNIQUE (storage_key)
+file_blobs,校验,file_blobs_byte_size_check,CHECK ((byte_size > 0))
+file_blobs,校验,file_blobs_check,"CHECK ((storage_key = ((('blobs/'::text || ""left""(encode(sha256, 'hex'::text), 2)) || '/'::text) || encode(sha256, 'hex'::text))))"
+file_blobs,校验,file_blobs_media_type_check,"CHECK ((media_type = ANY (ARRAY['application/pdf'::text, 'image/png'::text, 'image/jpeg'::text, 'image/webp'::text, 'image/gif'::text])))"
+file_blobs,校验,file_blobs_sha256_check,CHECK ((octet_length(sha256) = 32))
+file_blobs,校验,file_blobs_state_check,"CHECK ((state = ANY (ARRAY['ready'::text, 'deleting'::text])))"
+file_blobs,校验,file_blobs_storage_backend_check,"CHECK ((storage_backend = ANY (ARRAY['local'::text, 'cos'::text])))"
+file_blobs,索引,file_blobs_pkey,CREATE UNIQUE INDEX file_blobs_pkey ON public.file_blobs USING btree (id)
+file_blobs,索引,file_blobs_sha256_key,CREATE UNIQUE INDEX file_blobs_sha256_key ON public.file_blobs USING btree (sha256)
+file_blobs,索引,file_blobs_storage_key_key,CREATE UNIQUE INDEX file_blobs_storage_key_key ON public.file_blobs USING btree (storage_key)
+file_brand_grants,主键,file_brand_grants_pkey,PRIMARY KEY (id)
+file_brand_grants,唯一约束,file_brand_grants_brand_id_file_version_id_id_key,"UNIQUE (brand_id, file_version_id, id)"
+file_brand_grants,外键,file_brand_grants_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+file_brand_grants,外键,file_brand_grants_file_version_id_fkey,FOREIGN KEY (file_version_id) REFERENCES file_versions(id)
+file_brand_grants,外键,file_brand_grants_granted_by_fkey,FOREIGN KEY (granted_by) REFERENCES app_users(id)
+file_brand_grants,外键,file_brand_grants_revoked_by_fkey,FOREIGN KEY (revoked_by) REFERENCES app_users(id)
+file_brand_grants,校验,file_brand_grants_basis_check,"CHECK ((basis = ANY (ARRAY['owner'::text, 'admin_confirmed'::text, 'library_shared'::text])))"
+file_brand_grants,校验,file_brand_grants_check,CHECK (((revoked_at IS NULL) = (revoked_by IS NULL)))
+file_brand_grants,校验,file_brand_grants_check1,"CHECK (((basis = 'owner'::text) OR (NULLIF(btrim(reason), ''::text) IS NOT NULL)))"
+file_brand_grants,校验,file_brand_grants_lock_version_check,CHECK ((lock_version > 0))
+file_brand_grants,索引,file_brand_grants_brand_id_file_version_id_id_key,"CREATE UNIQUE INDEX file_brand_grants_brand_id_file_version_id_id_key ON public.file_brand_grants USING btree (brand_id, file_version_id, id)"
+file_brand_grants,索引,file_brand_grants_current_idx,"CREATE UNIQUE INDEX file_brand_grants_current_idx ON public.file_brand_grants USING btree (file_version_id, brand_id) WHERE (revoked_at IS NULL)"
+file_brand_grants,索引,file_brand_grants_pkey,CREATE UNIQUE INDEX file_brand_grants_pkey ON public.file_brand_grants USING btree (id)
+file_brand_grants,触发器,file_owner_grant_guard,"CREATE TRIGGER file_owner_grant_guard BEFORE INSERT OR UPDATE OF brand_id, file_version_id, basis ON public.file_brand_grants FOR EACH ROW EXECUTE FUNCTION guard_file_owner_grant()"
+file_categories,主键,file_categories_pkey,PRIMARY KEY (id)
+file_categories,唯一约束,file_categories_code_key,UNIQUE (code)
+file_categories,校验,file_categories_code_check,CHECK ((code ~ '^[a-z0-9_]+$'::text))
+file_categories,校验,file_categories_display_name_check,CHECK (((length(btrim(display_name)) >= 1) AND (length(btrim(display_name)) <= 120)))
+file_categories,索引,file_categories_code_key,CREATE UNIQUE INDEX file_categories_code_key ON public.file_categories USING btree (code)
+file_categories,索引,file_categories_pkey,CREATE UNIQUE INDEX file_categories_pkey ON public.file_categories USING btree (id)
+file_upload_sessions,主键,file_upload_sessions_pkey,PRIMARY KEY (id)
+file_upload_sessions,唯一约束,file_upload_sessions_actor_id_consume_key_key,"UNIQUE (actor_id, consume_key)"
+file_upload_sessions,唯一约束,file_upload_sessions_actor_id_request_key_key,"UNIQUE (actor_id, request_key)"
+file_upload_sessions,唯一约束,file_upload_sessions_verify_job_id_key,UNIQUE (verify_job_id)
+file_upload_sessions,外键,file_upload_sessions_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+file_upload_sessions,外键,file_upload_sessions_consumed_file_id_consumed_version_id_fkey,"FOREIGN KEY (consumed_file_id, consumed_version_id) REFERENCES file_versions(file_id, id)"
+file_upload_sessions,外键,file_upload_sessions_consumed_file_id_fkey,FOREIGN KEY (consumed_file_id) REFERENCES library_files(id)
+file_upload_sessions,外键,file_upload_sessions_verify_job_id_fkey,FOREIGN KEY (verify_job_id) REFERENCES background_jobs(id)
+file_upload_sessions,校验,file_upload_sessions_check,CHECK (((transfer_token IS NULL) = (transfer_until IS NULL)))
+file_upload_sessions,校验,file_upload_sessions_check1,CHECK (((verify_job_id IS NULL) = (complete_key IS NULL)))
+file_upload_sessions,校验,file_upload_sessions_check2,"CHECK ((num_nonnulls(consume_key, consume_hash, consumed_file_id, consumed_version_id, consumed_reused_blob) = ANY (ARRAY[0, 5])))"
+file_upload_sessions,校验,file_upload_sessions_complete_key_check,"CHECK ((complete_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+file_upload_sessions,校验,file_upload_sessions_consume_hash_check,CHECK ((octet_length(consume_hash) = 32))
+file_upload_sessions,校验,file_upload_sessions_consume_key_check,"CHECK ((consume_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+file_upload_sessions,校验,file_upload_sessions_declared_byte_size_check,CHECK ((declared_byte_size > 0))
+file_upload_sessions,校验,file_upload_sessions_declared_sha256_check,CHECK ((octet_length(declared_sha256) = 32))
+file_upload_sessions,校验,file_upload_sessions_original_filename_check,CHECK (((length(original_filename) >= 1) AND (length(original_filename) <= 255)))
+file_upload_sessions,校验,file_upload_sessions_purpose_check,CHECK ((purpose = 'library'::text))
+file_upload_sessions,校验,file_upload_sessions_received_sha256_check,CHECK ((octet_length(received_sha256) = 32))
+file_upload_sessions,校验,file_upload_sessions_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+file_upload_sessions,校验,file_upload_sessions_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+file_upload_sessions,校验,file_upload_sessions_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'uploaded'::text, 'verifying'::text, 'ready'::text, 'failed'::text, 'consumed'::text, 'expired'::text])))"
+file_upload_sessions,校验,file_upload_sessions_storage_backend_check,"CHECK ((storage_backend = ANY (ARRAY['local'::text, 'cos'::text])))"
+file_upload_sessions,索引,file_upload_sessions_active_idx,"CREATE INDEX file_upload_sessions_active_idx ON public.file_upload_sessions USING btree (expires_at, actor_id) WHERE (status = ANY (ARRAY['pending'::text, 'uploaded'::text, 'verifying'::text, 'ready'::text]))"
+file_upload_sessions,索引,file_upload_sessions_actor_id_consume_key_key,"CREATE UNIQUE INDEX file_upload_sessions_actor_id_consume_key_key ON public.file_upload_sessions USING btree (actor_id, consume_key)"
+file_upload_sessions,索引,file_upload_sessions_actor_id_request_key_key,"CREATE UNIQUE INDEX file_upload_sessions_actor_id_request_key_key ON public.file_upload_sessions USING btree (actor_id, request_key)"
+file_upload_sessions,索引,file_upload_sessions_cleanup_idx,"CREATE INDEX file_upload_sessions_cleanup_idx ON public.file_upload_sessions USING btree (expires_at, id) WHERE (staging_cleaned_at IS NULL)"
+file_upload_sessions,索引,file_upload_sessions_pkey,CREATE UNIQUE INDEX file_upload_sessions_pkey ON public.file_upload_sessions USING btree (id)
+file_upload_sessions,索引,file_upload_sessions_verify_job_id_key,CREATE UNIQUE INDEX file_upload_sessions_verify_job_id_key ON public.file_upload_sessions USING btree (verify_job_id)
+file_versions,主键,file_versions_pkey,PRIMARY KEY (id)
+file_versions,唯一约束,file_versions_file_id_id_key,"UNIQUE (file_id, id)"
+file_versions,唯一约束,file_versions_file_id_version_no_key,"UNIQUE (file_id, version_no)"
+file_versions,外键,file_versions_blob_id_fkey,FOREIGN KEY (blob_id) REFERENCES file_blobs(id)
+file_versions,外键,file_versions_file_id_fkey,FOREIGN KEY (file_id) REFERENCES library_files(id)
+file_versions,外键,file_versions_trashed_by_fkey,FOREIGN KEY (trashed_by) REFERENCES app_users(id)
+file_versions,外键,file_versions_uploaded_by_fkey,FOREIGN KEY (uploaded_by) REFERENCES app_users(id)
+file_versions,校验,file_version_purge_state,CHECK ((((purged_at IS NULL) AND (blob_id IS NOT NULL)) OR ((purged_at IS NOT NULL) AND (blob_id IS NULL) AND (trashed_at IS NOT NULL))))
+file_versions,校验,file_versions_check,CHECK (((trashed_at IS NULL) = (trashed_by IS NULL)))
+file_versions,校验,file_versions_original_filename_check,CHECK (((length(original_filename) >= 1) AND (length(original_filename) <= 255)))
+file_versions,校验,file_versions_version_label_check,CHECK (((length(btrim(version_label)) >= 1) AND (length(btrim(version_label)) <= 80)))
+file_versions,校验,file_versions_version_no_check,CHECK ((version_no > 0))
+file_versions,索引,file_versions_blob_idx,"CREATE INDEX file_versions_blob_idx ON public.file_versions USING btree (blob_id, file_id)"
+file_versions,索引,file_versions_file_id_id_key,"CREATE UNIQUE INDEX file_versions_file_id_id_key ON public.file_versions USING btree (file_id, id)"
+file_versions,索引,file_versions_file_id_version_no_key,"CREATE UNIQUE INDEX file_versions_file_id_version_no_key ON public.file_versions USING btree (file_id, version_no)"
+file_versions,索引,file_versions_pkey,CREATE UNIQUE INDEX file_versions_pkey ON public.file_versions USING btree (id)
+file_versions,触发器,file_version_share_with_brands,CREATE TRIGGER file_version_share_with_brands AFTER INSERT ON public.file_versions FOR EACH ROW EXECUTE FUNCTION share_file_version_with_brands()
+legacy_qr_routes,主键,legacy_qr_routes_pkey,PRIMARY KEY (id)
+legacy_qr_routes,唯一约束,legacy_qr_routes_confirmed_by_brand_id_batch_id_request_key_key,"UNIQUE (confirmed_by, brand_id, batch_id, request_key)"
+legacy_qr_routes,唯一约束,legacy_qr_routes_original_url_key,UNIQUE (original_url)
+legacy_qr_routes,外键,legacy_qr_routes_brand_id_batch_id_route_id_fkey,"FOREIGN KEY (brand_id, batch_id, route_id) REFERENCES batch_routes(brand_id, batch_id, id)"
+legacy_qr_routes,外键,legacy_qr_routes_brand_id_domain_id_host_fkey,"FOREIGN KEY (brand_id, domain_id, host) REFERENCES brand_domains(brand_id, id, host)"
+legacy_qr_routes,外键,legacy_qr_routes_confirmed_by_fkey,FOREIGN KEY (confirmed_by) REFERENCES app_users(id)
+legacy_qr_routes,校验,legacy_qr_routes_check,CHECK (((cardinality(identity_keys) = 0) = (identity_query = ''::text)))
+legacy_qr_routes,校验,legacy_qr_routes_evidence_ref_check,CHECK (((length(evidence_ref) >= 1) AND (length(evidence_ref) <= 200)))
+legacy_qr_routes,校验,legacy_qr_routes_exact_path_check,CHECK ((((octet_length(exact_path) >= 2) AND (octet_length(exact_path) <= 2048)) AND (exact_path ~~ '/%'::text)))
+legacy_qr_routes,校验,legacy_qr_routes_identity_keys_check,"CHECK (((cardinality(identity_keys) <= 16) AND (array_position(identity_keys, NULL::text) IS NULL)))"
+legacy_qr_routes,校验,legacy_qr_routes_identity_query_check,CHECK ((octet_length(identity_query) <= 2048))
+legacy_qr_routes,校验,legacy_qr_routes_original_url_check,CHECK (((octet_length(original_url) >= 1) AND (octet_length(original_url) <= 2048)))
+legacy_qr_routes,校验,legacy_qr_routes_path_key_check,CHECK ((((octet_length(path_key) >= 2) AND (octet_length(path_key) <= 2048)) AND (path_key ~~ '/%'::text)))
+legacy_qr_routes,校验,legacy_qr_routes_reason_check,CHECK (((length(reason) >= 1) AND (length(reason) <= 500)))
+legacy_qr_routes,校验,legacy_qr_routes_request_digest_check,CHECK ((request_digest ~ '^[0-9a-f]{64}$'::text))
+legacy_qr_routes,校验,legacy_qr_routes_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+legacy_qr_routes,索引,legacy_qr_routes_batch_idx,"CREATE INDEX legacy_qr_routes_batch_idx ON public.legacy_qr_routes USING btree (brand_id, batch_id, registered_at DESC, id)"
+legacy_qr_routes,索引,legacy_qr_routes_confirmed_by_brand_id_batch_id_request_key_key,"CREATE UNIQUE INDEX legacy_qr_routes_confirmed_by_brand_id_batch_id_request_key_key ON public.legacy_qr_routes USING btree (confirmed_by, brand_id, batch_id, request_key)"
+legacy_qr_routes,索引,legacy_qr_routes_original_url_key,CREATE UNIQUE INDEX legacy_qr_routes_original_url_key ON public.legacy_qr_routes USING btree (original_url)
+legacy_qr_routes,索引,legacy_qr_routes_path_idx,"CREATE INDEX legacy_qr_routes_path_idx ON public.legacy_qr_routes USING btree (domain_id, path_key)"
+legacy_qr_routes,索引,legacy_qr_routes_pkey,CREATE UNIQUE INDEX legacy_qr_routes_pkey ON public.legacy_qr_routes USING btree (id)
+legacy_qr_routes,触发器,legacy_qr_routes_batch_lifecycle,CREATE TRIGGER legacy_qr_routes_batch_lifecycle BEFORE INSERT ON public.legacy_qr_routes FOR EACH ROW EXECUTE FUNCTION guard_deleted_batch_legacy_route()
+legacy_qr_routes,触发器,legacy_qr_routes_guard,CREATE TRIGGER legacy_qr_routes_guard BEFORE INSERT OR DELETE OR UPDATE ON public.legacy_qr_routes FOR EACH ROW EXECUTE FUNCTION guard_legacy_qr_route()
+library_file_models,主键,library_file_models_pkey,PRIMARY KEY (id)
+library_file_models,唯一约束,library_file_models_file_id_model_id_key,"UNIQUE (file_id, model_id)"
+library_file_models,外键,library_file_models_file_id_fkey,FOREIGN KEY (file_id) REFERENCES library_files(id) ON DELETE CASCADE
+library_file_models,外键,library_file_models_model_id_fkey,FOREIGN KEY (model_id) REFERENCES product_models(id)
+library_file_models,索引,library_file_models_file_id_model_id_key,"CREATE UNIQUE INDEX library_file_models_file_id_model_id_key ON public.library_file_models USING btree (file_id, model_id)"
+library_file_models,索引,library_file_models_model_idx,"CREATE INDEX library_file_models_model_idx ON public.library_file_models USING btree (model_id, file_id)"
+library_file_models,索引,library_file_models_pkey,CREATE UNIQUE INDEX library_file_models_pkey ON public.library_file_models USING btree (id)
+library_files,主键,library_files_pkey,PRIMARY KEY (id)
+library_files,外键,library_files_category_id_fkey,FOREIGN KEY (category_id) REFERENCES file_categories(id)
+library_files,外键,library_files_created_by_fkey,FOREIGN KEY (created_by) REFERENCES app_users(id)
+library_files,外键,library_files_owner_brand_id_fkey,FOREIGN KEY (owner_brand_id) REFERENCES brand_workspaces(id)
+library_files,外键,library_files_trashed_by_fkey,FOREIGN KEY (trashed_by) REFERENCES app_users(id)
+library_files,校验,library_file_purge_state,CHECK (((purged_at IS NULL) OR (trashed_at IS NOT NULL)))
+library_files,校验,library_files_check,CHECK (((trashed_at IS NULL) = (trashed_by IS NULL)))
+library_files,校验,library_files_display_name_check,CHECK (((length(btrim(display_name)) >= 1) AND (length(btrim(display_name)) <= 160)))
+library_files,校验,library_files_lock_version_check,CHECK ((lock_version > 0))
+library_files,索引,library_files_active_idx,"CREATE INDEX library_files_active_idx ON public.library_files USING btree (owner_brand_id, category_id, id) WHERE (trashed_at IS NULL)"
+library_files,索引,library_files_pkey,CREATE UNIQUE INDEX library_files_pkey ON public.library_files USING btree (id)
+library_files,索引,library_files_recent_idx,"CREATE INDEX library_files_recent_idx ON public.library_files USING btree (created_at DESC, id) WHERE (trashed_at IS NULL)"
+login_email_cooldowns,主键,login_email_cooldowns_pkey,PRIMARY KEY (address)
+login_email_cooldowns,索引,login_email_cooldowns_pkey,CREATE UNIQUE INDEX login_email_cooldowns_pkey ON public.login_email_cooldowns USING btree (address)
+login_questions,主键,login_questions_pkey,PRIMARY KEY (token_digest)
+login_questions,校验,login_questions_purpose_check,"CHECK ((purpose = ANY (ARRAY['password'::text, 'email'::text, 'register'::text, 'reset'::text])))"
+login_questions,索引,login_questions_expiry,CREATE INDEX login_questions_expiry ON public.login_questions USING btree (expires_at)
+login_questions,索引,login_questions_pkey,CREATE UNIQUE INDEX login_questions_pkey ON public.login_questions USING btree (token_digest)
+management_change_requests,主键,management_change_requests_pkey,PRIMARY KEY (id)
+management_change_requests,唯一约束,management_change_requests_applicant_id_request_key_key,"UNIQUE (applicant_id, request_key)"
+management_change_requests,外键,management_change_requests_applicant_id_fkey,FOREIGN KEY (applicant_id) REFERENCES app_users(id)
+management_change_requests,外键,management_change_requests_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+management_change_requests,外键,management_change_requests_implementer_id_fkey,FOREIGN KEY (implementer_id) REFERENCES app_users(id)
+management_change_requests,外键,management_change_requests_result_brand_id_fkey,FOREIGN KEY (result_brand_id) REFERENCES brand_workspaces(id)
+management_change_requests,外键,management_change_requests_reviewer_id_fkey,FOREIGN KEY (reviewer_id) REFERENCES app_users(id)
+management_change_requests,校验,management_change_requests_check,CHECK ((applicant_id IS DISTINCT FROM reviewer_id))
+management_change_requests,校验,management_change_requests_check1,CHECK ((applicant_id IS DISTINCT FROM implementer_id))
+management_change_requests,校验,management_change_requests_check3,CHECK (((reviewer_id IS NULL) = (reviewed_at IS NULL)))
+management_change_requests,校验,management_change_requests_check4,CHECK (((state = 'applied'::text) = (implementer_id IS NOT NULL)))
+management_change_requests,校验,management_change_requests_check5,CHECK (((implementer_id IS NULL) = (implemented_at IS NULL)))
+management_change_requests,校验,management_change_requests_current_values_check,CHECK ((jsonb_typeof(current_values) = 'object'::text))
+management_change_requests,校验,management_change_requests_proposed_values_check,CHECK ((jsonb_typeof(proposed_values) = 'object'::text))
+management_change_requests,校验,management_change_requests_reason_check,CHECK (((length(reason) >= 1) AND (length(reason) <= 2000)))
+management_change_requests,校验,management_change_requests_request_digest_check,CHECK ((request_digest ~ '^[a-f0-9]{64}$'::text))
+management_change_requests,校验,management_change_requests_request_type_check,"CHECK ((request_type = ANY (ARRAY['brand_create'::text, 'brand_update'::text, 'brand_delete'::text, 'domain_change'::text, 'security_change'::text, 'member_change'::text, 'formal_delete'::text])))"
+management_change_requests,校验,management_change_requests_target_label_check,CHECK (((length(target_label) >= 1) AND (length(target_label) <= 200)))
+management_change_requests,校验,management_change_requests_target_version_check,CHECK ((target_version > 0))
+management_change_requests,校验,management_change_requests_version_check,CHECK ((version > 0))
+management_change_requests,校验,management_reviewer,"CHECK (((state = ANY (ARRAY['pending'::text, 'withdrawn'::text])) = (reviewer_id IS NULL)))"
+management_change_requests,校验,management_state,"CHECK ((state = ANY (ARRAY['pending'::text, 'approved'::text, 'applied'::text, 'rejected'::text, 'conflict'::text, 'withdrawn'::text])))"
+management_change_requests,校验,management_withdrawal,CHECK (((state = 'withdrawn'::text) = (withdrawn_at IS NOT NULL)))
+management_change_requests,索引,management_active_resource,"CREATE INDEX management_active_resource ON public.management_change_requests USING btree (resource_key) WHERE (state = ANY (ARRAY['pending'::text, 'approved'::text]))"
+management_change_requests,索引,management_change_requests_applicant_id_request_key_key,"CREATE UNIQUE INDEX management_change_requests_applicant_id_request_key_key ON public.management_change_requests USING btree (applicant_id, request_key)"
+management_change_requests,索引,management_change_requests_applicant_idx,"CREATE INDEX management_change_requests_applicant_idx ON public.management_change_requests USING btree (applicant_id, submitted_at DESC, id)"
+management_change_requests,索引,management_change_requests_order_idx,"CREATE INDEX management_change_requests_order_idx ON public.management_change_requests USING btree (submitted_at DESC, id)"
+management_change_requests,索引,management_change_requests_pkey,CREATE UNIQUE INDEX management_change_requests_pkey ON public.management_change_requests USING btree (id)
+model_qr_codes,主键,model_qr_codes_pkey,PRIMARY KEY (id)
+model_qr_codes,唯一约束,model_qr_codes_brand_id_model_id_created_by_request_key_key,"UNIQUE (brand_id, model_id, created_by, request_key)"
+model_qr_codes,唯一约束,model_qr_codes_token_key,UNIQUE (token)
+model_qr_codes,唯一约束,model_qr_codes_url_key,UNIQUE (url)
+model_qr_codes,外键,model_qr_codes_brand_id_domain_id_host_fkey,"FOREIGN KEY (brand_id, domain_id, host) REFERENCES brand_domains(brand_id, id, host)"
+model_qr_codes,外键,model_qr_codes_brand_id_model_id_fkey,"FOREIGN KEY (brand_id, model_id) REFERENCES product_models(brand_id, id)"
+model_qr_codes,外键,model_qr_codes_brand_id_template_revision_id_fkey,"FOREIGN KEY (brand_id, template_revision_id) REFERENCES brand_scan_template_revisions(brand_id, id)"
+model_qr_codes,外键,model_qr_codes_created_by_fkey,FOREIGN KEY (created_by) REFERENCES app_users(id)
+model_qr_codes,外键,model_qr_codes_export_job_id_fkey,FOREIGN KEY (export_job_id) REFERENCES background_jobs(id)
+model_qr_codes,外键,model_qr_codes_job_id_fkey,FOREIGN KEY (job_id) REFERENCES background_jobs(id)
+model_qr_codes,校验,model_qr_codes_check,"CHECK ((path = ('/battery-info/utopia/m-'::text || replace((model_id)::text, '-'::text, ''::text))))"
+model_qr_codes,校验,model_qr_codes_check1,CHECK ((url = (((('https://'::text || host) || path) || '?qr='::text) || token)))
+model_qr_codes,校验,model_qr_codes_generation_verification_check,CHECK ((jsonb_typeof(generation_verification) = 'object'::text))
+model_qr_codes,校验,model_qr_codes_published_version_check,CHECK ((published_version > 0))
+model_qr_codes,校验,model_qr_codes_token_check,CHECK ((token ~ '^[a-f0-9]{32}$'::text))
+model_qr_codes,索引,model_qr_codes_brand_id_model_id_created_by_request_key_key,"CREATE UNIQUE INDEX model_qr_codes_brand_id_model_id_created_by_request_key_key ON public.model_qr_codes USING btree (brand_id, model_id, created_by, request_key)"
+model_qr_codes,索引,model_qr_codes_model_idx,"CREATE INDEX model_qr_codes_model_idx ON public.model_qr_codes USING btree (brand_id, model_id, created_at DESC, id) WHERE (deleted_at IS NULL)"
+model_qr_codes,索引,model_qr_codes_pkey,CREATE UNIQUE INDEX model_qr_codes_pkey ON public.model_qr_codes USING btree (id)
+model_qr_codes,索引,model_qr_codes_token_key,CREATE UNIQUE INDEX model_qr_codes_token_key ON public.model_qr_codes USING btree (token)
+model_qr_codes,索引,model_qr_codes_url_key,CREATE UNIQUE INDEX model_qr_codes_url_key ON public.model_qr_codes USING btree (url)
+model_qr_codes,触发器,model_qr_address_guard,CREATE TRIGGER model_qr_address_guard BEFORE DELETE OR UPDATE ON public.model_qr_codes FOR EACH ROW EXECUTE FUNCTION preserve_model_qr_address()
+model_qr_codes,触发器,model_qr_template_guard,CREATE TRIGGER model_qr_template_guard BEFORE UPDATE OF template_revision_id ON public.model_qr_codes FOR EACH ROW EXECUTE FUNCTION preserve_model_qr_template()
+model_qr_pages,主键,model_qr_pages_pkey,PRIMARY KEY (qr_id)
+model_qr_pages,外键,model_qr_pages_qr_id_fkey,FOREIGN KEY (qr_id) REFERENCES model_qr_codes(id)
+model_qr_pages,外键,model_qr_pages_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+model_qr_pages,校验,model_qr_pages_layout_check,CHECK ((jsonb_typeof(layout) = 'object'::text))
+model_qr_pages,校验,model_qr_pages_source_data_check,CHECK ((jsonb_typeof(source_data) = 'object'::text))
+model_qr_pages,校验,model_qr_pages_version_check,CHECK ((version > 0))
+model_qr_pages,索引,file_refs_model_qr_draft_idx,CREATE INDEX file_refs_model_qr_draft_idx ON public.model_qr_pages USING gin (((source_data -> 'attachments'::text)) jsonb_path_ops)
+model_qr_pages,索引,model_qr_pages_pkey,CREATE UNIQUE INDEX model_qr_pages_pkey ON public.model_qr_pages USING btree (qr_id)
+model_qr_reviews,主键,model_qr_reviews_pkey,PRIMARY KEY (id)
+model_qr_reviews,外键,model_qr_reviews_decided_by_fkey,FOREIGN KEY (decided_by) REFERENCES app_users(id)
+model_qr_reviews,外键,model_qr_reviews_qr_id_fkey,FOREIGN KEY (qr_id) REFERENCES model_qr_codes(id)
+model_qr_reviews,外键,model_qr_reviews_submitted_by_fkey,FOREIGN KEY (submitted_by) REFERENCES app_users(id)
+model_qr_reviews,校验,model_qr_reviews_page_version_check,CHECK ((page_version > 0))
+model_qr_reviews,校验,model_qr_reviews_snapshot_check,CHECK ((jsonb_typeof(snapshot) = 'object'::text))
+model_qr_reviews,校验,model_qr_reviews_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'returned'::text])))"
+model_qr_reviews,索引,file_refs_model_qr_pending_idx,"CREATE INDEX file_refs_model_qr_pending_idx ON public.model_qr_reviews USING gin (((snapshot #> '{approved,attachments}'::text[])) jsonb_path_ops) WHERE (status = 'pending'::text)"
+model_qr_reviews,索引,model_qr_reviews_history_idx,"CREATE INDEX model_qr_reviews_history_idx ON public.model_qr_reviews USING btree (qr_id, submitted_at DESC, id)"
+model_qr_reviews,索引,model_qr_reviews_pending_idx,CREATE UNIQUE INDEX model_qr_reviews_pending_idx ON public.model_qr_reviews USING btree (qr_id) WHERE (status = 'pending'::text)
+model_qr_reviews,索引,model_qr_reviews_pkey,CREATE UNIQUE INDEX model_qr_reviews_pkey ON public.model_qr_reviews USING btree (id)
+model_qr_withdrawal_reviews,主键,model_qr_withdrawal_reviews_pkey,PRIMARY KEY (id)
+model_qr_withdrawal_reviews,外键,model_qr_withdrawal_reviews_decided_by_fkey,FOREIGN KEY (decided_by) REFERENCES app_users(id)
+model_qr_withdrawal_reviews,外键,model_qr_withdrawal_reviews_qr_id_fkey,FOREIGN KEY (qr_id) REFERENCES model_qr_codes(id)
+model_qr_withdrawal_reviews,外键,model_qr_withdrawal_reviews_submitted_by_fkey,FOREIGN KEY (submitted_by) REFERENCES app_users(id)
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_check,CHECK ((decided_by IS DISTINCT FROM submitted_by))
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_check1,CHECK ((((status = 'pending'::text) AND (decided_by IS NULL) AND (decided_at IS NULL)) OR ((status <> 'pending'::text) AND (decided_by IS NOT NULL) AND (decided_at IS NOT NULL))))
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_check2,"CHECK (((status <> 'returned'::text) OR (COALESCE(char_length(btrim(reason)), 0) > 0)))"
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_page_version_check,CHECK ((page_version > 0))
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_request_reason_check,CHECK (((char_length(btrim(request_reason)) >= 1) AND (char_length(btrim(request_reason)) <= 500)))
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_snapshot_check,CHECK ((jsonb_typeof(snapshot) = 'object'::text))
+model_qr_withdrawal_reviews,校验,model_qr_withdrawal_reviews_status_check,"CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'returned'::text])))"
+model_qr_withdrawal_reviews,索引,model_qr_withdrawal_history_idx,"CREATE INDEX model_qr_withdrawal_history_idx ON public.model_qr_withdrawal_reviews USING btree (qr_id, submitted_at DESC, id DESC)"
+model_qr_withdrawal_reviews,索引,model_qr_withdrawal_pending_idx,CREATE UNIQUE INDEX model_qr_withdrawal_pending_idx ON public.model_qr_withdrawal_reviews USING btree (qr_id) WHERE (status = 'pending'::text)
+model_qr_withdrawal_reviews,索引,model_qr_withdrawal_reviews_pkey,CREATE UNIQUE INDEX model_qr_withdrawal_reviews_pkey ON public.model_qr_withdrawal_reviews USING btree (id)
+model_variants,主键,model_variants_pkey,PRIMARY KEY (id)
+model_variants,唯一约束,model_variants_brand_id_id_key,"UNIQUE (brand_id, id)"
+model_variants,唯一约束,model_variants_brand_id_model_id_color_key_key,"UNIQUE (brand_id, model_id, color_key)"
+model_variants,唯一约束,model_variants_brand_id_model_id_id_key,"UNIQUE (brand_id, model_id, id)"
+model_variants,唯一约束,model_variants_route_slug_key,UNIQUE (route_slug)
+model_variants,外键,model_variants_brand_id_model_id_fkey,"FOREIGN KEY (brand_id, model_id) REFERENCES product_models(brand_id, id)"
+model_variants,外键,model_variants_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+model_variants,校验,model_variants_color_key_check,"CHECK ((color_key ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$'::text))"
+model_variants,校验,model_variants_color_name_check,CHECK (((length(color_name) >= 1) AND (length(color_name) <= 120)))
+model_variants,校验,model_variants_lock_version_check,CHECK ((lock_version > 0))
+model_variants,校验,model_variants_route_slug_check,CHECK ((route_slug ~ '^[a-z0-9]{12}$'::text))
+model_variants,校验,model_variants_status_check,"CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text])))"
+model_variants,索引,model_variants_brand_id_id_key,"CREATE UNIQUE INDEX model_variants_brand_id_id_key ON public.model_variants USING btree (brand_id, id)"
+model_variants,索引,model_variants_brand_id_model_id_color_key_key,"CREATE UNIQUE INDEX model_variants_brand_id_model_id_color_key_key ON public.model_variants USING btree (brand_id, model_id, color_key)"
+model_variants,索引,model_variants_brand_id_model_id_id_key,"CREATE UNIQUE INDEX model_variants_brand_id_model_id_id_key ON public.model_variants USING btree (brand_id, model_id, id)"
+model_variants,索引,model_variants_model_updated_idx,"CREATE INDEX model_variants_model_updated_idx ON public.model_variants USING btree (brand_id, model_id, updated_at DESC, id)"
+model_variants,索引,model_variants_pkey,CREATE UNIQUE INDEX model_variants_pkey ON public.model_variants USING btree (id)
+model_variants,索引,model_variants_route_slug_key,CREATE UNIQUE INDEX model_variants_route_slug_key ON public.model_variants USING btree (route_slug)
+model_variants,触发器,protect_variant_route_slug,CREATE TRIGGER protect_variant_route_slug BEFORE UPDATE OF route_slug ON public.model_variants FOR EACH ROW WHEN ((old.route_slug IS DISTINCT FROM new.route_slug)) EXECUTE FUNCTION protect_variant_route_slug()
+named_brand_scan_templates,主键,named_brand_scan_templates_pkey,"PRIMARY KEY (brand_id, id)"
+named_brand_scan_templates,外键,named_brand_scan_templates_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+named_brand_scan_templates,外键,named_brand_scan_templates_brand_id_id_draft_restored_from_fkey,"FOREIGN KEY (brand_id, id, draft_restored_from_revision_id) REFERENCES brand_scan_template_revisions(brand_id, template_id, id)"
+named_brand_scan_templates,外键,named_brand_scan_templates_draft_restored_by_fkey,FOREIGN KEY (draft_restored_by) REFERENCES app_users(id)
+named_brand_scan_templates,校验,named_brand_scan_templates_check,CHECK ((is_default = (brand_id = id)))
+named_brand_scan_templates,校验,named_brand_scan_templates_check1,CHECK (((NOT is_default) OR (archived_at IS NULL)))
+named_brand_scan_templates,校验,named_brand_scan_templates_check2,CHECK (((draft_restored_from_revision_id IS NULL) = (draft_restored_by IS NULL)))
+named_brand_scan_templates,校验,named_brand_scan_templates_check3,CHECK (((draft_restored_by IS NULL) = (draft_restored_at IS NULL)))
+named_brand_scan_templates,校验,named_brand_scan_templates_draft_check,CHECK ((jsonb_typeof(draft) = 'object'::text))
+named_brand_scan_templates,校验,named_brand_scan_templates_name_check,CHECK (((char_length(name) >= 1) AND (char_length(name) <= 80)))
+named_brand_scan_templates,校验,named_brand_scan_templates_version_check,CHECK ((version > 0))
+named_brand_scan_templates,索引,named_brand_scan_template_name_idx,"CREATE UNIQUE INDEX named_brand_scan_template_name_idx ON public.named_brand_scan_templates USING btree (brand_id, lower(name)) WHERE (archived_at IS NULL)"
+named_brand_scan_templates,索引,named_brand_scan_templates_pkey,"CREATE UNIQUE INDEX named_brand_scan_templates_pkey ON public.named_brand_scan_templates USING btree (brand_id, id)"
+notification_bots,主键,notification_bots_pkey,PRIMARY KEY (id)
+notification_bots,唯一约束,notification_bots_fingerprint_key,UNIQUE (fingerprint)
+notification_bots,唯一约束,notification_bots_name_key,UNIQUE (name)
+notification_bots,索引,notification_bots_fingerprint_key,CREATE UNIQUE INDEX notification_bots_fingerprint_key ON public.notification_bots USING btree (fingerprint)
+notification_bots,索引,notification_bots_name_key,CREATE UNIQUE INDEX notification_bots_name_key ON public.notification_bots USING btree (name)
+notification_bots,索引,notification_bots_pkey,CREATE UNIQUE INDEX notification_bots_pkey ON public.notification_bots USING btree (id)
+notification_clock,主键,notification_clock_pkey,PRIMARY KEY (singleton)
+notification_clock,校验,notification_clock_singleton_check,CHECK (singleton)
+notification_clock,索引,notification_clock_pkey,CREATE UNIQUE INDEX notification_clock_pkey ON public.notification_clock USING btree (singleton)
+notification_outbox,主键,notification_outbox_pkey,PRIMARY KEY (id)
+notification_outbox,唯一约束,notification_outbox_bot_id_notice_id_key,"UNIQUE (bot_id, notice_id)"
+notification_outbox,外键,notification_outbox_bot_id_fkey,FOREIGN KEY (bot_id) REFERENCES notification_bots(id) ON DELETE SET NULL
+notification_outbox,外键,notification_outbox_notice_id_fkey,FOREIGN KEY (notice_id) REFERENCES notifications(id) ON DELETE CASCADE
+notification_outbox,索引,notification_history_idx,CREATE INDEX notification_history_idx ON public.notification_outbox USING btree (created_at DESC)
+notification_outbox,索引,notification_outbox_bot_id_notice_id_key,"CREATE UNIQUE INDEX notification_outbox_bot_id_notice_id_key ON public.notification_outbox USING btree (bot_id, notice_id)"
+notification_outbox,索引,notification_outbox_pkey,CREATE UNIQUE INDEX notification_outbox_pkey ON public.notification_outbox USING btree (id)
+notification_outbox,索引,notification_queue_idx,CREATE INDEX notification_queue_idx ON public.notification_outbox USING btree (next_at) WHERE (state = 'queued'::text)
+notification_reads,主键,notification_reads_pkey,"PRIMARY KEY (user_id, notice_id)"
+notification_reads,外键,notification_reads_notice_id_fkey,FOREIGN KEY (notice_id) REFERENCES notifications(id) ON DELETE CASCADE
+notification_reads,外键,notification_reads_user_id_fkey,FOREIGN KEY (user_id) REFERENCES app_users(id) ON DELETE CASCADE
+notification_reads,索引,notification_reads_pkey,"CREATE UNIQUE INDEX notification_reads_pkey ON public.notification_reads USING btree (user_id, notice_id)"
+notifications,主键,notifications_pkey,PRIMARY KEY (id)
+notifications,唯一约束,notifications_source_key,UNIQUE (source)
+notifications,索引,notification_user_idx,"CREATE INDEX notification_user_idx ON public.notifications USING btree (recipient, created_at DESC)"
+notifications,索引,notifications_pkey,CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)
+notifications,索引,notifications_source_key,CREATE UNIQUE INDEX notifications_source_key ON public.notifications USING btree (source)
+notifications,索引,notifications_time_idx,"CREATE INDEX notifications_time_idx ON public.notifications USING btree (created_at DESC, id DESC)"
+password_reset_challenges,主键,password_reset_challenges_pkey,PRIMARY KEY (challenge_digest)
+password_reset_challenges,外键,password_reset_challenges_user_id_fkey,FOREIGN KEY (user_id) REFERENCES app_users(id) ON DELETE CASCADE
+password_reset_challenges,校验,password_reset_challenges_failures_check,CHECK (((failures >= 0) AND (failures <= 5)))
+password_reset_challenges,索引,password_reset_address,"CREATE INDEX password_reset_address ON public.password_reset_challenges USING btree (email_digest, requested_at)"
+password_reset_challenges,索引,password_reset_challenges_pkey,CREATE UNIQUE INDEX password_reset_challenges_pkey ON public.password_reset_challenges USING btree (challenge_digest)
+password_reset_challenges,索引,password_reset_cleanup,CREATE INDEX password_reset_cleanup ON public.password_reset_challenges USING btree (requested_at)
+pbdmps_migrations,主键,pbdmps_migrations_pkey,PRIMARY KEY (name)
+pbdmps_migrations,索引,pbdmps_migrations_pkey,CREATE UNIQUE INDEX pbdmps_migrations_pkey ON public.pbdmps_migrations USING btree (name)
+platform_settings,主键,platform_settings_pkey,PRIMARY KEY (singleton)
+platform_settings,校验,platform_settings_singleton_check,CHECK (singleton)
+platform_settings,索引,platform_settings_pkey,CREATE UNIQUE INDEX platform_settings_pkey ON public.platform_settings USING btree (singleton)
+product_content_templates,主键,product_content_templates_pkey,PRIMARY KEY (id)
+product_content_templates,唯一约束,product_content_templates_brand_id_id_key,"UNIQUE (brand_id, id)"
+product_content_templates,外键,product_content_templates_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+product_content_templates,外键,product_content_templates_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+product_content_templates,校验,product_content_templates_description_check,CHECK ((length(description) <= 500))
+product_content_templates,校验,product_content_templates_name_check,CHECK (((length(btrim(name)) >= 1) AND (length(btrim(name)) <= 120)))
+product_content_templates,索引,product_content_templates_brand_id_id_key,"CREATE UNIQUE INDEX product_content_templates_brand_id_id_key ON public.product_content_templates USING btree (brand_id, id)"
+product_content_templates,索引,product_content_templates_name_idx,"CREATE UNIQUE INDEX product_content_templates_name_idx ON public.product_content_templates USING btree (brand_id, lower(name))"
+product_content_templates,索引,product_content_templates_pkey,CREATE UNIQUE INDEX product_content_templates_pkey ON public.product_content_templates USING btree (id)
+product_models,主键,product_models_pkey,PRIMARY KEY (id)
+product_models,唯一约束,product_models_brand_id_id_key,"UNIQUE (brand_id, id)"
+product_models,外键,product_models_brand_id_fkey,FOREIGN KEY (brand_id) REFERENCES brand_workspaces(id)
+product_models,外键,product_models_brand_id_product_template_id_fkey,"FOREIGN KEY (brand_id, product_template_id) REFERENCES product_content_templates(brand_id, id)"
+product_models,外键,product_models_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+product_models,校验,product_models_brand_model_check,CHECK (((length(brand_model) >= 1) AND (length(brand_model) <= 120)))
+product_models,校验,product_models_deleted_archived,CHECK (((deleted_at IS NULL) OR (status = 'archived'::text)))
+product_models,校验,product_models_factory_model_check,CHECK ((length(factory_model) <= 120))
+product_models,校验,product_models_import_code_check,CHECK (((length(import_batch_code) >= 1) AND (length(import_batch_code) <= 120)))
+product_models,校验,product_models_import_month_check,CHECK (((EXTRACT(day FROM import_manufacture_month) = (1)::numeric) AND ((EXTRACT(year FROM import_manufacture_month) >= (1)::numeric) AND (EXTRACT(year FROM import_manufacture_month) <= (9999)::numeric))))
+product_models,校验,product_models_lock_version_check,CHECK ((lock_version > 0))
+product_models,校验,product_models_model_key_check,"CHECK ((model_key ~ '^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$'::text))"
+product_models,校验,product_models_status_check,"CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text])))"
+product_models,索引,product_models_brand_id_id_key,"CREATE UNIQUE INDEX product_models_brand_id_id_key ON public.product_models USING btree (brand_id, id)"
+product_models,索引,product_models_brand_updated_idx,"CREATE INDEX product_models_brand_updated_idx ON public.product_models USING btree (brand_id, updated_at DESC, id)"
+product_models,索引,product_models_pkey,CREATE UNIQUE INDEX product_models_pkey ON public.product_models USING btree (id)
+product_models,索引,product_models_product_template_idx,"CREATE INDEX product_models_product_template_idx ON public.product_models USING btree (brand_id, product_template_id) WHERE (product_template_id IS NOT NULL)"
+product_models,索引,product_models_visible_key_idx,"CREATE UNIQUE INDEX product_models_visible_key_idx ON public.product_models USING btree (brand_id, model_key) WHERE (deleted_at IS NULL)"
+product_models,触发器,model_guard_qr_codes,CREATE TRIGGER model_guard_qr_codes BEFORE UPDATE OF deleted_at ON public.product_models FOR EACH ROW EXECUTE FUNCTION prevent_issued_model_removal()
+product_models,触发器,model_pending_brand_delete,CREATE TRIGGER model_pending_brand_delete BEFORE INSERT ON public.product_models FOR EACH ROW EXECUTE FUNCTION guard_brand_pending_deletion()
+production_batch_colors,主键,production_batch_colors_pkey,"PRIMARY KEY (brand_id, batch_id, variant_id)"
+production_batch_colors,外键,production_batch_colors_brand_id_model_id_batch_id_fkey,"FOREIGN KEY (brand_id, model_id, batch_id) REFERENCES production_batches(brand_id, model_id, id)"
+production_batch_colors,外键,production_batch_colors_brand_id_model_id_variant_id_fkey,"FOREIGN KEY (brand_id, model_id, variant_id) REFERENCES model_variants(brand_id, model_id, id)"
+production_batch_colors,索引,production_batch_colors_pkey,"CREATE UNIQUE INDEX production_batch_colors_pkey ON public.production_batch_colors USING btree (brand_id, batch_id, variant_id)"
+production_batch_colors,索引,production_batch_colors_variant_idx,"CREATE INDEX production_batch_colors_variant_idx ON public.production_batch_colors USING btree (brand_id, variant_id, batch_id)"
+production_batches,主键,production_batches_pkey,PRIMARY KEY (id)
+production_batches,唯一约束,production_batches_brand_id_id_key,"UNIQUE (brand_id, id)"
+production_batches,唯一约束,production_batches_brand_id_model_id_id_key,"UNIQUE (brand_id, model_id, id)"
+production_batches,唯一约束,production_batches_route_slug_key,UNIQUE (route_slug)
+production_batches,外键,production_batches_brand_id_model_id_fkey,"FOREIGN KEY (brand_id, model_id) REFERENCES product_models(brand_id, id)"
+production_batches,外键,production_batches_brand_id_model_id_variant_id_fkey,"FOREIGN KEY (brand_id, model_id, variant_id) REFERENCES model_variants(brand_id, model_id, id)"
+production_batches,外键,production_batches_brand_id_variant_id_fkey,"FOREIGN KEY (brand_id, variant_id) REFERENCES model_variants(brand_id, id)"
+production_batches,外键,production_batches_created_by_fkey,FOREIGN KEY (created_by) REFERENCES app_users(id)
+production_batches,外键,production_batches_owner_id_fkey,FOREIGN KEY (owner_id) REFERENCES app_users(id)
+production_batches,外键,production_batches_updated_by_fkey,FOREIGN KEY (updated_by) REFERENCES app_users(id)
+production_batches,校验,production_batches_batch_code_check,"CHECK ((((length(batch_code) >= 1) AND (length(batch_code) <= 120)) AND ((batch_code COLLATE ""C"") !~ '(^[[:space:]]|[[:space:]]$|[[:cntrl:]])'::text)))"
+production_batches,校验,production_batches_code_null_pair,CHECK (((batch_code IS NULL) = (normalized_batch_code IS NULL)))
+production_batches,校验,production_batches_lock_version_check,CHECK ((lock_version > 0))
+production_batches,校验,production_batches_manufacture_month_check,CHECK (((EXTRACT(day FROM manufacture_month) = (1)::numeric) AND ((EXTRACT(year FROM manufacture_month) >= (1)::numeric) AND (EXTRACT(year FROM manufacture_month) <= (9999)::numeric))))
+production_batches,校验,production_batches_normalized_batch_code_check,CHECK (((length(normalized_batch_code) >= 1) AND (length(normalized_batch_code) <= 120)))
+production_batches,校验,production_batches_route_slug_check,CHECK ((route_slug ~ '^[a-z0-9]{12}$'::text))
+production_batches,校验,production_batches_status_check,"CHECK ((status = ANY (ARRAY['active'::text, 'archived'::text, 'deleted_test'::text])))"
+production_batches,校验,production_batches_usage_class_check,"CHECK ((usage_class = ANY (ARRAY['test'::text, 'production'::text])))"
+production_batches,索引,production_batches_brand_id_id_key,"CREATE UNIQUE INDEX production_batches_brand_id_id_key ON public.production_batches USING btree (brand_id, id)"
+production_batches,索引,production_batches_brand_id_model_id_id_key,"CREATE UNIQUE INDEX production_batches_brand_id_model_id_id_key ON public.production_batches USING btree (brand_id, model_id, id)"
+production_batches,索引,production_batches_brand_model_idx,"CREATE INDEX production_batches_brand_model_idx ON public.production_batches USING btree (brand_id, model_id, normalized_batch_code)"
+production_batches,索引,production_batches_brand_month_idx,"CREATE INDEX production_batches_brand_month_idx ON public.production_batches USING btree (brand_id, manufacture_month DESC, id)"
+production_batches,索引,production_batches_brand_owner_idx,"CREATE INDEX production_batches_brand_owner_idx ON public.production_batches USING btree (brand_id, owner_id)"
+production_batches,索引,production_batches_brand_updated_idx,"CREATE INDEX production_batches_brand_updated_idx ON public.production_batches USING btree (brand_id, updated_at DESC, id)"
+production_batches,索引,production_batches_brand_variant_idx,"CREATE INDEX production_batches_brand_variant_idx ON public.production_batches USING btree (brand_id, variant_id)"
+production_batches,索引,production_batches_identity_idx,"CREATE UNIQUE INDEX production_batches_identity_idx ON public.production_batches USING btree (brand_id, variant_id, manufacture_month, normalized_batch_code) WHERE (status <> 'deleted_test'::text)"
+production_batches,索引,production_batches_model_identity_idx,"CREATE UNIQUE INDEX production_batches_model_identity_idx ON public.production_batches USING btree (brand_id, model_id, normalized_batch_code) WHERE ((status <> 'deleted_test'::text) AND (variant_id IS NULL))"
+production_batches,索引,production_batches_pkey,CREATE UNIQUE INDEX production_batches_pkey ON public.production_batches USING btree (id)
+production_batches,索引,production_batches_route_slug_key,CREATE UNIQUE INDEX production_batches_route_slug_key ON public.production_batches USING btree (route_slug)
+production_batches,触发器,production_batches_copy_primary_color,CREATE TRIGGER production_batches_copy_primary_color AFTER INSERT ON public.production_batches FOR EACH ROW WHEN ((new.variant_id IS NOT NULL)) EXECUTE FUNCTION copy_primary_batch_color()
+production_batches,触发器,production_batches_guard_model_scope,"CREATE TRIGGER production_batches_guard_model_scope BEFORE INSERT OR UPDATE OF brand_id, model_id, variant_id, normalized_batch_code, status ON public.production_batches FOR EACH ROW EXECUTE FUNCTION guard_batch_model_scope()"
+production_batches,触发器,production_batches_guard_test_deletion,CREATE TRIGGER production_batches_guard_test_deletion AFTER UPDATE OF status ON public.production_batches FOR EACH ROW WHEN (((old.status IS DISTINCT FROM new.status) AND (('deleted_test'::text = old.status) OR ('deleted_test'::text = new.status)))) EXECUTE FUNCTION guard_test_batch_deletion()
+production_batches,触发器,protect_batch_route_slug,CREATE TRIGGER protect_batch_route_slug BEFORE UPDATE OF route_slug ON public.production_batches FOR EACH ROW WHEN ((old.route_slug IS DISTINCT FROM new.route_slug)) EXECUTE FUNCTION protect_batch_route_slug()
+public_visit_daily,唯一约束,public_visit_daily_visit_date_brand_id_model_id_batch_id_mo_key,"UNIQUE NULLS NOT DISTINCT (visit_date, brand_id, model_id, batch_id, model_qr_id, source, region, language, browser, device)"
+public_visit_daily,校验,public_visit_daily_check,CHECK (((batch_id IS NULL) <> (model_qr_id IS NULL)))
+public_visit_daily,校验,public_visit_daily_check1,CHECK (((model_qr_id IS NULL) OR (source = 'qr'::text)))
+public_visit_daily,校验,public_visit_daily_pv_check,CHECK ((pv > 0))
+public_visit_daily,校验,public_visit_daily_region_check,CHECK ((region ~ '^([A-Z]{2}|unknown)$'::text))
+public_visit_daily,校验,public_visit_daily_source_check,"CHECK ((source = ANY (ARRAY['qr'::text, 'direct'::text])))"
+public_visit_daily,索引,public_visit_daily_brand_date_idx,"CREATE INDEX public_visit_daily_brand_date_idx ON public.public_visit_daily USING btree (brand_id, visit_date)"
+public_visit_daily,索引,public_visit_daily_visit_date_brand_id_model_id_batch_id_mo_key,"CREATE UNIQUE INDEX public_visit_daily_visit_date_brand_id_model_id_batch_id_mo_key ON public.public_visit_daily USING btree (visit_date, brand_id, model_id, batch_id, model_qr_id, source, region, language, browser, device) NULLS NOT DISTINCT"
+public_visit_details,主键,public_visit_details_pkey,PRIMARY KEY (id)
+public_visit_details,校验,public_visit_details_check,CHECK (((batch_id IS NULL) <> (model_qr_id IS NULL)))
+public_visit_details,校验,public_visit_details_source_check,"CHECK ((source = ANY (ARRAY['qr'::text, 'direct'::text])))"
+public_visit_details,校验,public_visit_details_url_check,CHECK ((url ~~ 'https://%'::text))
+public_visit_details,索引,public_visit_details_brand_idx,"CREATE INDEX public_visit_details_brand_idx ON public.public_visit_details USING btree (brand_id, visit_date, model_id)"
+public_visit_details,索引,public_visit_details_date_idx,"CREATE INDEX public_visit_details_date_idx ON public.public_visit_details USING btree (visit_date, id)"
+public_visit_details,索引,public_visit_details_pkey,CREATE UNIQUE INDEX public_visit_details_pkey ON public.public_visit_details USING btree (id)
+public_visit_details,索引,public_visit_details_time_idx,"CREATE INDEX public_visit_details_time_idx ON public.public_visit_details USING btree (visited_at DESC, id DESC)"
+registration_challenges,主键,registration_challenges_pkey,PRIMARY KEY (email)
+registration_challenges,唯一约束,registration_challenges_challenge_digest_key,UNIQUE (challenge_digest)
+registration_challenges,索引,registration_challenges_challenge_digest_key,CREATE UNIQUE INDEX registration_challenges_challenge_digest_key ON public.registration_challenges USING btree (challenge_digest)
+registration_challenges,索引,registration_challenges_pkey,CREATE UNIQUE INDEX registration_challenges_pkey ON public.registration_challenges USING btree (email)
+revision_file_refs,主键,revision_file_refs_pkey,PRIMARY KEY (id)
+revision_file_refs,唯一约束,revision_file_refs_brand_id_revision_id_id_key,"UNIQUE (brand_id, revision_id, id)"
+revision_file_refs,唯一约束,revision_file_refs_brand_id_revision_id_slot_key_key,"UNIQUE (brand_id, revision_id, slot_key)"
+revision_file_refs,外键,revision_file_refs_brand_id_file_version_id_grant_id_fkey,"FOREIGN KEY (brand_id, file_version_id, grant_id) REFERENCES file_brand_grants(brand_id, file_version_id, id) ON DELETE RESTRICT"
+revision_file_refs,外键,revision_file_refs_brand_id_revision_id_fkey,"FOREIGN KEY (brand_id, revision_id) REFERENCES content_revisions(brand_id, id) ON DELETE RESTRICT"
+revision_file_refs,外键,revision_file_refs_category_id_fkey,FOREIGN KEY (category_id) REFERENCES file_categories(id)
+revision_file_refs,校验,revision_file_ref_source,"CHECK ((((file_version_id IS NOT NULL) AND (grant_id IS NOT NULL) AND (external_url IS NULL)) OR ((file_version_id IS NULL) AND (grant_id IS NULL) AND (external_url IS NOT NULL) AND (role = ANY (ARRAY['attachment'::text, 'report'::text, 'manual'::text])) AND (external_url ~ '^https://'::text) AND (length(external_url) <= 2048))))"
+revision_file_refs,校验,revision_file_refs_description_check,CHECK ((length(description) <= 500))
+revision_file_refs,校验,revision_file_refs_display_name_check,CHECK (((length(btrim(display_name)) >= 1) AND (length(btrim(display_name)) <= 160)))
+revision_file_refs,校验,revision_file_refs_role_check,"CHECK ((role = ANY (ARRAY['attachment'::text, 'report'::text, 'declaration'::text, 'manual'::text, 'product_image'::text, 'symbol'::text, 'logo'::text, 'favicon'::text])))"
+revision_file_refs,校验,revision_file_refs_slot_key_check,CHECK (((length(btrim(slot_key)) >= 1) AND (length(btrim(slot_key)) <= 180)))
+revision_file_refs,校验,revision_file_refs_sort_order_check,CHECK ((sort_order >= 0))
+revision_file_refs,校验,revision_file_refs_version_label_check,CHECK (((length(btrim(version_label)) >= 1) AND (length(btrim(version_label)) <= 80)))
+revision_file_refs,索引,revision_file_refs_brand_id_revision_id_id_key,"CREATE UNIQUE INDEX revision_file_refs_brand_id_revision_id_id_key ON public.revision_file_refs USING btree (brand_id, revision_id, id)"
+revision_file_refs,索引,revision_file_refs_brand_id_revision_id_slot_key_key,"CREATE UNIQUE INDEX revision_file_refs_brand_id_revision_id_slot_key_key ON public.revision_file_refs USING btree (brand_id, revision_id, slot_key)"
+revision_file_refs,索引,revision_file_refs_grant_idx,CREATE INDEX revision_file_refs_grant_idx ON public.revision_file_refs USING btree (grant_id)
+revision_file_refs,索引,revision_file_refs_pkey,CREATE UNIQUE INDEX revision_file_refs_pkey ON public.revision_file_refs USING btree (id)
+revision_file_refs,索引,revision_file_refs_version_idx,"CREATE INDEX revision_file_refs_version_idx ON public.revision_file_refs USING btree (file_version_id, revision_id)"
+revision_file_refs,触发器,revision_file_current_guard,"CREATE TRIGGER revision_file_current_guard BEFORE INSERT OR UPDATE OF file_version_id, grant_id, brand_id ON public.revision_file_refs FOR EACH ROW EXECUTE FUNCTION require_current_revision_file()"
+scan_system_translations,主键,scan_system_translations_pkey,"PRIMARY KEY (source_locale, locale, field_key, source_hash)"
+scan_system_translations,索引,scan_system_translations_pkey,"CREATE UNIQUE INDEX scan_system_translations_pkey ON public.scan_system_translations USING btree (source_locale, locale, field_key, source_hash)"
+scan_translation_jobs,主键,scan_translation_jobs_pkey,"PRIMARY KEY (scope, subject_id, locale)"
+scan_translation_jobs,唯一约束,scan_translation_jobs_job_id_key,UNIQUE (job_id)
+scan_translation_jobs,外键,scan_translation_jobs_job_id_fkey,FOREIGN KEY (job_id) REFERENCES background_jobs(id)
+scan_translation_jobs,外键,scan_translation_jobs_scope_subject_id_fkey,"FOREIGN KEY (scope, subject_id) REFERENCES scan_translation_sources(scope, subject_id) ON DELETE CASCADE"
+scan_translation_jobs,索引,scan_translation_jobs_job_id_key,CREATE UNIQUE INDEX scan_translation_jobs_job_id_key ON public.scan_translation_jobs USING btree (job_id)
+scan_translation_jobs,索引,scan_translation_jobs_pkey,"CREATE UNIQUE INDEX scan_translation_jobs_pkey ON public.scan_translation_jobs USING btree (scope, subject_id, locale)"
+scan_translation_sources,主键,scan_translation_sources_pkey,"PRIMARY KEY (scope, subject_id)"
+scan_translation_sources,校验,scan_translation_sources_scope_check,"CHECK ((scope = ANY (ARRAY['qr'::text, 'template'::text, 'public'::text])))"
+scan_translation_sources,索引,scan_translation_sources_pkey,"CREATE UNIQUE INDEX scan_translation_sources_pkey ON public.scan_translation_sources USING btree (scope, subject_id)"
+scan_translation_units,主键,scan_translation_units_pkey,"PRIMARY KEY (scope, subject_id, locale, field_key, source_locale, source_hash)"
+scan_translation_units,外键,scan_translation_units_scope_subject_id_fkey,"FOREIGN KEY (scope, subject_id) REFERENCES scan_translation_sources(scope, subject_id) ON DELETE CASCADE"
+scan_translation_units,校验,scan_translation_units_origin_check,"CHECK ((origin = ANY (ARRAY['manual'::text, 'automatic'::text])))"
+scan_translation_units,索引,scan_translation_units_pkey,"CREATE UNIQUE INDEX scan_translation_units_pkey ON public.scan_translation_units USING btree (scope, subject_id, locale, field_key, source_locale, source_hash)"
+staff_invitations,主键,staff_invitations_pkey,PRIMARY KEY (id)
+staff_invitations,唯一约束,staff_invitations_token_digest_key,UNIQUE (token_digest)
+staff_invitations,外键,staff_invitations_issued_by_fkey,FOREIGN KEY (issued_by) REFERENCES app_users(id)
+staff_invitations,外键,staff_invitations_used_by_fkey,FOREIGN KEY (used_by) REFERENCES app_users(id)
+staff_invitations,校验,invitation_final_state,CHECK (((used_at IS NULL) OR (revoked_at IS NULL)))
+staff_invitations,校验,staff_invitations_delivery_check,"CHECK ((delivery = ANY (ARRAY['none'::text, 'sending'::text, 'sent'::text, 'failed'::text])))"
+staff_invitations,校验,staff_invitations_role_check,"CHECK ((role = ANY (ARRAY['editor'::text, 'admin'::text])))"
+staff_invitations,索引,staff_invitation_email,CREATE INDEX staff_invitation_email ON public.staff_invitations USING btree (email) WHERE ((used_at IS NULL) AND (revoked_at IS NULL))
+staff_invitations,索引,staff_invitation_history,"CREATE INDEX staff_invitation_history ON public.staff_invitations USING btree (created_at DESC NULLS LAST, id DESC)"
+staff_invitations,索引,staff_invitations_pkey,CREATE UNIQUE INDEX staff_invitations_pkey ON public.staff_invitations USING btree (id)
+staff_invitations,索引,staff_invitations_token_digest_key,CREATE UNIQUE INDEX staff_invitations_token_digest_key ON public.staff_invitations USING btree (token_digest)
+staff_login_events,主键,staff_login_events_pkey,PRIMARY KEY (id)
+staff_login_events,校验,staff_login_events_account_check,CHECK (((account)::text <> ''::text))
+staff_login_events,校验,staff_login_events_method_check,"CHECK ((method = ANY (ARRAY['password'::text, 'email_code'::text])))"
+staff_login_events,校验,staff_login_events_outcome_check,"CHECK ((outcome = ANY (ARRAY['success'::text, 'failure'::text])))"
+staff_login_events,校验,staff_login_events_region_check,CHECK (((region = 'unknown'::text) OR (region ~ '^[A-Z]{2}$'::text)))
+staff_login_events,索引,staff_login_events_pkey,CREATE UNIQUE INDEX staff_login_events_pkey ON public.staff_login_events USING btree (id)
+staff_login_events,索引,staff_login_events_time_idx,"CREATE INDEX staff_login_events_time_idx ON public.staff_login_events USING btree (occurred_at DESC, id DESC)"
+test_batch_deletions,主键,test_batch_deletions_pkey,"PRIMARY KEY (brand_id, batch_id)"
+test_batch_deletions,外键,test_batch_deletions_actor_id_fkey,FOREIGN KEY (actor_id) REFERENCES app_users(id)
+test_batch_deletions,外键,test_batch_deletions_brand_id_batch_id_fkey,"FOREIGN KEY (brand_id, batch_id) REFERENCES production_batches(brand_id, id)"
+test_batch_deletions,校验,test_batch_deletions_request_hash_check,CHECK ((octet_length(request_hash) = 32))
+test_batch_deletions,校验,test_batch_deletions_request_key_check,"CHECK ((request_key ~ '^[A-Za-z0-9._:-]{1,128}$'::text))"
+test_batch_deletions,索引,test_batch_deletions_pkey,"CREATE UNIQUE INDEX test_batch_deletions_pkey ON public.test_batch_deletions USING btree (brand_id, batch_id)"
+user_sessions,主键,user_sessions_pkey,PRIMARY KEY (id)
+user_sessions,唯一约束,user_sessions_token_digest_key,UNIQUE (token_digest)
+user_sessions,外键,user_sessions_user_id_fkey,FOREIGN KEY (user_id) REFERENCES app_users(id)
+user_sessions,校验,user_sessions_auth_version_check,CHECK ((auth_version > 0))
+user_sessions,校验,user_sessions_check,CHECK ((expires_at > created_at))
+user_sessions,校验,user_sessions_token_digest_check,CHECK ((octet_length(token_digest) = 32))
+user_sessions,索引,user_sessions_expires_idx,CREATE INDEX user_sessions_expires_idx ON public.user_sessions USING btree (expires_at)
+user_sessions,索引,user_sessions_pkey,CREATE UNIQUE INDEX user_sessions_pkey ON public.user_sessions USING btree (id)
+user_sessions,索引,user_sessions_token_digest_key,CREATE UNIQUE INDEX user_sessions_token_digest_key ON public.user_sessions USING btree (token_digest)
+user_sessions,索引,user_sessions_user_idx,"CREATE INDEX user_sessions_user_idx ON public.user_sessions USING btree (user_id, created_at DESC)"
+visit_statistics_partial_days,主键,visit_statistics_partial_days_pkey,PRIMARY KEY (visit_date)
+visit_statistics_partial_days,索引,visit_statistics_partial_days_pkey,CREATE UNIQUE INDEX visit_statistics_partial_days_pkey ON public.visit_statistics_partial_days USING btree (visit_date)
+visit_statistics_pauses,主键,visit_statistics_pauses_pkey,PRIMARY KEY (paused_at)
+visit_statistics_pauses,索引,visit_one_pause,CREATE UNIQUE INDEX visit_one_pause ON public.visit_statistics_pauses USING btree ((true)) WHERE (resumed_at IS NULL)
+visit_statistics_pauses,索引,visit_statistics_pauses_pkey,CREATE UNIQUE INDEX visit_statistics_pauses_pkey ON public.visit_statistics_pauses USING btree (paused_at)
+visit_statistics_settings,主键,visit_statistics_settings_pkey,PRIMARY KEY (singleton)
+visit_statistics_settings,校验,visit_statistics_settings_retention_days_check,CHECK (((retention_days >= 1) AND (retention_days <= 365)))
+visit_statistics_settings,校验,visit_statistics_settings_singleton_check,CHECK (singleton)
+visit_statistics_settings,索引,visit_statistics_settings_pkey,CREATE UNIQUE INDEX visit_statistics_settings_pkey ON public.visit_statistics_settings USING btree (singleton)
+visit_statistics_spool_offsets,主键,visit_statistics_spool_offsets_pkey,PRIMARY KEY (minute)
+visit_statistics_spool_offsets,校验,visit_statistics_spool_offsets_byte_offset_check,CHECK ((byte_offset >= 0))
+visit_statistics_spool_offsets,索引,visit_statistics_spool_offsets_pkey,CREATE UNIQUE INDEX visit_statistics_spool_offsets_pkey ON public.visit_statistics_spool_offsets USING btree (minute)

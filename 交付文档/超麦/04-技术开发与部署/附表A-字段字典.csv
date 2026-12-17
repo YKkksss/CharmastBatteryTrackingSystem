@@ -1,0 +1,735 @@
+﻿表名,序号,字段,数据类型,可为空,默认表达式,字段含义
+app_users,1,id,uuid,否,gen_random_uuid(),记录标识
+app_users,3,display_name,text,否,,展示名称
+app_users,4,role,text,否,,角色或附件用途
+app_users,5,status,text,否,,状态
+app_users,6,password_hash,text,是,,密码哈希
+app_users,7,auth_version,bigint,否,1,会话认证版本
+app_users,8,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+app_users,9,updated_at,timestamp with time zone,否,CURRENT_TIMESTAMP,更新时间
+app_users,10,disabled_at,timestamp with time zone,是,,停用时间
+app_users,11,username,text,否,,用户名
+app_users,12,operation_permissions,text[],是,,操作权限
+app_users,13,permissions_version,bigint,否,1,权限版本
+app_users,14,page_permissions,text[],是,,页面权限
+app_users,15,email,text,是,,邮箱
+app_users,16,avatar,text,是,,头像
+audit_events,1,id,uuid,否,gen_random_uuid(),记录标识
+audit_events,2,occurred_at,timestamp with time zone,否,CURRENT_TIMESTAMP,发生时间
+audit_events,3,actor_id,uuid,是,,操作人
+audit_events,4,actor_kind,text,否,,操作人类型
+audit_events,5,actor_snapshot,text,否,,操作人快照
+audit_events,6,brand_id,uuid,是,,品牌标识
+audit_events,7,object_kind,text,否,,对象类别
+audit_events,8,object_id,text,否,,对象标识
+audit_events,9,action,text,否,,动作
+audit_events,10,outcome,text,否,,结果
+audit_events,11,changes,jsonb,否,'{}'::jsonb,变更内容
+audit_events,12,reason,text,是,,原因
+audit_events,13,correlation_id,uuid,否,,请求关联编号
+auth_login_limits,1,bucket,text,否,,限制分组
+auth_login_limits,2,window_start,timestamp with time zone,否,,窗口起点
+auth_login_limits,3,attempts,integer,否,,尝试次数
+background_jobs,1,id,uuid,否,gen_random_uuid(),记录标识
+background_jobs,2,kind,text,否,,任务类别
+background_jobs,3,payload,jsonb,否,,任务载荷
+background_jobs,4,state,text,否,'queued'::text,状态
+background_jobs,5,attempts,integer,否,0,尝试次数
+background_jobs,6,max_attempts,integer,否,3,最大尝试次数
+background_jobs,7,available_at,timestamp with time zone,否,now(),可执行时间
+background_jobs,8,created_at,timestamp with time zone,否,now(),创建时间
+background_jobs,9,finished_at,timestamp with time zone,是,,完成时间
+background_jobs,10,result,jsonb,是,,处理结果
+background_jobs,11,last_error,text,是,,最近错误
+background_jobs,12,idempotency_key,character varying(200),是,,幂等键
+batch_publication_heads,1,brand_id,uuid,否,,品牌标识
+batch_publication_heads,2,batch_id,uuid,否,,批次标识
+batch_publication_heads,3,confirmation_id,uuid,否,,发布确认标识
+batch_publication_heads,4,generation,bigint,否,,发布代次
+batch_publication_heads,5,manifest_sha256,text,否,,清单摘要
+batch_publication_heads,6,activated_at,timestamp with time zone,否,,激活时间
+batch_publication_heads,7,verified_at,timestamp with time zone,是,,核验时间
+batch_publication_versions,1,brand_id,uuid,否,,品牌标识
+batch_publication_versions,2,batch_id,uuid,否,,批次标识
+batch_publication_versions,3,confirmation_id,uuid,否,,发布确认标识
+batch_publication_versions,4,generation,bigint,否,,发布代次
+batch_publication_versions,5,manifest_sha256,text,否,,清单摘要
+batch_publication_versions,6,activated_at,timestamp with time zone,否,,激活时间
+batch_publication_versions,7,verified_at,timestamp with time zone,否,,核验时间
+batch_reviews,1,id,uuid,否,gen_random_uuid(),记录标识
+batch_reviews,2,brand_id,uuid,否,,品牌标识
+batch_reviews,3,batch_id,uuid,否,,批次标识
+batch_reviews,4,subject_id,uuid,否,,主体标识
+batch_reviews,5,draft_revision_id,uuid,否,,草稿修订
+batch_reviews,6,brand_revision_id,uuid,否,,品牌修订
+batch_reviews,7,route_id,uuid,否,,固定路由标识
+batch_reviews,8,draft_version,bigint,否,,草稿版本
+batch_reviews,9,preview_digest,text,否,,预览摘要
+batch_reviews,10,review_data,jsonb,否,,送审数据
+batch_reviews,11,source_data,jsonb,否,,原文数据
+batch_reviews,12,participants,jsonb,否,,本轮参与人
+batch_reviews,13,submitted_by,uuid,否,,提交人
+batch_reviews,14,submitted_name,text,否,,提交人名称
+batch_reviews,15,submitted_at,timestamp with time zone,否,clock_timestamp(),提交时间
+batch_reviews,16,request_key,text,否,,请求键
+batch_reviews,17,request_hash,bytea,否,,请求哈希
+batch_reviews,18,status,text,否,'pending'::text,状态
+batch_reviews,19,decided_by,uuid,是,,决定人
+batch_reviews,20,decided_name,text,是,,决定人名称
+batch_reviews,21,decided_at,timestamp with time zone,是,,决定时间
+batch_reviews,22,decision_reason,text,是,,决策原因
+batch_reviews,23,confirmation_id,uuid,是,,发布确认标识
+batch_routes,1,id,uuid,否,gen_random_uuid(),记录标识
+batch_routes,2,brand_id,uuid,否,,品牌标识
+batch_routes,3,domain_id,uuid,否,,域名标识
+batch_routes,4,host,text,否,,域名
+batch_routes,5,batch_id,uuid,否,,批次标识
+batch_routes,6,exact_path,text,否,,精确路径
+batch_routes,7,issued_query,text,否,''::text,签发查询参数
+batch_routes,8,kind,text,否,,任务类别
+batch_routes,9,state,text,否,'reserved'::text,状态
+batch_routes,10,version,bigint,否,1,版本
+batch_routes,11,issued_at,timestamp with time zone,是,,签发时间
+batch_routes,12,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+batch_routes,13,ever_served,boolean,否,false,曾公开访问
+batch_routes,14,qr_verified_at,timestamp with time zone,是,,二维码核验时间
+batch_routes,15,qr_confirmation_id,uuid,是,,二维码确认标识
+batch_routes,16,preprinted_at,timestamp with time zone,是,,预印时间
+brand_create_requests,1,actor_id,uuid,否,,操作人
+brand_create_requests,2,request_key,text,否,,请求键
+brand_create_requests,3,request_hash,bytea,否,,请求哈希
+brand_create_requests,4,brand_id,uuid,否,,品牌标识
+brand_create_requests,5,response_data,jsonb,否,,响应数据
+brand_create_requests,6,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+brand_domain_create_requests,1,actor_id,uuid,否,,操作人
+brand_domain_create_requests,2,request_key,text,否,,请求键
+brand_domain_create_requests,3,request_hash,bytea,否,,请求哈希
+brand_domain_create_requests,4,domain_id,uuid,否,,域名标识
+brand_domains,1,id,uuid,否,gen_random_uuid(),记录标识
+brand_domains,2,brand_id,uuid,否,,品牌标识
+brand_domains,3,host,text,否,,域名
+brand_domains,4,platform,text,是,,平台
+brand_domains,5,official_site_url,text,否,,官网地址
+brand_domains,6,state,text,否,'pending'::text,状态
+brand_domains,7,active_for_new_routes,boolean,否,false,是否用于新地址
+brand_domains,8,dns_verified_at,timestamp with time zone,是,,DNS核验时间
+brand_domains,9,tls_verified_at,timestamp with time zone,是,,证书核验时间
+brand_domains,10,tls_expires_at,timestamp with time zone,是,,证书到期时间
+brand_domains,11,last_checked_at,timestamp with time zone,是,,上次检查时间
+brand_domains,12,last_error,text,是,,最近错误
+brand_domains,13,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+brand_domains,14,lock_version,bigint,否,1,乐观锁版本
+brand_logo_files,1,id,uuid,否,gen_random_uuid(),记录标识
+brand_logo_files,2,brand_id,uuid,否,,品牌标识
+brand_logo_files,3,sha256,bytea,否,,内容哈希
+brand_logo_files,4,data,bytea,否,,数据内容
+brand_logo_files,5,created_by,uuid,否,,创建人
+brand_logo_files,6,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+brand_scan_template_reviews,1,id,uuid,否,gen_random_uuid(),记录标识
+brand_scan_template_reviews,2,brand_id,uuid,否,,品牌标识
+brand_scan_template_reviews,3,template_id,uuid,否,,模板标识
+brand_scan_template_reviews,4,revision_id,uuid,是,,修订标识
+brand_scan_template_reviews,5,operation,text,否,,操作
+brand_scan_template_reviews,6,status,text,否,'pending'::text,状态
+brand_scan_template_reviews,7,activate_on_approval,boolean,否,false,批准后激活
+brand_scan_template_reviews,8,participants,uuid[],否,,本轮参与人
+brand_scan_template_reviews,9,submitted_by,uuid,否,,提交人
+brand_scan_template_reviews,10,submitted_at,timestamp with time zone,否,clock_timestamp(),提交时间
+brand_scan_template_reviews,11,decided_by,uuid,是,,决定人
+brand_scan_template_reviews,12,decided_at,timestamp with time zone,是,,决定时间
+brand_scan_template_reviews,13,reason,text,是,,原因
+brand_scan_template_reviews,14,impact_snapshot,jsonb,是,,影响快照
+brand_scan_template_reviews,15,comparison_snapshot,jsonb,是,,变更对比快照
+brand_scan_template_revisions,1,id,uuid,否,gen_random_uuid(),记录标识
+brand_scan_template_revisions,2,brand_id,uuid,否,,品牌标识
+brand_scan_template_revisions,3,layout,jsonb,否,,布局
+brand_scan_template_revisions,4,status,text,否,'pending'::text,状态
+brand_scan_template_revisions,5,participants,uuid[],否,,本轮参与人
+brand_scan_template_revisions,6,submitted_by,uuid,否,,提交人
+brand_scan_template_revisions,7,submitted_at,timestamp with time zone,否,clock_timestamp(),提交时间
+brand_scan_template_revisions,8,decided_by,uuid,是,,决定人
+brand_scan_template_revisions,9,decided_at,timestamp with time zone,是,,决定时间
+brand_scan_template_revisions,10,reason,text,是,,原因
+brand_scan_template_revisions,11,revision_number,bigint,否,,修订编号
+brand_scan_template_revisions,12,restored_from_revision_id,uuid,是,,恢复来源修订
+brand_scan_template_revisions,13,restored_by,uuid,是,,恢复人
+brand_scan_template_revisions,14,restored_at,timestamp with time zone,是,,恢复时间
+brand_scan_template_revisions,15,template_id,uuid,否,,模板标识
+brand_scan_template_revisions,16,effective_at,timestamp with time zone,是,,生效时间
+brand_scan_template_revisions,17,translations,jsonb,否,'{}'::jsonb,译文集合
+brand_scan_templates,1,brand_id,uuid,否,,品牌标识
+brand_scan_templates,2,draft,jsonb,否,'{}'::jsonb,草稿
+brand_scan_templates,3,draft_editors,uuid[],否,'{}'::uuid[],草稿编辑人
+brand_scan_templates,4,active_revision_id,uuid,是,,当前生效修订
+brand_scan_templates,5,version,bigint,否,1,版本
+brand_scan_templates,6,draft_restored_from_revision_id,uuid,是,,草稿恢复来源修订
+brand_scan_templates,7,draft_restored_by,uuid,是,,草稿恢复人
+brand_scan_templates,8,draft_restored_at,timestamp with time zone,是,,草稿恢复时间
+brand_scan_templates,9,legacy_template_id,uuid,是,,旧模板标识
+brand_seo_settings,1,brand_id,uuid,否,,品牌标识
+brand_seo_settings,2,batch_policy,text,否,'noindex'::text,批次收录策略
+brand_seo_settings,3,support_enabled,boolean,否,false,支持中心开关
+brand_seo_settings,4,support_indexable,boolean,否,false,支持中心可收录
+brand_seo_settings,5,verification_status,text,否,'not_started'::text,核验状态
+brand_seo_settings,6,verification_host,text,是,,核验域名
+brand_seo_settings,7,verification_note,text,是,,核验说明
+brand_seo_settings,8,lock_version,bigint,否,1,乐观锁版本
+brand_seo_settings,9,updated_by,uuid,否,,更新人
+brand_seo_settings,10,updated_at,timestamp with time zone,否,clock_timestamp(),更新时间
+brand_workspaces,1,id,uuid,否,gen_random_uuid(),记录标识
+brand_workspaces,2,code,character varying(64),否,,编码
+brand_workspaces,3,internal_name,text,否,,内部名称
+brand_workspaces,4,created_at,timestamp(3) with time zone,否,CURRENT_TIMESTAMP,创建时间
+brand_workspaces,5,description,text,是,,描述
+brand_workspaces,6,status,text,否,'active'::text,状态
+brand_workspaces,7,lock_version,bigint,否,1,乐观锁版本
+brand_workspaces,8,updated_by,uuid,是,,更新人
+brand_workspaces,9,updated_at,timestamp with time zone,否,CURRENT_TIMESTAMP,更新时间
+brand_workspaces,10,deleted_at,timestamp with time zone,是,,删除时间
+bulk_exchange_files,1,run_id,uuid,否,,批量操作标识
+bulk_exchange_files,2,id,text,否,,记录标识
+bulk_exchange_files,3,filename,text,否,,文件名
+bulk_exchange_files,4,media_type,text,否,,媒体类型
+bulk_exchange_files,5,content,bytea,否,,文件内容
+bulk_exchange_files,6,expires_at,timestamp with time zone,否,,到期时间
+bulk_exchange_runs,1,id,uuid,否,gen_random_uuid(),记录标识
+bulk_exchange_runs,2,actor_id,uuid,否,,操作人
+bulk_exchange_runs,3,operation,text,否,,操作
+bulk_exchange_runs,4,dataset,text,否,,数据集
+bulk_exchange_runs,5,format,text,否,,格式
+bulk_exchange_runs,6,mode,text,是,,模式
+bulk_exchange_runs,7,status,text,否,'pending'::text,状态
+bulk_exchange_runs,8,version,bigint,否,1,版本
+bulk_exchange_runs,9,idempotency_key,text,否,,幂等键
+bulk_exchange_runs,10,request_hash,text,否,,请求哈希
+bulk_exchange_runs,11,confirmation_key,text,是,,确认操作键
+bulk_exchange_runs,12,validation_digest,text,是,,校验摘要
+bulk_exchange_runs,13,selection,jsonb,否,'{}'::jsonb,选中范围
+bulk_exchange_runs,14,summary,jsonb,否,"'{""total"": 0, ""valid"": 0, ""invalid"": 0, ""processed"": 0, ""duplicates"": 0}'::jsonb",汇总
+bulk_exchange_runs,15,row_results,jsonb,否,'[]'::jsonb,行级结果
+bulk_exchange_runs,16,phase,text,否,'queued'::text,阶段
+bulk_exchange_runs,17,error,text,是,,错误
+bulk_exchange_runs,18,job_id,uuid,是,,任务标识
+bulk_exchange_runs,19,created_at,timestamp with time zone,否,clock_timestamp(),创建时间
+bulk_exchange_runs,20,finished_at,timestamp with time zone,是,,完成时间
+bulk_exchange_runs,21,expires_at,timestamp with time zone,否,(clock_timestamp() + '7 days'::interval),到期时间
+bulk_rows,1,run_id,uuid,否,,批量操作标识
+bulk_rows,2,brand_id,uuid,否,,品牌标识
+bulk_rows,3,source_row,integer,否,,源行号
+bulk_rows,4,payload,jsonb,否,,任务载荷
+bulk_rows,5,model_id,uuid,是,,型号标识
+bulk_rows,6,variant_id,uuid,是,,颜色规格标识
+bulk_rows,7,batch_id,uuid,是,,批次标识
+bulk_rows,8,existing_batch_id,uuid,是,,既有批次
+bulk_rows,9,source_revision_id,uuid,是,,来源修订
+bulk_rows,10,batch_code,text,是,,批次号
+bulk_rows,11,model_name,text,是,,型号名称
+bulk_rows,12,color_name,text,是,,颜色名
+bulk_rows,13,outcome,text,否,,结果
+bulk_rows,14,issues,jsonb,否,,问题列表
+bulk_runs,1,id,uuid,否,gen_random_uuid(),记录标识
+bulk_runs,2,brand_id,uuid,否,,品牌标识
+bulk_runs,3,requested_by,uuid,否,,请求人
+bulk_runs,4,request_key,text,否,,请求键
+bulk_runs,5,input_digest,text,否,,输入摘要
+bulk_runs,6,schema_version,text,否,,结构版本
+bulk_runs,7,dataset,text,否,,数据集
+bulk_runs,8,format,text,否,,格式
+bulk_runs,9,mode,text,否,,模式
+bulk_runs,10,status,text,否,,状态
+bulk_runs,11,version,bigint,否,1,版本
+bulk_runs,12,validation_digest,text,否,,校验摘要
+bulk_runs,13,summary,jsonb,否,,汇总
+bulk_runs,14,confirm_key,text,是,,确认键
+bulk_runs,15,confirm_version,bigint,是,,确认版本
+bulk_runs,16,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+bulk_runs,17,confirmed_at,timestamp with time zone,是,,确认时间
+catalog_create_requests,1,actor_id,uuid,否,,操作人
+catalog_create_requests,2,brand_id,uuid,否,,品牌标识
+catalog_create_requests,3,request_key,text,否,,请求键
+catalog_create_requests,4,request_hash,bytea,否,,请求哈希
+catalog_create_requests,5,response_data,jsonb,否,,响应数据
+catalog_create_requests,6,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+content_revisions,1,id,uuid,否,gen_random_uuid(),记录标识
+content_revisions,2,brand_id,uuid,否,,品牌标识
+content_revisions,3,subject_id,uuid,否,,主体标识
+content_revisions,4,revision_no,bigint,否,,修订序号
+content_revisions,5,revision_kind,text,否,,修订类别
+content_revisions,6,parent_revision_id,uuid,是,,父修订
+content_revisions,7,schema_version,integer,否,,结构版本
+content_revisions,8,source_locale,text,否,,原文语言
+content_revisions,9,source_data,jsonb,否,,原文数据
+content_revisions,10,content_hash,bytea,否,,内容摘要
+content_revisions,11,logo_file_id,uuid,是,,标志图片标识
+content_revisions,12,created_by,uuid,是,,创建人
+content_revisions,13,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+content_revisions,14,template_revision_id,uuid,是,,模板修订
+content_revisions,15,model_source_revision_id,uuid,是,,型号来源修订
+content_revisions,16,variant_source_revision_id,uuid,是,,颜色来源修订
+content_revisions,17,product_template_source_revision_id,uuid,是,,产品模板来源修订
+content_subjects,1,id,uuid,否,gen_random_uuid(),记录标识
+content_subjects,2,brand_id,uuid,否,,品牌标识
+content_subjects,3,subject_kind,text,否,,主体类别
+content_subjects,4,draft_revision_id,uuid,是,,草稿修订
+content_subjects,5,draft_version,bigint,否,0,草稿版本
+content_subjects,6,effective_revision_id,uuid,是,,生效修订
+content_subjects,7,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+content_subjects,8,model_id,uuid,是,,型号标识
+content_subjects,9,variant_id,uuid,是,,颜色规格标识
+content_subjects,10,batch_id,uuid,是,,批次标识
+content_subjects,11,product_template_id,uuid,是,,产品模板标识
+email_binding_challenges,1,user_id,uuid,否,,用户标识
+email_binding_challenges,2,session_id,uuid,否,,会话标识
+email_binding_challenges,3,previous_email,text,是,,原邮箱
+email_binding_challenges,4,target_email,text,否,,目标邮箱
+email_binding_challenges,5,challenge_digest,bytea,否,,挑战摘要
+email_binding_challenges,6,code_digest,bytea,否,,验证码摘要
+email_binding_challenges,7,failures,smallint,否,0,失败次数
+email_binding_challenges,8,requested_at,timestamp with time zone,否,now(),请求时间
+email_binding_challenges,9,expires_at,timestamp with time zone,否,,到期时间
+email_binding_challenges,10,delivered,boolean,否,false,投递状态
+email_login_challenges,1,user_id,uuid,否,,用户标识
+email_login_challenges,2,auth_version,bigint,否,,会话认证版本
+email_login_challenges,3,email_digest,bytea,否,,邮箱摘要
+email_login_challenges,4,browser_digest,bytea,否,,浏览器摘要
+email_login_challenges,5,challenge_digest,bytea,否,,挑战摘要
+email_login_challenges,6,code_digest,bytea,否,,验证码摘要
+email_login_challenges,7,failures,smallint,否,0,失败次数
+email_login_challenges,8,requested_at,timestamp with time zone,否,now(),请求时间
+email_login_challenges,9,expires_at,timestamp with time zone,否,,到期时间
+email_login_challenges,10,delivered,boolean,否,false,投递状态
+emergency_publication_confirmations,1,id,uuid,否,gen_random_uuid(),记录标识
+emergency_publication_confirmations,2,brand_id,uuid,否,,品牌标识
+emergency_publication_confirmations,3,batch_id,uuid,否,,批次标识
+emergency_publication_confirmations,4,subject_id,uuid,否,,主体标识
+emergency_publication_confirmations,5,draft_revision_id,uuid,否,,草稿修订
+emergency_publication_confirmations,6,brand_revision_id,uuid,否,,品牌修订
+emergency_publication_confirmations,7,route_id,uuid,否,,固定路由标识
+emergency_publication_confirmations,8,draft_version,bigint,否,,草稿版本
+emergency_publication_confirmations,9,preview_digest,text,否,,预览摘要
+emergency_publication_confirmations,10,review_data,jsonb,否,,送审数据
+emergency_publication_confirmations,11,reason,text,否,,原因
+emergency_publication_confirmations,12,confirmed_by,uuid,否,,确认人
+emergency_publication_confirmations,13,confirmed_at,timestamp with time zone,否,CURRENT_TIMESTAMP,确认时间
+emergency_publication_confirmations,14,request_key,text,否,,请求键
+emergency_publication_confirmations,15,request_hash,bytea,否,,请求哈希
+emergency_publication_confirmations,16,publication_job_id,uuid,是,,发布任务
+emergency_publication_confirmations,17,rollback_source_id,uuid,是,,回滚来源
+emergency_publication_confirmations,18,rollback_expected_generation,bigint,是,,回滚预期代次
+file_blobs,1,id,uuid,否,gen_random_uuid(),记录标识
+file_blobs,2,sha256,bytea,否,,内容哈希
+file_blobs,3,byte_size,bigint,否,,字节数
+file_blobs,4,media_type,text,否,,媒体类型
+file_blobs,5,storage_key,text,否,,存储键
+file_blobs,6,state,text,否,'ready'::text,状态
+file_blobs,7,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+file_blobs,8,storage_backend,text,否,'local'::text,存储后端
+file_brand_grants,1,id,uuid,否,gen_random_uuid(),记录标识
+file_brand_grants,2,brand_id,uuid,否,,品牌标识
+file_brand_grants,3,file_version_id,uuid,否,,文件版本标识
+file_brand_grants,4,basis,text,否,'owner'::text,授权依据
+file_brand_grants,5,granted_by,uuid,否,,授权人
+file_brand_grants,6,granted_at,timestamp with time zone,否,CURRENT_TIMESTAMP,授权时间
+file_brand_grants,7,reason,text,是,,原因
+file_brand_grants,8,revocation_requested_at,timestamp with time zone,是,,申请撤销时间
+file_brand_grants,9,revoked_at,timestamp with time zone,是,,撤销时间
+file_brand_grants,10,revoked_by,uuid,是,,撤销人
+file_brand_grants,11,lock_version,bigint,否,1,乐观锁版本
+file_categories,1,id,uuid,否,gen_random_uuid(),记录标识
+file_categories,2,code,text,否,,编码
+file_categories,3,display_name,text,否,,展示名称
+file_categories,4,sort_order,integer,否,0,排序值
+file_categories,5,active,boolean,否,true,是否有效
+file_upload_sessions,1,id,uuid,否,gen_random_uuid(),记录标识
+file_upload_sessions,2,actor_id,uuid,否,,操作人
+file_upload_sessions,3,request_key,text,否,,请求键
+file_upload_sessions,4,request_hash,bytea,否,,请求哈希
+file_upload_sessions,5,purpose,text,否,,用途
+file_upload_sessions,6,status,text,否,'pending'::text,状态
+file_upload_sessions,7,original_filename,text,否,,原始文件名
+file_upload_sessions,8,declared_media_type,text,否,,申报媒体类型
+file_upload_sessions,9,declared_byte_size,bigint,否,,申报字节数
+file_upload_sessions,10,declared_sha256,bytea,是,,申报文件摘要
+file_upload_sessions,11,received_sha256,bytea,是,,实收文件摘要
+file_upload_sessions,12,transfer_token,uuid,是,,传输令牌
+file_upload_sessions,13,transfer_until,timestamp with time zone,是,,传输有效期
+file_upload_sessions,14,verify_job_id,uuid,是,,核验任务
+file_upload_sessions,15,complete_key,text,是,,完成操作键
+file_upload_sessions,16,media_type,text,是,,媒体类型
+file_upload_sessions,17,error,text,是,,错误
+file_upload_sessions,18,consume_key,text,是,,消费操作键
+file_upload_sessions,19,consume_hash,bytea,是,,消费摘要
+file_upload_sessions,20,consumed_file_id,uuid,是,,已消费的文件
+file_upload_sessions,21,consumed_version_id,uuid,是,,已消费版本
+file_upload_sessions,22,consumed_reused_blob,boolean,是,,复用物理对象标识
+file_upload_sessions,23,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+file_upload_sessions,24,expires_at,timestamp with time zone,否,,到期时间
+file_upload_sessions,25,staging_cleaned_at,timestamp with time zone,是,,暂存清理时间
+file_upload_sessions,26,storage_backend,text,否,'local'::text,存储后端
+file_versions,1,id,uuid,否,gen_random_uuid(),记录标识
+file_versions,2,file_id,uuid,否,,文件标识
+file_versions,3,version_no,integer,否,,版本序号
+file_versions,4,version_label,text,是,,版本标签
+file_versions,5,blob_id,uuid,是,,物理对象标识
+file_versions,6,original_filename,text,否,,原始文件名
+file_versions,7,uploaded_by,uuid,否,,上传人
+file_versions,8,uploaded_at,timestamp with time zone,否,CURRENT_TIMESTAMP,上传时间
+file_versions,9,trashed_at,timestamp with time zone,是,,移入回收站时间
+file_versions,10,trashed_by,uuid,是,,移入回收站操作者
+file_versions,11,purged_at,timestamp with time zone,是,,清除时间
+legacy_qr_routes,1,id,uuid,否,gen_random_uuid(),记录标识
+legacy_qr_routes,2,brand_id,uuid,否,,品牌标识
+legacy_qr_routes,3,domain_id,uuid,否,,域名标识
+legacy_qr_routes,4,host,text,否,,域名
+legacy_qr_routes,5,batch_id,uuid,否,,批次标识
+legacy_qr_routes,6,route_id,uuid,否,,固定路由标识
+legacy_qr_routes,7,original_url,text,否,,原始地址
+legacy_qr_routes,8,exact_path,text,否,,精确路径
+legacy_qr_routes,9,path_key,text,否,,路径标识
+legacy_qr_routes,10,identity_keys,text[],否,'{}'::text[],身份参数键
+legacy_qr_routes,11,identity_query,text,否,''::text,身份查询参数
+legacy_qr_routes,12,evidence_ref,text,否,,证据引用
+legacy_qr_routes,13,reason,text,否,,原因
+legacy_qr_routes,14,confirmed_by,uuid,否,,确认人
+legacy_qr_routes,15,request_key,text,否,,请求键
+legacy_qr_routes,16,request_digest,text,否,,请求摘要
+legacy_qr_routes,17,registered_at,timestamp with time zone,否,CURRENT_TIMESTAMP,登记时间
+library_file_models,1,id,uuid,否,gen_random_uuid(),记录标识
+library_file_models,2,file_id,uuid,否,,文件标识
+library_file_models,3,model_id,uuid,否,,型号标识
+library_files,1,id,uuid,否,gen_random_uuid(),记录标识
+library_files,2,owner_brand_id,uuid,是,,所有品牌
+library_files,3,category_id,uuid,否,,分类标识
+library_files,4,display_name,text,否,,展示名称
+library_files,5,created_by,uuid,否,,创建人
+library_files,6,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+library_files,7,lock_version,bigint,否,1,乐观锁版本
+library_files,8,trashed_at,timestamp with time zone,是,,移入回收站时间
+library_files,9,trashed_by,uuid,是,,移入回收站操作者
+library_files,10,purged_at,timestamp with time zone,是,,清除时间
+login_email_cooldowns,1,address,bytea,否,,邮箱地址
+login_email_cooldowns,2,requested_at,timestamp with time zone,否,,请求时间
+login_questions,1,token_digest,bytea,否,,令牌摘要
+login_questions,2,browser_digest,bytea,否,,浏览器摘要
+login_questions,3,purpose,text,否,,用途
+login_questions,4,answer,smallint,否,,答案
+login_questions,5,private_key,bytea,是,,临时私钥
+login_questions,6,expires_at,timestamp with time zone,否,(now() + '00:03:00'::interval),到期时间
+management_change_requests,1,id,uuid,否,gen_random_uuid(),记录标识
+management_change_requests,2,request_type,text,否,,申请类型
+management_change_requests,3,applicant_id,uuid,否,,申请人
+management_change_requests,4,applicant_name,text,否,,申请人名称
+management_change_requests,5,brand_id,uuid,是,,品牌标识
+management_change_requests,6,target_label,text,否,,目标名称
+management_change_requests,7,target_version,bigint,是,,目标版本
+management_change_requests,8,current_values,jsonb,否,,当前值
+management_change_requests,9,proposed_values,jsonb,否,,拟议值
+management_change_requests,10,reason,text,否,,原因
+management_change_requests,11,state,text,否,'pending'::text,状态
+management_change_requests,12,request_key,text,否,,请求键
+management_change_requests,13,request_digest,text,否,,请求摘要
+management_change_requests,14,version,bigint,否,1,版本
+management_change_requests,15,submitted_at,timestamp with time zone,否,clock_timestamp(),提交时间
+management_change_requests,16,reviewer_id,uuid,是,,审核人
+management_change_requests,17,reviewer_name,text,是,,审核人名称
+management_change_requests,18,reviewed_at,timestamp with time zone,是,,审核时间
+management_change_requests,19,decision_note,text,是,,决策说明
+management_change_requests,20,implementer_id,uuid,是,,实施者
+management_change_requests,21,implementer_name,text,是,,实施者名称
+management_change_requests,22,implemented_at,timestamp with time zone,是,,实施时间
+management_change_requests,23,implementation_note,text,是,,实施说明
+management_change_requests,24,result_brand_id,uuid,是,,结果品牌
+management_change_requests,25,withdrawn_at,timestamp with time zone,是,,撤回时间
+management_change_requests,26,resource_key,text,是,,资源键
+management_change_requests,27,target_id,uuid,是,,目标标识
+management_change_requests,28,target_kind,text,是,,目标类别
+management_change_requests,29,latest_values,jsonb,是,,当前最新值
+model_qr_codes,1,id,uuid,否,gen_random_uuid(),记录标识
+model_qr_codes,2,brand_id,uuid,否,,品牌标识
+model_qr_codes,3,model_id,uuid,否,,型号标识
+model_qr_codes,4,domain_id,uuid,否,,域名标识
+model_qr_codes,5,token,text,否,,令牌
+model_qr_codes,6,host,text,否,,域名
+model_qr_codes,7,path,text,否,,路径
+model_qr_codes,8,url,text,否,,链接
+model_qr_codes,9,created_by,uuid,否,,创建人
+model_qr_codes,10,request_key,text,否,,请求键
+model_qr_codes,11,job_id,uuid,是,,任务标识
+model_qr_codes,12,published_at,timestamp with time zone,是,,发布时间
+model_qr_codes,13,published_version,bigint,是,,已发布版本
+model_qr_codes,14,published_release_id,uuid,是,,公开发布标识
+model_qr_codes,15,deleted_at,timestamp with time zone,是,,删除时间
+model_qr_codes,16,created_at,timestamp with time zone,否,now(),创建时间
+model_qr_codes,17,export_job_id,uuid,是,,导出任务
+model_qr_codes,18,last_verified_at,timestamp with time zone,是,,最近核验时间
+model_qr_codes,19,template_revision_id,uuid,是,,模板修订
+model_qr_codes,20,first_downloaded_at,timestamp with time zone,是,,初次下载时间
+model_qr_codes,21,generation_verification,jsonb,是,,生成核验结果
+model_qr_pages,1,qr_id,uuid,否,,二维码标识
+model_qr_pages,2,version,bigint,否,1,版本
+model_qr_pages,3,source_data,jsonb,否,,原文数据
+model_qr_pages,4,source_locale,text,否,,原文语言
+model_qr_pages,5,updated_by,uuid,否,,更新人
+model_qr_pages,6,updated_at,timestamp with time zone,否,now(),更新时间
+model_qr_pages,7,layout,jsonb,否,'{}'::jsonb,布局
+model_qr_reviews,1,id,uuid,否,gen_random_uuid(),记录标识
+model_qr_reviews,2,qr_id,uuid,否,,二维码标识
+model_qr_reviews,3,page_version,bigint,否,,页面版本
+model_qr_reviews,4,status,text,否,'pending'::text,状态
+model_qr_reviews,5,snapshot,jsonb,否,,冻结快照
+model_qr_reviews,6,participants,uuid[],否,,本轮参与人
+model_qr_reviews,7,submitted_by,uuid,否,,提交人
+model_qr_reviews,8,submitted_at,timestamp with time zone,否,now(),提交时间
+model_qr_reviews,9,decided_by,uuid,是,,决定人
+model_qr_reviews,10,decided_at,timestamp with time zone,是,,决定时间
+model_qr_reviews,11,reason,text,是,,原因
+model_qr_withdrawal_reviews,1,id,uuid,否,gen_random_uuid(),记录标识
+model_qr_withdrawal_reviews,2,qr_id,uuid,否,,二维码标识
+model_qr_withdrawal_reviews,3,page_version,bigint,否,,页面版本
+model_qr_withdrawal_reviews,4,status,text,否,'pending'::text,状态
+model_qr_withdrawal_reviews,5,snapshot,jsonb,否,,冻结快照
+model_qr_withdrawal_reviews,6,request_reason,text,否,,申请原因
+model_qr_withdrawal_reviews,7,submitted_by,uuid,否,,提交人
+model_qr_withdrawal_reviews,8,submitted_at,timestamp with time zone,否,clock_timestamp(),提交时间
+model_qr_withdrawal_reviews,9,decided_by,uuid,是,,决定人
+model_qr_withdrawal_reviews,10,decided_at,timestamp with time zone,是,,决定时间
+model_qr_withdrawal_reviews,11,reason,text,是,,原因
+model_variants,1,id,uuid,否,gen_random_uuid(),记录标识
+model_variants,2,brand_id,uuid,否,,品牌标识
+model_variants,3,model_id,uuid,否,,型号标识
+model_variants,4,color_key,text,否,,颜色键
+model_variants,5,color_name,text,否,,颜色名
+model_variants,6,status,text,否,'active'::text,状态
+model_variants,7,lock_version,bigint,否,1,乐观锁版本
+model_variants,8,updated_by,uuid,否,,更新人
+model_variants,9,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+model_variants,10,updated_at,timestamp with time zone,否,CURRENT_TIMESTAMP,更新时间
+model_variants,11,route_slug,text,否,"""left""(replace((gen_random_uuid())::text, '-'::text, ''::text), 12)",地址片段
+named_brand_scan_templates,1,id,uuid,否,gen_random_uuid(),记录标识
+named_brand_scan_templates,2,brand_id,uuid,否,,品牌标识
+named_brand_scan_templates,3,name,text,否,,名称
+named_brand_scan_templates,4,is_default,boolean,否,false,默认标识
+named_brand_scan_templates,5,version,bigint,否,1,版本
+named_brand_scan_templates,6,draft,jsonb,是,,草稿
+named_brand_scan_templates,7,draft_editors,uuid[],否,'{}'::uuid[],草稿编辑人
+named_brand_scan_templates,8,draft_restored_from_revision_id,uuid,是,,草稿恢复来源修订
+named_brand_scan_templates,9,draft_restored_by,uuid,是,,草稿恢复人
+named_brand_scan_templates,10,draft_restored_at,timestamp with time zone,是,,草稿恢复时间
+named_brand_scan_templates,11,archived_at,timestamp with time zone,是,,归档时间
+named_brand_scan_templates,12,translation_source_locale,text,否,'en'::text,翻译源语言
+notification_bots,1,id,uuid,否,gen_random_uuid(),记录标识
+notification_bots,2,name,text,否,,名称
+notification_bots,3,endpoint,bytea,否,,机器人密文端点
+notification_bots,4,fingerprint,text,否,,指纹
+notification_bots,5,suffix,text,否,,尾号
+notification_bots,6,enabled,boolean,否,,启用状态
+notification_bots,7,topics,text[],否,,订阅主题
+notification_bots,8,version,integer,否,1,版本
+notification_bots,9,updated_at,timestamp with time zone,否,now(),更新时间
+notification_clock,1,singleton,boolean,否,true,单例键
+notification_clock,2,started,timestamp with time zone,否,now(),启动时间
+notification_clock,3,checked,timestamp with time zone,否,now(),检查时间
+notification_outbox,1,id,uuid,否,gen_random_uuid(),记录标识
+notification_outbox,2,bot_id,uuid,是,,机器人标识
+notification_outbox,3,bot_name,text,否,,机器人名称
+notification_outbox,4,notice_id,uuid,是,,通知标识
+notification_outbox,5,topic,text,否,,主题
+notification_outbox,6,title,text,否,,标题
+notification_outbox,7,state,text,否,'queued'::text,状态
+notification_outbox,8,attempts,integer,否,0,尝试次数
+notification_outbox,9,next_at,timestamp with time zone,否,now(),下次尝试时间
+notification_outbox,10,created_at,timestamp with time zone,否,now(),创建时间
+notification_outbox,11,detail,text,否,''::text,详情
+notification_reads,1,user_id,uuid,否,,用户标识
+notification_reads,2,notice_id,uuid,否,,通知标识
+notifications,1,id,uuid,否,gen_random_uuid(),记录标识
+notifications,2,source,text,否,,来源
+notifications,3,topic,text,否,,主题
+notifications,4,title,text,否,,标题
+notifications,5,body,text,否,,消息正文
+notifications,6,recipient,uuid,是,,接收人
+notifications,7,created_at,timestamp with time zone,否,now(),创建时间
+password_reset_challenges,1,challenge_digest,bytea,否,,挑战摘要
+password_reset_challenges,2,email_digest,bytea,否,,邮箱摘要
+password_reset_challenges,3,browser_digest,bytea,否,,浏览器摘要
+password_reset_challenges,4,user_id,uuid,是,,用户标识
+password_reset_challenges,5,auth_version,bigint,是,,会话认证版本
+password_reset_challenges,6,code_digest,bytea,否,,验证码摘要
+password_reset_challenges,7,private_key,bytea,是,,临时私钥
+password_reset_challenges,8,requested_at,timestamp with time zone,否,clock_timestamp(),请求时间
+password_reset_challenges,9,expires_at,timestamp with time zone,否,,到期时间
+password_reset_challenges,10,failures,smallint,否,0,失败次数
+password_reset_challenges,11,delivered,boolean,否,false,投递状态
+pbdmps_migrations,1,name,text,否,,名称
+pbdmps_migrations,2,sha256,text,否,,内容哈希
+pbdmps_migrations,3,applied_at,timestamp with time zone,否,now(),应用时间
+platform_settings,1,singleton,boolean,否,true,单例键
+platform_settings,2,version,bigint,否,1,版本
+platform_settings,3,appearance,jsonb,否,'{}'::jsonb,外观配置
+platform_settings,4,policy,jsonb,否,'{}'::jsonb,策略
+platform_settings,5,updated_at,timestamp with time zone,否,now(),更新时间
+product_content_templates,1,id,uuid,否,gen_random_uuid(),记录标识
+product_content_templates,2,brand_id,uuid,否,,品牌标识
+product_content_templates,3,name,text,否,,名称
+product_content_templates,4,description,text,否,''::text,描述
+product_content_templates,5,updated_by,uuid,否,,更新人
+product_content_templates,6,updated_at,timestamp with time zone,否,CURRENT_TIMESTAMP,更新时间
+product_models,1,id,uuid,否,gen_random_uuid(),记录标识
+product_models,2,brand_id,uuid,否,,品牌标识
+product_models,3,model_key,text,否,,型号键
+product_models,4,factory_model,text,否,''::text,工厂型号
+product_models,5,brand_model,text,否,,品牌型号
+product_models,6,status,text,否,'active'::text,状态
+product_models,7,lock_version,bigint,否,1,乐观锁版本
+product_models,8,updated_by,uuid,否,,更新人
+product_models,9,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+product_models,10,updated_at,timestamp with time zone,否,CURRENT_TIMESTAMP,更新时间
+product_models,11,product_template_id,uuid,是,,产品模板标识
+product_models,12,import_batch_code,text,是,,导入批次号
+product_models,13,import_manufacture_month,date,是,,导入生产月份
+product_models,14,deleted_at,timestamp with time zone,是,,删除时间
+production_batch_colors,1,brand_id,uuid,否,,品牌标识
+production_batch_colors,2,model_id,uuid,否,,型号标识
+production_batch_colors,3,batch_id,uuid,否,,批次标识
+production_batch_colors,4,variant_id,uuid,否,,颜色规格标识
+production_batches,1,id,uuid,否,gen_random_uuid(),记录标识
+production_batches,2,brand_id,uuid,否,,品牌标识
+production_batches,3,variant_id,uuid,是,,颜色规格标识
+production_batches,4,manufacture_month,date,是,,制造月份
+production_batches,5,usage_class,text,否,,使用类别
+production_batches,6,batch_code,text,是,,批次号
+production_batches,7,normalized_batch_code,text,是,,规范批次号
+production_batches,8,owner_id,uuid,是,,负责人
+production_batches,9,status,text,否,'active'::text,状态
+production_batches,10,lock_version,bigint,否,1,乐观锁版本
+production_batches,11,created_by,uuid,否,,创建人
+production_batches,12,updated_by,uuid,否,,更新人
+production_batches,13,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+production_batches,14,updated_at,timestamp with time zone,否,CURRENT_TIMESTAMP,更新时间
+production_batches,15,route_slug,text,否,"""left""(replace((gen_random_uuid())::text, '-'::text, ''::text), 12)",地址片段
+production_batches,16,model_id,uuid,否,,型号标识
+public_visit_daily,1,visit_date,date,否,,访问日期
+public_visit_daily,2,brand_id,uuid,否,,品牌标识
+public_visit_daily,3,model_id,uuid,否,,型号标识
+public_visit_daily,4,batch_id,uuid,是,,批次标识
+public_visit_daily,5,model_qr_id,uuid,是,,型号码标识
+public_visit_daily,6,source,text,否,,来源
+public_visit_daily,7,region,text,否,,地区
+public_visit_daily,8,language,text,否,,语言
+public_visit_daily,9,browser,text,否,,浏览器
+public_visit_daily,10,device,text,否,,设备
+public_visit_daily,11,pv,bigint,否,,页面浏览次数
+public_visit_daily,12,visitor_bitmap,bit(16384),否,,访客位图
+public_visit_details,1,id,bigint,否,,记录标识
+public_visit_details,2,visit_date,date,否,,访问日期
+public_visit_details,3,visited_at,timestamp with time zone,否,,访问时间
+public_visit_details,4,ip,inet,否,,来源地址
+public_visit_details,5,url,text,否,,链接
+public_visit_details,6,brand_id,uuid,否,,品牌标识
+public_visit_details,7,model_id,uuid,否,,型号标识
+public_visit_details,8,batch_id,uuid,是,,批次标识
+public_visit_details,9,model_qr_id,uuid,是,,型号码标识
+public_visit_details,10,source,text,否,,来源
+public_visit_details,11,region,text,否,,地区
+public_visit_details,12,language,text,否,,语言
+public_visit_details,13,browser,text,否,,浏览器
+public_visit_details,14,device,text,否,,设备
+registration_challenges,1,email,text,否,,邮箱
+registration_challenges,2,browser_digest,bytea,否,,浏览器摘要
+registration_challenges,3,invitation,bytea,是,,邀请信息
+registration_challenges,4,challenge_digest,bytea,否,,挑战摘要
+registration_challenges,5,code_digest,bytea,否,,验证码摘要
+registration_challenges,6,failures,smallint,否,0,失败次数
+registration_challenges,7,requested_at,timestamp with time zone,否,now(),请求时间
+registration_challenges,8,expires_at,timestamp with time zone,否,,到期时间
+registration_challenges,9,delivered,boolean,否,false,投递状态
+registration_challenges,10,private_key,bytea,是,,临时私钥
+revision_file_refs,1,id,uuid,否,gen_random_uuid(),记录标识
+revision_file_refs,2,brand_id,uuid,否,,品牌标识
+revision_file_refs,3,revision_id,uuid,否,,修订标识
+revision_file_refs,4,slot_key,text,否,,栏位键
+revision_file_refs,5,role,text,否,,角色或附件用途
+revision_file_refs,6,file_version_id,uuid,是,,文件版本标识
+revision_file_refs,7,grant_id,uuid,是,,授权标识
+revision_file_refs,8,category_id,uuid,是,,分类标识
+revision_file_refs,9,display_name,text,否,,展示名称
+revision_file_refs,10,description,text,否,''::text,描述
+revision_file_refs,11,version_label,text,是,,版本标签
+revision_file_refs,12,visible,boolean,否,true,是否可见
+revision_file_refs,13,sort_order,integer,否,0,排序值
+revision_file_refs,14,external_url,text,是,,外部地址
+scan_system_translations,1,source_locale,text,否,,原文语言
+scan_system_translations,2,locale,text,否,,语言代码
+scan_system_translations,3,field_key,text,否,,字段键
+scan_system_translations,4,source_hash,text,否,,原文哈希
+scan_system_translations,5,translated_text,text,否,,译文
+scan_translation_jobs,1,scope,text,否,,适用范围
+scan_translation_jobs,2,subject_id,uuid,否,,主体标识
+scan_translation_jobs,3,locale,text,否,,语言代码
+scan_translation_jobs,4,digest,text,否,,摘要
+scan_translation_jobs,5,job_id,uuid,否,,任务标识
+scan_translation_sources,1,scope,text,否,,适用范围
+scan_translation_sources,2,subject_id,uuid,否,,主体标识
+scan_translation_sources,3,source_locale,text,否,,原文语言
+scan_translation_sources,4,digest,text,否,,摘要
+scan_translation_sources,5,revision,uuid,否,gen_random_uuid(),修订
+scan_translation_units,1,scope,text,否,,适用范围
+scan_translation_units,2,subject_id,uuid,否,,主体标识
+scan_translation_units,3,locale,text,否,,语言代码
+scan_translation_units,4,field_key,text,否,,字段键
+scan_translation_units,5,source_locale,text,否,,原文语言
+scan_translation_units,6,source_hash,text,否,,原文哈希
+scan_translation_units,7,translated_text,text,否,,译文
+scan_translation_units,8,origin,text,否,,来源类型
+scan_translation_units,9,updated_at,timestamp with time zone,否,now(),更新时间
+scan_translation_units,10,revision,uuid,否,gen_random_uuid(),修订
+staff_invitations,1,email,text,是,,邮箱
+staff_invitations,2,token_digest,bytea,否,,令牌摘要
+staff_invitations,3,issued_by,uuid,否,,签发人
+staff_invitations,4,expires_at,timestamp with time zone,否,,到期时间
+staff_invitations,5,id,uuid,否,gen_random_uuid(),记录标识
+staff_invitations,6,role,text,否,'editor'::text,角色或附件用途
+staff_invitations,7,created_at,timestamp with time zone,是,clock_timestamp(),创建时间
+staff_invitations,8,link_prefix,text,是,,链接前缀
+staff_invitations,9,revoked_at,timestamp with time zone,是,,撤销时间
+staff_invitations,10,used_at,timestamp with time zone,是,,使用时间
+staff_invitations,11,used_by,uuid,是,,使用人
+staff_invitations,12,delivery,text,否,'none'::text,发信信息
+staff_login_events,1,id,uuid,否,gen_random_uuid(),记录标识
+staff_login_events,2,occurred_at,timestamp with time zone,否,clock_timestamp(),发生时间
+staff_login_events,3,account,character varying(254),否,,账号
+staff_login_events,4,method,text,否,,登录方式
+staff_login_events,5,outcome,text,否,,结果
+staff_login_events,6,ip,inet,是,,来源地址
+staff_login_events,7,region,text,否,,地区
+staff_login_events,8,browser,text,否,,浏览器
+staff_login_events,9,device,text,否,,设备
+test_batch_deletions,1,brand_id,uuid,否,,品牌标识
+test_batch_deletions,2,batch_id,uuid,否,,批次标识
+test_batch_deletions,3,actor_id,uuid,否,,操作人
+test_batch_deletions,4,request_key,text,否,,请求键
+test_batch_deletions,5,request_hash,bytea,否,,请求哈希
+user_sessions,1,id,uuid,否,gen_random_uuid(),记录标识
+user_sessions,2,user_id,uuid,否,,用户标识
+user_sessions,3,token_digest,bytea,否,,令牌摘要
+user_sessions,4,auth_version,bigint,否,,会话认证版本
+user_sessions,5,mfa_verified_at,timestamp with time zone,是,,多因素核验时间
+user_sessions,6,created_at,timestamp with time zone,否,CURRENT_TIMESTAMP,创建时间
+user_sessions,7,last_seen_at,timestamp with time zone,否,CURRENT_TIMESTAMP,上次活动时间
+user_sessions,8,expires_at,timestamp with time zone,否,,到期时间
+user_sessions,9,revoked_at,timestamp with time zone,是,,撤销时间
+visit_statistics_partial_days,1,visit_date,date,否,,访问日期
+visit_statistics_pauses,1,paused_at,timestamp with time zone,否,clock_timestamp(),暂停时间
+visit_statistics_pauses,2,resumed_at,timestamp with time zone,是,,恢复采集时间
+visit_statistics_settings,1,singleton,boolean,否,true,单例键
+visit_statistics_settings,2,enabled_at,timestamp with time zone,是,,启用时间
+visit_statistics_settings,3,coverage_start,date,是,,覆盖起点
+visit_statistics_settings,4,processed_through_at,timestamp with time zone,是,,处理进度时间
+visit_statistics_settings,5,retention_days,integer,否,365,保留天数
+visit_statistics_settings,6,enabled,boolean,否,true,启用状态
+visit_statistics_settings,7,collector_at,timestamp with time zone,是,,采集器心跳
+visit_statistics_settings,8,collecting,boolean,否,false,采集状态
+visit_statistics_settings,9,geo_ready,boolean,否,false,地区库就绪
+visit_statistics_settings,10,detail_started_at,timestamp with time zone,是,,明细启用时间
+visit_statistics_spool_offsets,1,minute,timestamp with time zone,否,,分钟分片
+visit_statistics_spool_offsets,2,byte_offset,bigint,否,,字节偏移
