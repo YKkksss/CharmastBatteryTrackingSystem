@@ -1,4 +1,9 @@
 {
+  "byPassword": "Current password",
+  "byEmail": "Email verification",
+  "needsEmail": "No email is linked. Use your current password instead.",
+  "emailMismatch": "Enter the email linked to your account.",
+  "expired": "Your code has expired. Request a new code.",
   "overview": "Overview",
   "edit": "Edit",
   "editProfile": "Edit profile",
