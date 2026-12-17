@@ -65,6 +65,27 @@ export interface VisitReport {
   trend: VisitItem[];
 }
 
+export interface VisitDetail {
+  brand: string;
+  browser: string;
+  device: string;
+  id: string;
+  ip: string;
+  language: string;
+  region: string;
+  source: Exclude<EntrySource, 'unknown'>;
+  url: string;
+  visited_at: string;
+}
+
+export interface VisitDetails {
+  items: VisitDetail[];
+  page: number;
+  page_size: number;
+  started_at: null | string;
+  total: number;
+}
+
 export interface VisitSettings {
   can_edit: boolean;
   collecting: boolean;
@@ -78,6 +99,16 @@ export interface VisitSettings {
 }
 
 export const analyticsApi = {
+  details(
+    params: VisitFilters & { page: number; page_size: number },
+    signal: AbortSignal,
+  ) {
+    return requestClient.get<VisitDetails>('/analytics/visit-details', {
+      params,
+      signal,
+      showErrorMessage: false,
+    });
+  },
   async export(filters: VisitFilters, format: 'csv' | 'xlsx') {
     const result = await requestClient.post<{ data: Blob }>(
       '/analytics/exports',

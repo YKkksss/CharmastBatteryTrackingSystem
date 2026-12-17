@@ -21,6 +21,7 @@ from app.config import (
     get_settings,
 )
 from app.modules.auth.login_events import expire_login_events
+from app.modules.catalog.visit_archive import archive_visit_details
 from app.modules.catalog.brand_domain_verification import DOMAIN_VERIFY_JOB, run_brand_domain_verification
 from app.modules.catalog.bulk_exchange_runs import EXCHANGE_JOB, expire_exchange_files
 from app.modules.catalog.bulk_exchange_worker import run_exchange
@@ -266,6 +267,11 @@ def serve(
                             next_cleanup = monotonic() + 60
                             expire_visit_statistics(connection)
                             expire_login_events(connection)
+                            if file_root is not None:
+                                try:
+                                    archive_visit_details(connection, file_root / ".visit-archive")
+                                except (OSError, ValueError, psycopg.Error) as exc:
+                                    print(f"访问明细归档失败，保留源数据：{type(exc).__name__}", file=sys.stderr, flush=True)
                             try:
                                 expire_exchange_files(connection)
                                 if file_root is not None:

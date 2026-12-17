@@ -3,7 +3,7 @@ import type { ECOption } from '@vben/plugins/echarts';
 
 import type { VisitItem } from '#/api/core/analytics';
 
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 
 import { EchartsUI, useEcharts } from '@vben/plugins/echarts';
 
@@ -12,44 +12,67 @@ import { $t } from '#/locales';
 const props = defineProps<{ points: VisitItem[] }>();
 const chart = ref<InstanceType<typeof EchartsUI>>();
 const { renderEcharts } = useEcharts(chart);
+
+function seriesData(metric: 'pv' | 'uv') {
+  return props.points.map((point, index, points) => {
+    const value = point[metric];
+    if (value === null) return '-';
+    const isolated =
+      points[index - 1]?.[metric] == null &&
+      points[index + 1]?.[metric] == null;
+    const visible = isolated || points.length <= 31;
+    return {
+      value,
+      symbol: metric === 'pv' ? 'circle' : 'diamond',
+      symbolSize: visible ? (metric === 'pv' ? 10 : 6) : 0,
+    };
+  });
+}
+
 const options = computed<ECOption>(() => ({
   color: ['#1677ff', '#14836e'],
-  grid: { bottom: 36, left: 52, right: 24, top: 24 },
-  tooltip: { trigger: 'axis' },
+  grid: { bottom: 32, left: 50, right: 36, top: 42 },
+  tooltip: { confine: true, trigger: 'axis' },
   xAxis: {
-    axisLabel: { formatter: (label: string) => label.slice(5) },
-    boundaryGap: false,
+    axisLabel: {
+      formatter: (label: string) => label.slice(5),
+      hideOverlap: true,
+      showMaxLabel: true,
+    },
+    boundaryGap: props.points.length === 1,
     data: props.points.map((point) => point.key ?? ''),
     type: 'category',
   },
-  yAxis: { minInterval: 1, type: 'value' },
+  yAxis: { min: 0, minInterval: 1, type: 'value' },
   series: [
     {
-      areaStyle: { opacity: 0.12 },
+      areaStyle: { opacity: 0.08 },
       connectNulls: false,
-      data: props.points.map((point) => ({
-        value: point.pv ?? undefined,
-        symbol: point.coverage === 'partial' ? 'emptyDiamond' : 'emptyCircle',
-      })),
+      data: seriesData('pv'),
+      label: {
+        show: props.points.filter((point) => point.pv !== null).length === 1,
+        formatter: '{c} PV',
+        position: 'top',
+        fontWeight: 'bold',
+      },
+      lineStyle: { width: 3 },
       name: 'PV',
-      showSymbol: props.points.length < 60,
+      showAllSymbol: true,
       type: 'line',
     },
     {
       connectNulls: false,
-      data: props.points.map((point) => ({
-        value: point.uv ?? undefined,
-        symbol: point.coverage === 'partial' ? 'emptyDiamond' : 'emptyCircle',
-      })),
+      data: seriesData('uv'),
+      lineStyle: { type: 'dashed' },
       name: $t('analytics.uv'),
-      showSymbol: props.points.length < 60,
+      showAllSymbol: true,
       type: 'line',
     },
   ],
 }));
+onMounted(() => void renderEcharts(options.value));
 watch(options, (next) => void renderEcharts(next), {
   flush: 'post',
-  immediate: true,
 });
 </script>
 

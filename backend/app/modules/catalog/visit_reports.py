@@ -24,6 +24,11 @@ DIMENSIONS = {
     "brand": "brand_id::text", "model": "model_id::text", "batch": "batch_id::text", "qr": QR_KEY,
     "region": "region", "language": "language", "browser": "browser", "device": "device", "source": "source",
 }
+DETAIL_WINDOW = sql.SQL("""
+    visit_date >= (now() AT TIME ZONE 'Asia/Shanghai')::date - 364
+    AND visit_date <= (now() AT TIME ZONE 'Asia/Shanghai')::date
+    AND visited_at >= (SELECT detail_started_at FROM public.visit_statistics_settings WHERE singleton)
+""")
 
 
 class VisitFilters(BaseModel):
@@ -98,6 +103,39 @@ def visit_conditions(query: VisitFilters, start: date, end: date):
             clauses.append("model_qr_id IS NULL")
         params.append(UUID(value))
     return sql.SQL(" AND ").join(map(sql.SQL, clauses)), params
+
+
+async def visit_details(connection, query: VisitQuery, *, show_ip: bool):
+    await read_brand(connection, query.brand_id)
+    filters, params = visit_conditions(query, query.from_date, query.to_date)
+    conditions = sql.SQL("{} AND {}").format(filters, DETAIL_WINDOW)
+    offset = (query.page - 1) * query.page_size
+    async with connection.cursor(row_factory=dict_row) as cursor:
+        await cursor.execute(sql.SQL("""
+            SELECT detail_started_at AS started_at,
+                (SELECT count(*) FROM public.public_visit_details WHERE {conditions}) AS total
+            FROM public.visit_statistics_settings WHERE singleton
+        """).format(conditions=conditions), params)
+        result = await cursor.fetchone()
+        if offset >= result["total"]:
+            return {**result, "items": []}
+        await cursor.execute(sql.SQL("""
+            SELECT d.id::text AS id,
+                CASE WHEN %s THEN host(d.ip)
+                    WHEN strpos(host(d.ip), ':') > 0 THEN
+                        split_part(host(d.ip), ':', 1) || ':' || split_part(host(d.ip), ':', 2) || ':*'
+                    ELSE split_part(host(d.ip), '.', 1) || '.' || split_part(host(d.ip), '.', 2)
+                        || '.' || split_part(host(d.ip), '.', 3) || '.*'
+                END AS ip,
+                d.url, d.visited_at, COALESCE(b.internal_name, d.brand_id::text) AS brand,
+                d.region, d.language, d.source, d.browser, d.device
+            FROM (
+                SELECT * FROM public.public_visit_details WHERE {conditions}
+                ORDER BY visited_at DESC, id DESC LIMIT %s OFFSET %s
+            ) d LEFT JOIN public.brand_workspaces b ON b.id = d.brand_id
+            ORDER BY d.visited_at DESC, d.id DESC
+        """).format(conditions=conditions), [show_ip, *params, query.page_size, offset])
+        return {**result, "items": await cursor.fetchall()}
 
 
 async def aggregate_daily(cursor, conditions, params, dimension: Dimension, offset: int, limit: int | None):
@@ -190,7 +228,7 @@ async def visit_report(connection, query: VisitFilters, *, limit: int | None, of
         first = max(query.from_date, settings["coverage_start"] or query.to_date, settings["enabled_date"] or query.to_date)
         processed_date = settings["processed_date"]
         processed_time = settings["processed_time"]
-        last = min(query.to_date, processed_date + timedelta(days=bool(processed_time))) if processed_date else first
+        last = min(query.to_date, processed_date + timedelta(days=processed_time != time.min)) if processed_date else first
         aggregate = {"daily": [], "items": [], "total": 0}
         interrupted = set()
         if first < last:
@@ -292,8 +330,11 @@ async def visit_options(connection, query: VisitOptions):
         candidates = sql.SQL("""
             SELECT {field} AS value, {field} AS label, brand_id, model_id
             FROM public.public_visit_daily WHERE visit_date >= %s AND visit_date < %s
-        """).format(field=sql.Identifier(query.kind))
-        params = [query.from_date, query.to_date]
+            UNION ALL
+            SELECT {field} AS value, {field} AS label, brand_id, model_id
+            FROM public.public_visit_details WHERE visit_date >= %s AND visit_date < %s AND {window}
+        """).format(field=sql.Identifier(query.kind), window=DETAIL_WINDOW)
+        params = [query.from_date, query.to_date, query.from_date, query.to_date]
     clauses = ["value IS NOT NULL"]
     for field in ("brand_id", "model_id"):
         value = getattr(query, field)

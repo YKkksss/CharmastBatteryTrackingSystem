@@ -13,6 +13,7 @@ import type {
 import { computed, reactive, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 
+import { useMediaQuery } from '@vueuse/core';
 import {
   Alert,
   Button,
@@ -21,12 +22,13 @@ import {
   Empty,
   Menu,
   MenuItem,
+  message,
+  Segmented,
   Select,
   Space,
   Spin,
   Table,
   Tag,
-  message,
 } from 'ant-design-vue';
 
 import { analyticsApi, dimensions } from '#/api/core/analytics';
@@ -35,22 +37,21 @@ import StaffPage from '#/components/staff-page.vue';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
-import {
-  paramText,
-  useCatalogBrand,
-  useCatalogLoad,
-} from '../catalog/catalog-state';
+import { paramText, useCatalogBrand, useCatalogLoad } from '../catalog/catalog-state';
 import FilterSelect from './filter-select.vue';
 import SettingsDialog from './settings-dialog.vue';
 import {
   collectionStatus,
   defaultRange,
-  regionLabel,
+  dimensionLabel,
+  rangeDays,
+  selectedRange,
   shiftDate,
   statisticsTime,
   validRange,
 } from './statistics-format';
 import Trend from './trend.vue';
+import VisitDetails from './visit-details.vue';
 
 const { RangePicker } = DatePicker;
 const route = useRoute();
@@ -63,6 +64,21 @@ const showPolicy = ref(false);
 const exporting = ref(false);
 const page = ref(1);
 const pageSize = ref(20);
+const detailPage = ref(1);
+const detailSize = ref(20);
+const view = ref('details');
+const compact = useMediaQuery('(max-width: 1040px)');
+const viewOptions = computed(() => [
+  { label: $t('analytics.details'), value: 'details' },
+  { label: $t('analytics.summary'), value: 'summary' },
+]);
+const dateOptions = computed(() => [
+  ...rangeDays.map((days) => ({
+    label: days === 1 ? $t('analytics.today') : $t('analytics.recent', { days }),
+    value: days,
+  })),
+  { label: $t('analytics.custom'), value: 'custom' },
+]);
 const filterIssue = ref('');
 const sourceValues = ['qr', 'direct', 'unknown'] as const;
 const entityFields = {
@@ -91,12 +107,11 @@ function fromLocation() {
   const filters = {
     group_by: dimensions.includes(group) ? group : 'source',
     source: sourceValues.includes(source) ? source : undefined,
-  } as Pick<VisitFilters, 'group_by' | 'source'> &
-    Partial<Record<(typeof entityFields)[OptionKind], string>>;
+  } as Partial<Record<(typeof entityFields)[OptionKind], string>> &
+    Pick<VisitFilters, 'group_by' | 'source'>;
   for (const field of Object.values(entityFields))
     filters[field] = paramText(query[field]) || undefined;
-  const range: [string, string] =
-    from && to && validRange(from, to) ? [from, to] : defaults;
+  const range: [string, string] = from && to && validRange(from, to) ? [from, to] : defaults;
   return { ...filters, range };
 }
 
@@ -104,26 +119,27 @@ const filter = reactive({
   ...fromLocation(),
   brand_id: undefined as string | undefined,
 });
+const period = ref(selectedRange(filter.range));
 const invalidBrand = computed(() => {
   const key = paramText(route.query.brand);
-  return Boolean(
-    key && key !== 'all' && context.brands.value && !context.brand.value,
-  );
+  return Boolean(key && key !== 'all' && context.brands.value && !context.brand.value);
 });
 
 watch(
   [() => route.query, context.brand],
   () => {
     page.value = 1;
+    detailPage.value = 1;
     filterIssue.value = '';
     Object.assign(filter, fromLocation(), {
       brand_id: context.brand.value?.id,
     });
+    period.value = selectedRange(filter.range);
   },
   { immediate: true },
 );
 
-const filters = computed<VisitFilters | undefined>(() => {
+const filters = computed<undefined | VisitFilters>(() => {
   if (!context.brands.value || invalidBrand.value) return undefined;
   const {
     range: [start, end],
@@ -151,13 +167,28 @@ const {
   reload: reloadReport,
 } = useCatalogLoad(criteria, analyticsApi.report);
 const {
+  data: details,
+  error: detailsError,
+  loading: loadingDetails,
+  reload: reloadDetails,
+} = useCatalogLoad(
+  computed(() =>
+    filters.value && view.value === 'details'
+      ? {
+          ...filters.value,
+          page: detailPage.value,
+          page_size: detailSize.value,
+        }
+      : undefined,
+  ),
+  analyticsApi.details,
+);
+const {
   data: settings,
   error: settingsError,
   reload: reloadSettings,
 } = useCatalogLoad(
-  computed(() =>
-    route.name === 'CatalogAnalyticsHome' ? route.fullPath : undefined,
-  ),
+  computed(() => (route.name === 'CatalogAnalyticsHome' ? route.fullPath : undefined)),
   (_active, signal) => analyticsApi.settings(signal),
 );
 const notice = computed(() => {
@@ -169,6 +200,7 @@ const notice = computed(() => {
 
 function reload() {
   reloadReport();
+  reloadDetails();
   reloadSettings();
 }
 
@@ -215,27 +247,36 @@ function setBrand(value: unknown) {
   filter.qr_key = undefined;
 }
 
+function setPeriod(value: unknown) {
+  if (value === 'custom') {
+    period.value = value;
+  } else if (typeof value === 'number') {
+    period.value = value;
+    filter.range = defaultRange(value);
+    apply();
+  }
+}
+
 function apply() {
   const [start, end] = filter.range;
   if (!validRange(start, end)) {
     filterIssue.value = $t('analytics.rangeLimit');
     return;
   }
-  const brand = context.brands.value?.find(
-    (item) => item.id === filter.brand_id,
-  );
+  filterIssue.value = '';
+  const brand = context.brands.value?.find((item) => item.id === filter.brand_id);
   const query = {
     brand: brand?.code ?? 'all',
     from: start,
     to: end,
     group: filter.group_by,
     source: filter.source,
-    ...Object.fromEntries(
-      Object.values(entityFields).map((field) => [field, filter[field]]),
-    ),
+    ...Object.fromEntries(Object.values(entityFields).map((field) => [field, filter[field]])),
   };
   if (router.resolve({ query }).fullPath === route.fullPath) {
     page.value = 1;
+    detailPage.value = 1;
+    period.value = selectedRange(filter.range);
     reload();
   } else {
     void router.replace({ query });
@@ -257,12 +298,18 @@ function changePage(next: number, size: number) {
   pageSize.value = size;
 }
 
+function changeDetailPage(next: number, size: number) {
+  detailPage.value = next;
+  detailSize.value = size;
+}
+
 function groupLabel(item: VisitItem) {
   if (filters.value?.group_by === 'source')
     return $t('analytics.sources.' + (item.key ?? 'unknown'));
   if (item.key === 'unknown') return $t('analytics.unknown');
-  if (filters.value?.group_by === 'region' && item.key)
-    return regionLabel(item.key);
+  const kind = filters.value?.group_by;
+  if (kind && ['browser', 'device', 'region'].includes(kind) && item.key)
+    return dimensionLabel(kind, item.key);
   return item.label ?? $t('analytics.unassigned');
 }
 
@@ -276,11 +323,9 @@ async function download(format: 'csv' | 'xlsx') {
     const anchor = document.createElement('a');
     anchor.href = href;
     anchor.download =
-      [
-        'visit-statistics',
-        filterSnapshot.from_date,
-        shiftDate(filterSnapshot.to_date, -1),
-      ].join('-') +
+      ['visit-statistics', filterSnapshot.from_date, shiftDate(filterSnapshot.to_date, -1)].join(
+        '-',
+      ) +
       '.' +
       format;
     anchor.click();
@@ -311,12 +356,12 @@ async function download(format: 'csv' | 'xlsx') {
           {{ $t('analytics.intro') }}
         </p>
       </div>
-      <Space>
+      <Space wrap>
         <Button @click="showPolicy = true">{{ $t('analytics.policy') }}</Button>
         <Dropdown :disabled="!data" :trigger="['click']">
-          <Button :loading="exporting" type="primary">{{
-            $t('analytics.export')
-          }}</Button>
+          <Button :loading="exporting" type="primary">
+            {{ $t('analytics.export') }}
+          </Button>
           <template #overlay>
             <Menu>
               <MenuItem key="csv" @click="download('csv')">CSV</MenuItem>
@@ -328,13 +373,7 @@ async function download(format: 'csv' | 'xlsx') {
     </header>
 
     <Alert
-      v-if="
-        error ||
-        context.brandError.value ||
-        invalidBrand ||
-        filterIssue ||
-        settingsError
-      "
+      v-if="error || context.brandError.value || invalidBrand || filterIssue || settingsError"
       :message="
         error ||
         context.brandError.value ||
@@ -348,8 +387,49 @@ async function download(format: 'csv' | 'xlsx') {
     />
 
     <section class="mb-4 space-y-3 rounded-lg border border-border bg-card p-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <Select
+          v-if="compact"
+          :aria-label="$t('analytics.dateRange')"
+          :options="dateOptions"
+          :value="period"
+          class="min-w-32"
+          @change="setPeriod"
+        />
+        <Segmented
+          v-else
+          :aria-label="$t('analytics.dateRange')"
+          :options="dateOptions"
+          :value="period"
+          @change="setPeriod"
+        />
+        <span v-if="period !== 'custom'" class="text-sm tabular-nums text-muted-foreground">
+          {{ filter.range[0] }}<template v-if="period !== 1"> ~ {{ filter.range[1] }}</template>
+        </span>
+        <div v-else-if="compact" class="grid w-full grid-cols-1 gap-2 min-[390px]:grid-cols-2">
+          <DatePicker
+            v-model:value="filter.range[0]"
+            :aria-label="$t('analytics.startDate')"
+            :allow-clear="false"
+            value-format="YYYY-MM-DD"
+          />
+          <DatePicker
+            v-model:value="filter.range[1]"
+            :aria-label="$t('analytics.endDate')"
+            :allow-clear="false"
+            value-format="YYYY-MM-DD"
+          />
+        </div>
+        <RangePicker
+          v-else
+          v-model:value="filter.range"
+          :allow-clear="false"
+          :aria-label="$t('analytics.dateRange')"
+          value-format="YYYY-MM-DD"
+        />
+      </div>
       <form
-        class="grid grid-cols-1 items-start gap-3 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-6"
+        class="grid grid-cols-2 items-start gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
         @submit.prevent="apply"
       >
         <Select
@@ -378,12 +458,6 @@ async function download(format: 'csv' | 'xlsx') {
           :kind="kind"
           :scope="scope"
         />
-        <RangePicker
-          v-model:value="filter.range"
-          :allow-clear="false"
-          :aria-label="$t('analytics.dateRange')"
-          value-format="YYYY-MM-DD"
-        />
         <Select
           v-model:value="filter.source"
           :aria-label="$t('analytics.dimensions.source')"
@@ -391,13 +465,13 @@ async function download(format: 'csv' | 'xlsx') {
           :placeholder="$t('analytics.dimensions.source')"
           allow-clear
         />
-        <Space>
-          <Button html-type="submit" type="primary">{{
-            $t('analytics.apply')
-          }}</Button>
-          <Button type="text" @click="reset">{{
-            $t('analytics.reset')
-          }}</Button>
+        <Space wrap>
+          <Button html-type="submit" type="primary">
+            {{ $t('analytics.apply') }}
+          </Button>
+          <Button type="text" @click="reset">
+            {{ $t('analytics.reset') }}
+          </Button>
         </Space>
       </form>
     </section>
@@ -406,13 +480,13 @@ async function download(format: 'csv' | 'xlsx') {
       <div v-if="data">
         <Alert
           v-if="notice"
-          :message="$t('analytics.' + notice)"
+          :message="$t(`analytics.${notice}`)"
           class="mb-4"
           show-icon
           :type="notice === 'unconfigured' ? 'warning' : 'info'"
         >
           <template #description>
-            {{ $t('analytics.' + notice + 'Hint') }}
+            {{ $t(`analytics.${notice}Hint`) }}
             <RouterLink
               v-if="settings?.can_edit"
               class="text-primary"
@@ -423,7 +497,7 @@ async function download(format: 'csv' | 'xlsx') {
         </Alert>
         <Alert
           v-else-if="data.coverage !== 'complete'"
-          :message="$t('analytics.status.' + data.coverage)"
+          :message="$t(`analytics.status.${data.coverage}`)"
           :description="$t('analytics.coverageHint')"
           class="mb-4"
           show-icon
@@ -437,8 +511,7 @@ async function download(format: 'csv' | 'xlsx') {
               <p class="mt-1 text-sm text-muted-foreground">
                 {{ $t('analytics.timezone') }} {{ data.timezone }}
                 <span v-if="data.enabled_at">
-                  · {{ $t('analytics.enabledAt') }}
-                  {{ statisticsTime(data.enabled_at) }}</span
+                  · {{ $t('analytics.enabledAt') }} {{ statisticsTime(data.enabled_at) }}</span
                 >
                 <span v-if="data.processed_through_at">
                   · {{ $t('analytics.processedAt') }}
@@ -446,26 +519,20 @@ async function download(format: 'csv' | 'xlsx') {
                 >
               </p>
             </div>
-            <div class="flex gap-5 tabular-nums">
-              <span
-                ><strong class="mr-1">{{ data.totals.pv ?? '—' }}</strong>
-                PV</span
-              >
-              <span
-                ><strong class="mr-1">{{ data.totals.uv ?? '—' }}</strong>
-                {{ $t('analytics.uv') }}</span
-              >
+            <div class="flex flex-wrap items-center gap-5 tabular-nums">
+              <span class="inline-flex items-center gap-2">
+                <span class="w-4 border-t-[3px] border-[#1677ff]"></span>
+                PV <strong class="text-xl">{{ data.totals.pv ?? '—' }}</strong>
+              </span>
+              <span class="inline-flex items-center gap-2">
+                <span class="w-4 border-t-2 border-dashed border-[#14836e]"></span>
+                {{ $t('analytics.uv') }}
+                <strong class="text-xl">{{ data.totals.uv ?? '—' }}</strong>
+              </span>
             </div>
           </div>
-          <Trend
-            v-if="data.trend.some((item) => item.pv !== null)"
-            :points="data.trend"
-          />
-          <Empty
-            v-else
-            class="py-8"
-            :description="$t('analytics.noCollectedData')"
-          />
+          <Trend v-if="data.trend.some((item) => item.pv !== null)" :points="data.trend" />
+          <Empty v-else class="py-8" :description="$t('analytics.noCollectedData')" />
           <p
             v-if="data.totals.pv === 0 && data.coverage === 'complete'"
             class="text-sm text-muted-foreground"
@@ -474,14 +541,23 @@ async function download(format: 'csv' | 'xlsx') {
           </p>
         </section>
 
-        <section
-          class="overflow-hidden rounded-lg border border-border bg-card"
-        >
+        <section class="overflow-hidden rounded-lg border border-border bg-card">
           <header
             class="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"
           >
-            <h2 class="text-lg font-semibold">{{ $t('analytics.details') }}</h2>
+            <Segmented v-model:value="view" :options="viewOptions" />
+            <span
+              v-if="view === 'details' && details?.started_at"
+              class="text-sm text-muted-foreground"
+            >
+              {{
+                $t('analytics.detailStart', {
+                  time: statisticsTime(details.started_at),
+                })
+              }}
+            </span>
             <Select
+              v-if="view === 'summary'"
               v-model:value="filter.group_by"
               :aria-label="$t('analytics.group')"
               :options="dimensionOptions"
@@ -489,7 +565,29 @@ async function download(format: 'csv' | 'xlsx') {
               @change="apply"
             />
           </header>
+          <Spin v-if="view === 'details'" :spinning="loadingDetails">
+            <div class="min-h-32">
+              <Alert
+                v-if="detailsError"
+                :message="detailsError"
+                class="m-4"
+                show-icon
+                type="error"
+              />
+              <template v-else-if="details">
+                <VisitDetails :data="details" />
+                <CatalogPagination
+                  v-if="details.total"
+                  :current="details.page"
+                  :page-size="details.page_size"
+                  :total="details.total"
+                  @change="changeDetailPage"
+                />
+              </template>
+            </div>
+          </Spin>
           <Table
+            v-else
             :columns="columns"
             :data-source="data.items"
             :pagination="false"
@@ -497,28 +595,24 @@ async function download(format: 'csv' | 'xlsx') {
             :scroll="{ x: 600 }"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'group'">{{
-                groupLabel(record as VisitItem)
-              }}</template>
+              <template v-if="column.key === 'group'">
+                {{ groupLabel(record as VisitItem) }}
+              </template>
               <template v-else-if="column.key === 'coverage'">
                 <Tag
                   :color="coverageColor[(record as VisitItem).coverage]"
-                  :title="
-                    record.reason
-                      ? $t('analytics.reasons.' + record.reason)
-                      : undefined
-                  "
+                  :title="record.reason ? $t(`analytics.reasons.${record.reason}`) : undefined"
                 >
-                  {{ $t('analytics.status.' + record.coverage) }}
+                  {{ $t(`analytics.status.${record.coverage}`) }}
                 </Tag>
               </template>
-              <template v-else>{{
-                record[column.key as 'pv' | 'uv'] ?? '—'
-              }}</template>
+              <template v-else>
+                {{ record[column.key as 'pv' | 'uv'] ?? '—' }}
+              </template>
             </template>
           </Table>
           <CatalogPagination
-            v-if="data.total"
+            v-if="view === 'summary' && data.total"
             :current="page"
             :page-size="pageSize"
             :total="data.total"
@@ -528,9 +622,7 @@ async function download(format: 'csv' | 'xlsx') {
       </div>
     </Spin>
     <footer class="mt-4 text-end text-xs text-muted-foreground">
-      <a href="https://db-ip.com" target="_blank" rel="noreferrer">
-        IP Geolocation by DB-IP
-      </a>
+      <a href="https://db-ip.com" target="_blank" rel="noreferrer"> IP Geolocation by DB-IP </a>
     </footer>
     <SettingsDialog v-model:open="showPolicy" @saved="reload" />
   </StaffPage>

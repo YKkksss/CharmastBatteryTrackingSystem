@@ -78,11 +78,22 @@ def test_visit_checkpoint_retries_and_retention_preserves_unknown_history(databa
             with pytest.raises(RuntimeError, match="验证事务恢复"):
                 visit_collection.collect_visits(connection, config, None, {}, now=done)
         assert read_totals() == (None, None)
+        assert connection.execute("SELECT count(*) FROM public.public_visit_details").fetchone() == (0,)
         assert connection.execute("SELECT count(*) FROM public.visit_statistics_spool_offsets").fetchone() == (0,)
 
         for pv in (1, 2, 2, 2):
             visit_collection.collect_visits(connection, config, None, {}, now=done)
             assert read_totals() == (pv, 1)
+            assert connection.execute("SELECT count(*) FROM public.public_visit_details").fetchone() == (pv,)
+        details = connection.execute("""
+            SELECT host(ip), url, visited_at, browser, device
+            FROM public.public_visit_details ORDER BY visited_at
+        """).fetchall()
+        assert details == [
+            ("8.8.8.8", f"https://{route.hostname}{route.path}?qr={qr['token']}&lang=en",
+             minute + timedelta(seconds=second), "chrome", "desktop")
+            for second in (20, 22)
+        ]
         assert not spool.exists()
         assert connection.execute("SELECT count(*) FROM public.visit_statistics_spool_offsets").fetchone() == (0,)
         assert connection.execute("SELECT enabled_at FROM public.visit_statistics_settings").fetchone() == (activation,)
@@ -91,6 +102,7 @@ def test_visit_checkpoint_retries_and_retention_preserves_unknown_history(databa
         connection.execute("UPDATE public.visit_statistics_settings SET retention_days = 1")
         visit_collection.expire_visit_statistics(connection)
         assert read_totals() == (None, None)
+        assert connection.execute("SELECT count(*) FROM public.public_visit_details").fetchone() == (2,)
         connection.execute("UPDATE public.visit_statistics_settings SET retention_days = 90")
         visit_collection.expire_visit_statistics(connection)
         assert connection.execute("SELECT coverage_start FROM public.visit_statistics_settings").fetchone() == (
@@ -106,7 +118,7 @@ def test_only_administrators_configure_retention(database_dsn):
             assert response.status_code == 200
             assert response.json()["data"] == {
                 "enabled_at": None, "coverage_start": None, "processed_through_at": None,
-                "retention_days": 90, "can_edit": False,
+                "retention_days": 365, "can_edit": False,
                 "enabled": True, "ready": False, "collecting": False, "geo_ready": False,
             }
             assert (await editor.patch(url, json={"retention_days": 30})).status_code == 403
@@ -121,7 +133,7 @@ def test_only_administrators_configure_retention(database_dsn):
     with psycopg.connect(database_dsn) as connection:
         assert connection.execute("""
             SELECT changes FROM public.audit_events WHERE action = 'update_visit_retention'
-        """).fetchone() == ({"retention_days": {"before": 90, "after": 30}},)
+        """).fetchone() == ({"retention_days": {"before": 365, "after": 30}},)
 
 
 def test_collection_switch(database_dsn, tmp_path):

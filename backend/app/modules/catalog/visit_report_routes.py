@@ -8,10 +8,11 @@ from openpyxl.cell import WriteOnlyCell
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError
+from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection
 from app.modules.catalog.bulk_exchange_codec import csv_bytes
-from app.modules.catalog.visit_reports import VisitExport, VisitOptions, VisitQuery, visit_options, visit_report
+from app.modules.catalog.visit_reports import VisitExport, VisitOptions, VisitQuery, visit_details, visit_options, visit_report
 from app.responses import success
 
 
@@ -39,6 +40,16 @@ async def load_report(request, query: VisitQuery):
 @router.get("/analytics/visits")
 async def get_visits(request: Request, query: Annotated[VisitQuery, Query()]):
     return await load_report(request, query)
+
+
+@router.get("/analytics/visit-details")
+async def get_visit_details(
+    request: Request, query: Annotated[VisitQuery, Query()], session: Annotated[StaffSession, Depends(require_staff)],
+):
+    async with brand_connection(request) as connection, connection.transaction():
+        await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        data = await visit_details(connection, query, show_ip=session.role == "admin")
+    return success(request, {**data, "page": query.page, "page_size": query.page_size})
 
 
 @router.get("/brands/{brand_id}/analytics/visits")

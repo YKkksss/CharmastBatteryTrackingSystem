@@ -17,8 +17,8 @@ import { $t } from '#/locales';
 import { useCatalogLoad } from '../catalog/catalog-state';
 import { collectionStatus, statisticsTime } from './statistics-format';
 
-const open = defineModel<boolean>('open', { required: true });
 const emit = defineEmits<{ saved: [] }>();
+const open = defineModel<boolean>('open', { required: true });
 const query = computed(() => open.value || undefined);
 const { data, error, loading } = useCatalogLoad(query, (_open, signal) =>
   analyticsApi.settings(signal),
@@ -77,12 +77,12 @@ async function save() {
         <DescriptionsItem :label="$t('analytics.enabledAt')">
           {{
             statisticsTime(data?.enabled_at) ||
-            (data ? $t('analytics.' + collectionStatus(data)) : '')
+            (data ? $t(`analytics.${ collectionStatus(data)}`) : '')
           }}
         </DescriptionsItem>
-        <DescriptionsItem :label="$t('analytics.timezone')"
-          >Asia/Shanghai</DescriptionsItem
-        >
+        <DescriptionsItem :label="$t('analytics.timezone')">
+Asia/Shanghai
+</DescriptionsItem>
         <DescriptionsItem :label="$t('analytics.retention')">
           <InputNumber
             v-if="data?.can_edit"
@@ -95,6 +95,9 @@ async function save() {
           />
           <span v-else-if="data">{{ data.retention_days }} </span>
           {{ $t('analytics.days') }}
+        </DescriptionsItem>
+        <DescriptionsItem :label="$t('analytics.detailRetention')">
+          {{ $t('analytics.detailRetentionHint') }}
         </DescriptionsItem>
       </Descriptions>
       <p v-if="data?.can_edit" class="mt-2 text-muted-foreground">

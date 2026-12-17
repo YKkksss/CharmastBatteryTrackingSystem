@@ -1,4 +1,4 @@
-import type { VisitSettings } from '#/api/core/analytics';
+import type { Dimension, VisitSettings } from '#/api/core/analytics';
 
 import { computed } from 'vue';
 
@@ -27,6 +27,28 @@ export function regionLabel(code: string) {
   return name && name !== code ? `${name} (${code})` : code;
 }
 
+const browserNames: Record<string, string> = {
+  chrome: 'Chrome',
+  edge: 'Edge',
+  firefox: 'Firefox',
+  opera: 'Opera',
+  safari: 'Safari',
+  samsung: 'Samsung Internet',
+  wechat: 'WeChat',
+};
+
+export function dimensionLabel(kind: Dimension, value: string) {
+  if (!value || value === 'unknown') return $t('analytics.unknown');
+  if (kind === 'region') return regionLabel(value);
+  if (kind === 'browser') {
+    if (value === 'other') return $t('analytics.other');
+    return browserNames[value] ?? value;
+  }
+  if (kind === 'device' && ['desktop', 'mobile', 'tablet'].includes(value))
+    return $t('analytics.devices.' + value);
+  return value;
+}
+
 export function collectionStatus(settings: VisitSettings) {
   if (!settings.ready) return 'unconfigured';
   if (settings.collecting && settings.enabled) return 'collecting';
@@ -43,9 +65,32 @@ export function shiftDate(value: string, days: number) {
   return dayjs(value).add(days, 'day').format(dateFormat);
 }
 
-export function defaultRange(): [string, string] {
-  const today = todayInShanghai.format();
-  return [shiftDate(today, -29), today];
+export const rangeDays = [1, 7, 14, 30, 90, 365];
+
+export function defaultRange(days = 30): [string, string] {
+  const today = todayInShanghai.format(new Date());
+  return [shiftDate(today, 1 - days), today];
+}
+
+export function selectedRange([start, end]: [string, string]) {
+  if (end !== todayInShanghai.format(new Date())) return 'custom';
+  return (
+    rangeDays.find((days) => shiftDate(end, 1 - days) === start) ?? 'custom'
+  );
+}
+
+export function publicVisitUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return '';
+    url.hash = '';
+    for (const key of [...url.searchParams.keys()]) {
+      if (!['lang', 'qr', 'source'].includes(key)) url.searchParams.delete(key);
+    }
+    return url.href;
+  } catch {
+    return '';
+  }
 }
 
 export function validRange(from: string, to: string) {
