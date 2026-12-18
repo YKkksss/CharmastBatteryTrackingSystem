@@ -12,11 +12,14 @@ import {
   History,
   List,
   Monitor,
+  MoonStar,
   QrCode,
   Search,
   SearchX,
   SquarePen,
+  Sun,
 } from '@vben/icons';
+import { updatePreferences, usePreferences } from '@vben/preferences';
 import { Button, Input } from 'ant-design-vue';
 import StaffPage from '#/components/staff-page.vue';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
@@ -26,6 +29,8 @@ import LessonPlayer from './lesson-player.vue';
 import { lessons, searchLessons } from './lessons';
 
 const route = useRoute();
+const { isDark } = usePreferences();
+const themeLabel = computed(() => isDark.value ? '切换到白天模式' : '切换到夜间模式');
 const { allowsPage } = useStaffPermissions();
 const legacy = computed(() => guides.some((g) => g.id === route.query.guide));
 const selected = ref(lessons[0]!);
@@ -81,6 +86,17 @@ function printLesson() {
             <template #prefix><Search class="mr-2 text-muted-foreground" :size="16" /></template>
           </Input>
         </div>
+        <Button
+          class="theme-switch"
+          :title="themeLabel"
+          :aria-label="themeLabel"
+          @click="updatePreferences({ theme: { mode: isDark ? 'light' : 'dark' } })"
+        >
+          <template #icon>
+            <Sun v-if="isDark" :size="18" />
+            <MoonStar v-else :size="18" />
+          </template>
+        </Button>
         <Button title="打印当前章节或保存 PDF" @click="printLesson"
           ><template #icon><Download :size="16" /></template>打印本章</Button
         >
@@ -261,6 +277,11 @@ h2 {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+}
+.top .theme-switch {
+  width: 40px;
+  justify-content: center;
+  padding: 0;
 }
 .top :deep(.ant-input-affix-wrapper) {
   font-size: 14px;
@@ -488,7 +509,7 @@ details[open] svg {
   h2 {
     font-size: 20px;
   }
-  .top :deep(.ant-btn) {
+  .top .theme-switch {
     margin-left: auto;
   }
   .search {
