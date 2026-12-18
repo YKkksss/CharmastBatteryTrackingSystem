@@ -1,4 +1,5 @@
 from functools import partial
+from urllib.parse import quote
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -23,7 +24,9 @@ from app.modules.catalog.brand_support import (
 from app.modules.catalog.content_routes import ContentPreview, Staff, render_scan_preview
 from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
+from app.modules.catalog.model_qr_copy import NamedQr, RenameQr, copy_options, copy_translations, read_source
 from app.modules.catalog.model_qr_repository import (
+    allocate_name, qr_filename,
     check_withdrawal_idle, create_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
     qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
@@ -127,17 +130,52 @@ async def list_model_qrs(request: Request, brand_id: UUID, model_id: UUID, query
     return success(request, data)
 
 
+@router.get(f"{BASE}/copy-options")
+async def list_copy_options(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr):
+    async with brand_connection(request) as connection:
+        await fetch_entry(connection, MODEL, brand_id, model_id)
+        return success(request, await copy_options(connection, brand_id, model_id))
+
+
+@router.patch(f"{ITEM}/name")
+async def rename_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: RenameQr, session: EditQr):
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_permissions(connection, session, "model.qr.edit")
+        await writable_model(connection, brand_id, model_id)
+        row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
+        if row["qr_name"] != body.previous_name:
+            raise ApiError(409, "QR_NAME_CHANGED", "标识已被修改，请刷新后重试。")
+        name = await allocate_name(connection, model_id, body.qr_name, qr_id)
+        if name != row["qr_name"]:
+            await connection.execute("UPDATE public.model_qr_codes SET qr_name = %s WHERE id = %s", (name, qr_id))
+            await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_rename",
+                                    object_kind="model_qr_codes", object_id=qr_id,
+                                    changes={"before": row["qr_name"], "after": name})
+        return success(request, {"qr_name": name})
+
+
 @router.post(BASE, status_code=201)
-async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr):
+async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr, body: NamedQr | None = None):
     key = require_idempotency_key(request, "新建二维码")
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "model.qr.create")
         model = await writable_model(connection, brand_id, model_id)
-        row, created = await create_qr(connection, brand_id, model, session.user_id, key,
-                                       max_bytes=request.app.state.settings.max_attachment_bytes)
+        limit = request.app.state.settings.max_attachment_bytes
+        selection = body.source if body else None
+        if selection and not body.qr_name:
+            raise ApiError(422, "MODEL_QR_NAME_REQUIRED", "请填写二维码标识。")
+        copied, translations = None, None
+        if selection:
+            copied, translations = await read_source(connection, brand_id, model_id, selection, limit)
+        row, created = await create_qr(connection, brand_id, model, session.user_id, key, max_bytes=limit,
+                                       name=body.qr_name if body else None, copied_page=copied)
         if created:
+            if selection:
+                page = await qr_translation_page(connection, brand_id, model, row)
+                await copy_translations(connection, selection.qr_id, row["id"], page, translations)
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_create",
                                     object_kind="model_qr_codes", object_id=row["id"], changes={
+                                        "qr_name": row["qr_name"], "source": jsonable_encoder(selection),
                                         "url": row["url"], "template_revision_id": row["template_revision_id"],
                                     })
     image_url = await run_in_threadpool(encode_qr_preview, row["url"])
@@ -183,7 +221,8 @@ async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr
         """, (qr_id,))
     media_type = "image/png" if file_format == "png" else "image/svg+xml"
     return Response(data, media_type=media_type, headers={
-        "Content-Disposition": f'attachment; filename="qr-{qr_id.hex}.{file_format}"',
+        "Content-Disposition": f"attachment; filename=qr-{qr_id.hex}.{file_format}; "
+                               f"filename*=UTF-8''{quote(qr_filename(row['qr_name'], qr_id))}.{file_format}",
         "Cache-Control": "no-store",
     })
 
@@ -469,7 +508,7 @@ async def publish_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_
             )
             job_id = await queue_model_qr_job(connection, "model_qr.publish", {
                 "qr_id": qr_id, "approved": approved, "brand_revision_id": brand_revision_id,
-                "confirmed_by": session.user_id, "version": version,
+                "confirmed_by": session.user_id, "version": version, "copy_document": row["source_data"],
             })
             await connection.execute("UPDATE public.model_qr_codes SET job_id = %s WHERE id = %s", (job_id, qr_id))
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_publish",
@@ -657,6 +696,7 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
         """, (str(qr_id), qr_id))
         participants = set((await result.fetchone())[0]) | {session.user_id}
         snapshot = {"qr_id": qr_id, "approved": approved, "brand_revision_id": brand_revision_id,
+                    "copy_document": row["source_data"],
                     "version": version, "formal_review": True, "base_release_id": row["published_release_id"]}
         result = await connection.execute("""
             INSERT INTO public.model_qr_reviews (qr_id, page_version, snapshot, participants, submitted_by)

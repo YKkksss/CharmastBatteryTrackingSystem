@@ -20,7 +20,7 @@ from app.modules.catalog.scan_title_inheritance import effective_scan_layout, mo
 
 
 QR_PUBLIC_FIELDS = """
-    q.id, q.brand_id, q.model_id, q.url, q.token, q.created_at, q.published_at, q.published_version, q.template_revision_id,
+    q.id, q.qr_name, q.brand_id, q.model_id, q.url, q.token, q.created_at, q.published_at, q.published_version, q.template_revision_id,
     p.version, j.state AS job_state, j.kind AS job_kind, j.last_error, w.code AS brand_code,
     CASE WHEN j.kind = 'model_qr.publish' AND j.state = 'failed'
         AND j.payload->>'qr_id' = q.id::text AND j.payload #>> '{approved,public_url}' = q.url
@@ -61,6 +61,11 @@ QR_ROWS = f"""
 """
 
 TITLE_KEYS = ("h1", "title")
+
+
+def qr_filename(name: str, qr_id: UUID) -> str:
+    safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in name)
+    return f"qr-{safe}-{qr_id.hex}"
 
 
 def qr_title_values(layout: dict) -> dict:
@@ -120,7 +125,7 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         **{key: row[key] for key in (
             "id", "url", "token", "version", "created_at", "published_at", "brand_id", "model_id",
             "brand_code", "brand_name", "model_name", "export_status", "last_verified_at", "template_revision_id",
-            "generation_verification",
+            "generation_verification", "qr_name",
             "withdrawal_review_id", "withdrawal_review_status", "withdrawal_review_reason",
         )},
         "status": "publishing" if pending else (
@@ -174,7 +179,7 @@ async def qr_list(
         if value is not None:
             filters.append(f"{column} = %s")
             params.append(value)
-    add_search(filters, params, ("w.internal_name", "m.brand_model", "q.url", "q.token"), query.q)
+    add_search(filters, params, ("w.internal_name", "m.brand_model", "q.qr_name", "q.url", "q.token"), query.q)
     selection = f"SELECT {QR_PUBLIC_FIELDS} {QR_JOINS} WHERE {' AND '.join(filters)}"
     page = await page_result(connection, selection, "created_at DESC, id", params, query)
     return {**page, "items": [qr_view(row, session, review_required) for row in page["items"]]}
@@ -218,9 +223,62 @@ async def inherit_template_files(connection, brand_id, layout, existing, max_byt
     return [*existing, *resolved]
 
 
+async def allocate_name(connection, model_id, name=None, exclude=None):
+    await connection.execute("SELECT id FROM public.product_models WHERE id = %s FOR UPDATE", (model_id,))
+    if name:
+        result = await connection.execute("""
+            SELECT 1 FROM public.model_qr_codes WHERE model_id = %s AND deleted_at IS NULL
+                AND lower(qr_name) = lower(%s) AND id IS DISTINCT FROM %s
+        """, (model_id, name, exclude))
+        if await result.fetchone():
+            raise ApiError(409, "MODEL_QR_NAME_EXISTS", "该型号下已有相同的二维码标识，请更换。")
+        return name
+    result = await connection.execute("""
+        SELECT qr_name FROM public.model_qr_codes WHERE model_id = %s AND deleted_at IS NULL
+    """, (model_id,))
+    names = {row[0] for row in await result.fetchall()}
+    return next(f"二维码 {i}" for i in range(1, len(names) + 2) if f"二维码 {i}" not in names)
+
+
+async def initial_qr_page(connection, brand_id, model, imported_page, template, max_bytes, brand_only):
+    model_id = model["id"]
+    template_revision_id, scan_layout = await active_scan_template(connection, brand_id)
+    if not brand_only:
+        model_draft = await model_content_row(connection, brand_id, model_id)
+        scan_layout = effective_scan_layout(scan_layout, model_scan_layout(model_draft["source_data"]))
+    if brand_only:
+        brand = await load_profile(connection, brand_id)
+        source = {**brand, "id": brand["revision_id"]}
+    elif imported_page is None:
+        source, kind = await model_content_source(connection, brand_id, model, model_draft)
+        if kind == "model" and not any(source["source_data"].get(key) for key in ("blocks", "fields", "attachments", "product_content")):
+            brand = await load_profile(connection, brand_id)
+            source = {**brand, "id": brand["revision_id"]}
+    elif template is not None:
+        source = template
+    else:
+        brand = await load_profile(connection, brand_id)
+        source = {**brand, "id": brand["revision_id"]}
+    page = source["source_data"]
+    locale = source["source_locale"]
+    if imported_page is not None and (
+        imported_page.basic_info.values_for_draft() or imported_page.content.sections or imported_page.content.custom_sections
+    ):
+        page = apply_form(page, imported_page)
+        locale = imported_page.locale
+    attachments = await list_revision_refs(connection, brand_id, source["id"])
+    attachments = await inherit_template_files(connection, brand_id, scan_layout, attachments, max_bytes)
+    document = {
+        **initial_scan_document(page, scan_layout, locale), "attachments": jsonable_encoder(attachments),
+        "scan_title_defaults": qr_title_values(scan_layout), "scan_title_overrides": {},
+    }
+    return template_revision_id, document, locale, page_layout(scan_layout)
+
+
 async def create_qr(
     connection, brand_id: UUID, model: dict, user_id: UUID, key: str, *,
     imported_page: ContentEdit | None = None, template: dict | None = None, max_bytes: int | None = None,
+    name: str | None = None, copied_page: tuple | None = None,
 ) -> tuple[dict, bool]:
     model_id = UUID(str(model["id"]))
     result = await connection.execute("""
@@ -246,43 +304,21 @@ async def create_qr(
         raise ApiError(503, "QR_DECODE_FAILED", "二维码图片未通过独立解码，请重新生成。",
                        details={"format": error.file_format}) from None
 
-    template_revision_id, scan_layout = await active_scan_template(connection, brand_id)
-    model_draft = await model_content_row(connection, brand_id, model_id)
-    scan_layout = effective_scan_layout(scan_layout, model_scan_layout(model_draft["source_data"]))
-    if imported_page is None:
-        source, kind = await model_content_source(connection, brand_id, model, model_draft)
-        if kind == "model" and not any(source["source_data"].get(key) for key in ("blocks", "fields", "attachments", "product_content")):
-            brand = await load_profile(connection, brand_id)
-            source = {**brand, "id": brand["revision_id"]}
-    elif template is not None:
-        source = template
-    else:
-        brand = await load_profile(connection, brand_id)
-        source = {**brand, "id": brand["revision_id"]}
-    page = source["source_data"]
-    locale = source["source_locale"]
-    if imported_page is not None and (
-        imported_page.basic_info.values_for_draft() or imported_page.content.sections or imported_page.content.custom_sections
-    ):
-        page = apply_form(page, imported_page)
-        locale = imported_page.locale
-    attachments = await list_revision_refs(connection, brand_id, source["id"])
-    attachments = await inherit_template_files(connection, brand_id, scan_layout, attachments, max_bytes)
-    document = {
-        **initial_scan_document(page, scan_layout, locale), "attachments": jsonable_encoder(attachments),
-        "scan_title_defaults": qr_title_values(scan_layout), "scan_title_overrides": {},
-    }
+    qr_name = await allocate_name(connection, model_id, name)
+    template_revision_id, document, locale, layout = copied_page or await initial_qr_page(
+        connection, brand_id, model, imported_page, template, max_bytes, name is not None,
+    )
     result = await connection.execute("""
         INSERT INTO public.model_qr_codes (brand_id, model_id, domain_id, host, path, token, url, created_by,
-            request_key, template_revision_id, generation_verification)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            request_key, template_revision_id, qr_name, generation_verification)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                 jsonb_build_object('verified_at', clock_timestamp()) || %s) RETURNING id
-    """, (brand_id, model_id, domain_id, host, path, token, url, user_id, key, template_revision_id, Jsonb(verification)))
+    """, (brand_id, model_id, domain_id, host, path, token, url, user_id, key, template_revision_id, qr_name, Jsonb(verification)))
     qr_id = (await result.fetchone())[0]
     await connection.execute("""
         INSERT INTO public.model_qr_pages (qr_id, source_data, source_locale, updated_by, layout)
         VALUES (%s, %s, %s, %s, %s)
-    """, (qr_id, Jsonb(document), locale, user_id, Jsonb(page_layout(scan_layout))))
+    """, (qr_id, Jsonb(document), locale, user_id, Jsonb(layout)))
     return await one_qr(connection, brand_id, model_id, qr_id), True
 
 

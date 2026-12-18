@@ -36,6 +36,7 @@ const colors = {
     <Table.Column key="qr" :title="$t('catalog.brandModel')">
       <template #default="{ record }">
         <div class="font-medium">{{ record.model_name }}</div>
+        <div class="break-all">{{ record.qr_name }}</div>
         <div class="text-xs text-muted-foreground">
           {{ record.brand_name }} · {{ record.token.slice(0, 8) }}
         </div>

@@ -430,6 +430,7 @@ function reset() {
           <template #default="{ record }">
             <template v-if="record.type === 'modelQr'">
               <div class="font-medium">{{ record.model_name }}</div>
+              <div class="break-all">{{ record.qr_name }}</div>
               <div class="text-xs text-muted-foreground">
                 {{ record.brand_name }} · {{ record.token.slice(0, 8) }}
               </div>

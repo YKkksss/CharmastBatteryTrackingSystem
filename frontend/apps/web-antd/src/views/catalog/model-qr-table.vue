@@ -7,7 +7,9 @@ import { computed, ref, useTemplateRef, watch } from 'vue';
 
 import { Download, Eye, Plus, RotateCw, SquarePen, Trash2 } from '@vben/icons';
 
-import { Alert, Button, Popconfirm, Table, Tag } from 'ant-design-vue';
+import { Alert, Button, Form, FormItem, Input, Modal, Popconfirm, Table, Tag } from 'ant-design-vue';
+import QrCreationFields from './qr-creation-fields.vue';
+import QrNameCell from './qr-name-cell.vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
@@ -66,6 +68,7 @@ const selectedIds = computed(() =>
 );
 const columns = computed<TableColumnsType<ModelQr>>(() => [
   { title: $t('model-qr.qr'), key: 'qr', width: 82 },
+  { title: $t('model-qr.name'), key: 'name', width: 174 },
   { title: $t('model-qr.address'), key: 'url' },
   { title: $t('model-qr.pageStatus'), key: 'status', width: 112 },
   { title: $t('model-qr.createdAt'), key: 'created_at', width: 178 },
@@ -87,11 +90,15 @@ watch([publishing, loading], ([pending, busy], _previous, onCleanup) => {
   }
 });
 
+const formFields = useTemplateRef('formFields');
+const creating = ref(false);
 async function newQr() {
-  if (!canCreate.value || saving.value) return;
+  const input = formFields.value?.input;
+  if (!canCreate.value || saving.value || !input) return;
   await persist(
-    () => modelQrApi.create(props.brandId, props.modelId, idempotencyKey({})),
+    () => modelQrApi.create(props.brandId, props.modelId, idempotencyKey(input), input),
     (qr) => {
+      creating.value = false;
       reset();
       openPreview(qr);
       if (page.value === 1) reload();
@@ -184,7 +191,7 @@ function paginate(current: number, size: number) {
         <template #icon><RotateCw class="size-4" /></template>
         {{ $t('catalog.reload') }}
       </Button>
-      <Button v-if="canCreate" type="primary" :loading="saving" @click="newQr">
+      <Button v-if="canCreate" type="primary" :loading="saving" @click="reset(); creating = true">
         <template #icon><Plus class="size-4" /></template>
         {{ $t('model-qr.create') }}
       </Button>
@@ -202,12 +209,13 @@ function paginate(current: number, size: number) {
       :loading="loading"
       :pagination="false"
       :row-selection="canExport ? rowSelection : undefined"
-      :scroll="{ x: 900 }"
+      :scroll="{ x: 1090 }"
       row-key="id"
       size="middle"
       table-layout="fixed"
     >
       <template #bodyCell="{ column, record }">
+        <QrNameCell v-if="column.key === 'name'" :qr="record as ModelQr" :editable="canEditPage" @saved="reload" />
         <button
           v-if="column.key === 'qr'"
           type="button"
@@ -325,6 +333,18 @@ function paginate(current: number, size: number) {
     />
   </section>
 
+  <Modal v-model:open="creating" centered :width="540" :confirm-loading="saving"
+    :closable="!saving" :mask-closable="!saving" :keyboard="!saving" :cancel-button-props="{ disabled: saving }"
+    :ok-button-props="{ disabled: !formFields?.input }" :ok-text="$t('model-qr.generate')"
+    :title="$t('model-qr.create')" @ok="newQr">
+    <Form v-if="creating" layout="vertical" class="py-3">
+      <Alert v-if="error" class="mb-4" show-icon type="error" :message="error" />
+      <FormItem :label="$t('catalog.brandModel')">
+        <Input :value="modelName" readonly />
+      </FormItem>
+      <QrCreationFields ref="formFields" :brand="brandId" :model="modelId" :disabled="saving" />
+    </Form>
+  </Modal>
   <ModelQrPreview ref="preview" />
   <ModelQrEditor
     ref="editor"

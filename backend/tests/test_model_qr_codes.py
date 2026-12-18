@@ -87,6 +87,42 @@ def test_qr_titles_inherit_pinned_model_defaults_and_reset_independently(databas
     run(check())
 
 
+def test_qr_names_are_scoped_and_renaming_preserves_images(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            models = f"{BRANDS}/{brand['id']}/models"
+            paths = []
+            for label in ("A001", "A002"):
+                model = await create(client, models, brand_model=label)
+                paths.append(f"{models}/{model['id']}/qr-codes")
+
+            async def issue(path, name, **extra):
+                return await client.post(path, headers={"Idempotency-Key": uuid4().hex}, json={"qr_name": name, **extra})
+
+            assert (await client.get(paths[0] + "/copy-options")).json()["data"] == []
+            for bad in (" ", "x" * 51):
+                assert (await issue(paths[0], bad)).status_code == 422
+            first = (await issue(paths[0], "首批")).json()["data"]
+            assert (await issue(paths[0], " 首批 ")).status_code == 409
+            assert (await issue(paths[1], "首批")).status_code == 201
+            source = {"qr_id": first["id"], "version": first["version"]}
+            assert (await issue(paths[1], "异型号", source=source)).status_code == 404
+            assert (await issue(paths[0], "已过期", source={**source, "version": 200})).status_code == 409
+            path = f"{paths[0]}/{first['id']}"
+            before = (await client.get(path + "/image")).json()["data"]
+            args = {"qr_name": "第二批", "previous_name": "首批"}
+            response = await client.patch(path + "/name", json=args)
+            assert response.status_code == 200, response.text
+            assert (await client.patch(path + "/name", json=args)).status_code == 409
+            after = (await client.get(path + "/image")).json()["data"]
+            assert before == after
+            item = (await client.get("/api/v1/model-qr-codes", params={"q": "第二批"})).json()["data"]["items"][0]
+            assert item["url"] == first["url"] and item["qr_name"] == "第二批"
+
+    run(check())
+
+
 def test_model_qrs_keep_their_urls_and_have_independent_drafts(database_dsn, tmp_path):
     async def check():
         async with brand_client(database_dsn, settings=replace(config(tmp_path), publication_review_required=False)) as (client, _):

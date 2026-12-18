@@ -75,7 +75,8 @@ function open(record: EditorTarget, opener?: HTMLElement) {
   reset();
   reviewReason.value = '';
   clearPublicationIssues();
-  editor.value?.open({ ...record, id: record.qr.id, mode: 'qr' }, opener);
+  editor.value?.open({ ...record, modelName: [record.modelName, record.qr.qr_name].filter(Boolean).join(' · '),
+    id: record.qr.id, mode: 'qr' }, opener);
 }
 
 function refresh() {

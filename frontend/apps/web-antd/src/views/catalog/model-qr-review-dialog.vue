@@ -142,7 +142,7 @@ async function decide(decision: BatchReviewDecision) {
           class="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2"
         >
           <dt>{{ $t('catalog.brandModel') }}</dt>
-          <dd class="m-0">{{ review.brand_name }} · {{ review.model_name }}</dd>
+          <dd class="m-0 break-all">{{ review.brand_name }} · {{ review.model_name }} · {{ review.qr_name }}</dd>
           <dt>{{ $t('model-qr.address') }}</dt>
           <dd class="m-0 break-all">{{ review.url }}</dd>
           <dt>{{ $t('reviews.kind') }}</dt>

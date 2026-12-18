@@ -53,6 +53,8 @@ import {
 } from './catalog-state';
 import ModelQrEditor from './model-qr-editor.vue';
 import ModelQrPreview from './model-qr-preview.vue';
+import QrCreationFields from './qr-creation-fields.vue';
+import QrNameCell from './qr-name-cell.vue';
 import { useModelQrExport } from './use-model-qr-export';
 
 const route = useRoute();
@@ -119,6 +121,7 @@ const { data, error, loading, reload } = useCatalogLoad(
 const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 140 },
   { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 185 },
+  { title: $t('model-qr.name'), key: 'name', width: 174 },
   { title: $t('model-qr.qr'), key: 'qr', width: 120 },
   { title: $t('model-qr.qrAddress'), key: 'url' },
   { title: $t('model-qr.exportStatusLabel'), key: 'export', width: 120 },
@@ -146,6 +149,7 @@ const rowSelection = computed<TableProps<GlobalModelQr>['rowSelection']>(
 );
 
 const createBrandId = ref<string>();
+const formFields = useTemplateRef('formFields');
 const createModelId = ref<string>();
 const {
   error: createError,
@@ -243,10 +247,11 @@ async function showCreated(brandId: string, modelId: string, qr: ModelQr) {
 async function createQr() {
   const brandId = createBrandId.value;
   const modelId = createModelId.value;
-  if (!canCreate.value || !brandId || !modelId) return;
+  const input = formFields.value?.input;
+  if (!canCreate.value || !brandId || !modelId || !input) return;
   await persist(
     () =>
-      modelQrApi.create(brandId, modelId, idempotencyKey({ brandId, modelId })),
+      modelQrApi.create(brandId, modelId, idempotencyKey({ brandId, modelId, ...input }), input),
     (qr) => void showCreated(brandId, modelId, qr),
   );
 }
@@ -408,7 +413,7 @@ async function exportCodes() {
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
         :row-selection="canExport ? rowSelection : undefined"
-        :scroll="{ x: 970 }"
+        :scroll="{ x: 1160 }"
         row-key="id"
         size="middle"
       >
@@ -419,6 +424,8 @@ async function exportCodes() {
           />
         </template>
         <template #bodyCell="{ column, record }">
+          <QrNameCell v-if="column.key === 'name'" :qr="record as GlobalModelQr"
+            :editable="allows('model.qr.edit')" @saved="reload" />
           <span v-if="column.dataIndex === 'brand_name'" class="wrap-anywhere">
             {{ record.brand_name || '—' }}
           </span>
@@ -523,7 +530,8 @@ async function exportCodes() {
       centered
       :fullscreen-button="false"
       :submitting="creating"
-      :confirm-disabled="!createBrandId || !createModelId"
+      :confirm-disabled="!createBrandId || !createModelId || !formFields?.input"
+      :confirm-text="$t('model-qr.generate')"
       :title="$t('model-qr.create')"
     >
       <Alert
@@ -555,6 +563,8 @@ async function exportCodes() {
             v-model:value="createModelId"
           />
         </FormItem>
+        <QrCreationFields v-if="createModelId" :key="createModelId" ref="formFields" :brand="createBrandId"
+          :model="createModelId" :disabled="creating" />
       </Form>
     </CreateModal>
     <ModelQrPreview ref="preview" />

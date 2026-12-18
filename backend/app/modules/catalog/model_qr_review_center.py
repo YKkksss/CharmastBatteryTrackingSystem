@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api/v1", tags=["型号二维码审核中心"])
 ReviewReader = Annotated[StaffSession, Depends(require_page("page.reviews"))]
 REVIEWS = "/model-qr-reviews"
 REVIEW_ROWS = """
-    SELECT review.id, review.qr_id, q.brand_id, q.model_id, q.token, q.url,
+    SELECT review.id, review.qr_id, q.brand_id, q.model_id, q.qr_name, q.token, q.url,
            COALESCE(review.snapshot #>> '{approved,identity,brand_name}',
                     review.snapshot->>'brand_name', brand.internal_name) AS brand_name,
            COALESCE(review.snapshot #>> '{approved,identity,model}',
@@ -89,7 +89,7 @@ REVIEW_ROWS = """
     ) job ON true
 """
 LIST_FIELDS = """
-    id, qr_id, brand_id, model_id, token, url, brand_name, model_name, review_kind, page_version,
+    id, qr_id, brand_id, model_id, qr_name, token, url, brand_name, model_name, review_kind, page_version,
     status, reason, participants, submitted_by, submitted_name, submitted_at, decided_name, decided_at,
     request_reason, active, publication_status, publication_error
 """
@@ -122,7 +122,7 @@ async def get_model_qr_reviews(request: Request, query: Annotated[ModelQrReviewQ
         if value is not None:
             filters.append(f"{key} = %s")
             params.append(value)
-    add_search(filters, params, ("brand_name", "model_name", "token", "url", "submitted_name"), query.q)
+    add_search(filters, params, ("brand_name", "model_name", "qr_name", "token", "url", "submitted_name"), query.q)
     where = f"WHERE {' AND '.join(filters)}" if filters else ""
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

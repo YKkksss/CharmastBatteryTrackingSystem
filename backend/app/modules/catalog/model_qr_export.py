@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import UUID
+from app.modules.catalog.model_qr_repository import qr_filename
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from psycopg.rows import dict_row
@@ -23,7 +24,7 @@ from app.modules.catalog.qr_workbook import MODEL_COLUMNS, write_qr_workbook
 
 
 MODEL_EXPORT_ROWS = """
-    SELECT q.id, q.url, q.brand_id, q.model_id, q.host, q.path, q.token,
+    SELECT q.id, q.qr_name, q.url, q.brand_id, q.model_id, q.host, q.path, q.token,
            q.published_at, q.published_version, q.published_release_id AS publication_id,
            w.internal_name AS brand, w.code AS brand_code, m.brand_model AS model,
            (w.status = 'active' AND m.status = 'active'
@@ -109,7 +110,7 @@ def write_model_export_files(
     verification_path = directory / "verification.json"
     with ZipFile(directory / "qr-export.zip", "w", ZIP_DEFLATED) as archive:
         for row in rows:
-            stem = f'{prefix}qr-{row["id"].hex}'
+            stem = prefix + qr_filename(row["qr_name"], row["id"])
             identity = publication_identity(row)
             published = has_publication(row)
             item = {
