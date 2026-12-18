@@ -1,21 +1,29 @@
 <script lang="ts" setup>
+/*
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type { CatalogBatch, CatalogVariant } from '#/api/core/catalog';
+*/
 
 import { computed, ref, shallowRef, useTemplateRef } from 'vue';
+/*
 import { useRouter } from 'vue-router';
+*/
 
 import { useVbenDrawer } from '@vben/common-ui';
-import { Eye, List, Plus, RotateCw, Search, SquarePen } from '@vben/icons';
+import { /* Eye, List, Plus, Search, */ RotateCw, SquarePen } from '@vben/icons';
 
 import {
   Alert,
   Button,
+/*
   Empty,
   Input,
+*/
   Skeleton,
+/*
   Table,
+*/
   TabPane,
   Tabs,
   Tag,
@@ -24,35 +32,49 @@ import {
 import { getBrandOptionApi } from '#/api/core/brands';
 import { catalogApi } from '#/api/core/catalog';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
+/*
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+*/
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
+/*
 import BatchEditor from './batch-editor.vue';
 import CatalogPagination from './catalog-pagination.vue';
+*/
 import IdentityEditor from './identity-editor.vue';
+/*
 import ModelBatchTable from './model-batch-table.vue';
 import ModelBatchesDialog from './model-batches-dialog.vue';
+*/
 import ModelQrTable from './model-qr-table.vue';
-import { useCatalogLoad, useTableSearch } from './catalog-state';
+import { useCatalogLoad /* , useTableSearch */ } from './catalog-state';
 
 const emit = defineEmits<{ change: [] }>();
+/*
 const router = useRouter();
-const { allows, allowsPage } = useStaffPermissions();
+*/
+const { allows /* , allowsPage */ } = useStaffPermissions();
+/*
 const variantEditor = useTemplateRef('variantEditor');
 const batchEditor = useTemplateRef('batchEditor');
 const batchTable = useTemplateRef('batchTable');
 const batchesDialog = useTemplateRef('batchesDialog');
+*/
 const modelEditor = useTemplateRef('modelEditor');
 const selection = shallowRef<readonly [brandId: string, modelId: string]>();
+/*
 const savedBatch = shallowRef<CatalogBatch>();
 const newBatchCount = ref(0);
+*/
 const activeTab = ref('qr');
+/*
 const page = ref(1);
 const pageSize = ref(20);
 const term = ref('');
 const search = ref('');
 const { apply: applySearch, schedule: scheduleSearch } = useTableSearch(filter);
+*/
 let trigger: HTMLElement | undefined;
 
 const dismiss = useDialogDismiss({
@@ -65,10 +87,14 @@ const [Drawer, drawerApi] = useVbenDrawer({
   onCancel: dismiss,
   onClickOutside: dismiss,
   onClosed() {
+/*
     scheduleSearch.cancel();
+*/
     selection.value = undefined;
+/*
     savedBatch.value = undefined;
     newBatchCount.value = 0;
+*/
     if (trigger?.isConnected && trigger.getClientRects().length) {
       trigger.focus({ preventScroll: true });
     }
@@ -93,6 +119,7 @@ const model = computed(() => details.value?.model);
 const canEdit = computed(
   () => brand.value?.status === 'active' && model.value?.status === 'active',
 );
+/*
 const canCreateBatch = computed(() => canEdit.value && allows('batch.create'));
 const tableKey = computed(() =>
   selection.value
@@ -120,20 +147,26 @@ const columns = computed<TableColumnsType<CatalogVariant>>(() => [
   { title: $t('catalog.status'), key: 'status', width: 90 },
   { title: $t('catalog.operations'), key: 'action', width: 216 },
 ]);
+*/
 
 function open(brandId: string, modelId: string, opener?: HTMLElement) {
   trigger = opener;
   selection.value = [brandId, modelId];
+  /*
   savedBatch.value = undefined;
   newBatchCount.value = 0;
+  */
   activeTab.value = 'qr';
+/*
   page.value = 1;
   pageSize.value = 20;
   term.value = '';
   search.value = '';
+*/
   drawerApi.open();
 }
 
+/*
 function filter() {
   term.value = search.value.trim();
   page.value = 1;
@@ -158,6 +191,7 @@ async function openBatches() {
     await drawerApi.close();
   }
 }
+*/
 
 async function closeDetails() {
   await drawerApi.close();
@@ -168,6 +202,7 @@ function onModelSaved() {
   emit('change');
 }
 
+/*
 function onVariantSaved() {
   reloadVariants();
   onModelSaved();
@@ -212,6 +247,7 @@ async function openBatch(batchId: string) {
     await drawerApi.close();
   }
 }
+*/
 
 defineExpose({ open });
 </script>
@@ -251,9 +287,11 @@ defineExpose({ open });
           </h2>
         </div>
         <div class="flex flex-wrap items-center gap-3">
+      <!--
           <span class="text-sm text-muted-foreground">{{
             $t('catalog.variantsCount', { count: model.variant_count })
           }}</span>
+      -->
           <Button
             v-if="canEdit && allows('model.edit')"
             @click="modelEditor?.open(model)"
@@ -282,6 +320,7 @@ defineExpose({ open });
             :model-name="model.brand_model"
           />
         </TabPane>
+        <!--
         <TabPane
           v-if="allowsPage('page.batches')"
           key="batches"
@@ -446,7 +485,9 @@ defineExpose({ open });
             />
           </section>
         </TabPane>
+        -->
       </Tabs>
+      <!--
       <IdentityEditor
         :key="`color-${model.id}`"
         ref="variantEditor"
@@ -454,7 +495,9 @@ defineExpose({ open });
         :model="model"
         @saved="onVariantSaved"
       />
+      -->
       <IdentityEditor ref="modelEditor" :brand="brand" @saved="onModelSaved" />
+      <!--
       <ModelBatchesDialog
         :key="model.id"
         ref="batchesDialog"
@@ -464,13 +507,16 @@ defineExpose({ open });
         @saved="onBatchesSaved"
       />
       <BatchEditor ref="batchEditor" :brand="brand" @saved="onBatchSaved" />
+      -->
     </template>
+      <!--
     <template #prepend-footer>
       <Button v-if="model && allowsPage('page.batches')" @click="openBatches"
         ><template #icon><List aria-hidden="true" class="size-4" /></template
         >{{ $t('catalog.relatedBatches') }}</Button
       >
     </template>
+      -->
   </Drawer>
 </template>
 

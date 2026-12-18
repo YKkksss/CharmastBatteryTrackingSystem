@@ -29,6 +29,7 @@ export interface ModelQrReview {
   id: string;
   model_id: string;
   model_name: string;
+  qr_name: string;
   page_version: number;
   publication_error: null | string;
   publication_status: ModelQrReviewPublicationStatus | null;

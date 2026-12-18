@@ -15,7 +15,7 @@ import { displayTime, useCatalogLoad } from './catalog-state';
 import { scanPreviewLanguageOptions } from './content-languages';
 
 type PreviewQr = Partial<
-    Pick<ModelQr, 'generation_verification' | 'image_url' | 'published_at'>
+    Pick<ModelQr, 'generation_verification' | 'image_url' | 'published_at' | 'qr_name'>
   > &
   Pick<ModelQr, 'id' | 'token' | 'url'>;
 
@@ -126,7 +126,7 @@ defineExpose({ open });
                   format,
                 )
               "
-              :download="`qr-${selected.qr.token}.${format}`"
+              :download="`qr-${selected.qr.qr_name || selected.qr.id}-${selected.qr.token}.${format}`"
             >
               <template #icon><Download class="size-4 shrink-0" /></template>
               {{ $t('model-qr.download', { format: format.toUpperCase() }) }}

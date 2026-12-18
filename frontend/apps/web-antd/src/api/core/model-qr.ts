@@ -68,7 +68,23 @@ export interface ModelQrGenerationVerification {
   verified_at: string;
 }
 
+export interface CopyOption {
+  qr_id: string;
+  qr_name: string;
+  published_version: null | number;
+  draft_version: null | number;
+  release_id: null | string;
+}
+
+export interface QrCreation {
+  qr_name: string;
+  source?: { qr_id: string; release_id?: string; version: number };
+}
+
 export interface ModelQr {
+  brand_id: string;
+  model_id: string;
+  qr_name: string;
   can_decide?: boolean;
   created_at: string;
   error?: null | string;
@@ -151,10 +167,19 @@ export const modelQrApi = {
       signal,
     });
   },
-  create(brand: string, model: string, key: string) {
+  copyOptions(brand: string, model: string) {
+    return requestClient.get<CopyOption[]>(`${collection(brand, model)}/copy-options`);
+  },
+  rename(brand: string, model: string, qr: ModelQr, name: string) {
+    return requestClient.request(`${entry(brand, model, qr.id)}/name`, {
+      method: 'PATCH',
+      data: { previous_name: qr.qr_name, qr_name: name },
+    });
+  },
+  create(brand: string, model: string, key: string, body: QrCreation) {
     return requestClient.post<ModelQr>(
       collection(brand, model),
-      {},
+      body,
       {
         headers: { 'Idempotency-Key': key },
       },

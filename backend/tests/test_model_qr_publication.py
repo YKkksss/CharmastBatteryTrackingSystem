@@ -236,6 +236,24 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
             assert publication["metadata"]["requested_by"] == approval["actor"]["id"]
 
             replacement_version = await change_voltage("9.42 V")
+            choices = (await client.get(f"{base}/copy-options")).json()["data"]
+            option = choices[0]
+            assert option["qr_name"] == "二维码 1" and option["release_id"]
+            for live, voltage in [(True, "7.31 V"), (False, "9.42 V")]:
+                source = {"qr_id": qr["id"], "version": option["published_version" if live else "draft_version"]}
+                if live:
+                    source["release_id"] = option["release_id"]
+                request = {"qr_name": voltage, "source": source}
+                copied = await client.post(base, headers={"Idempotency-Key": uuid4().hex}, json=request)
+                assert copied.status_code == 201, copied.text
+                item = copied.json()["data"]
+                assert item["status"] == "draft" and item["url"] != qr["url"] and not item["review_id"]
+                content = (await client.get(f"{base}/{item['id']}/content")).json()["data"]
+                assert content["basic_info"]["rated_voltage"] == voltage
+                if live:
+                    languages = (await client.get(f"{base}/{item['id']}/translations")).json()["data"]["languages"]
+                    assert any(x["status"] == "ready" for x in languages)
+            assert (await client.get(f"{path}/content")).json()["data"]["basic_info"]["rated_voltage"] == "9.42 V"
             failures.add(True)
             touched.clear()
             comparison = await confirm(replacement_version)
