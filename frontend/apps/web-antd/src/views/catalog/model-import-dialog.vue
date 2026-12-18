@@ -47,6 +47,7 @@ import {
   modelImportRowKey,
 } from '#/api/core/model-import';
 import { contentApi } from '#/api/core/product-content';
+import { requestClient } from '#/api/request';
 import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
@@ -66,8 +67,8 @@ import ModelQrPreview from './model-qr-preview.vue';
 defineProps<{ brandOptions: { label: string; value: string }[] }>();
 
 const emit = defineEmits<{ imported: [brandId?: string] }>();
-const templateName = '欧盟电池法信息导入模板-空白版.xlsx';
-const templateUrl = `${import.meta.env.BASE_URL}templates/${templateName}`;
+const templateName = '型号与扫码页资料导入模板.xlsx';
+const templateUrl = `${(requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '')}/models/import-template.xlsx`;
 const opened = ref(false);
 const files = shallowRef<File[]>([]);
 const fallbackBrandId = ref<string>();
@@ -461,7 +462,7 @@ defineExpose({ open });
                       {{ $t('model-import.plannedQr') }}
                     </Tag>
                     <span
-                      v-if="generateQr && row.factory_model"
+                      v-if="row.factory_model"
                       class="font-normal text-muted-foreground"
                       >{{ $t('catalog.factoryModel') }}
                       {{ row.factory_model }}</span

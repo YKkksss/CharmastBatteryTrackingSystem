@@ -18,7 +18,9 @@ from openpyxl.utils.exceptions import InvalidFileException
 from pydantic import TypeAdapter, ValidationError
 
 from app.modules.catalog.entry_schemas import EntryText
+from app.modules.catalog.model_import_workbook import FIELDS, TITLE
 from app.modules.catalog.product_content import ContentForm, secure_url
+from app.modules.catalog.scan_content_defaults import initial_content_defaults
 
 
 MAX_WORKBOOK_BYTES = 10 * 1024 * 1024
@@ -474,6 +476,83 @@ def import_value(draft: ModelDraft, group: str, label: str, value: str, coordina
         draft.preserve(label, value, coordinate, "暂无确定的系统字段")
 
 
+V2_FIELDS = {(key_text(item.module), key_text(item.label)): item for item in FIELDS}
+
+
+def parse_v2(rows, draft, filename, generate_qr):
+    module = ""
+    seen = set()
+    presets = {}
+    values = []
+    for number, cells in enumerate(rows, 4):
+        group, label, value = map(cell_text, cells)
+        if group:
+            module = key_text(group)
+        item = V2_FIELDS.get((module, key_text(label)))
+        coordinate = f"C{number}"
+        if item and item.required:
+            draft.cells[item.key] = coordinate
+            if item.key == "brand_hint":
+                draft.brand_cell = coordinate
+            else:
+                draft.model_cell = coordinate
+        if generate_qr is False and not (item and item.kind == "identity"):
+            continue
+        if any(cell.data_type in {"e", "f"} for cell in cells):
+            draft.errors.append(f"{coordinate}「{label}」含公式或错误值，请用实际值补录。")
+        elif not item:
+            if value or label:
+                draft.errors.append(f"B{number}「{label}」无法识别，请恢复原分组和字段名。")
+        elif item in seen:
+            draft.errors.append(f"B{number}「{label}」重复，请将同一明细的多条数据按行填写。")
+        elif value and value != item.default:
+            section, key = item.section, item.key
+            if item.kind == "identity":
+                seen.add(item)
+                if key == "brand_hint":
+                    draft.set_brand(value, coordinate)
+                else:
+                    draft.add_name(key, label, value, coordinate)
+                continue
+            values.append(value)
+            if item.kind == "basic":
+                draft.set_basic(key, label, value, coordinate)
+            elif item.kind == "field":
+                draft.set_field(section, key, label, value, coordinate)
+            elif item.kind == "title":
+                draft.sections.setdefault(section, {})["title"] = value
+                if section == "declaration":
+                    draft.sections.setdefault("reports", {})["title"] = value
+            elif item.kind == "preset":
+                presets[key] = value
+            elif item.kind == "group":
+                groups = draft.sections.setdefault(section, {}).setdefault("groups", {})
+                entries = groups.setdefault(item.group, [])
+                for index, line in enumerate(value.splitlines()):
+                    if index >= 100:
+                        draft.errors.append(f"{coordinate} 明细最多支持 100 条。")
+                        break
+                    if not line.strip():
+                        continue
+                    while len(entries) <= index:
+                        entries.append({"id": str(uuid4()), "values": {}})
+                    entries[index]["values"][key] = line.strip()
+        if item:
+            seen.add(item)
+    locale = "zh-CN" if any(CJK.search(value) for value in values) else "en"
+    for key, section in initial_content_defaults(locale).items():
+        for preset in section["items"]:
+            if preset["id"] in presets:
+                value = presets[preset["id"]]
+                draft.sections.setdefault(key, {}).setdefault("custom", []).append({
+                    **preset, "value": value, "kind": "textarea" if len(value) > 80 or "\n" in value else "text",
+                })
+    for section in draft.sections.values():
+        for entries in section.get("groups", {}).values():
+            entries[:] = [entry for entry in entries if entry["values"]]
+    return {**draft.export(filename, require_brand=True), "locale": locale}
+
+
 def parse_sheet(
     sheet, filename: str, *, require_brand: bool = True, generate_qr: bool | None = None,
 ) -> dict | None:
@@ -484,6 +563,12 @@ def parse_sheet(
     incomplete_header = None
     for number, columns in enumerate(rows, start=1):
         group, label, value = map(cell_text, columns)
+        if number == 1 and group == TITLE:
+            next(rows, None)
+            header = tuple(map(cell_text, next(rows, ())))
+            if header != ("分组", "字段", "填写值"):
+                raise WorkbookImportError(f"工作表「{sheet.title}」A3:C3 表头有误，请恢复模板。")
+            return parse_v2(rows, draft, filename, generate_qr)
         if match := re.fullmatch(r"(?:品牌|Brand)\s*[:：]\s*(.+)", group, re.I):
             draft.set_brand(match.group(1).strip(), f"A{number}")
         header = (key_text(group) == "分组", field_key(label) in {"字段", "字段名", "字段名称"}, key_text(value) == "填写值")

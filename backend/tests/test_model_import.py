@@ -1,6 +1,7 @@
 import asyncio
 import re
 from copy import deepcopy
+from io import BytesIO
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from uuid import uuid4
@@ -116,7 +117,86 @@ def test_confirm_revalidates_required_fields_and_batch_identity(database_dsn):
     run(check())
 
 
-def test_import_downloadable_template_matches_brand_and_saves_representatives(database_dsn):
+def test_scan_workbook_roundtrip(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            path = "/api/v1/models/import"
+            response = await client.get(path + "-template.xlsx")
+            assert response.status_code == 200
+            book = load_workbook(BytesIO(response.content))
+            sheet = book.active
+            assert sheet.max_column == 5 and sheet.freeze_panes == "C4"
+            assert [c.value for c in sheet[3]] == ["分组", "字段", "填写值", "填写口径与示例", "是否必填"]
+            assert [sheet.cell(c.row, 2).value for c in sheet["E"] if c.value == "必填"] == ["品牌", "品牌型号"]
+            fields = {}
+            for a, b, c, d, e in sheet.iter_rows(min_row=4):
+                if a.value:
+                    module = a.value.split(" ")[0]
+                assert (module, b.value) not in fields and d.value
+                fields[module, b.value] = c
+            assert list(dict.fromkeys(k[0] for k in fields)) == ["型号建档", "摘要信息", *[f"{i:02d}" for i in range(1, 12)]]
+            assert sum(k[0] == "01" for k in fields) == 10
+            assert "Article 11" in fields["10", "声明名称"].value
+            assert "children" in fields["08", "远离儿童"].value
+            assert len(sheet.merged_cells.ranges) == 15
+
+            async def preview(generate):
+                data = await response_data(await client.post(
+                    path + "-preview", data={"generate_qr": str(generate).lower()},
+                    files={"files": ("model.xlsx", workbook_bytes(book))},
+                ))
+                assert not data["files"], data["files"]
+                return data["items"][0]
+
+            async def submit(generate):
+                row = await preview(generate)
+                assert not row["errors"], row["errors"]
+                return await response_data(await client.post(
+                    path, headers={"Idempotency-Key": uuid4().hex},
+                    json={"generate_qr": generate, "items": [confirmed(row, all_brands=True)]},
+                ), 201)
+
+            assert (await preview(True))["errors"]
+            fields["型号建档", "品牌"].value = "charmast"
+            fields["型号建档", "品牌型号"].value = "00102"
+            assert (await submit(False))["created_qrs"] == 0
+            fields["型号建档", "品牌型号"].value = "00103"
+            fields["型号建档", "工厂型号"].value = "F-002"
+            internal = (await submit(False))["items"][0]
+            assert internal["factory_model"] == "F-002"
+            assert (await preview(True))["content"]["sections"] == {}
+            fields["摘要信息", "页面标题"].value = "Battery manual"
+            fields["01", "标题"].value = "Custom basics"
+            fields["01", "电池名称"].value = "Battery pack"
+            fields["02", "名称"].value = "Factory"
+            fields["03", "名称"].value = "EU representative"
+            fields["05", "成分 · 成分化学名称"].value = "Lithium\nCopper"
+            fields["05", "成分 · 质量占比"].value = "2%\n8%"
+            fields["08", "远离儿童"].value = "Keep away from children."
+            fields["11", "声明编号"].value = "DOC-01"
+            fields["11", "外部报告 · HTTPS 地址"].value = "https://example.org/report.pdf"
+            saved = await submit(True)
+            record = saved["items"][0]
+            page = await response_data(await client.get(
+                f"{BRANDS}/{brand['id']}/models/{record['model_id']}/qr-codes/{record['qr_id']}/content"
+            ))
+            assert page["basic_info"]["product_name"] == "Battery pack"
+            sections = page["content"]["sections"]
+            assert sections["summary"]["fields"]["heading"]["value"] == "Battery manual"
+            assert sections["basic"]["title"] == "Custom basics"
+            assert sections["manufacturer"]["fields"]["name"]["value"] == "Factory"
+            assert sections["representative"]["fields"]["name"]["value"] == "EU representative"
+            assert sections["composition"]["groups"]["components"][1]["values"]["proportion"] == "8%"
+            assert [x["value"] for x in sections["safety"]["custom"]].count("Keep away from children.") == 1
+            assert sections["category"]["fields"]["name"]["value"] == fields["10", "声明名称"].value
+            assert sections["declaration"]["fields"]["reference"]["value"] == "DOC-01"
+            assert sections["reports"]["groups"]["links"][0]["values"]["url"] == "https://example.org/report.pdf"
+
+    run(check())
+
+
+def test_legacy_template_matches_brand_and_saves_representatives(database_dsn):
     templates = Path(__file__).resolve().parents[2] / "frontend/apps/web-antd/public/templates"
     workbook = load_workbook(templates / "欧盟电池法信息导入模板-空白版.xlsx")
     sheet = workbook.active
