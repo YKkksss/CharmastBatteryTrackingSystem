@@ -15,8 +15,19 @@ BASIC_FIELDS = {
     "rated_capacity": "Rated capacity",
     "nominal_energy": "Nominal energy",
     "approximate_weight": "Approximate weight",
-    "manufacture_location": "Place of manufacture",
+    "manufacture_location": "Place of factory",
     "country_of_origin": "Country of origin",
+}
+
+FACTORY_LOCATION_LABELS = {
+    "bg": "Адрес на фабриката", "cs": "Adresa výrobního závodu", "da": "Fabrikkens adresse",
+    "de": "Adresse des Werks", "el": "Διεύθυνση εργοστασίου", "en": BASIC_FIELDS["manufacture_location"],
+    "es": "Dirección de la fábrica", "et": "Tehase aadress", "fi": "Tehtaan osoite",
+    "fr": "Adresse de l’usine", "ga": "Seoladh na monarchan", "hr": "Adresa tvornice",
+    "hu": "A gyár címe", "it": "Indirizzo dello stabilimento", "lt": "Gamyklos adresas",
+    "lv": "Rūpnīcas adrese", "mt": "Indirizz tal-fabbrika", "nl": "Adres van de fabriek",
+    "pl": "Adres fabryki", "pt": "Endereço da fábrica", "ro": "Adresa fabricii",
+    "sk": "Adresa výrobného závodu", "sl": "Naslov tovarne", "sv": "Fabrikens adress", "zh-CN": "制造地点",
 }
 SUBJECT_OWNERS = {
     "model_default": "model_id",

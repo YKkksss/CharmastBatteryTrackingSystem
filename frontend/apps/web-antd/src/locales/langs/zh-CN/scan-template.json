@@ -86,7 +86,6 @@
   "unknownTitleVariable": "无法识别变量 {variable}",
   "titleVariables": {
     "battery_model": "品牌型号",
-    "factory_model": "工厂型号",
     "brand_name": "品牌名称",
     "product_name": "电池名称",
     "batch_code": "实际批号",

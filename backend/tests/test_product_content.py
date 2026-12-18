@@ -197,8 +197,9 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
             assert seeded["basic_info"] == template["basic_info"] and seeded["attachments"] == template["attachments"]
             preview = (await response_data(await client.get(scan_preview_path)))["html"]
             file_link = f'/api/v1/files/{photo["file"]["id"]}/versions/{photo["version"]["id"]}/content'
+            assert model["factory_model"] not in preview
             assert all(value in preview for value in (
-                "Battery handbook", "5000 mAh", model["brand_model"], model["factory_model"],
+                "Battery handbook", "5000 mAh", model["brand_model"],
                 'href="about:srcdoc#basic"', 'href="about:srcdoc#manufacturer"', 'id="manufacturer"',
                 f'src="{file_link}"', 'download="Product photo.png"',
             ))
@@ -218,8 +219,9 @@ def test_model_scan_content_uses_bound_defaults_and_new_batches_only(database_ds
                 "name": {"value": "Model supplier"}, "phone": {"value": "Hidden contact", "visible": False},
             }}
             live = await response_data(await client.post(f"{path}-preview", json=source))
+            assert model["factory_model"] not in live["html"]
             assert all(value in live["html"] for value in (
-                model["brand_model"], model["factory_model"], "7500 mAh", "Model supplier",
+                model["brand_model"], "7500 mAh", "Model supplier",
             ))
             headers = {"If-Match": f'"{seeded["version"]}"'}
             saved = await response_data(await client.put(path, json=source, headers=headers))
@@ -253,6 +255,7 @@ def test_optional_factory_model_survives_edits_and_batch_creation(database_dsn):
             path = f"{BRANDS}/{brand['id']}/models"
             model = await create(client, path, brand_model="M-01")
             assert model["factory_model"] == ""
+            assert model["model_key"].startswith("m-") and len(model["model_key"]) == 34
             for invalid in ({"brand_model": ""}, {"brand_model": "M-02", "factory_model": "x" * 121}):
                 response = await client.post(path, json=invalid, headers={"Idempotency-Key": uuid4().hex})
                 assert response.status_code == 422
@@ -268,7 +271,7 @@ def test_optional_factory_model_survives_edits_and_batch_creation(database_dsn):
             source = content_form()
             for fields, expected in (({"brand_model": "M-02"}, "00076"), ({"brand_model": "M-02", "factory_model": ""}, "")):
                 preview = await response_data(await client.post(f"{draft}-preview", json={**source, "model_identity": fields}))
-                assert ("00076" in preview["html"]) == bool(expected)
+                assert "00076" not in preview["html"]
                 saved = await response_data(await client.put(draft, json={
                     **source, "save_content": False, "model_identity": {**fields, "version": updated["version"]},
                 }, headers=headers))
@@ -293,7 +296,7 @@ def test_model_scan_content_saves_identity_and_draft_atomically(database_dsn):
 
             names = {"brand_model": "New display model", "factory_model": "New factory model"}
             preview = await response_data(await client.post(f"{path}-preview", json={**source, "model_identity": names}))
-            assert all(value in preview["html"] for value in names.values())
+            assert names["brand_model"] in preview["html"] and names["factory_model"] not in preview["html"]
             assert await response_data(await client.get(path)) == seeded
 
             renamed = await response_data(await client.put(path, json={

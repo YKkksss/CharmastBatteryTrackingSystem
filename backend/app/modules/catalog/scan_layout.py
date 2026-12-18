@@ -82,6 +82,7 @@ class ScanPageLayout(ScanTitleLayout):
             field_keys = {item["key"] for item in section["fields"]} if section else set()
             if name == "basic":
                 field_keys.update(BASIC_FIELDS)
+                field_keys.add("factory_model")
                 field_keys.update(item["key"] for item in IDENTITY)
             elif name == "specifications":
                 field_keys.update(CAPACITY)

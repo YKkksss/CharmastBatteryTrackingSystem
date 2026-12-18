@@ -46,7 +46,6 @@ const groupedBasicOrder = [
   'battery_category',
   'chemistry',
   'model',
-  'factory_model',
   'brand_name',
   ...capacityFields,
   'manufacture_location',

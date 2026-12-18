@@ -14,6 +14,7 @@ import { basicFields } from './catalog-state';
 import ContentMeasurementInput from './content-measurement-input.vue';
 
 const props = defineProps<{
+  factoryLocationLabel?: string;
   idPrefix: string;
   units?: Record<string, string>;
   measurements?: Partial<Record<MeasuredField, MeasurementValue>>;
@@ -56,7 +57,9 @@ function measurement(field: MeasuredField): MeasurementValue | undefined {
       :key="field"
       :data-content-field="field"
       :html-for="`${idPrefix}-${field}`"
-      :label="units?.[`sections.basic.fields.${field}.label`] ?? units?.[`ui.field_labels.${field}`] ?? $t(`catalog.${field}`)"
+      :label="field === 'manufacture_location'
+        ? factoryLocationLabel ?? $t('catalog.manufacture_location')
+        : units?.[`sections.basic.fields.${field}.label`] ?? units?.[`ui.field_labels.${field}`] ?? $t(`catalog.${field}`)"
     >
       <ContentMeasurementInput
         v-if="isMeasured(field) && measurement(field)"

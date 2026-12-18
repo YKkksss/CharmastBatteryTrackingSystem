@@ -211,7 +211,7 @@ async function save() {
     error.value = $t(model ? 'catalog.requiredColor' : 'catalog.modelRequired');
     return;
   }
-  if (!item && key && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(key)) {
+  if (model && !item && key && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(key)) {
     error.value = $t('catalog.keyRule');
     return;
   }
@@ -246,7 +246,6 @@ async function save() {
         ...(choosingBrand.value && colorNames.length
           ? { color_names: colorNames }
           : {}),
-        ...(key && !item ? { model_key: key } : {}),
       };
       return item && 'model_key' in item
         ? catalogApi.updateModel(brandId, item, data)
@@ -345,6 +344,7 @@ defineExpose({ open });
             />
           </FormItem>
           <FormItem
+            :class="{ 'sm:col-span-2': !model && !editing }"
             html-for="identity-name"
             :label="$t(model ? 'catalog.colorName' : 'catalog.brandModel')"
             required
@@ -356,6 +356,7 @@ defineExpose({ open });
             />
           </FormItem>
           <FormItem
+            v-if="model || editing"
             :extra="editing ? undefined : $t('catalog.keyHint')"
             html-for="identity-key"
             :label="$t(model ? 'catalog.colorKey' : 'catalog.modelKey')"

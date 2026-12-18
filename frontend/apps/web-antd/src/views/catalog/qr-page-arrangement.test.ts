@@ -177,12 +177,12 @@ describe('二维码排版继承已有扫码页设置', () => {
 
     expect(layout.section_order).toEqual(form.content.order);
     expect(layout.hidden_sections).toEqual(['summary', 'custom-section']);
-    expect(layout.field_order?.basic?.slice(0, 6)).toEqual([
+    expect(layout.field_order?.basic).not.toContain('factory_model');
+    expect(layout.field_order?.basic?.slice(0, 5)).toEqual([
       'product_name',
       'battery_category',
       'chemistry',
       'model',
-      'factory_model',
       'brand_name',
     ]);
     expect(layout.hidden_fields).toEqual({

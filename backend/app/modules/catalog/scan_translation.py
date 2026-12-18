@@ -75,7 +75,9 @@ def ui_fields(labels: dict, path: str) -> Iterator[tuple[str, dict | list, str |
 
 
 def page_translation_fields(page: dict) -> Iterator[tuple[str, dict | list, str | int]]:
-    yield from ui_fields(page["ui_labels"], "ui")
+    for unit in ui_fields(page["ui_labels"], "ui"):
+        if unit[0] not in {"ui.field_labels.manufacture_location", "ui.field_labels.factory_model"}:
+            yield unit
     for key in ("h1", "title", "home_label"):
         if key in page["layout"]:
             yield f"layout.{key}", page["layout"], key
@@ -94,7 +96,8 @@ def page_translation_fields(page: dict) -> Iterator[tuple[str, dict | list, str 
                 continue
             key = row["key"]
             row_path = f"{section_path}.fields.{key}"
-            yield f"{row_path}.label", row, "label"
+            if key not in {"manufacture_location", "factory_model"}:
+                yield f"{row_path}.label", row, "label"
             if key not in FIXED_KEYS and not row.get("href") and row.get("kind") not in {"date", "month"}:
                 value_path = f"basic.{key}" if key in page["ui_labels"]["field_labels"] else f"{row_path}.value"
                 yield value_path, row, "value"

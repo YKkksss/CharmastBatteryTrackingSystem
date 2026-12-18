@@ -38,7 +38,7 @@ BASIC_FIELDS = {
     "product_name": ("商品名称", "产品名称", "电池名称", "product name", "battery name"),
     "battery_category": ("电池类别", "battery category"),
     "chemistry": ("电化学体系", "化学体系", "electrochemical composition", "chemistry"),
-    "manufacture_location": ("产地", "制造地点", "place of manufacture", "manufacturing location"),
+    "manufacture_location": ("产地", "制造地点", "place of factory", "place of manufacture", "manufacturing location"),
     "country_of_origin": ("原产国", "country of origin"),
     "rated_voltage": ("标称电压", "额定电压", "nominal voltage", "rated voltage"),
     "rated_capacity": ("额定容量", "标称容量", "nominal capacity", "rated capacity"),
