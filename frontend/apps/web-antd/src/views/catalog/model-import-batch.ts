@@ -51,11 +51,11 @@ export function prepareImport(
       brand_id: row.brand_id,
       brand_hint: row.brand_hint,
       brand_model: row.brand_model.trim(),
+      ...(generateQr || row.factory_model?.trim() ? { factory_model: row.factory_model?.trim() ?? '' } : {}),
       existing_model_id: row.existing_model_id,
     };
     if (generateQr) {
       Object.assign(item, {
-        factory_model: row.factory_model?.trim() ?? '',
         batch_number: row.batch_number,
         manufacture_month: row.manufacture_month,
         color_names: row.color_names,

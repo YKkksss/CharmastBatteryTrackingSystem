@@ -7,7 +7,8 @@ from pathlib import PureWindowsPath
 from typing import Annotated, Literal, TypeVar
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
+from urllib.parse import quote
 from pydantic import Field, StrictBool, StringConstraints, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
@@ -32,6 +33,7 @@ from app.modules.catalog.model_import_parser import (
     COLOR_DELIMITERS, IDENTITY_TEXT, key_text, parse_model_workbook, required_import_errors,
 )
 from app.modules.catalog.model_import_template import apply_import_template
+from app.modules.catalog.model_import_workbook import import_workbook
 from app.modules.catalog.model_qr_repository import create_qr, read_qr_domain
 from app.modules.catalog.product_content import apply_form
 from app.modules.catalog.product_templates import ContentEdit, append_content, model_content_row
@@ -91,9 +93,11 @@ class ModelImportOptions(EntryInput):
             return data
         ignored = {"batch_number", "manufacture_month", "color_names", "color_matches"}
         if data["generate_qr"] is False:
-            ignored.update({"factory_model", "basic_info", "content", "locale", "template_revision_id"})
+            ignored.update({"basic_info", "content", "locale", "template_revision_id"})
         return {**data, "items": [
-            {key: value for key, value in item.items() if key not in ignored} if isinstance(item, dict) else item
+            {key: value for key, value in item.items() if key not in ignored and not (
+                data["generate_qr"] is False and key == "factory_model" and not isinstance(value, str)
+            )} if isinstance(item, dict) else item
             for item in items
         ]}
 
@@ -542,6 +546,13 @@ async def selected_import_template(connection, brand_id: UUID, body: ModelImport
     if template is None:
         raise resource_not_found()
     return template
+
+
+@router.get("/models/import-template.xlsx")
+def download_model_import_template():
+    filename = quote("型号与扫码页资料导入模板.xlsx")
+    return Response(import_workbook(), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}", "Cache-Control": "no-store"})
 
 
 @router.post("/models/import-preview")
