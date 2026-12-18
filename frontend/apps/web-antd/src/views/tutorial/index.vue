@@ -1,375 +1,539 @@
-<script lang="ts" setup>
-import {
-  computed,
-  nextTick,
-  onDeactivated,
-  ref,
-  shallowRef,
-  useTemplateRef,
-  watch,
-} from 'vue';
+<script setup lang="ts">
+import type { Lesson } from './lessons';
+import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
-
-import { ArrowUp, Download, Search } from '@vben/icons';
-import { useEventListener } from '@vueuse/core';
-import { Alert, Button, Image } from 'ant-design-vue';
-
+import {
+  BookOpenText,
+  ChevronDown,
+  ChevronRight,
+  CircleHelp,
+  Download,
+  ExternalLink,
+  History,
+  List,
+  Monitor,
+  QrCode,
+  Search,
+  SearchX,
+  SquarePen,
+} from '@vben/icons';
+import { Button, Input } from 'ant-design-vue';
 import StaffPage from '#/components/staff-page.vue';
-import { $t } from '#/locales';
-
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { guides } from './guides';
+import LegacyGuide from './legacy-guide.vue';
+import LessonPlayer from './lesson-player.vue';
+import { lessons, searchLessons } from './lessons';
 
 const route = useRoute();
-const article = useTemplateRef<HTMLElement>('article');
-const activeGuide = computed(
-  () => guides.find(({ id }) => id === route.query.guide) ?? guides[0],
-);
-const picture = shallowRef<{ alt: string; src: string }>();
-const previewVisible = ref(false);
-const preparingPrint = ref(false);
-
-useEventListener('keydown', ({ key }) => {
-  if (key === 'Escape') previewVisible.value = false;
+const { allowsPage } = useStaffPermissions();
+const legacy = computed(() => guides.some((g) => g.id === route.query.guide));
+const selected = ref(lessons[0]!);
+const icons = [BookOpenText, QrCode, SquarePen];
+const lessonIndex = computed(() => lessons.findIndex((l) => l.id === selected.value.id));
+const step = ref(0);
+const query = ref('');
+const results = computed(() => searchLessons(query.value));
+const player = useTemplateRef<InstanceType<typeof LessonPlayer>>('player');
+const directoryOpen = ref(false);
+const content = useTemplateRef<HTMLElement>('content');
+const expanded = ref<number[]>([]);
+watch(query, (s) => {
+  if (s.trim()) player.value?.pause();
 });
-onDeactivated(() => (previewVisible.value = false));
-
-watch(
-  [article, () => route.hash],
-  async ([current, hash], _, onCleanup) => {
-    const target = hash && document.getElementById(hash.slice(1));
-    if (!current || !target || !current.contains(target)) return;
-
-    let stale = false;
-    onCleanup(() => {
-      stale = true;
-    });
-    const precedingImages = [...current.querySelectorAll('img')].filter(
-      (image) =>
-        image.compareDocumentPosition(target) &
-        Node.DOCUMENT_POSITION_FOLLOWING,
-    );
-    await Promise.all(
-      precedingImages.map((image) => image.decode().catch(() => undefined)),
-    );
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => resolve()),
-    );
-    if (!stale) target.scrollIntoView({ behavior: 'instant', block: 'start' });
-  },
-  { flush: 'post' },
-);
-
-function location(guide: string, hash = '') {
-  return { path: route.path, query: { guide }, hash };
+async function choose(lesson: Lesson, index = 0, question?: number) {
+  query.value = '';
+  selected.value = lesson;
+  step.value = index;
+  expanded.value = question === undefined ? [] : [question];
+  directoryOpen.value = false;
+  await nextTick();
+  player.value?.jump(index);
+  const el =
+    question === undefined ? content.value : content.value?.querySelectorAll('details')[question];
+  if (
+    el &&
+    (el.getBoundingClientRect().top < 80 ||
+      el.getBoundingClientRect().top > window.innerHeight * 0.42 ||
+      question !== undefined)
+  )
+    el.scrollIntoView({ block: question === undefined ? 'start' : 'center' });
 }
-
-function figureUrl(file: string) {
-  return `${import.meta.env.BASE_URL}tutorial/qr/${file}`;
-}
-
-function previewFigure(file: string, alt: string) {
-  picture.value = { alt, src: figureUrl(file) };
-  previewVisible.value = true;
-}
-
-async function printGuide() {
-  const current = article.value;
-  if (!current || preparingPrint.value) return;
-  preparingPrint.value = true;
-  try {
-    await nextTick();
-    await Promise.all(
-      Array.from(current.querySelectorAll('img'), (image) =>
-        image.decode().catch(() => undefined),
-      ),
-    );
-    if (!current.isConnected) return;
-    current.setAttribute('data-print-tutorial', '');
-    window.addEventListener(
-      'afterprint',
-      () => current.removeAttribute('data-print-tutorial'),
-      { once: true },
-    );
-    window.print();
-  } finally {
-    preparingPrint.value = false;
-  }
+function printLesson() {
+  window.print();
 }
 </script>
-
 <template>
-  <StaffPage>
-    <div v-if="activeGuide" class="tutorial-page">
-      <header class="mb-5 flex flex-wrap items-center justify-between gap-4">
-        <h1 class="text-[26px] font-semibold leading-tight">
-          {{ $t('tutorial.title') }}
-        </h1>
-        <Button :loading="preparingPrint" @click="printGuide">
-          <template #icon>
-            <Download aria-hidden="true" class="size-4" />
-          </template>
-          打印或保存 PDF
-        </Button>
+  <LegacyGuide v-if="legacy" />
+  <StaffPage v-else>
+    <div class="manual">
+      <header class="top">
+        <h1>使用教程</h1>
+        <div class="search">
+          <Input
+            v-model:value="query"
+            allow-clear
+            size="large"
+            placeholder="搜索教程、步骤或常见问题"
+            aria-label="搜索教程"
+            @keydown.esc="query = ''"
+          >
+            <template #prefix><Search class="mr-2 text-muted-foreground" :size="16" /></template>
+          </Input>
+        </div>
+        <Button title="打印当前章节或保存 PDF" @click="printLesson"
+          ><template #icon><Download :size="16" /></template>打印本章</Button
+        >
       </header>
-
-      <nav
-        aria-label="选择交付版本"
-        class="mb-6 flex flex-wrap gap-x-6 rounded-lg border border-border bg-card px-4 sm:px-6"
-      >
-        <RouterLink
-          v-for="guide in guides"
-          :key="guide.id"
-          :aria-current="guide.id === activeGuide.id ? 'page' : undefined"
-          :class="
-            guide.id === activeGuide.id
-              ? 'border-primary font-semibold text-primary'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
+      <div v-if="query.trim()" class="results bg-card">
+        <div class="between">
+          <h2>搜索结果 · {{ results.length }}</h2>
+          <Button @click="query = ''">返回教程</Button>
+        </div>
+        <div v-if="!results.length" class="empty text-muted-foreground">
+          <SearchX :size="36" />没有匹配的内容，试试「型号」「复用」或「审核」
+        </div>
+        <button
+          v-for="result in results"
+          :key="result.lesson.id + result.title"
+          type="button"
+          @click="
+            choose(
+              result.lesson,
+              'step' in result ? result.step : 0,
+              'question' in result ? result.question : undefined,
+            )
           "
-          :to="location(guide.id)"
-          class="inline-flex items-center border-b-2 px-1 py-3.5 text-sm focus-visible:outline-primary"
         >
-          {{ guide.title }}
-        </RouterLink>
-      </nav>
-
-      <div class="tutorial-layout">
-        <nav
-          id="tutorial-directory"
-          :key="activeGuide.id"
-          aria-labelledby="tutorial-directory-title"
-          class="tutorial-directory rounded-lg border border-border bg-card p-4"
-        >
-          <h2
-            id="tutorial-directory-title"
-            class="mb-2 px-2 text-sm font-semibold"
+          <small class="text-muted-foreground"
+            >{{ result.lesson.title }} / {{ 'question' in result ? '常见问题' : '教程' }}</small
+          ><b>{{ result.title }}</b
+          ><span>{{ result.text }}</span>
+        </button>
+      </div>
+      <div v-show="!query.trim()" class="layout">
+        <nav aria-label="教程目录" class="directory bg-card" :class="{ open: directoryOpen }">
+          <button
+            type="button"
+            class="mobile-menu"
+            :aria-expanded="directoryOpen"
+            @click="directoryOpen = !directoryOpen"
           >
-            本页目录
-          </h2>
-          <ol
-            class="m-0 grid list-none gap-1 p-0 sm:grid-cols-2 xl:grid-cols-1"
-          >
-            <li v-for="section in activeGuide.sections" :key="section.id">
-              <RouterLink
-                :aria-current="
-                  route.hash === `#${activeGuide.id}-${section.id}`
-                    ? 'location'
-                    : undefined
-                "
-                :to="
-                  location(activeGuide.id, `#${activeGuide.id}-${section.id}`)
-                "
-                class="block rounded-md px-2 py-2 text-sm leading-5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-primary aria-[current=location]:bg-primary/10 aria-[current=location]:font-medium aria-[current=location]:text-primary"
-              >
-                {{ section.title }}
-              </RouterLink>
-            </li>
-          </ol>
-        </nav>
-
-        <article
-          :key="activeGuide.id"
-          ref="article"
-          class="tutorial-article min-w-0 rounded-lg border border-border bg-card"
-        >
-          <header class="px-5 py-6 sm:px-8 sm:py-8">
-            <h2 class="text-2xl font-semibold tracking-tight">
-              {{ activeGuide.title }}
-            </h2>
-            <p
-              class="m-0 mt-3 max-w-[72ch] text-sm leading-7 text-muted-foreground"
-            >
-              {{ activeGuide.summary }}
-            </p>
-          </header>
-
-          <section
-            v-for="section in activeGuide.sections"
-            :id="`${activeGuide.id}-${section.id}`"
-            :key="section.id"
-            :aria-labelledby="`heading-${activeGuide.id}-${section.id}`"
-            class="tutorial-section border-t border-border px-5 py-6 sm:px-8 sm:py-8"
-          >
-            <h3
-              :id="`heading-${activeGuide.id}-${section.id}`"
-              class="mb-4 text-lg font-semibold leading-snug"
-            >
-              {{ section.title }}
-            </h3>
-
-            <div class="max-w-[78ch] space-y-3 text-sm leading-7">
-              <p
-                v-for="paragraph in section.paragraphs"
-                :key="paragraph"
-                class="m-0"
-              >
-                {{ paragraph }}
-              </p>
-
-              <ol
-                v-if="section.actions?.length"
-                class="m-0 list-decimal space-y-2 pl-5 marker:font-semibold marker:text-primary"
-              >
-                <li
-                  v-for="action in section.actions"
-                  :key="action"
-                  class="pl-1"
-                >
-                  {{ action }}
-                </li>
-              </ol>
-
-              <Alert
-                v-if="section.note"
-                :message="section.note"
-                class="text-sm leading-6"
-                show-icon
-                type="info"
-              />
+            <List :size="18" /> 教程目录 · {{ selected.title }} <ChevronDown :size="16" />
+          </button>
+          <div class="links">
+            <div class="nav-heading text-muted-foreground">
+              快速上手 <span>{{ lessons.length }} 章</span>
             </div>
-
-            <figure
-              v-for="figure in section.figures"
-              :key="figure.file"
-              class="tutorial-figure m-0 mt-5 overflow-hidden rounded-lg border border-border bg-muted/35"
-            >
+            <template v-for="(lesson, i) in lessons" :key="lesson.id">
               <button
-                :aria-label="`放大查看${figure.alt}`"
-                class="tutorial-image-button group relative block w-full cursor-zoom-in overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+                class="chapter"
                 type="button"
-                @click="previewFigure(figure.file, figure.alt)"
+                :aria-current="selected.id === lesson.id ? 'page' : undefined"
+                @click="choose(lesson)"
               >
-                <img
-                  :alt="figure.alt"
-                  :loading="preparingPrint || route.hash ? 'eager' : 'lazy'"
-                  :src="figureUrl(figure.file)"
-                  class="mx-auto block h-auto max-w-full"
-                  decoding="async"
+                <component :is="icons[i]" :size="18" />{{ lesson.title
+                }}<ChevronDown v-if="selected.id === lesson.id" :size="15" /><ChevronRight
+                  v-else
+                  :size="15"
                 />
-                <span
-                  class="tutorial-screen-only absolute right-3 bottom-3 grid size-9 place-items-center rounded-md border border-border bg-card text-muted-foreground shadow-sm group-hover:text-primary group-focus-visible:text-primary"
-                >
-                  <Search aria-hidden="true" class="size-4" />
-                </span>
               </button>
-              <figcaption
-                class="border-t border-border px-4 py-2.5 text-xs leading-5 text-muted-foreground"
-              >
-                {{ figure.caption }}
-              </figcaption>
-            </figure>
-          </section>
-
-          <footer
-            class="tutorial-screen-only border-t border-border px-5 py-4 sm:px-8"
-          >
+              <div v-if="selected.id === lesson.id" class="steps">
+                <button
+                  v-for="(item, n) in lesson.steps"
+                  :key="item.title"
+                  type="button"
+                  :aria-current="step === n ? 'step' : undefined"
+                  class="text-muted-foreground"
+                  @click="choose(lesson, n)"
+                >
+                  {{ item.title }}
+                </button>
+              </div>
+            </template>
             <RouterLink
-              :to="location(activeGuide.id, '#tutorial-directory')"
-              class="inline-flex items-center gap-1.5 text-sm font-medium text-primary"
+              :to="{ path: route.path, query: { guide: 'priority' } }"
+              class="history text-muted-foreground"
+              ><History :size="16" />历史图文手册<ChevronRight :size="15"
+            /></RouterLink>
+          </div>
+        </nav>
+        <article ref="content">
+          <div class="between">
+            <div class="meta">
+              <Monitor :size="15" />互动演示 <span>/</span> 第 {{ lessonIndex + 1 }} 章
+            </div>
+            <RouterLink v-if="allowsPage(selected.permission)" class="module" :to="selected.path"
+              >前往{{ selected.module }}<ExternalLink :size="14"
+            /></RouterLink>
+          </div>
+          <h2>{{ selected.title }}</h2>
+          <p class="summary text-muted-foreground">{{ selected.summary }}</p>
+          <LessonPlayer :key="selected.id" ref="player" v-model="step" :lesson="selected" />
+          <section class="faq">
+            <h3><CircleHelp :size="19" />常见问题</h3>
+            <details
+              v-for="([q, a], i) in selected.questions"
+              :key="q"
+              :open="expanded.includes(i)"
             >
-              <ArrowUp aria-hidden="true" class="size-4" />
-              返回目录
-            </RouterLink>
-          </footer>
+              <summary>{{ q }}<ChevronDown :size="16" /></summary>
+              <p class="text-muted-foreground">{{ a }}</p>
+            </details>
+          </section>
+          <button
+            v-if="lessons[lessonIndex + 1]"
+            class="next"
+            type="button"
+            @click="choose(lessons[lessonIndex + 1]!)"
+          >
+            下一章 · {{ lessons[lessonIndex + 1]?.title }} <ChevronRight :size="17" />
+          </button>
         </article>
       </div>
-
-      <Image
-        v-if="picture"
-        :alt="picture.alt"
-        :preview="{
-          visible: previewVisible,
-          onVisibleChange: (visible) => (previewVisible = visible),
-        }"
-        :src="picture.src"
-        :wrapper-style="{ display: 'none' }"
-      />
+      <article class="print" data-lesson-print>
+        <h1>使用教程 · {{ selected.title }}</h1>
+        <p>{{ selected.summary }}</p>
+        <section v-for="(item, n) in selected.steps" :key="item.title">
+          <h3>{{ n + 1 }}. {{ item.title }}</h3>
+          <p>{{ item.detail }}</p>
+        </section>
+        <h2>常见问题</h2>
+        <section v-for="[q, a] in selected.questions" :key="q">
+          <h3>{{ q }}</h3>
+          <p>{{ a }}</p>
+        </section>
+      </article>
     </div>
   </StaffPage>
 </template>
-
 <style scoped>
-.tutorial-layout {
+.manual {
+  container-type: inline-size;
+  max-width: 1260px;
+  margin: auto;
+  font-size: 14px;
+  --line: hsl(var(--border));
+  --ink: hsl(var(--primary));
+}
+.top,
+.between,
+.nav-heading,
+.mobile-menu,
+.chapter,
+.history,
+.meta,
+.module,
+.next,
+summary,
+.faq h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.top {
+  margin-bottom: 26px;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 25px;
+  font-weight: 650;
+  line-height: 38px;
+}
+h2 {
+  font-size: 23px;
+  line-height: 1.4;
+  font-weight: 650;
+}
+.search {
+  margin-left: auto;
+  width: min(44%, 350px);
+}
+.top :deep(.ant-btn) {
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.top :deep(.ant-input-affix-wrapper) {
+  font-size: 14px;
+  height: 40px;
+}
+.layout {
   display: grid;
-  gap: 24px;
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: 36px;
   align-items: start;
 }
-
-.tutorial-directory,
-.tutorial-section {
-  scroll-margin-top: 16px;
+.directory {
+  position: sticky;
+  top: 20px;
+  max-height: calc(100dvh - 135px);
+  overflow: auto;
+  border-radius: 8px;
+  border: 1px solid var(--line);
 }
-
-.tutorial-image-button img {
-  max-height: min(680px, 72svh);
-  object-fit: contain;
+.links {
+  padding: 20px 14px 12px;
 }
-
-@media (min-width: 1280px) {
-  .tutorial-layout {
-    grid-template-columns: 228px minmax(0, 1fr);
+.nav-heading,
+.between,
+summary {
+  justify-content: space-between;
+}
+.nav-heading {
+  padding: 0 12px 14px;
+  font-weight: 550;
+  font-size: 13px;
+}
+button,
+summary {
+  cursor: pointer;
+}
+.chapter,
+.history,
+.mobile-menu {
+  width: 100%;
+  padding: 13px 12px;
+  text-align: left;
+  line-height: 20px;
+  font-weight: 500;
+  border-radius: 6px;
+}
+.chapter svg:last-child,
+.history svg:last-child,
+.mobile-menu svg:last-child {
+  margin-left: auto;
+}
+.chapter[aria-current],
+.chapter:hover,
+.steps button:hover,
+.history:hover,
+.module:hover,
+.next:hover {
+  background: hsl(var(--primary) / 0.08);
+  color: var(--ink);
+}
+.steps {
+  margin: 7px 0 10px 21px;
+  border-left: 1px solid var(--line);
+}
+.steps button {
+  position: relative;
+  display: block;
+  text-align: left;
+  width: 100%;
+  font-size: 13px;
+  line-height: 20px;
+  padding: 8px 8px 8px 20px;
+  border-radius: 4px;
+}
+.steps [aria-current] {
+  font-weight: 600;
+  color: var(--ink);
+}
+.steps [aria-current]::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: 7px;
+  height: 22px;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+.history {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding-top: 18px;
+  font-size: 13px;
+}
+article {
+  min-width: 0;
+  scroll-margin-top: 24px;
+}
+.between {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.meta,
+.module,
+.next {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  gap: 7px;
+}
+.meta {
+  color: #0b826b;
+}
+:global(.dark .manual .meta) {
+  color: #57d8bb;
+}
+.meta span {
+  opacity: 0.5;
+}
+.module,
+.next {
+  padding: 6px 9px;
+  border-radius: 5px;
+}
+.summary,
+.faq p {
+  line-height: 1.85;
+}
+.summary {
+  margin: 8px 0 20px;
+}
+.faq {
+  margin-top: 30px;
+}
+.faq h3 {
+  font-size: 17px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+details {
+  border-bottom: 1px solid var(--line);
+}
+summary {
+  padding: 16px 4px;
+  line-height: 1.7;
+  list-style: none;
+  font-weight: 500;
+}
+summary:hover,
+details[open] summary {
+  color: var(--ink);
+}
+summary svg {
+  flex: none;
+}
+details[open] svg {
+  transform: rotate(180deg);
+}
+.faq p {
+  padding: 0 28px 17px 4px;
+}
+.next {
+  margin: 20px 0 0 auto;
+  font-size: 14px;
+}
+.results {
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.results button:not(.ant-btn) {
+  width: 100%;
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  border-top: 1px solid var(--line);
+  padding: 16px 8px;
+  line-height: 1.8;
+}
+.results button:hover b {
+  color: var(--ink);
+}
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+  padding: 45px 10px;
+}
+.mobile-menu,
+.print {
+  display: none;
+}
+@container (width<865px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
   }
-
-  .tutorial-directory {
-    position: sticky;
-    top: 16px;
-    max-height: calc(100dvh - 126px);
-    overflow: auto;
+  .directory {
+    position: static;
+    max-height: none;
+  }
+  .mobile-menu {
+    display: flex;
+    padding: 13px 16px;
+  }
+  .directory:not(.open) .links {
+    display: none;
+  }
+  .top {
+    margin-bottom: 18px;
+  }
+  article {
+    scroll-margin-top: 10px;
   }
 }
-
+@container (width<570px) {
+  .top {
+    gap: 12px;
+  }
+  h1 {
+    font-size: 22px;
+  }
+  h2 {
+    font-size: 20px;
+  }
+  .top :deep(.ant-btn) {
+    margin-left: auto;
+  }
+  .search {
+    order: 3;
+    width: 100%;
+  }
+  .results {
+    padding: 18px;
+  }
+  .between {
+    gap: 4px;
+  }
+  .module {
+    padding-inline: 0;
+  }
+}
 @media print {
   :global(
-    body:has([data-print-tutorial])
-      :not(
-        [data-print-tutorial],
-        [data-print-tutorial] *,
-        :has([data-print-tutorial])
-      )
+    body:has([data-lesson-print])
+      :not([data-lesson-print], [data-lesson-print] *, :has([data-lesson-print]))
   ) {
     display: none !important;
   }
-
-  :global(body:has([data-print-tutorial]) :has([data-print-tutorial])) {
-    position: static !important;
+  :global(body:has([data-lesson-print]) :has([data-lesson-print])) {
     display: block !important;
+    position: static !important;
     width: auto !important;
-    max-width: none !important;
     height: auto !important;
-    min-height: 0 !important;
     max-height: none !important;
     padding: 0 !important;
-    margin: 0 !important;
     overflow: visible !important;
     transform: none !important;
+    container-type: normal !important;
   }
-
-  .tutorial-article {
-    color: #171d27;
-    background: white;
-    border: 0;
+  .print {
+    display: block;
+    color: black;
+    line-height: 1.8;
   }
-
-  .tutorial-article :is(p, li, figcaption) {
-    color: #171d27;
-  }
-
-  .tutorial-article :is(h2, h3) {
-    break-after: avoid;
-  }
-
-  .tutorial-figure {
+  .print section {
     break-inside: avoid;
+    margin-block: 14px;
   }
-
-  .tutorial-image-button img {
-    width: auto;
-    max-height: 150mm;
-    margin-inline: auto;
-    object-fit: contain;
-  }
-
-  .tutorial-screen-only {
-    display: none !important;
+  .print h3 {
+    font-weight: 600;
   }
 }
 </style>
