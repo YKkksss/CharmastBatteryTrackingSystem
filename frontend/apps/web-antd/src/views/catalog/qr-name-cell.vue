@@ -32,7 +32,7 @@ async function save() {
 </script>
 
 <template>
-  <div class="flex items-center gap-1">
+  <div class="flex items-center justify-center gap-1 text-center">
     <span class="min-w-0 break-all font-medium">{{ qr.qr_name }}</span>
     <Tooltip v-if="editable" :title="$t('model-qr.rename')">
       <Button size="small" type="link" :aria-label="$t('model-qr.rename')"
