@@ -53,6 +53,7 @@ export interface SectionDefinition extends Labelled {
   number: string;
 }
 export interface ContentLayout {
+  factory_location_labels?: Record<string, string>;
   identity: FieldDefinition[];
   sections: SectionDefinition[];
 }
@@ -154,7 +155,7 @@ export interface ModelContentDraft extends ContentDraft {
   model: CatalogModel;
   source: 'model' | 'product_template';
 }
-export type ModelNames = Pick<CatalogModel, 'brand_model' | 'factory_model'>;
+export type ModelNames = Pick<CatalogModel, 'brand_model'>;
 export interface ModelContentInput extends ContentInput {
   model_identity?: ModelNames & { version: number };
   save_content?: boolean;

@@ -21,14 +21,13 @@ const fieldLabels = {
 };
 const variables = [
   'battery_model',
-  'factory_model',
   'brand_name',
   'product_name',
   'batch_code',
   'color',
   'manufacture_month',
 ] as const;
-const modelOnlyVariables = variables.slice(0, 4);
+const modelOnlyVariables = variables.slice(0, 3);
 const variableOptions = computed(() =>
   (props.qr ? modelOnlyVariables : variables).map((key) => ({
     label: $t('scan-template.titleVariables.' + key),

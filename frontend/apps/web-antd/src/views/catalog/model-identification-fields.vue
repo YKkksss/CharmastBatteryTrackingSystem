@@ -21,14 +21,6 @@ defineProps<{
 const names = defineModel<ModelNames>('names', { required: true });
 const hidden = defineModel<string[]>('hidden', { required: true });
 const inputId = useId();
-const fields = [
-  { key: 'brand_model', label: 'catalog.brandModel', publicKey: 'model' },
-  {
-    key: 'factory_model',
-    label: 'catalog.factoryModel',
-    publicKey: 'factory_model',
-  },
-] as const;
 
 function changeVisibility(key: string, visible: boolean) {
   const otherFields = hidden.value.filter((field) => field !== key);
@@ -44,34 +36,27 @@ function changeVisibility(key: string, visible: boolean) {
   >
     <Form class="dialog-form-fields sm:grid-cols-2" layout="vertical">
       <FormItem
-        v-for="field in fields"
-        :key="field.key"
-        :html-for="`${inputId}-${field.key}`"
-        :label="$t(field.label)"
-        :required="field.key === 'brand_model'"
+        :html-for="`${inputId}-brand_model`"
+        :label="$t('catalog.brandModel')"
+        required
       >
         <Input
-          :id="`${inputId}-${field.key}`"
+          :id="`${inputId}-brand_model`"
           :disabled="identityDisabled"
-          :aria-required="field.key === 'brand_model'"
+          aria-required="true"
           :maxlength="120"
-          :placeholder="
-            field.key === 'factory_model'
-              ? $t('catalog.optionalInput')
-              : undefined
-          "
-          :value="names[field.key]"
-          @update:value="names = { ...names, [field.key]: $event }"
+          :value="names.brand_model"
+          @update:value="names = { ...names, brand_model: $event }"
         />
         <Checkbox
           v-if="!contentOnly"
           :disabled="visibilityDisabled"
           :aria-label="
-            $t('content-editor.fieldVisibility', { field: $t(field.label) })
+            $t('content-editor.fieldVisibility', { field: $t('catalog.brandModel') })
           "
-          :checked="!hidden.includes(field.publicKey)"
+          :checked="!hidden.includes('model')"
           class="mt-2"
-          @update:checked="changeVisibility(field.publicKey, $event)"
+          @update:checked="changeVisibility('model', $event)"
         >
           {{ $t('content-editor.visible') }}
         </Checkbox>

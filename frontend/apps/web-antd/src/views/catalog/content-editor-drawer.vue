@@ -296,15 +296,9 @@ const modelIdentityChange = computed(() => {
   const names = modelNames.value;
   if (!names || !initial) return undefined;
   const brandModel = names.brand_model.trim();
-  const factoryModel = names.factory_model.trim();
-  if (
-    brandModel === initial.brand_model &&
-    factoryModel === initial.factory_model
-  )
-    return undefined;
+  if (brandModel === initial.brand_model) return undefined;
   return {
     brand_model: brandModel,
-    factory_model: factoryModel,
     version: initial.version,
   };
 });
@@ -390,7 +384,6 @@ const previewModelIdentity = computed<ModelNames | undefined>(() => {
   if (!initial || !edited) return undefined;
   return {
     brand_model: edited.brand_model || initial.brand_model,
-    factory_model: edited.factory_model,
   };
 });
 const source = computed(() =>
@@ -404,7 +397,6 @@ const editorIdentity = computed((): Record<string, string> | undefined => {
     color: record.color_names?.join(' / ') || record.color_name || '',
     manufacture_month: record.manufacture_month ?? '',
     brand_name: target.value?.brandName ?? '',
-    factory_model: record.factory_model,
     model: record.brand_model,
   };
 });
@@ -751,10 +743,10 @@ function updateModel(current: ModelContentDraft['model']) {
 }
 
 function loadModelContent(draft: ModelContentDraft) {
-  const { brand_model, factory_model, version } = draft.model;
+  const { brand_model, version } = draft.model;
   updateModel(draft.model);
-  modelNames.value = { brand_model, factory_model };
-  initialModelIdentity.value = { brand_model, factory_model, version };
+  modelNames.value = { brand_model };
+  initialModelIdentity.value = { brand_model, version };
   hasSavedModelContent.value = draft.has_saved_content;
 }
 

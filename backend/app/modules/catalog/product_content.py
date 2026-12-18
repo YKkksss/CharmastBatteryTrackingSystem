@@ -30,7 +30,7 @@ LABEL_SYMBOLS = {
     for number, name in ((12, "rechargeable"), (13, "ce"), (14, "separate"), (15, "recycle"))
 }
 IDENTITY = (
-    field("model", "品牌型号", "Model"), field("factory_model", "工厂型号", "Factory model"),
+    field("model", "品牌型号", "Model"),
     field("color", "颜色", "Colour"), field("brand_name", "品牌", "Brand"),
     field("manufacture_month", "制造年月", "Manufactured"), field("batch_code", "实际批号", "Batch number"),
 )
@@ -265,7 +265,7 @@ class ProductContent(EntryInput):
     @field_validator("basic_hidden")
     @classmethod
     def valid_hidden(cls, values):
-        if set(values) - (set(BASIC_FIELDS) | {item["key"] for item in IDENTITY}):
+        if set(values) - (set(BASIC_FIELDS) | {"factory_model"} | {item["key"] for item in IDENTITY}):
             raise ValueError("基本信息包含未知字段。")
         return values
 

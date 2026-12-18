@@ -447,7 +447,7 @@ async def preview_template(connection, brand_id: UUID, layout: dict, sample_qr_i
         sample_translation = PreviewTranslations(locale, sample_source, sample_units)
     elif title_demo:
         overrides = {
-            "model": "DEMO-PB-001", "batch_code": "DEMO-202611-01", "factory_model": "DEMO-FACTORY-001",
+            "model": "DEMO-PB-001", "batch_code": "DEMO-202611-01",
             "color": "Blue", "manufacture_month": "2026-11",
         }
         document = with_basic_info(document, {"product_name": "Demo battery"})

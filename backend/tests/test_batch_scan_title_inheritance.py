@@ -75,7 +75,8 @@ def test_batch_inherits_pinned_title_overrides_and_freezes_published_settings(da
             original = payload(await editor.post(preview_path, json=legacy_form))
             assert "<h1>型号 000X-A</h1>" not in original["html"]
             preview = payload(await editor.post(preview_path, json={**legacy_form, "inherit_current_layout": True}))
-            assert preview["inherited_layout"] == inherited and "<h1>型号 000X-A</h1>" in preview["html"]
+            assert preview["inherited_layout"] == inherited and "<h1>型号 —</h1>" in preview["html"]
+            assert "000X-A" not in preview["html"]
             assert payload(await editor.get(f"{legacy_path}/draft/content"))["can_adopt_layout"] is True
             adopted = payload(await editor.put(f"{legacy_path}/draft/content", headers=version(legacy), json={
                 **legacy_form, "inherit_current_layout": True,

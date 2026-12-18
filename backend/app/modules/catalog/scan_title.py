@@ -30,7 +30,7 @@ def render_scan_title(text: str, values: Mapping[str, str], hidden: Set[str]) ->
         key = TITLE_FIELDS.get(token[1].strip())
         if key is None:
             return token[0]
-        if key in hidden:
+        if key == "factory_model" or key in hidden:
             return "—"
         return (values.get(key) or "").strip() or "—"
 

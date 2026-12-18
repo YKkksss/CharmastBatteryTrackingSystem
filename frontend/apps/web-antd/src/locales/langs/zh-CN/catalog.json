@@ -142,7 +142,7 @@
   "relatedBatches": "关联批次",
   "reload": "重新加载",
   "requiredColor": "请填写颜色展示名称。",
-  "stableIdentity": "请填写对外使用的品牌型号，工厂型号可稍后补充。",
+  "stableIdentity": "品牌型号用于对外展示，工厂型号选填，仅供内部识别。",
   "resetSelection": "返回列表",
   "resultCount": "共 {total} 条",
   "route": "固定访问地址",

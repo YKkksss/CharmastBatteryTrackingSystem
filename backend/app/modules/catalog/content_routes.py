@@ -18,6 +18,7 @@ from app.modules.catalog.brand_profiles import load_profile, profile_view
 from app.modules.catalog.brand_support import brand_connection, match_version, require_version, version_response, write_brand_audit
 from app.modules.catalog.entry_repository import BATCH, MODEL, fetch_entry, read_brand_status, update_catalog_entry
 from app.modules.catalog.entry_schemas import EntryInput, EntryText, FactoryModel, ModelPatch
+from app.modules.catalog.entry_content import FACTORY_LOCATION_LABELS
 from app.modules.catalog.product_content import IDENTITY, LAYOUT, PreviewProductContent, apply_form, visible_files
 from app.modules.catalog.product_templates import (
     ContentEdit, append_content, draft_content, model_content_row, model_content_source, model_content_view,
@@ -92,7 +93,7 @@ class BatchContentPreview(ContentPreview):
     Depends(require_page("page.brands", "page.models", "page.batches", "page.links")),
 ])
 async def get_content_layout(request: Request):
-    return success(request, {"sections": LAYOUT, "identity": IDENTITY})
+    return success(request, {"sections": LAYOUT, "identity": IDENTITY, "factory_location_labels": FACTORY_LOCATION_LABELS})
 
 
 @router.get(f"{MODEL_PATH}/draft/content", dependencies=[Depends(require_page("page.models"))])

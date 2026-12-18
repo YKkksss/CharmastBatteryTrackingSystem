@@ -86,7 +86,6 @@
   "unknownTitleVariable": "Unrecognized variable {variable}",
   "titleVariables": {
     "battery_model": "Brand model",
-    "factory_model": "Factory model",
     "brand_name": "Brand name",
     "product_name": "Battery name",
     "batch_code": "Batch code",

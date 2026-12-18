@@ -339,6 +339,13 @@ def prepare_restored_release(
     except (OSError, AttributeError, ValueError, TypeError, KeyError) as error:
         raise PublicationError("PUBLICATION_ROLLBACK_SOURCE_INVALID") from error
 
+    projections = (approved, *(approved.get("translations") or {}).values())
+    for projection in projections:
+        rows = (row for section in (projection.get("page_content") or {}).get("sections", []) for row in section["rows"])
+        if (any(row.get("key") in {"factory_model", "manufacture_location"} for row in rows)
+                or any(item.get("key") in {"factory_model", "manufacture_location"} for item in projection.get("basic_info", []))
+                or any("factory_model" in ((projection.get("layout") or {}).get(key) or "") for key in ("title", "h1"))):
+            return prepare_release(root, route, confirmation_id, approved, objects, logo_bytes)
     restored_manifest = {**manifest, "confirmation_id": str(confirmation_id)}
     if not release.exists():
         scratch = Path(tempfile.mkdtemp(prefix=".restore-", dir=folder))

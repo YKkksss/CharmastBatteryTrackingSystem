@@ -7,7 +7,7 @@ from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from app.modules.catalog.entry_content import BASIC_FIELDS
+from app.modules.catalog.entry_content import BASIC_FIELDS, FACTORY_LOCATION_LABELS
 from app.modules.catalog.product_content import CAPACITY, LABEL_SYMBOLS, file_section, project_content
 from app.modules.catalog.scan_title import render_scan_title
 
@@ -125,7 +125,7 @@ BRAND_HOSTS = {
 }
 BASIC_GROUPS = (
     ("battery-identity", "Battery identity", "电池识别",
-     ("product_name", "battery_category", "chemistry", "model", "factory_model", "brand_name", "color", "batch_code")),
+     ("product_name", "battery_category", "chemistry", "model", "brand_name", "color", "batch_code")),
     ("electrical", "Electrical specifications", "电气规格", CAPACITY),
     ("manufacturing", "Manufacturing details", "制造信息", ("manufacture_month", "manufacture_location", "country_of_origin")),
 )
@@ -293,13 +293,15 @@ def combine_documents(sections: tuple[Section, ...], locale: str) -> tuple[Secti
 
 
 def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> tuple[Section, ...]:
+    location = FACTORY_LOCATION_LABELS.get(approved["locale"], FACTORY_LOCATION_LABELS["en"])
     if (content := approved.get("page_content")) is not None:
         draft = approved.get("draft_preview", False)
         sections = tuple(section for section in (
             Section(
                 "documents" if item["key"] == "reports" else item["key"], item["title"],
-                tuple(field_row(row, assets)
-                      for row in item["rows"] if not (row.get("group") and item.get("groups")))
+                tuple(field_row({**row, "label": location} if row.get("key") == "manufacture_location" else row, assets)
+                      for row in item["rows"] if row.get("key") != "factory_model"
+                      and not (row.get("group") and item.get("groups")))
                 + tuple(attachment_row(file, assets) for file in approved["attachments"]
                         if file.get("role") not in {"logo", "favicon"}
                         and not file.get("content_inline")
@@ -311,8 +313,9 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
     names = (approved.get("ui_labels") or {}).get("field_labels") or (
         FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
     )
+    names = {**names, "manufacture_location": location}
     facts = tuple(InfoRow(names.get(item["key"]) or BASIC_FIELDS.get(item["key"], item["key"]),
-                          item["value"], key=item["key"]) for item in approved["basic_info"])
+                          item["value"], key=item["key"]) for item in approved["basic_info"] if item["key"] != "factory_model")
     files = tuple(
         attachment_row(item, assets) for item in approved["attachments"]
         if item.get("role") not in {"logo", "favicon"} and item["slot_key"] in assets

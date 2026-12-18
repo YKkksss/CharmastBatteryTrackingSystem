@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from app.config import PUBLICATION_LOCALES
 from app.modules.catalog import publication_verification
+from app.modules.catalog.entry_content import FACTORY_LOCATION_LABELS
 from app.modules.catalog.product_content import visible_files
 from app.modules.catalog.publication_page import BRAND_HOSTS, project_for_page, render_page
 from app.modules.catalog.publication_store import (
@@ -80,6 +81,46 @@ def test_consumer_layout_escapes_approved_content_and_links_only_public_files():
     assert 'PDF · V1' in html
     assert '&lt;strong&gt;Published&lt;/strong&gt;' in html
     assert 'internal-path.pdf' not in html and 'private-file-id' not in html
+
+
+@pytest.mark.parametrize("locale", sorted(PUBLICATION_LOCALES))
+def test_factory_identity_is_private_even_in_old_snapshots(locale):
+    approved = approved_page(locale)
+    approved["identity"]["factory_model"] = "PRIVATE-1234"
+    approved["layout"] = {"title": "PB100 {{factory_model}}", "h1": "PB100 {{factory_model}}"}
+    approved["basic_info"].append({"key": "manufacture_location", "value": "Address 123"})
+    approved["page_content"] = project_for_page(
+        {"product_content": {}}, approved["basic_info"], approved["identity"], locale,
+    )
+    rows = next(section["rows"] for section in approved["page_content"]["sections"] if section["key"] == "basic")
+    assert not any(row["key"] == "factory_model" for row in rows)
+    rows.append({"key": "factory_model", "label": "Factory model", "value": "PRIVATE-1234"})
+    next(row for row in rows if row["key"] == "manufacture_location")["label"] = "Place of manufacture"
+    approved["basic_info"].append({"key": "factory_model", "value": "PRIVATE-1234"})
+    for content in (approved["page_content"], None):
+        html = render_page({**approved, "page_content": content}, {}).decode()
+        assert not any(value in html for value in ("PRIVATE-1234", "Factory model", "Place of manufacture"))
+        assert FACTORY_LOCATION_LABELS[locale] in html and "Address 123" in html
+    assert FACTORY_LOCATION_LABELS["en"] == "Place of factory"
+    assert FACTORY_LOCATION_LABELS["zh-CN"] == "制造地点"
+
+
+def test_restore_old_release_keeps_factory_model_private(tmp_path):
+    approved = approved_page()
+    approved["basic_info"].append({"key": "manufacture_location", "value": "Factory 01"})
+    route = ModelQrReleaseRoute("service.charmast.com", f"/battery-info/m-{uuid4().hex}", uuid4().hex)
+    source_id = uuid4()
+    source, _ = prepare_release(tmp_path, route, source_id, approved, {}, None)
+    manifest = loads((source / "manifest.json").read_bytes())
+    for filename in manifest["pages"]:
+        page = source / filename
+        page.write_bytes(page.read_bytes().replace(b"Place of factory", b"Place of manufacture") + b"PRIVATE-1234")
+        manifest["pages"][filename] = sha256(page.read_bytes()).hexdigest()
+    stored = encoded_json(manifest)
+    (source / "manifest.json").write_bytes(stored)
+    restored, _ = prepare_restored_release(tmp_path, route, uuid4(), source_id, sha256(stored).hexdigest(), approved, {})
+    html = (restored / "index.html").read_bytes()
+    assert b"PRIVATE-1234" not in html and b"Place of factory" in html and b"Factory 01" in html
 
 
 def test_consumer_language_and_empty_attachment_section():

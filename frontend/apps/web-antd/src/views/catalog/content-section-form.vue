@@ -354,6 +354,7 @@ function addField(block: ContentSection | CustomSection) {
         <template v-if="descriptor && section">
           <template v-if="active === 'basic'">
             <BasicInfoFields
+              :factory-location-label="layout.factory_location_labels?.[displayLocale ?? locale]"
               :units="units"
               id-prefix="scan-content"
               :measurements="content.basic_measurements"
