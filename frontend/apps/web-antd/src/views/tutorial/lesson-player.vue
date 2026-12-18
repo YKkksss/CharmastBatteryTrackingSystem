@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Lesson } from './lessons';
 import { computed, onDeactivated, ref, useTemplateRef, watch } from 'vue';
-import { ChevronLeft, ChevronRight, Maximize, Minimize, Pause, Play, RotateCw } from '@vben/icons';
+import { ChevronLeft, ChevronRight, LocateFixed, Maximize, Minimize, Monitor, Pause, Play, RotateCw } from '@vben/icons';
 import { useEventListener } from '@vueuse/core';
 import DemoScene from './demo-scene.vue';
 
@@ -9,6 +9,8 @@ const props = defineProps<{ lesson: Lesson }>();
 const index = defineModel<number>({ required: true });
 const player = useTemplateRef<HTMLElement>('player');
 const expanded = ref(false);
+const overview = ref(false);
+const zoomLabel = computed(() => overview.value ? '聚焦操作区域' : '查看完整页面');
 const playing = ref(false);
 const progress = ref(0);
 const speed = ref(1);
@@ -64,11 +66,11 @@ defineExpose({ jump, pause });
 </script>
 <template>
   <section ref="player" class="player bg-card" aria-label="互动演示">
-    <div class="scene"><DemoScene :step="step" :progress="progress" /></div>
+    <div class="scene"><DemoScene :step="step" :progress="progress" :overview="overview" /></div>
     <div class="segments">
       <button
         v-for="(item, i) in lesson.steps"
-        :key="item.focus"
+        :key="item.frame"
         type="button"
         :title="item.title"
         :aria-label="item.title"
@@ -112,6 +114,9 @@ defineExpose({ jump, pause });
       </select>
       <button title="从头重播" type="button" aria-label="从头重播" @click="replay">
         <RotateCw />
+      </button>
+      <button type="button" :title="zoomLabel" :aria-label="zoomLabel" @click="overview = !overview">
+        <LocateFixed v-if="overview" /><Monitor v-else />
       </button>
       <button
         v-if="player?.ownerDocument.fullscreenEnabled"
@@ -277,7 +282,7 @@ p {
     gap: 9px;
   }
 }
-@container (width<310px) {
+@container (width<355px) {
   .count {
     display: none;
   }
