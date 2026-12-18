@@ -34,7 +34,7 @@ const themeLabel = computed(() => isDark.value ? '切换到白天模式' : '切�
 const { allowsPage } = useStaffPermissions();
 const legacy = computed(() => guides.some((g) => g.id === route.query.guide));
 const selected = ref(lessons[0]!);
-const icons = [BookOpenText, QrCode, SquarePen];
+const icons = [BookOpenText, QrCode, SquarePen, Download];
 const lessonIndex = computed(() => lessons.findIndex((l) => l.id === selected.value.id));
 const step = ref(0);
 const query = ref('');
@@ -54,6 +54,7 @@ async function choose(lesson: Lesson, index = 0, question?: number) {
   directoryOpen.value = false;
   await nextTick();
   player.value?.jump(index);
+  if (question !== undefined) player.value?.pause();
   const el =
     question === undefined ? content.value : content.value?.querySelectorAll('details')[question];
   if (

@@ -228,6 +228,66 @@ export const lessons: Lesson[] = [
       ],
     ],
   },
+  {
+    id: 'export',
+    title: '下载与批量导出二维码',
+    module: '链接与二维码',
+    path: '/manage/links',
+    permission: 'page.links',
+    summary: '下载 CM-100 的单张二维码，或将两个批次打包成 ZIP 文件。',
+    steps: [
+      {
+        frame: 'export-open',
+        target: [856, 285, 63, 63],
+        title: '打开二维码预览',
+        detail: '在「链接与二维码」找到 CM-100 的「第二批次」，点击二维码图片。',
+      },
+      {
+        frame: 'export-single',
+        target: [680, 368, 182, 30],
+        title: '下载单张二维码',
+        detail: '核对固定地址，点击「下载 PNG」或「下载 SVG」。只需单张时，到这里就完成了。',
+      },
+      {
+        frame: 'export-check',
+        target: [305, 322, 16, 133],
+        title: '勾选多个二维码',
+        detail: '关闭预览，勾选「第一批次」和「第二批次」左侧的复选框。',
+      },
+      {
+        frame: 'export-bulk',
+        target: [1164, 92, 152, 32],
+        title: '批量导出',
+        detail: '点击右上角「批量导出二维码」。任务完成后，浏览器会自动下载 ZIP 码包。',
+      },
+      {
+        frame: 'export-view',
+        target: [1216, 97, 84, 22],
+        title: '查看导出结果',
+        detail: '点击「查看导出结果」，在新标签页核对任务状态和导出数量。',
+      },
+      {
+        frame: 'export-zip',
+        target: [343, 244, 135, 32],
+        title: '补下载 ZIP 码包',
+        detail: '若浏览器没有自动下载，在有效期内点击「下载 ZIP 码包」，无需重新生成二维码。',
+      },
+    ],
+    questions: [
+      [
+        '为什么没有批量导出按钮？',
+        '先勾选至少一行。如果没有复选框，请联系管理员核对批量导出权限，单张下载和批量导出是两项不同的权限。',
+      ],
+      [
+        '一次可以导出多少张二维码？',
+        '每次最多导出 1000 张。超过上限时，分成多次导出并分别核对码包。',
+      ],
+      [
+        '导出会改变印刷好的二维码地址吗？',
+        '不会。导出只下载已生成的二维码，不改变固定地址，也不会发布尚未生效的扫码页修改。',
+      ],
+    ],
+  },
 ];
 
 export function searchLessons(query: string) {

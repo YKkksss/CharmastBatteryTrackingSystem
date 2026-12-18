@@ -11,7 +11,9 @@ const player = useTemplateRef<HTMLElement>('player');
 const expanded = ref(false);
 const overview = ref(false);
 const zoomLabel = computed(() => overview.value ? '聚焦操作区域' : '查看完整页面');
-const playing = ref(false);
+const stepDuration = 3000;
+const playing = ref(true);
+let stamp = 0;
 const progress = ref(0);
 const speed = ref(1);
 const step = computed(() => props.lesson.steps[index.value]!);
@@ -19,7 +21,8 @@ const last = computed(() => index.value === props.lesson.steps.length - 1);
 const finished = computed(() => last.value && progress.value >= 1);
 const playLabel = computed(() => (playing.value ? '暂停' : finished.value ? '重新播放' : '播放'));
 function jump(to: number) {
-  playing.value = false;
+  if (finished.value) playing.value = true;
+  stamp = performance.now();
   index.value = to;
   progress.value = 0;
 }
@@ -36,10 +39,10 @@ function pause() {
 }
 watch(playing, (active, _, cleanup) => {
   if (!active) return;
-  let stamp = performance.now();
+  stamp = performance.now();
   const timer = window.setInterval(() => {
     const now = performance.now();
-    progress.value = Math.min(1, progress.value + ((now - stamp) * speed.value) / 6500);
+    progress.value = Math.min(1, progress.value + ((now - stamp) * speed.value) / stepDuration);
     stamp = now;
     if (progress.value < 1) return;
     if (last.value) pause();
@@ -49,7 +52,7 @@ watch(playing, (active, _, cleanup) => {
     }
   }, 50);
   cleanup(() => window.clearInterval(timer));
-});
+}, { immediate: true });
 useEventListener(document, 'visibilitychange', () => {
   if (document.hidden) pause();
 });
