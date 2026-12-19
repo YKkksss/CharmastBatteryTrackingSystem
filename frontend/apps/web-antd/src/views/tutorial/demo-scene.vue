@@ -33,23 +33,21 @@ useResizeObserver(stage, ([entry]) => {
 });
 
 const camera = computed(() => {
-  const [x, y, w, h] = props.step.target;
+  const [x, y, w, h] = props.step.view ?? props.step.target;
   const full = Math.min(
     width.value / sourceWidth.value,
     height.value / sourceHeight.value,
   );
   const create = props.step.frame.startsWith('create-');
   const copy = props.step.frame.startsWith('copy-');
-  const dialog =
-    (create || copy || props.step.frame === 'actual-batch-create') &&
-    width.value >= 550;
+  const dialog = (create || copy) && width.value >= 550;
   const zoom = dialog
     ? Math.min(
         1,
         width.value / (create ? 692 : 592),
         height.value / (create ? 548 : 680),
       )
-    : legacy.value
+    : legacy.value || actual.value || props.step.view
       ? Math.min(1, (width.value - 30) / w, (height.value - 30) / h)
       : Math.min(1, (width.value - 30) / Math.max(w, copy ? 345 : 0));
   const scale = props.overview ? full : Math.max(full, zoom);

@@ -96,7 +96,7 @@ defineExpose({ jump, pause });
     <div class="segments">
       <button
         v-for="(item, i) in lesson.steps"
-        :key="item.frame"
+        :key="item.title"
         type="button"
         :title="item.title"
         :aria-label="item.title"
