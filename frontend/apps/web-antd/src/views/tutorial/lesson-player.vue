@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import type { Lesson } from './lessons';
 import { computed, onDeactivated, ref, useTemplateRef, watch } from 'vue';
-import { ChevronLeft, ChevronRight, LocateFixed, Maximize, Minimize, Monitor, Pause, Play, RotateCw } from '@vben/icons';
+import {
+  ChevronLeft,
+  ChevronRight,
+  LocateFixed,
+  Maximize,
+  Minimize,
+  Monitor,
+  Pause,
+  Play,
+  RotateCw,
+} from '@vben/icons';
 import { useEventListener } from '@vueuse/core';
 import DemoScene from './demo-scene.vue';
 
@@ -10,7 +20,9 @@ const index = defineModel<number>({ required: true });
 const player = useTemplateRef<HTMLElement>('player');
 const expanded = ref(false);
 const overview = ref(false);
-const zoomLabel = computed(() => overview.value ? '聚焦操作区域' : '查看完整页面');
+const zoomLabel = computed(() =>
+  overview.value ? '聚焦操作区域' : '查看完整页面',
+);
 const stepDuration = 3000;
 const playing = ref(true);
 let stamp = 0;
@@ -19,7 +31,9 @@ const speed = ref(1);
 const step = computed(() => props.lesson.steps[index.value]!);
 const last = computed(() => index.value === props.lesson.steps.length - 1);
 const finished = computed(() => last.value && progress.value >= 1);
-const playLabel = computed(() => (playing.value ? '暂停' : finished.value ? '重新播放' : '播放'));
+const playLabel = computed(() =>
+  playing.value ? '暂停' : finished.value ? '重新播放' : '播放',
+);
 function jump(to: number) {
   if (finished.value) playing.value = true;
   stamp = performance.now();
@@ -37,22 +51,29 @@ function toggle() {
 function pause() {
   playing.value = false;
 }
-watch(playing, (active, _, cleanup) => {
-  if (!active) return;
-  stamp = performance.now();
-  const timer = window.setInterval(() => {
-    const now = performance.now();
-    progress.value = Math.min(1, progress.value + ((now - stamp) * speed.value) / stepDuration);
-    stamp = now;
-    if (progress.value < 1) return;
-    if (last.value) pause();
-    else {
-      progress.value = 0;
-      index.value++;
-    }
-  }, 50);
-  cleanup(() => window.clearInterval(timer));
-}, { immediate: true });
+watch(
+  playing,
+  (active, _, cleanup) => {
+    if (!active) return;
+    stamp = performance.now();
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      progress.value = Math.min(
+        1,
+        progress.value + ((now - stamp) * speed.value) / stepDuration,
+      );
+      stamp = now;
+      if (progress.value < 1) return;
+      if (last.value) pause();
+      else {
+        progress.value = 0;
+        index.value++;
+      }
+    }, 50);
+    cleanup(() => window.clearInterval(timer));
+  },
+  { immediate: true },
+);
 useEventListener(document, 'visibilitychange', () => {
   if (document.hidden) pause();
 });
@@ -69,7 +90,9 @@ defineExpose({ jump, pause });
 </script>
 <template>
   <section ref="player" class="player bg-card" aria-label="互动演示">
-    <div class="scene"><DemoScene :step="step" :progress="progress" :overview="overview" /></div>
+    <div class="scene">
+      <DemoScene :step="step" :progress="progress" :overview="overview" />
+    </div>
     <div class="segments">
       <button
         v-for="(item, i) in lesson.steps"
@@ -83,7 +106,12 @@ defineExpose({ jump, pause });
         <span
           ><i
             :style="{
-              width: (i < index ? 100 : i === index ? Math.max(4, progress * 100) : 0) + '%',
+              width:
+                (i < index
+                  ? 100
+                  : i === index
+                    ? Math.max(4, progress * 100)
+                    : 0) + '%',
             }"
           ></i
         ></span>
@@ -99,8 +127,17 @@ defineExpose({ jump, pause });
       >
         <ChevronLeft />
       </button>
-      <button type="button" class="play" :title="playLabel" :aria-label="playLabel" @click="toggle">
-        <Pause v-if="playing" /><RotateCw v-else-if="finished" /><Play v-else fill="currentColor" />
+      <button
+        type="button"
+        class="play"
+        :title="playLabel"
+        :aria-label="playLabel"
+        @click="toggle"
+      >
+        <Pause v-if="playing" /><RotateCw v-else-if="finished" /><Play
+          v-else
+          fill="currentColor"
+        />
       </button>
       <button
         type="button"
@@ -111,14 +148,33 @@ defineExpose({ jump, pause });
       >
         <ChevronRight />
       </button>
-      <span class="count text-muted-foreground">{{ index + 1 }} / {{ lesson.steps.length }}</span>
-      <select v-model="speed" aria-label="播放速度" title="播放速度" class="bg-card">
-        <option v-for="rate in [0.5, 1, 1.5, 2]" :key="rate" :value="rate">{{ rate }}×</option>
+      <span class="count text-muted-foreground"
+        >{{ index + 1 }} / {{ lesson.steps.length }}</span
+      >
+      <select
+        v-model="speed"
+        aria-label="播放速度"
+        title="播放速度"
+        class="bg-card"
+      >
+        <option v-for="rate in [0.5, 1, 1.5, 2]" :key="rate" :value="rate">
+          {{ rate }}×
+        </option>
       </select>
-      <button title="从头重播" type="button" aria-label="从头重播" @click="replay">
+      <button
+        title="从头重播"
+        type="button"
+        aria-label="从头重播"
+        @click="replay"
+      >
         <RotateCw />
       </button>
-      <button type="button" :title="zoomLabel" :aria-label="zoomLabel" @click="overview = !overview">
+      <button
+        type="button"
+        :title="zoomLabel"
+        :aria-label="zoomLabel"
+        @click="overview = !overview"
+      >
         <LocateFixed v-if="overview" /><Monitor v-else />
       </button>
       <button
@@ -131,7 +187,11 @@ defineExpose({ jump, pause });
         <Minimize v-if="expanded" /><Maximize v-else />
       </button>
     </div>
-    <div class="explanation border-border" aria-live="polite" aria-atomic="true">
+    <div
+      class="explanation border-border"
+      aria-live="polite"
+      aria-atomic="true"
+    >
       <b class="number">{{ String(index + 1).padStart(2, '0') }}</b>
       <div>
         <h3>{{ step.title }}</h3>

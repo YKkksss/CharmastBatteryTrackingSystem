@@ -7,13 +7,21 @@ import { MousePointer2 } from '@vben/icons';
 import { usePreferences } from '@vben/preferences';
 import { useResizeObserver } from '@vueuse/core';
 
-const props = defineProps<{ step: Step; progress: number; overview: boolean }>();
+const props = defineProps<{
+  step: Step;
+  progress: number;
+  overview: boolean;
+}>();
 const { isDark } = usePreferences();
 const stage = useTemplateRef<HTMLElement>('stage');
 const width = ref(800);
 const height = ref(450);
-const image = computed(() =>
-  `${import.meta.env.BASE_URL}tutorial/steps/${isDark.value ? 'dark' : 'light'}/${props.step.frame}.webp`,
+const legacy = computed(() => props.step.frame.startsWith('legacy-'));
+const sourceWidth = computed(() => (legacy.value ? 2320 : 1520));
+const sourceHeight = computed(() => (legacy.value ? 1309 : 940));
+const image = computed(
+  () =>
+    `${import.meta.env.BASE_URL}tutorial/steps/${isDark.value ? 'dark' : 'light'}/${props.step.frame}.${props.step.frame.startsWith('legacy-') ? 'png' : 'webp'}`,
 );
 useResizeObserver(stage, ([entry]) => {
   if (entry?.contentRect.width) {
@@ -24,21 +32,41 @@ useResizeObserver(stage, ([entry]) => {
 
 const camera = computed(() => {
   const [x, y, w, h] = props.step.target;
-  const full = Math.min(width.value / 1520, height.value / 940);
+  const full = Math.min(
+    width.value / sourceWidth.value,
+    height.value / sourceHeight.value,
+  );
   const create = props.step.frame.startsWith('create-');
   const copy = props.step.frame.startsWith('copy-');
   const dialog = (create || copy) && width.value >= 550;
   const zoom = dialog
-    ? Math.min(1, width.value / (create ? 692 : 592), height.value / (create ? 548 : 680))
-    : Math.min(1, (width.value - 30) / Math.max(w, copy ? 345 : 0));
+    ? Math.min(
+        1,
+        width.value / (create ? 692 : 592),
+        height.value / (create ? 548 : 680),
+      )
+    : legacy.value
+      ? Math.min(1, (width.value - 30) / w, (height.value - 30) / h)
+      : Math.min(1, (width.value - 30) / Math.max(w, copy ? 345 : 0));
   const scale = props.overview ? full : Math.max(full, zoom);
   const offset = (size: number, viewport: number, center: number) =>
     size * scale <= viewport
       ? (viewport - size * scale) / 2
-      : Math.min(0, Math.max(viewport - size * scale, viewport / 2 - center * scale));
+      : Math.min(
+          0,
+          Math.max(viewport - size * scale, viewport / 2 - center * scale),
+        );
   const focusX = copy ? Math.max(685, x + w / 2) : x + w / 2;
-  const left = offset(1520, width.value, dialog ? 760 : focusX);
-  const top = offset(940, height.value, dialog ? 470 : y + h / 2);
+  const left = offset(
+    sourceWidth.value,
+    width.value,
+    dialog ? sourceWidth.value / 2 : focusX,
+  );
+  const top = offset(
+    sourceHeight.value,
+    height.value,
+    dialog ? sourceHeight.value / 2 : y + h / 2,
+  );
   return { left, top, scale };
 });
 const position = computed(() => {
@@ -51,9 +79,11 @@ const position = computed(() => {
     height: h * scale + 'px',
   };
 });
-const typing = computed(() =>
-  ['create-model', 'copy-name', 'edit-title'].includes(props.step.frame) &&
-  props.progress > 0 && props.progress < 0.42,
+const typing = computed(
+  () =>
+    ['create-model', 'copy-name', 'edit-title'].includes(props.step.frame) &&
+    props.progress > 0 &&
+    props.progress < 0.42,
 );
 </script>
 
@@ -62,19 +92,28 @@ const typing = computed(() =>
     <img
       :src="image"
       :alt="step.title"
-      :style="{transform: 'translate(' + camera.left + 'px, ' + camera.top + 'px) scale(' + camera.scale + ')'}"
+      :style="{
+        transform:
+          'translate(' +
+          camera.left +
+          'px, ' +
+          camera.top +
+          'px) scale(' +
+          camera.scale +
+          ')',
+      }"
       draggable="false"
-      width="1520"
-      height="940"
+      :width="sourceWidth"
+      :height="sourceHeight"
     />
     <div class="hit" :style="position" aria-hidden="true">
       <div
         v-if="typing"
         class="typing bg-card"
-        :style="{width: Math.min(1, (0.42 - progress) / 0.26) * 100 + '%'}"
+        :style="{ width: Math.min(1, (0.42 - progress) / 0.26) * 100 + '%' }"
       ></div>
       <div class="pointer">
-        <span :class="{pulse:progress >= 0.13 && progress < 0.24}"></span>
+        <span :class="{ pulse: progress >= 0.13 && progress < 0.24 }"></span>
         <MousePointer2 :size="24" fill="#172947" stroke="white" />
       </div>
     </div>
@@ -98,8 +137,8 @@ const typing = computed(() =>
   position: absolute;
   top: 0;
   left: 0;
-  width: 1520px;
-  height: 940px;
+  width: auto;
+  height: auto;
   max-width: none;
   max-height: none;
   transform-origin: 0 0;
@@ -109,10 +148,12 @@ const typing = computed(() =>
   border-radius: 5px;
   outline: 2px solid #377ef6;
   outline-offset: 3px;
-  box-shadow: 0 0 0 9px #377ef62b, 0 0 0 2000px #11243d0d;
+  box-shadow:
+    0 0 0 9px #377ef62b,
+    0 0 0 2000px #11243d0d;
 }
 .typing {
-  position:absolute;
+  position: absolute;
   inset: 7% 2px 7% auto;
   max-width: calc(100% - 4px);
   border-left: 1px solid #377ef6;
@@ -130,20 +171,34 @@ const typing = computed(() =>
   border-radius: 50%;
   top: -13px;
   left: -13px;
-  transform: scale(.1);
+  transform: scale(0.1);
   opacity: 0;
-  background:#368bff66;
+  background: #368bff66;
 }
 .pointer .pulse {
-  transform:scale(1);
-  opacity:1;
+  transform: scale(1);
+  opacity: 1;
 }
-@media (prefers-reduced-motion:no-preference) {
-  .stage img {transition:transform .38s ease;}
-  .hit {transition: left .38s ease, top .38s ease, width .38s ease, height .38s ease;}
-  .pointer span {transition:transform .35s,opacity .25s;}
+@media (prefers-reduced-motion: no-preference) {
+  .stage img {
+    transition: transform 0.38s ease;
+  }
+  .hit {
+    transition:
+      left 0.38s ease,
+      top 0.38s ease,
+      width 0.38s ease,
+      height 0.38s ease;
+  }
+  .pointer span {
+    transition:
+      transform 0.35s,
+      opacity 0.25s;
+  }
 }
-@media (prefers-reduced-motion:reduce) {
-  .typing {display:none}
+@media (prefers-reduced-motion: reduce) {
+  .typing {
+    display: none;
+  }
 }
 </style>

@@ -4,20 +4,26 @@ import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import {
   BookOpenText,
+  Building2,
+  Bell,
   ChevronDown,
   ChevronRight,
   CircleHelp,
   Download,
   ExternalLink,
+  FolderOpen,
   History,
+  InspectionPanel,
   List,
   Monitor,
   MoonStar,
   QrCode,
   Search,
   SearchX,
+  Settings,
   SquarePen,
   Sun,
+  UserRoundPen,
 } from '@vben/icons';
 import { updatePreferences, usePreferences } from '@vben/preferences';
 import { Button, Input } from 'ant-design-vue';
@@ -30,12 +36,30 @@ import { lessons, searchLessons } from './lessons';
 
 const route = useRoute();
 const { isDark } = usePreferences();
-const themeLabel = computed(() => isDark.value ? '切换到白天模式' : '切换到夜间模式');
+const themeLabel = computed(() =>
+  isDark.value ? '切换到白天模式' : '切换到夜间模式',
+);
 const { allowsPage } = useStaffPermissions();
 const legacy = computed(() => guides.some((g) => g.id === route.query.guide));
 const selected = ref(lessons[0]!);
-const icons = [BookOpenText, QrCode, SquarePen, Download];
-const lessonIndex = computed(() => lessons.findIndex((l) => l.id === selected.value.id));
+const icons = [
+  UserRoundPen,
+  Building2,
+  QrCode,
+  InspectionPanel,
+  Download,
+  SquarePen,
+  FolderOpen,
+  UserRoundPen,
+  Monitor,
+  Bell,
+  InspectionPanel,
+  Settings,
+  BookOpenText,
+];
+const lessonIndex = computed(() =>
+  lessons.findIndex((l) => l.id === selected.value.id),
+);
 const step = ref(0);
 const query = ref('');
 const results = computed(() => searchLessons(query.value));
@@ -56,7 +80,9 @@ async function choose(lesson: Lesson, index = 0, question?: number) {
   player.value?.jump(index);
   if (question !== undefined) player.value?.pause();
   const el =
-    question === undefined ? content.value : content.value?.querySelectorAll('details')[question];
+    question === undefined
+      ? content.value
+      : content.value?.querySelectorAll('details')[question];
   if (
     el &&
     (el.getBoundingClientRect().top < 80 ||
@@ -84,14 +110,18 @@ function printLesson() {
             aria-label="搜索教程"
             @keydown.esc="query = ''"
           >
-            <template #prefix><Search class="mr-2 text-muted-foreground" :size="16" /></template>
+            <template #prefix
+              ><Search class="mr-2 text-muted-foreground" :size="16"
+            /></template>
           </Input>
         </div>
         <Button
           class="theme-switch"
           :title="themeLabel"
           :aria-label="themeLabel"
-          @click="updatePreferences({ theme: { mode: isDark ? 'light' : 'dark' } })"
+          @click="
+            updatePreferences({ theme: { mode: isDark ? 'light' : 'dark' } })
+          "
         >
           <template #icon>
             <Sun v-if="isDark" :size="18" />
@@ -123,20 +153,26 @@ function printLesson() {
           "
         >
           <small class="text-muted-foreground"
-            >{{ result.lesson.title }} / {{ 'question' in result ? '常见问题' : '教程' }}</small
+            >{{ result.lesson.title }} /
+            {{ 'question' in result ? '常见问题' : '教程' }}</small
           ><b>{{ result.title }}</b
           ><span>{{ result.text }}</span>
         </button>
       </div>
       <div v-show="!query.trim()" class="layout">
-        <nav aria-label="教程目录" class="directory bg-card" :class="{ open: directoryOpen }">
+        <nav
+          aria-label="教程目录"
+          class="directory bg-card"
+          :class="{ open: directoryOpen }"
+        >
           <button
             type="button"
             class="mobile-menu"
             :aria-expanded="directoryOpen"
             @click="directoryOpen = !directoryOpen"
           >
-            <List :size="18" /> 教程目录 · {{ selected.title }} <ChevronDown :size="16" />
+            <List :size="18" /> 教程目录 · {{ selected.title }}
+            <ChevronDown :size="16" />
           </button>
           <div class="links">
             <div class="nav-heading text-muted-foreground">
@@ -149,11 +185,12 @@ function printLesson() {
                 :aria-current="selected.id === lesson.id ? 'page' : undefined"
                 @click="choose(lesson)"
               >
-                <component :is="icons[i]" :size="18" />{{ lesson.title
-                }}<ChevronDown v-if="selected.id === lesson.id" :size="15" /><ChevronRight
-                  v-else
+                <component :is="icons[i] ?? BookOpenText" :size="18" />{{
+                  lesson.title
+                }}<ChevronDown
+                  v-if="selected.id === lesson.id"
                   :size="15"
-                />
+                /><ChevronRight v-else :size="15" />
               </button>
               <div v-if="selected.id === lesson.id" class="steps">
                 <button
@@ -178,15 +215,24 @@ function printLesson() {
         <article ref="content">
           <div class="between">
             <div class="meta">
-              <Monitor :size="15" />互动演示 <span>/</span> 第 {{ lessonIndex + 1 }} 章
+              <Monitor :size="15" />互动演示 <span>/</span> 第
+              {{ lessonIndex + 1 }} 章
             </div>
-            <RouterLink v-if="allowsPage(selected.permission)" class="module" :to="selected.path"
+            <RouterLink
+              v-if="allowsPage(selected.permission)"
+              class="module"
+              :to="selected.path"
               >前往{{ selected.module }}<ExternalLink :size="14"
             /></RouterLink>
           </div>
           <h2>{{ selected.title }}</h2>
           <p class="summary text-muted-foreground">{{ selected.summary }}</p>
-          <LessonPlayer :key="selected.id" ref="player" v-model="step" :lesson="selected" />
+          <LessonPlayer
+            :key="selected.id"
+            ref="player"
+            v-model="step"
+            :lesson="selected"
+          />
           <section class="faq">
             <h3><CircleHelp :size="19" />常见问题</h3>
             <details
@@ -204,7 +250,8 @@ function printLesson() {
             type="button"
             @click="choose(lessons[lessonIndex + 1]!)"
           >
-            下一章 · {{ lessons[lessonIndex + 1]?.title }} <ChevronRight :size="17" />
+            下一章 · {{ lessons[lessonIndex + 1]?.title }}
+            <ChevronRight :size="17" />
           </button>
         </article>
       </div>
@@ -530,7 +577,11 @@ details[open] svg {
 @media print {
   :global(
     body:has([data-lesson-print])
-      :not([data-lesson-print], [data-lesson-print] *, :has([data-lesson-print]))
+      :not(
+        [data-lesson-print],
+        [data-lesson-print] *,
+        :has([data-lesson-print])
+      )
   ) {
     display: none !important;
   }
