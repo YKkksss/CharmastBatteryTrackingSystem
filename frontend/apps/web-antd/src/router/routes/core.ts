@@ -27,6 +27,18 @@ const coreRoutes: RouteRecordRaw[] = [
     children: [],
   },
   {
+    component: () => import('#/views/tutorial/index.vue'),
+    meta: {
+      hideInBreadcrumb: true,
+      hideInMenu: true,
+      hideInTab: true,
+      ignoreAccess: true,
+      title: $t('tutorial.title'),
+    },
+    name: 'PublicUsageTutorial',
+    path: '/help',
+  },
+  {
     component: () => import('#/views/_core/fallback/session-unavailable.vue'),
     meta: {
       hideInBreadcrumb: true,
