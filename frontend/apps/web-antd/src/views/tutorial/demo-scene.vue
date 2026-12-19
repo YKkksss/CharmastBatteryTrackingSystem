@@ -40,7 +40,9 @@ const camera = computed(() => {
   );
   const create = props.step.frame.startsWith('create-');
   const copy = props.step.frame.startsWith('copy-');
-  const dialog = (create || copy) && width.value >= 550;
+  const dialog =
+    (create || copy || props.step.frame === 'actual-batch-create') &&
+    width.value >= 550;
   const zoom = dialog
     ? Math.min(
         1,
