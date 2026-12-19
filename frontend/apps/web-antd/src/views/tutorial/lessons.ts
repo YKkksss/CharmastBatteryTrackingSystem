@@ -26,29 +26,29 @@ export const lessons: Lesson[] = [
     summary: '完成邮箱验证码或密码登录，并在个人信息页维护邮箱和密码。',
     steps: [
       {
-        frame: 'actual-profile',
-        target: [1800, 18, 500, 50],
+        frame: 'actual-login',
+        target: [1838, 472, 420, 44],
         title: '选择登录方式',
         detail:
           '登录页默认使用邮箱验证码登录。需要密码登录时，可输入用户名或邮箱与密码；注册开关关闭时，只有管理员发出的邀请链接可以创建新账号。',
       },
       {
-        frame: 'actual-profile',
-        target: [1800, 18, 500, 50],
+        frame: 'actual-login',
+        target: [2128, 666, 128, 44],
         title: '发送邮箱验证码',
         detail:
           '填写邮箱后点击「发送验证码」，先完成算术人机验证，再到邮箱获取 6 位验证码。发送按钮进入 60 秒倒计时，验证码默认 10 分钟有效。',
       },
       {
         frame: 'actual-profile',
-        target: [2140, 18, 130, 50],
+        target: [2468, 18, 72, 44],
         title: '打开个人信息',
         detail:
           '登录后点击右上角头像，进入「个人信息」。总览页查看账号状态、角色、绑定邮箱和最近登录，编辑页集中处理账号安全设置。',
       },
       {
         frame: 'actual-profile',
-        target: [1770, 145, 360, 60],
+        target: [1770, 145, 520, 600],
         title: '绑定邮箱或修改密码',
         detail:
           '绑定邮箱只需填写新邮箱和验证码。修改密码可以验证当前密码，也可以使用邮箱验证码重置。新密码必须为 12 至 30 位，并同时包含大写字母、小写字母和数字。',
@@ -79,28 +79,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-workspace',
-        target: [510, 90, 1500, 180],
+        target: [672, 92, 1440, 1050],
         title: '查看工作台概览',
         detail:
           '登录后先看工作台的品牌上下文、待审核数量、发布失败提醒和最近更新。这里显示的是当前账号有权限查看的范围。',
       },
       {
         frame: 'actual-workspace',
-        target: [1800, 18, 330, 50],
+        target: [1760, 142, 160, 34],
         title: '切换品牌',
         detail:
           '使用顶部品牌选择器切换品牌。切换后型号、二维码、模板、文件和统计都会跟随品牌上下文刷新，操作前先确认品牌名称。',
       },
       {
         frame: 'actual-workspace',
-        target: [18, 130, 210, 840],
+        target: [14, 125, 195, 624],
         title: '进入业务模块',
         detail:
           '左侧菜单按工作流进入品牌管理、型号管理、链接与二维码、审核中心、文件库、消息中心和访问统计。菜单只展示当前角色可访问的入口。',
       },
       {
         frame: 'actual-workspace',
-        target: [520, 450, 1440, 450],
+        target: [672, 410, 1440, 220],
         title: '处理工作台提醒',
         detail:
           '待审核、发布失败、备份失败和容量预警会在工作台或消息中心出现。先打开提醒查看对象和处理建议，再回到对应模块执行操作。',
@@ -263,31 +263,31 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-batches',
-        target: [500, 100, 1500, 950],
+        target: [672, 92, 1440, 1054],
         title: '打开批次管理',
         detail:
           '从左侧进入「批次管理」，按品牌、型号、颜色或批号筛选。批次是生产追溯的业务身份，二维码地址一旦分配就长期保留。',
       },
       {
         frame: 'actual-batch-create',
-        target: [1770, 145, 360, 60],
+        target: [830, 275, 900, 700],
         title: '新建批次草稿',
         detail:
           '填写型号、颜色、制造年月、实际批号和用途。批号按实物填写并保留前导零，同一型号、颜色和批号先检查是否已存在。',
       },
       {
         frame: 'actual-batches',
-        target: [520, 250, 1450, 360],
+        target: [1915, 294, 94, 28],
         title: '分配固定地址',
         detail:
-          '在批次详情确认品牌正式域名后分配固定地址。地址和二维码图片属于生产数据，后续编辑资料或模板都不能重写它们。',
+          '在批次列表的操作区打开扫码页编辑，确认品牌正式域名后再分配或核对固定地址。地址和二维码图片属于生产数据，后续编辑资料或模板都不能重写它们。',
       },
       {
         frame: 'actual-batches',
-        target: [520, 610, 1450, 360],
+        target: [1606, 294, 228, 28],
         title: '检查发布前条件',
         detail:
-          '打开发布前预览，核对品牌、型号、颜色、批号、页面资料、附件和首发语言。缺少必填项时先回到扫码页编辑补齐。',
+          '核对列表中的草稿、审核和上线状态，再打开预览检查品牌、型号、颜色、批号、页面资料、附件和首发语言。缺少必填项时先回到扫码页编辑补齐。',
       },
     ],
     questions: [
@@ -466,29 +466,29 @@ export const lessons: Lesson[] = [
     summary: '维护品牌基础信息、扫码页模板、网站绑定和公开入口设置。',
     steps: [
       {
-        frame: 'actual-workspace',
-        target: [510, 90, 1500, 450],
+        frame: 'actual-brands',
+        target: [672, 92, 1440, 358],
         title: '进入品牌管理',
         detail:
           '从左侧菜单进入「品牌管理」，先选择需要维护的品牌。品牌数据、扫码页模板和网站绑定都在当前品牌上下文中操作。',
       },
       {
-        frame: 'actual-workspace',
-        target: [1770, 145, 360, 60],
+        frame: 'actual-brands',
+        target: [695, 401, 142, 32],
         title: '编辑品牌基础信息',
         detail:
           '打开品牌编辑，维护品牌名称、品牌标识、制造商信息和公开显示内容。保存后先检查预览，再按角色权限决定直接保存或提交申请。',
       },
       {
-        frame: 'actual-brands',
-        target: [520, 110, 1440, 900],
+        frame: 'actual-brand-template',
+        target: [753, 92, 120, 32],
         title: '进入扫码页模板',
         detail:
           '打开「品牌扫码页模板」，查看默认模板的栏目、字段显隐、预填充内容和相关合规文件。新建二维码会继承当前已生效模板。',
       },
       {
-        frame: 'actual-brands',
-        target: [1320, 110, 620, 900],
+        frame: 'actual-brand-template',
+        target: [1040, 185, 1496, 944],
         title: '检查公开入口',
         detail:
           '在模板预览中切换手机和桌面视口，核对品牌名称、导航、资料语言和附件入口。网站绑定和 SEO 公开入口单独保存，不会改变既有二维码地址。',
@@ -518,29 +518,29 @@ export const lessons: Lesson[] = [
     summary: '配置品牌默认扫码页模板，确保新二维码自动获得共用资料。',
     steps: [
       {
-        frame: 'actual-brands',
-        target: [520, 110, 1440, 900],
+        frame: 'actual-brand-template',
+        target: [665, 137, 255, 32],
         title: '查看模板栏目',
         detail:
           '进入模板编辑后，按 01 至 11 栏目检查标题、字段、显示状态和字段顺序。第 11 区域统一为「相关合规文件」。',
       },
       {
-        frame: 'actual-brands',
-        target: [520, 340, 1450, 580],
+        frame: 'actual-brand-template',
+        target: [678, 517, 326, 600],
         title: '填写预填充内容',
         detail:
           '把每个品牌共用的安全警告、远离儿童、电池处理和法规声明填入默认模板。二维码创建时会复制这些内容到独立草稿。',
       },
       {
-        frame: 'actual-brands',
-        target: [1280, 110, 680, 900],
+        frame: 'actual-brand-template',
+        target: [1055, 237, 290, 32],
         title: '检查多语言预览',
         detail:
           '先选择中文或英语核对原文，再查看已翻译语言。资料语言切换后，栏目标题和字段内容都应该来自对应语言。',
       },
       {
-        frame: 'actual-brands',
-        target: [520, 110, 1440, 900],
+        frame: 'actual-brand-template',
+        target: [931, 138, 138, 32],
         title: '保存并提交',
         detail:
           '保存模板后核对模板状态。需要审核时使用「提交申请」或「提交审核」，审核通过后模板才作为新建二维码的默认来源。',
@@ -571,28 +571,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-files',
-        target: [510, 100, 1500, 950],
+        target: [672, 92, 1440, 500],
         title: '打开文件库',
         detail:
           '从左侧菜单进入「文件库」。先查看当前存储量、分类和列表分页，再执行上传或批量操作。',
       },
       {
         frame: 'actual-files',
-        target: [1760, 105, 420, 70],
+        target: [2005, 92, 108, 36],
         title: '上传文件',
         detail:
           '点击上传文件，填写文件名称、业务分类和可见范围。PDF、图片和检测报告需要在上传前确认文件大小和格式。',
       },
       {
         frame: 'actual-files',
-        target: [550, 250, 1450, 360],
+        target: [672, 238, 1439, 280],
         title: '关联品牌和型号',
         detail:
           '上传完成后，在文件详情中关联品牌和型号。只有完成关联并具备公开权限的附件，才适合放入扫码页合规文件区域。',
       },
       {
         frame: 'actual-files',
-        target: [1780, 105, 360, 70],
+        target: [1668, 92, 328, 36],
         title: '管理版本和回收站',
         detail:
           '新版本上传不会删除旧版本。删除文件进入文件库回收站，管理员可在回收站恢复或永久清理。',
@@ -623,28 +623,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-members',
-        target: [520, 135, 1440, 170],
+        target: [672, 227, 1439, 383],
         title: '查看成员列表',
         detail:
           '进入「成员角色管理」，先核对成员账号、当前角色、状态和最后活动时间。停用账号后不能继续访问后台。',
       },
       {
         frame: 'actual-members',
-        target: [1770, 145, 340, 65],
+        target: [2001, 92, 110, 32],
         title: '新增或编辑成员',
         detail:
           '管理员可新增成员并选择角色。维护专员默认获得日常资料维护权限，需要审批的操作会显示为提交申请。',
       },
       {
         frame: 'actual-members',
-        target: [520, 230, 1450, 260],
+        target: [672, 175, 150, 40],
         title: '配置角色权限',
         detail:
           '按页面权限、资料权限和审核权限分配能力。管理员是否需要第二名管理员审核，按当前权限规则和操作类型生效。',
       },
       {
         frame: 'actual-members',
-        target: [1910, 345, 50, 50],
+        target: [672, 323, 1439, 225],
         title: '停用成员',
         detail:
           '停用前确认该成员没有未完成的申请和交接任务。停用只影响登录和操作权限，不删除其历史审计记录。',
@@ -675,28 +675,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-analytics',
-        target: [520, 100, 1450, 420],
+        target: [672, 92, 1440, 1050],
         title: '打开访问统计',
         detail:
           '进入「访问统计」，默认查看扫码页访问数据。统计对象是消费者公开扫码页，不把后台员工操作混入消费者访问量。',
       },
       {
         frame: 'actual-analytics',
-        target: [520, 180, 900, 100],
+        target: [690, 185, 484, 32],
         title: '切换统计周期',
         detail:
           '选择今日、7 日、14 日、30 日、90 日或 365 日，也可以使用自定义时间范围。趋势图按天展示访问量。',
       },
       {
         frame: 'actual-analytics',
-        target: [520, 560, 1450, 500],
+        target: [672, 786, 1440, 340],
         title: '查看详细访问表格',
         detail:
           '详细访问表格至少显示访问 IP、访问的消费者扫码页地址和访问时间。表格支持分页，避免记录无限向下延长。',
       },
       {
         frame: 'actual-analytics',
-        target: [1770, 120, 300, 80],
+        target: [14, 541, 195, 46],
         title: '查看地区和登录日志',
         detail:
           '配置 IP 地区库后可以看到国家和地区。员工登录日志独立记录账号、IP、地区、浏览器、设备、时间和结果，仅管理员可查看。',
@@ -727,28 +727,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-messages',
-        target: [2000, 25, 80, 55],
+        target: [572, 92, 1640, 820],
         title: '打开消息中心',
         detail:
           '点击右上角铃铛可查看最新通知，也可以从左侧「消息中心」查看全部历史消息。未读数量会随消息状态变化。',
       },
       {
         frame: 'actual-messages',
-        target: [500, 120, 1500, 800],
+        target: [598, 240, 910, 32],
         title: '筛选消息类型',
         detail:
           '按业务资料、管理操作、发布任务、文件、备份和系统告警筛选。每条消息应包含任务编号、模块、对象、问题描述和处理建议。',
       },
       {
         frame: 'actual-messages',
-        target: [500, 260, 1500, 260],
+        target: [598, 292, 1586, 596],
         title: '处理失败通知',
         detail:
           '打开发布失败或备份失败消息，先查看失败原因和任务编号，再根据提示重试或联系管理员。处理完成后标记为已读。',
       },
       {
         frame: 'actual-settings',
-        target: [500, 600, 1500, 260],
+        target: [592, 470, 175, 46],
         title: '配置飞书推送',
         detail:
           '在系统设置的第三方消息发送中维护飞书机器人 Webhook。可以配置多个地址并分别启用，站内消息仍然保留完整历史。',
@@ -832,28 +832,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-brands',
-        target: [520, 110, 1440, 900],
+        target: [672, 92, 1440, 358],
         title: '打开网站绑定',
         detail:
           '进入「品牌管理」后打开网站绑定。这里配置品牌公开网站的域名和验证状态，不修改已经生产的二维码固定地址。',
       },
       {
-        frame: 'actual-brands',
-        target: [1280, 110, 680, 900],
+        frame: 'actual-brand-template',
+        target: [1040, 185, 1496, 944],
         title: '配置公开入口',
         detail:
           '在 SEO 与公开入口中维护平台标题、描述、Logo、favicon、Home 按钮和收录策略。消费者扫码页与支持中心公开页按需求允许收录，内部草稿和预览不作为公开入口。',
       },
       {
-        frame: 'actual-brands',
-        target: [1320, 110, 620, 900],
+        frame: 'actual-brand-template',
+        target: [1055, 237, 290, 32],
         title: '按语种检查 Home 地址',
         detail:
           '如果启用多语言 Home 文案，逐个检查按钮文字和目标 HTTPS 地址。没有单独语种地址时使用品牌默认官网地址。',
       },
       {
-        frame: 'actual-brands',
-        target: [1770, 145, 360, 60],
+        frame: 'actual-brand-template',
+        target: [931, 138, 138, 32],
         title: '保存并验证域名',
         detail:
           '保存后检查域名校验、HTTPS 和公开页面。域名变更只影响公开入口，不能覆盖已经印刷或已投入生产的二维码地址。',
@@ -885,28 +885,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-files',
-        target: [520, 250, 1450, 360],
+        target: [1950, 311, 110, 32],
         title: '打开文件详情',
         detail:
           '在文件库列表点击文件名称进入详情。先核对文件类型、大小、当前版本、上传人和公开状态，再进行编辑。',
       },
       {
         frame: 'actual-files',
-        target: [1770, 105, 420, 70],
-        title: '编辑关联信息',
+        target: [992, 190, 584, 32],
+        title: '筛选品牌和型号',
         detail:
-          '编辑业务分类、品牌和型号关联。合规附件应绑定准确对象，避免同一份产品专属报告被错误展示到其他型号。',
+          '使用品牌、适用品牌和适用型号筛选关联文件。合规附件应绑定准确对象，避免同一份产品专属报告被错误展示到其他型号。',
       },
       {
         frame: 'actual-files',
-        target: [1780, 105, 360, 70],
+        target: [2005, 92, 108, 36],
         title: '上传新版本',
         detail:
-          '上传新版本会保留旧版本和版本历史。发布前核对当前生效版本，扫码页引用的文件不会因为上传新版本而自动改变。',
+          '点击「上传文件」上传新版本或新文件。系统保留旧版本和版本历史，发布前核对当前生效版本，扫码页引用的文件不会因为上传新版本而自动改变。',
       },
       {
         frame: 'actual-files',
-        target: [1780, 105, 360, 70],
+        target: [1668, 92, 328, 36],
         title: '使用文件库回收站',
         detail:
           '文件删除后进入「文件库回收站」，管理员可以恢复或永久清理。回收站只管理文件，不承接品牌、型号和二维码的删除逻辑。',
@@ -938,7 +938,7 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-members',
-        target: [520, 230, 1450, 260],
+        target: [672, 227, 1439, 383],
         title: '触发管理申请',
         detail:
           '维护专员或需要二次审核的管理员在新增、修改、删除等操作中点击「提交申请」或「提交审核」。系统先校验权限、必填项和当前数据版本。',
@@ -959,7 +959,7 @@ export const lessons: Lesson[] = [
       },
       {
         frame: 'actual-members',
-        target: [1910, 345, 50, 50],
+        target: [14, 541, 195, 46],
         title: '查看操作日志',
         detail:
           '到「业务操作日志」核对提交人、审核人、时间、对象、结果和失败原因。日志用于追溯，不会因停用成员或处理申请而删除。',
@@ -1042,28 +1042,28 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-settings',
-        target: [500, 100, 1500, 820],
+        target: [572, 92, 1640, 680],
         title: '打开系统设置',
         detail:
           '从左侧进入「系统设置」。先查看基础信息、注册与邀请、通知、访问统计和数据备份等设置分组。',
       },
       {
         frame: 'actual-settings',
-        target: [520, 170, 1450, 280],
+        target: [776, 145, 740, 625],
         title: '修改平台基础信息',
         detail:
           '管理员可以设置平台名称、左上角 Logo 和浏览器标签页图标。保存后刷新页面检查前后台标题和图标是否一致。',
       },
       {
         frame: 'actual-settings',
-        target: [520, 470, 1450, 240],
+        target: [592, 190, 175, 46],
         title: '控制注册和统计开关',
         detail:
           '内部使用时关闭自主注册，需要时再打开。访问统计开关决定是否采集消费者扫码页访问数据，开启后继续与员工登录日志分开。',
       },
       {
         frame: 'actual-settings',
-        target: [520, 750, 1450, 220],
+        target: [592, 420, 155, 46],
         title: '执行数据备份',
         detail:
           '配置数据库备份周期和保留策略。备份记录需要分页，成功、失败、上传桶和恢复验证结果都要能追溯。',
