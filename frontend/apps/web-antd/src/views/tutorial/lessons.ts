@@ -41,14 +41,14 @@ export const lessons: Lesson[] = [
       },
       {
         frame: 'actual-profile',
-        target: [2468, 18, 72, 44],
+        target: [2448, 28, 112, 72],
         title: '打开个人信息',
         detail:
           '登录后点击右上角头像，进入「个人信息」。总览页查看账号状态、角色、绑定邮箱和最近登录，编辑页集中处理账号安全设置。',
       },
       {
         frame: 'actual-profile',
-        target: [1770, 145, 520, 600],
+        target: [1770, 165, 520, 520],
         title: '绑定邮箱或修改密码',
         detail:
           '绑定邮箱只需填写新邮箱和验证码。修改密码可以验证当前密码，也可以使用邮箱验证码重置。新密码必须为 12 至 30 位，并同时包含大写字母、小写字母和数字。',
@@ -79,7 +79,7 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-workspace',
-        target: [672, 92, 1440, 1050],
+        target: [672, 92, 1440, 760],
         title: '查看工作台概览',
         detail:
           '登录后先看工作台的品牌上下文、待审核数量、发布失败提醒和最近更新。这里显示的是当前账号有权限查看的范围。',
@@ -93,7 +93,7 @@ export const lessons: Lesson[] = [
       },
       {
         frame: 'actual-workspace',
-        target: [14, 125, 195, 624],
+        target: [14, 125, 195, 360],
         title: '进入业务模块',
         detail:
           '左侧菜单按工作流进入品牌管理、型号管理、链接与二维码、审核中心、文件库、消息中心和访问统计。菜单只展示当前角色可访问的入口。',
@@ -263,14 +263,14 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-batches',
-        target: [672, 92, 1440, 320],
+        target: [672, 92, 1440, 300],
         title: '打开批次管理',
         detail:
           '从左侧进入「批次管理」，按品牌、型号、颜色或批号筛选。批次是生产追溯的业务身份，二维码地址一旦分配就长期保留。',
       },
       {
         frame: 'actual-batch-create',
-        target: [830, 275, 900, 700],
+        target: [830, 300, 900, 500],
         title: '新建批次草稿',
         detail:
           '填写型号、颜色、制造年月、实际批号和用途。批号按实物填写并保留前导零，同一型号、颜色和批号先检查是否已存在。',
@@ -487,8 +487,8 @@ export const lessons: Lesson[] = [
           '在品牌编辑抽屉点击「网站绑定」。这里维护扫码页公开域名、官方站点来源、HTTPS 状态和最近核验时间，域名绑定与二维码固定地址分开管理。',
       },
       {
-        frame: 'actual-domain-create',
-        target: [880, 200, 800, 600],
+        frame: 'actual-brand-domain-add',
+        target: [1020, 365, 520, 500],
         title: '新增网站绑定',
         detail:
           '点击「新增域名」，在居中对话框中填写完整主机名，确认官方站点与平台来源后保存。维护专员填写申请原因，管理员按权限直接保存或提交审核。',
@@ -501,8 +501,8 @@ export const lessons: Lesson[] = [
           '保存后回到绑定列表，核对域名、已验证、HTTPS 正常和最近检查时间。点击该行「验证」会检查 DNS、HTTPS 证书和品牌归属；验证通过后才适合作为公开入口。',
       },
       {
-        frame: 'actual-domain-edit',
-        target: [880, 200, 800, 520],
+        frame: 'actual-brand-domain-edit',
+        target: [1020, 365, 520, 500],
         title: '编辑已有绑定',
         detail:
           '需要更换绑定状态或官方站点时，点击绑定详情中的「编辑绑定资料」。保存前确认提示：已经生产的二维码地址和二维码图片保持不变，只有公开入口配置发生变化。',
@@ -860,7 +860,7 @@ export const lessons: Lesson[] = [
       },
       {
         frame: 'actual-messages',
-        target: [598, 292, 1586, 596],
+        target: [598, 292, 1400, 430],
         title: '处理失败通知',
         detail:
           '打开发布失败或备份失败消息，先查看失败原因和任务编号，再根据提示重试或联系管理员。处理完成后标记为已读。',
@@ -1130,7 +1130,7 @@ export const lessons: Lesson[] = [
       },
       {
         frame: 'actual-messages',
-        target: [598, 292, 1586, 596],
+        target: [598, 292, 1400, 430],
         title: '处理失败任务',
         detail:
           '失败时先查看具体对象和错误描述，不要盲目重复生成二维码。修复域名、附件、权限或数据问题后，由有权限的管理员重试原任务。',
@@ -1161,14 +1161,14 @@ export const lessons: Lesson[] = [
     steps: [
       {
         frame: 'actual-settings',
-        target: [572, 92, 1640, 680],
+        target: [572, 92, 1640, 760],
         title: '打开系统设置',
         detail:
           '从左侧进入「系统设置」。先查看基础信息、注册与邀请、通知、访问统计和数据备份等设置分组。',
       },
       {
         frame: 'actual-settings',
-        target: [776, 145, 740, 625],
+        target: [776, 175, 740, 500],
         title: '修改平台基础信息',
         detail:
           '管理员可以设置平台名称、左上角 Logo 和浏览器标签页图标。保存后刷新页面检查前后台标题和图标是否一致。',
