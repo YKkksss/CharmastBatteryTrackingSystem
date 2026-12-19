@@ -17,11 +17,13 @@ const stage = useTemplateRef<HTMLElement>('stage');
 const width = ref(800);
 const height = ref(450);
 const legacy = computed(() => props.step.frame.startsWith('legacy-'));
-const sourceWidth = computed(() => (legacy.value ? 2320 : 1520));
-const sourceHeight = computed(() => (legacy.value ? 1309 : 940));
+const actual = computed(() => props.step.frame.startsWith('actual-'));
+const sourceWidth = computed(() => (legacy.value ? 2320 : actual.value ? 2560 : 1520));
+const sourceHeight = computed(() => (legacy.value ? 1309 : actual.value ? 1249 : 940));
+const imageExtension = computed(() => (legacy.value || actual.value ? 'png' : 'webp'));
 const image = computed(
   () =>
-    `${import.meta.env.BASE_URL}tutorial/steps/${isDark.value ? 'dark' : 'light'}/${props.step.frame}.${props.step.frame.startsWith('legacy-') ? 'png' : 'webp'}`,
+    `${import.meta.env.BASE_URL}tutorial/steps/${isDark.value ? 'dark' : 'light'}/${props.step.frame}.${imageExtension.value}`,
 );
 useResizeObserver(stage, ([entry]) => {
   if (entry?.contentRect.width) {

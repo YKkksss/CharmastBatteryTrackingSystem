@@ -26,28 +26,28 @@ export const lessons: Lesson[] = [
     summary: '完成邮箱验证码或密码登录，并在个人信息页维护邮箱和密码。',
     steps: [
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-profile',
         target: [1800, 18, 500, 50],
         title: '选择登录方式',
         detail:
           '登录页默认使用邮箱验证码登录。需要密码登录时，可输入用户名或邮箱与密码；注册开关关闭时，只有管理员发出的邀请链接可以创建新账号。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-profile',
         target: [1800, 18, 500, 50],
         title: '发送邮箱验证码',
         detail:
           '填写邮箱后点击「发送验证码」，先完成算术人机验证，再到邮箱获取 6 位验证码。发送按钮进入 60 秒倒计时，验证码默认 10 分钟有效。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-profile',
         target: [2140, 18, 130, 50],
         title: '打开个人信息',
         detail:
           '登录后点击右上角头像，进入「个人信息」。总览页查看账号状态、角色、绑定邮箱和最近登录，编辑页集中处理账号安全设置。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-profile',
         target: [1770, 145, 360, 60],
         title: '绑定邮箱或修改密码',
         detail:
@@ -78,28 +78,28 @@ export const lessons: Lesson[] = [
     summary: '从工作台确认当前品牌、待办和快捷入口，再进入具体业务模块。',
     steps: [
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-workspace',
         target: [510, 90, 1500, 180],
         title: '查看工作台概览',
         detail:
           '登录后先看工作台的品牌上下文、待审核数量、发布失败提醒和最近更新。这里显示的是当前账号有权限查看的范围。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-workspace',
         target: [1800, 18, 330, 50],
         title: '切换品牌',
         detail:
           '使用顶部品牌选择器切换品牌。切换后型号、二维码、模板、文件和统计都会跟随品牌上下文刷新，操作前先确认品牌名称。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-workspace',
         target: [18, 130, 210, 840],
         title: '进入业务模块',
         detail:
           '左侧菜单按工作流进入品牌管理、型号管理、链接与二维码、审核中心、文件库、消息中心和访问统计。菜单只展示当前角色可访问的入口。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-workspace',
         target: [520, 450, 1440, 450],
         title: '处理工作台提醒',
         detail:
@@ -262,28 +262,28 @@ export const lessons: Lesson[] = [
     summary: '为型号补建生产批次，分配固定地址并在发布前完成资料核对。',
     steps: [
       {
-        frame: 'legacy-leads',
+        frame: 'actual-batches',
         target: [500, 100, 1500, 950],
         title: '打开批次管理',
         detail:
           '从左侧进入「批次管理」，按品牌、型号、颜色或批号筛选。批次是生产追溯的业务身份，二维码地址一旦分配就长期保留。',
       },
       {
-        frame: 'legacy-leads',
+        frame: 'actual-batch-create',
         target: [1770, 145, 360, 60],
         title: '新建批次草稿',
         detail:
           '填写型号、颜色、制造年月、实际批号和用途。批号按实物填写并保留前导零，同一型号、颜色和批号先检查是否已存在。',
       },
       {
-        frame: 'legacy-leads',
+        frame: 'actual-batches',
         target: [520, 250, 1450, 360],
         title: '分配固定地址',
         detail:
           '在批次详情确认品牌正式域名后分配固定地址。地址和二维码图片属于生产数据，后续编辑资料或模板都不能重写它们。',
       },
       {
-        frame: 'legacy-leads',
+        frame: 'actual-batches',
         target: [520, 610, 1450, 360],
         title: '检查发布前条件',
         detail:
@@ -466,28 +466,28 @@ export const lessons: Lesson[] = [
     summary: '维护品牌基础信息、扫码页模板、网站绑定和公开入口设置。',
     steps: [
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-workspace',
         target: [510, 90, 1500, 450],
         title: '进入品牌管理',
         detail:
           '从左侧菜单进入「品牌管理」，先选择需要维护的品牌。品牌数据、扫码页模板和网站绑定都在当前品牌上下文中操作。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-workspace',
         target: [1770, 145, 360, 60],
         title: '编辑品牌基础信息',
         detail:
           '打开品牌编辑，维护品牌名称、品牌标识、制造商信息和公开显示内容。保存后先检查预览，再按角色权限决定直接保存或提交申请。',
       },
       {
-        frame: 'legacy-template-overview',
+        frame: 'actual-brands',
         target: [520, 110, 1440, 900],
         title: '进入扫码页模板',
         detail:
           '打开「品牌扫码页模板」，查看默认模板的栏目、字段显隐、预填充内容和相关合规文件。新建二维码会继承当前已生效模板。',
       },
       {
-        frame: 'legacy-template-preview',
+        frame: 'actual-brands',
         target: [1320, 110, 620, 900],
         title: '检查公开入口',
         detail:
@@ -518,28 +518,28 @@ export const lessons: Lesson[] = [
     summary: '配置品牌默认扫码页模板，确保新二维码自动获得共用资料。',
     steps: [
       {
-        frame: 'legacy-template-overview',
+        frame: 'actual-brands',
         target: [520, 110, 1440, 900],
         title: '查看模板栏目',
         detail:
           '进入模板编辑后，按 01 至 11 栏目检查标题、字段、显示状态和字段顺序。第 11 区域统一为「相关合规文件」。',
       },
       {
-        frame: 'legacy-template-fields',
+        frame: 'actual-brands',
         target: [520, 340, 1450, 580],
         title: '填写预填充内容',
         detail:
           '把每个品牌共用的安全警告、远离儿童、电池处理和法规声明填入默认模板。二维码创建时会复制这些内容到独立草稿。',
       },
       {
-        frame: 'legacy-template-preview',
+        frame: 'actual-brands',
         target: [1280, 110, 680, 900],
         title: '检查多语言预览',
         detail:
           '先选择中文或英语核对原文，再查看已翻译语言。资料语言切换后，栏目标题和字段内容都应该来自对应语言。',
       },
       {
-        frame: 'legacy-template-overview',
+        frame: 'actual-brands',
         target: [520, 110, 1440, 900],
         title: '保存并提交',
         detail:
@@ -570,28 +570,28 @@ export const lessons: Lesson[] = [
     summary: '上传、分类、关联和回收合规文件，保持文件版本与扫码页内容一致。',
     steps: [
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [510, 100, 1500, 950],
         title: '打开文件库',
         detail:
           '从左侧菜单进入「文件库」。先查看当前存储量、分类和列表分页，再执行上传或批量操作。',
       },
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [1760, 105, 420, 70],
         title: '上传文件',
         detail:
           '点击上传文件，填写文件名称、业务分类和可见范围。PDF、图片和检测报告需要在上传前确认文件大小和格式。',
       },
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [550, 250, 1450, 360],
         title: '关联品牌和型号',
         detail:
           '上传完成后，在文件详情中关联品牌和型号。只有完成关联并具备公开权限的附件，才适合放入扫码页合规文件区域。',
       },
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [1780, 105, 360, 70],
         title: '管理版本和回收站',
         detail:
@@ -622,28 +622,28 @@ export const lessons: Lesson[] = [
     summary: '管理管理员和维护专员的成员状态、角色权限与操作范围。',
     steps: [
       {
-        frame: 'legacy-members',
+        frame: 'actual-members',
         target: [520, 135, 1440, 170],
         title: '查看成员列表',
         detail:
           '进入「成员角色管理」，先核对成员账号、当前角色、状态和最后活动时间。停用账号后不能继续访问后台。',
       },
       {
-        frame: 'legacy-members',
+        frame: 'actual-members',
         target: [1770, 145, 340, 65],
         title: '新增或编辑成员',
         detail:
           '管理员可新增成员并选择角色。维护专员默认获得日常资料维护权限，需要审批的操作会显示为提交申请。',
       },
       {
-        frame: 'legacy-members',
+        frame: 'actual-members',
         target: [520, 230, 1450, 260],
         title: '配置角色权限',
         detail:
           '按页面权限、资料权限和审核权限分配能力。管理员是否需要第二名管理员审核，按当前权限规则和操作类型生效。',
       },
       {
-        frame: 'legacy-members',
+        frame: 'actual-members',
         target: [1910, 345, 50, 50],
         title: '停用成员',
         detail:
@@ -674,28 +674,28 @@ export const lessons: Lesson[] = [
     summary: '查看消费者扫码页访问趋势和详细访问表格，员工登录日志单独保留。',
     steps: [
       {
-        frame: 'legacy-analytics',
+        frame: 'actual-analytics',
         target: [520, 100, 1450, 420],
         title: '打开访问统计',
         detail:
           '进入「访问统计」，默认查看扫码页访问数据。统计对象是消费者公开扫码页，不把后台员工操作混入消费者访问量。',
       },
       {
-        frame: 'legacy-analytics',
+        frame: 'actual-analytics',
         target: [520, 180, 900, 100],
         title: '切换统计周期',
         detail:
           '选择今日、7 日、14 日、30 日、90 日或 365 日，也可以使用自定义时间范围。趋势图按天展示访问量。',
       },
       {
-        frame: 'legacy-analytics',
+        frame: 'actual-analytics',
         target: [520, 560, 1450, 500],
         title: '查看详细访问表格',
         detail:
           '详细访问表格至少显示访问 IP、访问的消费者扫码页地址和访问时间。表格支持分页，避免记录无限向下延长。',
       },
       {
-        frame: 'legacy-analytics',
+        frame: 'actual-analytics',
         target: [1770, 120, 300, 80],
         title: '查看地区和登录日志',
         detail:
@@ -726,28 +726,28 @@ export const lessons: Lesson[] = [
     summary: '集中查看站内消息、发布失败、审核提醒、备份结果和系统告警。',
     steps: [
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-messages',
         target: [2000, 25, 80, 55],
         title: '打开消息中心',
         detail:
           '点击右上角铃铛可查看最新通知，也可以从左侧「消息中心」查看全部历史消息。未读数量会随消息状态变化。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-messages',
         target: [500, 120, 1500, 800],
         title: '筛选消息类型',
         detail:
           '按业务资料、管理操作、发布任务、文件、备份和系统告警筛选。每条消息应包含任务编号、模块、对象、问题描述和处理建议。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-messages',
         target: [500, 260, 1500, 260],
         title: '处理失败通知',
         detail:
           '打开发布失败或备份失败消息，先查看失败原因和任务编号，再根据提示重试或联系管理员。处理完成后标记为已读。',
       },
       {
-        frame: 'legacy-workspace',
+        frame: 'actual-settings',
         target: [500, 600, 1500, 260],
         title: '配置飞书推送',
         detail:
@@ -831,28 +831,28 @@ export const lessons: Lesson[] = [
       '为品牌配置网站绑定、公开域名和 SEO 入口，并理解它与二维码地址的区别。',
     steps: [
       {
-        frame: 'legacy-template-overview',
+        frame: 'actual-brands',
         target: [520, 110, 1440, 900],
         title: '打开网站绑定',
         detail:
           '进入「品牌管理」后打开网站绑定。这里配置品牌公开网站的域名和验证状态，不修改已经生产的二维码固定地址。',
       },
       {
-        frame: 'legacy-template-preview',
+        frame: 'actual-brands',
         target: [1280, 110, 680, 900],
         title: '配置公开入口',
         detail:
           '在 SEO 与公开入口中维护平台标题、描述、Logo、favicon、Home 按钮和收录策略。消费者扫码页与支持中心公开页按需求允许收录，内部草稿和预览不作为公开入口。',
       },
       {
-        frame: 'legacy-template-preview',
+        frame: 'actual-brands',
         target: [1320, 110, 620, 900],
         title: '按语种检查 Home 地址',
         detail:
           '如果启用多语言 Home 文案，逐个检查按钮文字和目标 HTTPS 地址。没有单独语种地址时使用品牌默认官网地址。',
       },
       {
-        frame: 'legacy-template-overview',
+        frame: 'actual-brands',
         target: [1770, 145, 360, 60],
         title: '保存并验证域名',
         detail:
@@ -884,28 +884,28 @@ export const lessons: Lesson[] = [
       '在文件详情中维护关联、版本和公开属性，并使用文件库回收站恢复或清理文件。',
     steps: [
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [520, 250, 1450, 360],
         title: '打开文件详情',
         detail:
           '在文件库列表点击文件名称进入详情。先核对文件类型、大小、当前版本、上传人和公开状态，再进行编辑。',
       },
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [1770, 105, 420, 70],
         title: '编辑关联信息',
         detail:
           '编辑业务分类、品牌和型号关联。合规附件应绑定准确对象，避免同一份产品专属报告被错误展示到其他型号。',
       },
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [1780, 105, 360, 70],
         title: '上传新版本',
         detail:
           '上传新版本会保留旧版本和版本历史。发布前核对当前生效版本，扫码页引用的文件不会因为上传新版本而自动改变。',
       },
       {
-        frame: 'legacy-files',
+        frame: 'actual-files',
         target: [1780, 105, 360, 70],
         title: '使用文件库回收站',
         detail:
@@ -937,7 +937,7 @@ export const lessons: Lesson[] = [
       '处理管理员和维护专员的管理操作申请，防止重复提交和同一管理员自审。',
     steps: [
       {
-        frame: 'legacy-members',
+        frame: 'actual-members',
         target: [520, 230, 1450, 260],
         title: '触发管理申请',
         detail:
@@ -958,7 +958,7 @@ export const lessons: Lesson[] = [
           '打开详情对照申请前后值和当前版本。批准时写入审计记录并执行变更，退回时填写原因，申请人只能修改后重新提交。',
       },
       {
-        frame: 'legacy-members',
+        frame: 'actual-members',
         target: [1910, 345, 50, 50],
         title: '查看操作日志',
         detail:
@@ -1041,28 +1041,28 @@ export const lessons: Lesson[] = [
     summary: '配置平台基础信息、注册策略、通知渠道和数据库备份策略。',
     steps: [
       {
-        frame: 'legacy-settings',
+        frame: 'actual-settings',
         target: [500, 100, 1500, 820],
         title: '打开系统设置',
         detail:
           '从左侧进入「系统设置」。先查看基础信息、注册与邀请、通知、访问统计和数据备份等设置分组。',
       },
       {
-        frame: 'legacy-settings',
+        frame: 'actual-settings',
         target: [520, 170, 1450, 280],
         title: '修改平台基础信息',
         detail:
           '管理员可以设置平台名称、左上角 Logo 和浏览器标签页图标。保存后刷新页面检查前后台标题和图标是否一致。',
       },
       {
-        frame: 'legacy-settings',
+        frame: 'actual-settings',
         target: [520, 470, 1450, 240],
         title: '控制注册和统计开关',
         detail:
           '内部使用时关闭自主注册，需要时再打开。访问统计开关决定是否采集消费者扫码页访问数据，开启后继续与员工登录日志分开。',
       },
       {
-        frame: 'legacy-settings',
+        frame: 'actual-settings',
         target: [520, 750, 1450, 220],
         title: '执行数据备份',
         detail:
