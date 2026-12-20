@@ -2,7 +2,7 @@ import type { Lesson } from './lessons';
 
 export const brandLesson: Lesson = {
   id: 'brand',
-  title: '品牌管理与网站绑定',
+  title: '品牌管理',
   module: '品牌管理',
   path: '/manage/brands',
   permission: 'page.brands',
