@@ -33,7 +33,11 @@ export const overridesPreferences = defineOverridesPreferences({
     semiDarkSidebar: true,
   },
   widget: {
+    languageToggle: false,
     lockScreen: false,
-    notification: false,
+    logoutButtonPosition: 'header',
+    notification: true,
+    notificationButtonPosition: 'header',
+    timezone: false,
   },
 });

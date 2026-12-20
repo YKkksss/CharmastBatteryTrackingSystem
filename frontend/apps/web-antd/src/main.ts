@@ -13,10 +13,16 @@ async function initApplication() {
   const namespace = `${import.meta.env.VITE_APP_NAMESPACE}-${appVersion}-${env}`;
 
   await initPreferences({ namespace, overrides: overridesPreferences });
-  const appName = import.meta.env.VITE_APP_TITLE;
-  if (preferences.app.name !== appName) {
-    updatePreferences({ app: { name: appName } });
-  }
+  const order = preferences.widget.order.filter(
+    (key) => key !== 'notification' && key !== 'logoutBtn',
+  );
+  updatePreferences({
+    app: { name: import.meta.env.VITE_APP_TITLE },
+    widget: {
+      ...overridesPreferences.widget,
+      order: [...order, 'notification', 'logoutBtn'],
+    },
+  });
 
   const { bootstrap } = await import('./bootstrap');
   await bootstrap(namespace);
