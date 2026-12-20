@@ -23,7 +23,7 @@ const sourceHeight = computed(() => (legacy.value ? 1309 : actual.value ? 1249 :
 const imageExtension = computed(() => (legacy.value || actual.value ? 'png' : 'webp'));
 const image = computed(
   () =>
-    `${import.meta.env.BASE_URL}tutorial/steps/${isDark.value ? 'dark' : 'light'}/${props.step.frame}.${imageExtension.value}`,
+    `${import.meta.env.BASE_URL}tutorial/steps/${isDark.value ? 'dark' : 'light'}/${props.step.frame}.${imageExtension.value}?v=cm-1`,
 );
 useResizeObserver(stage, ([entry]) => {
   if (entry?.contentRect.width) {
