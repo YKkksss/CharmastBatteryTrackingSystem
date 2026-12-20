@@ -338,7 +338,10 @@ function size(bytes: number) {
                 alt="背景"
               />
               <Monitor v-else class="size-[34px] p-1 text-muted-foreground" />
-              <span class="flex-1">{{ label }}</span>
+              <span class="flex flex-1 flex-wrap items-center gap-x-3">
+                <span>{{ label }}</span>
+                <small v-if="key !== 'background'">推荐使用透明底图的 logo</small>
+              </span>
               <Button
                 v-if="draft[key]"
                 type="text"
