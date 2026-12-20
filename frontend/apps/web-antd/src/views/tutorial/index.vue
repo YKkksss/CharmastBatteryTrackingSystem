@@ -3,9 +3,10 @@ import type { Lesson } from './lessons';
 import { computed, nextTick, ref, useTemplateRef, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
 import {
+  BatteryCharging,
+  Bell,
   BookOpenText,
   Building2,
-  Bell,
   ChevronDown,
   ChevronRight,
   CircleHelp,
@@ -14,9 +15,12 @@ import {
   FolderOpen,
   History,
   InspectionPanel,
+  LayoutGrid,
+  Link2,
   List,
   Monitor,
   MoonStar,
+  Pin,
   QrCode,
   Search,
   SearchX,
@@ -42,22 +46,40 @@ const themeLabel = computed(() =>
 const { allowsPage } = useStaffPermissions();
 const legacy = computed(() => guides.some((g) => g.id === route.query.guide));
 const selected = ref(lessons[0]!);
-const icons = [
-  UserRoundPen,
-  Building2,
-  QrCode,
-  SquarePen,
-  Download,
-  Building2,
-  Monitor,
-  FolderOpen,
-  UserRoundPen,
-  Monitor,
-  Bell,
-  InspectionPanel,
-  Settings,
-  BookOpenText,
+const frequentIds = new Set([
+  'login',
+  'workspace',
+  'model',
+  'qr',
+  'publish',
+  'export',
+  'sites',
+]);
+const frequent = lessons.filter((lesson) => frequentIds.has(lesson.id));
+const directoryLessons = [
+  ...frequent,
+  ...lessons.filter((lesson) => !frequentIds.has(lesson.id)),
 ];
+const icons: Record<string, typeof Monitor> = {
+  login: UserRoundPen,
+  workspace: LayoutGrid,
+  model: BatteryCharging,
+  qr: QrCode,
+  publish: SquarePen,
+  export: Download,
+  sites: Link2,
+  brand: Building2,
+  template: BookOpenText,
+  files: FolderOpen,
+  members: UserRoundPen,
+  analytics: Monitor,
+  messages: Bell,
+  audit: InspectionPanel,
+  'file-detail': History,
+  management: InspectionPanel,
+  jobs: List,
+  settings: Settings,
+};
 const lessonIndex = computed(() =>
   lessons.findIndex((l) => l.id === selected.value.id),
 );
@@ -66,13 +88,22 @@ const query = ref('');
 const results = computed(() => searchLessons(query.value));
 const player = useTemplateRef<InstanceType<typeof LessonPlayer>>('player');
 const directoryOpen = ref(false);
+const stepsOpen = ref(false);
 const content = useTemplateRef<HTMLElement>('content');
 const expanded = ref<number[]>([]);
 watch(query, (s) => {
   if (s.trim()) player.value?.pause();
 });
+function selectChapter(lesson: Lesson) {
+  if (lesson.id === selected.value.id && !directoryOpen.value) {
+    stepsOpen.value = !stepsOpen.value;
+    return;
+  }
+  choose(lesson);
+}
 async function choose(lesson: Lesson, index = 0, question?: number) {
   query.value = '';
+  stepsOpen.value = true;
   selected.value = lesson;
   step.value = index;
   expanded.value = question === undefined ? [] : [question];
@@ -176,24 +207,24 @@ function printLesson() {
             <ChevronDown :size="16" />
           </button>
           <div class="links">
-            <div class="nav-heading text-muted-foreground">
-              快速上手 <span>{{ lessons.length }} 章</span>
+            <div class="nav-heading">
+              <Pin :size="16" />常用模块
+              <span class="text-muted-foreground">{{ frequent.length }} 章</span>
             </div>
-            <template v-for="(lesson, i) in lessons" :key="lesson.id">
+            <template v-for="(lesson, i) in directoryLessons" :key="lesson.id">
+              <hr v-if="i === frequent.length" class="group-divider" />
               <button
                 class="chapter"
                 type="button"
                 :aria-current="selected.id === lesson.id ? 'page' : undefined"
-                @click="choose(lesson)"
+                :aria-expanded="stepsOpen && selected.id === lesson.id"
+                @click="selectChapter(lesson)"
               >
-                <component :is="icons[i] ?? BookOpenText" :size="18" />{{
-                  lesson.title
-                }}<ChevronDown
-                  v-if="selected.id === lesson.id"
-                  :size="15"
-                /><ChevronRight v-else :size="15" />
+                <component :is="icons[lesson.id] ?? BookOpenText" :size="17" />
+                <span>{{ lesson.title }}</span>
+                <ChevronRight :size="15" />
               </button>
-              <div v-if="selected.id === lesson.id" class="steps">
+              <div v-if="stepsOpen && selected.id === lesson.id" class="steps">
                 <button
                   v-for="(item, n) in lesson.steps"
                   :key="item.title"
@@ -347,21 +378,33 @@ h2 {
   top: 20px;
   max-height: calc(100dvh - 135px);
   overflow: auto;
+  scrollbar-width: thin;
   border-radius: 8px;
   border: 1px solid var(--line);
 }
 .links {
-  padding: 20px 14px 12px;
+  padding: 20px 8px 12px;
 }
-.nav-heading,
 .between,
 summary {
   justify-content: space-between;
 }
 .nav-heading {
-  padding: 0 12px 14px;
-  font-weight: 550;
+  padding: 0 11px 14px;
+  font-weight: 600;
+}
+.nav-heading svg {
+  color: var(--ink);
+}
+.nav-heading span {
+  margin-left: auto;
+  font-weight: 400;
   font-size: 13px;
+}
+.group-divider {
+  margin: 14px 10px;
+  border: 0;
+  border-top: 1px solid var(--line);
 }
 button,
 summary {
@@ -376,6 +419,17 @@ summary {
   line-height: 20px;
   font-weight: 500;
   border-radius: 6px;
+}
+.chapter {
+  gap: 7px;
+  padding-inline: 9px;
+  text-wrap: balance;
+}
+.chapter svg {
+  flex: none;
+}
+.chapter[aria-expanded='true'] svg:last-child {
+  transform: rotate(90deg);
 }
 .chapter svg:last-child,
 .history svg:last-child,
