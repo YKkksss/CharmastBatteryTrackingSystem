@@ -116,8 +116,10 @@ watch(
         {{ shortName }}
       </span>
     </template>
-    <template #user-dropdown>
+    <template #notification>
       <MessageBell />
+    </template>
+    <template #user-dropdown>
       <UserDropdown
         :avatar
         :menus="userMenus"

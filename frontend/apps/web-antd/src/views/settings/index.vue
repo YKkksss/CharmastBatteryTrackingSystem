@@ -106,6 +106,43 @@ const busy = ref(false);
 const error = ref('');
 const draft = computed(() => data.value?.appearance);
 const rules = computed(() => data.value?.policy);
+const deadlinePassed = ref(false);
+watch(
+  () => rules.value?.until,
+  (value, _, onCleanup) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const checkDeadline = () => {
+      const remaining = value ? Date.parse(value) - Date.now() : Infinity;
+      deadlinePassed.value = !(remaining > 0);
+      if (value && remaining > 0) {
+        timer = setTimeout(checkDeadline, Math.min(remaining, 2_147_483_647));
+      }
+    };
+    checkDeadline();
+    onCleanup(() => clearTimeout(timer));
+  },
+);
+const registrationOpen = computed({
+  get: () => !!rules.value?.registration && !deadlinePassed.value,
+  set(enabled: boolean) {
+    const policy = rules.value;
+    if (!policy) return;
+    if (enabled && deadlinePassed.value) {
+      Modal.confirm({
+        title: '重新开放自主注册？',
+        content: '原截止时间已过。继续后可设置新的截止时间，留空并保存将长期开放注册。',
+        okText: '继续设置',
+        cancelText: '取消',
+        onOk() {
+          policy.until = null;
+          policy.registration = true;
+        },
+      });
+      return;
+    }
+    policy.registration = enabled;
+  },
+});
 const status = computed(() => data.value?.status);
 const showPolicy = ref(false);
 const {
@@ -428,10 +465,17 @@ function size(bytes: number) {
               <p>邮箱验证成功后自动登录。留空域名将允许任意邮箱注册。</p>
             </div>
             <Switch
-              v-model:checked="rules.registration"
+              v-model:checked="registrationOpen"
               aria-label="开放自主注册"
             />
           </div>
+          <Alert
+            v-if="rules.registration && deadlinePassed && rules.until"
+            class="registration-alert"
+            type="info"
+            show-icon
+            :message="`已于 ${displayTime(rules.until)} 到期，自主注册已关闭。`"
+          />
           <div class="row">
             <b>新注册用户角色</b>
             <Select
@@ -445,22 +489,18 @@ function size(bytes: number) {
             />
           </div>
           <Alert
-            v-if="rules.registration_role === 'admin'"
+            v-if="registrationOpen && rules.registration_role === 'admin'"
+            class="registration-alert"
             type="warning"
             show-icon
             message="开放注册后，所有符合条件的自主注册用户都会获得管理员权限，包括成员管理和系统设置权限。"
           />
-          <template v-if="rules.registration">
+          <template v-if="registrationOpen">
             <label
               >开放截止时间 · 留空长期开放<Input
                 v-model:value="until"
                 type="datetime-local"
             /></label>
-            <Alert
-              v-if="rules.until && Date.parse(rules.until) <= Date.now()"
-              type="warning"
-              message="已到截止时间，自主注册已关闭。"
-            />
             <label
               >允许注册的邮箱域名<Select
                 v-model:value="rules.domains"
@@ -833,6 +873,9 @@ label {
 }
 .row > div:first-child:not(:only-child) {
   flex: 1;
+}
+.workspace .registration-alert {
+  margin-block: 16px;
 }
 .row + label {
   margin-top: 18px;
