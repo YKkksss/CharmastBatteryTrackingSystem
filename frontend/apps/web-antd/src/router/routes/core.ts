@@ -33,6 +33,7 @@ const coreRoutes: RouteRecordRaw[] = [
       hideInMenu: true,
       hideInTab: true,
       ignoreAccess: true,
+      openInNewWindow: true,
       title: $t('tutorial.title'),
     },
     name: 'PublicUsageTutorial',
