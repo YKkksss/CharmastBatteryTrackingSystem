@@ -19,6 +19,7 @@ import { $t } from '#/locales';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPagination from './catalog-pagination.vue';
 import { displayTime, useCatalogLoad } from './catalog-state';
+import ModelQrCancelReview from './model-qr-cancel-review.vue';
 import ModelQrEditor from './model-qr-editor.vue';
 import ModelQrPreview from './model-qr-preview.vue';
 import ModelQrWithdrawal from './model-qr-withdrawal.vue';
@@ -286,8 +287,16 @@ function paginate(current: number, size: number) {
             <template #icon><SquarePen class="size-4" /></template>
             {{ $t('model-qr.edit') }}
           </Button>
+          <ModelQrCancelReview
+            v-if="record.review_status === 'pending' && canSubmit"
+            :qr="record as ModelQr"
+            :disabled="saving"
+            compact
+            @cancelled="reload"
+            @refresh="reload"
+          />
           <ModelQrWithdrawal
-            v-if="record.withdrawal_can_request"
+            v-else-if="record.withdrawal_can_request"
             :brand-id="brandId"
             :model-id="modelId"
             :qr="record as ModelQr"

@@ -14,6 +14,7 @@ import { $t } from '#/locales';
 
 import { useCatalogEditor } from './catalog-editor-state';
 import ContentEditorDrawer from './content-editor-drawer.vue';
+import ModelQrCancelReview from './model-qr-cancel-review.vue';
 import ModelQrPublicationRecords from './model-qr-publication-records.vue';
 import ModelQrWithdrawal from './model-qr-withdrawal.vue';
 
@@ -340,8 +341,15 @@ defineExpose({ open });
       />
     </template>
     <template #qr-before-save="{ version, blocked }">
+      <ModelQrCancelReview
+        v-if="qr && reviewPending"
+        :qr="qr"
+        :disabled="disabled(blocked, version)"
+        @cancelled="update"
+        @refresh="refresh"
+      />
       <ModelQrWithdrawal
-        v-if="target && qr?.withdrawal_can_request"
+        v-else-if="target && qr?.withdrawal_can_request"
         :brand-id="target.brandId"
         :model-id="target.modelId"
         :qr="{ ...qr, version }"

@@ -1,10 +1,11 @@
 <script lang="ts" setup>
 import type { ModelQrReview } from '#/api/core/model-qr-reviews';
 
-import { Button, Empty, Table, Tag } from 'ant-design-vue';
+import { Button, Empty, Table } from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
+import BatchReviewStatusTag from './batch-review-status.vue';
 import { displayTime } from './catalog-state';
 
 defineProps<{
@@ -14,11 +15,6 @@ defineProps<{
 }>();
 
 const emit = defineEmits<{ view: [review: ModelQrReview] }>();
-const colors = {
-  approved: 'success',
-  pending: 'processing',
-  returned: 'warning',
-};
 </script>
 
 <template>
@@ -61,9 +57,7 @@ const colors = {
     </Table.Column>
     <Table.Column key="status" :title="$t('reviews.reviewStatus')">
       <template #default="{ record }">
-        <Tag :color="colors[(record as ModelQrReview).status]">
-          {{ $t(`reviews.${record.status}`) }}
-        </Tag>
+        <BatchReviewStatusTag :review="record" />
         <div
           v-if="administrator && record.status === 'pending'"
           class="mt-1 text-xs text-muted-foreground"

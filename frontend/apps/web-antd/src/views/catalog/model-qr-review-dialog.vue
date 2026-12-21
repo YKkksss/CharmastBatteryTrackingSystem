@@ -1,5 +1,6 @@
 <script lang="ts" setup>
 import type { BatchReviewDecision } from '#/api/core/batch-reviews';
+import type { ModelQrReview } from '#/api/core/model-qr-reviews';
 
 import { computed, ref, watch } from 'vue';
 
@@ -27,7 +28,7 @@ import { modelQrComparisonLanguageOptions } from './content-languages';
 import ModelQrChangeList from './model-qr-change-list.vue';
 import ScanTranslationReviewStatus from './scan-translation-review-status.vue';
 
-const props = defineProps<{ reviewId: string }>();
+const props = defineProps<{ listedStatus: ModelQrReview['status']; reviewId: string }>();
 const emit = defineEmits<{ close: []; updated: [] }>();
 const {
   data: review,
@@ -39,6 +40,12 @@ const {
   modelQrReviewApi.detail,
 );
 const note = ref('');
+const canDecide = computed(() => review.value?.status === 'pending' && review.value.can_decide);
+watch(() => review.value?.status, (status) => {
+  if (status !== 'cancelled') return;
+  note.value = '';
+  if (props.listedStatus === 'pending') emit('updated');
+});
 const saving = ref<BatchReviewDecision>();
 const actionError = ref('');
 const issue = computed(() => actionError.value || error.value);
@@ -90,7 +97,8 @@ async function decide(decision: BatchReviewDecision) {
   if (
     loading.value ||
     saving.value ||
-    !record?.can_decide ||
+    !record ||
+    !canDecide.value ||
     (decision === 'return' && !reason)
   )
     return;
@@ -152,13 +160,7 @@ async function decide(decision: BatchReviewDecision) {
           <dt>{{ $t('reviews.reviewStatus') }}</dt>
           <dd class="m-0">
             <Tag
-              :color="
-                review.status === 'pending'
-                  ? 'processing'
-                  : review.status === 'approved'
-                    ? 'success'
-                    : 'warning'
-              "
+              :color="{ pending: 'processing', approved: 'success', returned: 'warning', cancelled: 'default' }[review.status]"
             >
               {{ $t(`reviews.${review.status}`) }}
             </Tag>
@@ -171,7 +173,7 @@ async function decide(decision: BatchReviewDecision) {
             {{ review.submitted_name }} · {{ displayTime(review.submitted_at) }}
           </dd>
           <template v-if="review.decided_at">
-            <dt>{{ $t('reviews.decidedBy') }}</dt>
+            <dt>{{ $t(review.status === 'cancelled' ? 'reviews.cancelledBy' : 'reviews.decidedBy') }}</dt>
             <dd class="m-0">
               {{ review.decided_name }} · {{ displayTime(review.decided_at) }}
             </dd>
@@ -297,7 +299,7 @@ async function decide(decision: BatchReviewDecision) {
           ></iframe>
         </template>
         <FormItem
-          v-if="review.can_decide"
+          v-if="canDecide"
           class="!mb-0"
           :label="$t('reviews.templateDecisionReason')"
         >
@@ -315,7 +317,7 @@ async function decide(decision: BatchReviewDecision) {
       <Button :disabled="Boolean(saving)" @click="dismiss">
         {{ $t('reviews.close') }}
       </Button>
-      <template v-if="review?.can_decide">
+      <template v-if="review && canDecide">
         <Button
           :disabled="loading || Boolean(saving) || !note.trim()"
           :loading="saving === 'return'"

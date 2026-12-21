@@ -1,5 +1,5 @@
-import type { BatchReview, BatchReviewQuery } from '#/api/core/batch-reviews';
-import type { ModelQrReview } from '#/api/core/model-qr-reviews';
+import type { BatchReview } from '#/api/core/batch-reviews';
+import type { ModelQrReview, ModelQrReviewQuery } from '#/api/core/model-qr-reviews';
 import type { ScanTemplateReview } from '#/api/core/scan-template-reviews';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { businessReviews } from './business-reviews';
 
 function source<T>(times: number[]) {
-  return vi.fn(async ({ page, page_size }: BatchReviewQuery, _signal: AbortSignal) => {
+  return vi.fn(async ({ page, page_size }: ModelQrReviewQuery, _signal: AbortSignal) => {
     const items = times.map((time) => ({
       id: String(time),
       submitted_at: new Date(time).toISOString(),
@@ -35,6 +35,21 @@ describe('全部业务审核', () => {
     for (const load of Object.values(sources)) {
       expect(load).toHaveBeenCalledWith({ ...query, page: 1, page_size: 4 }, signal);
     }
+  });
+
+  it('已撤销仅查询二维码审核并保留服务端分页和筛选条件', async () => {
+    const sources = {
+      batch: source<BatchReview>([1]),
+      modelQr: source<ModelQrReview>([9, 8, 7]),
+      template: source<ScanTemplateReview>([2]),
+    };
+    const params = { ...query, status: 'cancelled' as const };
+    const result = await businessReviews(params, signal, sources);
+    expect(sources.batch).not.toHaveBeenCalled();
+    expect(sources.template).not.toHaveBeenCalled();
+    expect(sources.modelQr).toHaveBeenCalledWith(params, signal);
+    expect(result.total).toBe(3);
+    expect(result.items.map((item) => item.rowKey)).toEqual(['modelQr:7']);
   });
 
   it('空分类与超过单次查询上限的分页', async () => {
