@@ -34,6 +34,7 @@ QR_PUBLIC_FIELDS = """
     w.internal_name AS brand_name, m.brand_model AS model_name,
     e.state AS export_status, q.last_verified_at, q.first_downloaded_at, q.generation_verification,
     r.id AS review_id, r.status AS review_status, r.participants, r.reason AS review_reason,
+    r.submitted_by AS review_submitted_by,
     withdrawal.id AS withdrawal_review_id, withdrawal.status AS withdrawal_review_status,
     withdrawal.submitted_by AS withdrawal_submitted_by, withdrawal.reason AS withdrawal_review_reason
 """
@@ -45,7 +46,7 @@ QR_JOINS = """
     LEFT JOIN public.background_jobs j ON j.id = q.job_id
     LEFT JOIN public.background_jobs e ON e.id = q.export_job_id
     LEFT JOIN LATERAL (
-        SELECT id, status, participants, reason, page_version, decided_by, snapshot FROM public.model_qr_reviews
+        SELECT id, status, participants, reason, page_version, submitted_by, decided_by, snapshot FROM public.model_qr_reviews
         WHERE qr_id = q.id ORDER BY submitted_at DESC, id DESC LIMIT 1
     ) r ON true
     LEFT JOIN LATERAL (
@@ -117,6 +118,14 @@ def check_withdrawal_idle(row: dict) -> None:
         raise ApiError(409, "MODEL_QR_WITHDRAWAL_IN_PROGRESS", "当前二维码正在审核撤下或执行撤下。")
 
 
+def can_cancel_review(row: dict, session) -> bool:
+    return row["review_status"] == "pending" and (
+        session.role == "admin" or (
+            session.user_id == row["review_submitted_by"] and "model.qr.submit" in session.permissions
+        )
+    )
+
+
 def qr_view(row: dict, session, review_required: bool) -> dict:
     pending = row["job_state"] in {"queued", "running"}
     withdrawal_status = row["job_state"] if row["job_kind"] == "model_qr.withdraw" else None
@@ -135,6 +144,7 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         "error": row["last_error"] if row["job_state"] == "failed" else None,
         "review_required": review_required, "review_id": row["review_id"], "review_status": row["review_status"],
         "review_reason": row["review_reason"],
+        "can_cancel_review": can_cancel_review(row, session),
         "withdrawal_required": withdrawal_required,
         "withdrawal_can_request": (
             (withdrawal_required or session.role != "admin") and not pending

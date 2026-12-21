@@ -239,6 +239,7 @@
     "submitted": "Submitted",
     "approved": "Approved",
     "returned": "Returned",
+    "cancelled": "Cancelled",
     "active": "Active",
     "admin": "Administrator",
     "editor": "Staff member",
@@ -277,7 +278,8 @@
   "review": {
     "submitted": "{actor} submitted changes to {target} for review",
     "approved": "{actor} approved changes to {target} submitted by {submitter}",
-    "returned": "{actor} returned changes to {target} submitted by {submitter}"
+    "returned": "{actor} returned changes to {target} submitted by {submitter}",
+    "cancelled": "{actor} cancelled the scan page review for {target} submitted by {submitter}"
   },
   "outcomes": {
     "success": "Succeeded",
@@ -318,6 +320,7 @@
     "model_qr_submit": "Submit consumer scan page for review",
     "model_qr_approved": "Approve consumer scan page",
     "model_qr_returned": "Return consumer scan page",
+    "model_qr_cancelled": "Cancel consumer scan page review",
     "model_qr_publish": "Publish consumer scan page",
     "model_qr_publication_retry": "Retry consumer scan page publication",
     "model_qr_rollback": "Roll back consumer scan page",

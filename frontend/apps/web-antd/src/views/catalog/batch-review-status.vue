@@ -1,5 +1,7 @@
 <script lang="ts" setup>
 import type { BatchReview } from '#/api/core/batch-reviews';
+import type { ModelQrReview } from '#/api/core/model-qr-reviews';
+import type { ScanTemplateReview } from '#/api/core/scan-template-reviews';
 
 import { computed } from 'vue';
 
@@ -7,9 +9,15 @@ import { Tag } from 'ant-design-vue';
 
 import { $t } from '#/locales';
 
-const props = defineProps<{ publication?: boolean; review: BatchReview }>();
-const reviewColors = { approved: 'green', pending: 'blue', returned: 'orange' };
+import { displayTime } from './catalog-state';
+
+const props = defineProps<{
+  publication?: boolean;
+  review: BatchReview | ModelQrReview | ScanTemplateReview;
+}>();
+const reviewColors = { approved: 'green', cancelled: 'default', pending: 'blue', returned: 'orange' };
 const progress = computed(() => {
+  if (!('confirmation_id' in props.review)) return undefined;
   const { confirmation_id, publication, status } = props.review;
   if (!confirmation_id || status !== 'approved') return undefined;
   const job = publication?.job;
@@ -38,7 +46,11 @@ const progress = computed(() => {
     }}</Tag>
     <span v-else class="text-muted-foreground">—</span>
   </template>
-  <Tag v-else :color="reviewColors[review.status]">{{
-    $t(`reviews.${review.status}`)
-  }}</Tag>
+  <template v-else>
+    <Tag :color="reviewColors[review.status]">{{ $t(`reviews.${review.status}`) }}</Tag>
+    <div v-if="review.status === 'cancelled'" class="mt-1 text-xs text-muted-foreground">
+      {{ $t('reviews.cancelledBy') }}: {{ review.decided_name }}
+      <div v-if="review.decided_at">{{ displayTime(review.decided_at) }}</div>
+    </div>
+  </template>
 </template>

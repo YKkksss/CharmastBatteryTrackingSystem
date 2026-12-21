@@ -67,7 +67,7 @@ REVIEW_ROWS = """
         SELECT audit.actor_snapshot FROM public.audit_events audit
         WHERE audit.object_kind = 'model_qr_codes' AND audit.object_id = q.id::text
             AND audit.actor_id = review.decided_by AND audit.changes->>'review_id' = review.id::text
-            AND audit.action IN ('model_qr_approved', 'model_qr_returned',
+            AND audit.action IN ('model_qr_approved', 'model_qr_returned', 'model_qr_cancelled',
                                  'model_qr_withdraw_approved', 'model_qr_withdraw_returned')
         ORDER BY audit.occurred_at, audit.id LIMIT 1
     ) decide_audit ON review.decided_by IS NOT NULL
@@ -97,7 +97,7 @@ LIST_FIELDS = """
 
 class ModelQrReviewQuery(PageQuery):
     brand_id: UUID | None = None
-    status: Literal["pending", "approved", "returned"] | None = None
+    status: Literal["pending", "approved", "returned", "cancelled"] | None = None
     mine: bool = False
 
 

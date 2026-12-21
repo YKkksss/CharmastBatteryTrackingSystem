@@ -1,9 +1,6 @@
 <script lang="ts" setup>
-import type {
-  BatchReviewQuery,
-  BatchReviewStatus,
-} from '#/api/core/batch-reviews';
-import type { ModelQrReview } from '#/api/core/model-qr-reviews';
+import type { BatchReviewQuery } from '#/api/core/batch-reviews';
+import type { ModelQrReview, ModelQrReviewQuery } from '#/api/core/model-qr-reviews';
 import type { ScanTemplateReview } from '#/api/core/scan-template-reviews';
 
 import { computed, ref, watch } from 'vue';
@@ -57,10 +54,6 @@ const management = computed(() => section.value === 'management' || (personal.va
 function changeSection(key: string | number) {
   void router.push({ name: 'BatchReviews', query: { section: String(key) } });
 }
-const statuses = ['pending', 'approved', 'returned', 'allRecords'] as const;
-const statusOptions = computed(() =>
-  statuses.map((value) => ({ label: $t(`reviews.${value}`), value })),
-);
 const kindOptions = computed(() => {
   const options = [
     { label: $t('reviews.batchTab'), value: 'batch' },
@@ -74,11 +67,6 @@ const kindOptions = computed(() => {
   }
   return options;
 });
-type Tab = (typeof statuses)[number];
-const tab = computed<Tab>(() => {
-  const value = paramText(route.query.status) as Tab;
-  return statuses.includes(value) ? value : 'pending';
-});
 const page = computed(() => pageIn(route.query.page));
 const size = computed(() => pageSizeIn(route.query.page_size));
 const kind = computed(() => {
@@ -88,6 +76,17 @@ const kind = computed(() => {
 });
 const templateReviews = computed(() => kind.value === 'template');
 const modelQrReviews = computed(() => kind.value === 'modelQr');
+const statuses = ['pending', 'approved', 'returned', 'cancelled', 'allRecords'] as const;
+type Tab = (typeof statuses)[number];
+const statusOptions = computed(() =>
+  statuses
+    .filter((value) => value !== 'cancelled' || modelQrReviews.value || kind.value === 'all')
+    .map((value) => ({ label: $t(`reviews.${value}`), value })),
+);
+const tab = computed<Tab>(() => {
+  const value = paramText(route.query.status);
+  return statusOptions.value.find((option) => option.value === value)?.value ?? 'pending';
+});
 const selectedReview = ref<ScanTemplateReview>();
 const selectedModelQrReview = ref<ModelQrReview>();
 const brand = ref<string>();
@@ -138,18 +137,24 @@ const query = computed<BatchReviewQuery | undefined>(() =>
         page: page.value,
         page_size: size.value,
         q: paramText(route.query.q) || undefined,
-        status:
-          tab.value === 'allRecords'
-            ? undefined
-            : (tab.value as BatchReviewStatus),
+        status: tab.value === 'allRecords' || tab.value === 'cancelled' ? undefined : tab.value,
       },
 );
+const qrQuery = computed<ModelQrReviewQuery | undefined>(() =>
+  query.value && tab.value === 'cancelled'
+    ? { ...query.value, status: 'cancelled' }
+    : query.value,
+);
 const list = useCatalogLoad(
-  computed(() =>
-    query.value && (kind.value === 'all' || kind.value === 'batch')
-      ? { query: query.value, kind: kind.value }
-      : undefined,
-  ),
+  computed<
+    | { kind: 'all'; query: ModelQrReviewQuery }
+    | { kind: 'batch'; query: BatchReviewQuery }
+    | undefined
+  >(() => {
+    if (kind.value === 'all' && qrQuery.value) return { query: qrQuery.value, kind: kind.value };
+    if (kind.value === 'batch' && query.value) return { query: query.value, kind: kind.value };
+    return undefined;
+  }),
   async ({ query, kind }, signal) => {
     if (kind === 'all') {
       return businessReviews(query, signal, {
@@ -170,7 +175,7 @@ const templates = useCatalogLoad(
   (query, signal) => scanTemplateReviewApi.list(query, signal),
 );
 const qrReviews = useCatalogLoad(
-  computed(() => (modelQrReviews.value ? query.value : undefined)),
+  computed(() => (modelQrReviews.value ? qrQuery.value : undefined)),
   modelQrReviewApi.list,
 );
 const visibleList = computed(
@@ -198,6 +203,9 @@ function changeKind(nextKind: string) {
       source: personal.value ? 'business' : undefined,
       brand_id: currentBrand.value,
       kind: nextKind === 'all' ? undefined : nextKind,
+      status: tab.value === 'cancelled' && nextKind !== 'all' && nextKind !== 'modelQr'
+        ? undefined
+        : route.query.status,
       page: undefined,
       q: undefined,
     },
@@ -526,6 +534,7 @@ function reset() {
     <ModelQrReviewDialog
       v-if="selectedModelQrReview"
       :review-id="selectedModelQrReview.id"
+      :listed-status="selectedModelQrReview.status"
       @close="selectedModelQrReview = undefined"
       @updated="visibleList.reload"
     />

@@ -138,6 +138,18 @@ async def deliver(pool, root):
         if not row:
             return
         outbox_id, bot_id, endpoint, topic, title, body, created, retries, bot_name, notice_id = row
+        if topic == "review" and notice_id:
+            cancelled = await (await conn.execute("""
+                SELECT 1 FROM notifications n JOIN audit_events a
+                  ON a.id=CASE WHEN pg_input_is_valid(n.source,'uuid') THEN n.source::uuid END
+                JOIN model_qr_reviews r ON r.id=(a.changes->>'review_id')::uuid
+                WHERE n.id=%s AND a.action='model_qr_submit' AND r.status='cancelled'
+            """, (notice_id,))).fetchone()
+            if cancelled:
+                await conn.execute("""
+                    UPDATE notification_outbox SET state='cancelled',detail='扫码页审核申请已撤销' WHERE id=%s
+                """, (outbox_id,))
+                return
         if topic == "test":
             body = details("系统设置 / 第三方消息发送", "管理员发起了飞书机器人连通性测试。",
                            "仅测试当前机器人，不代表发生业务故障。", "请核对群组、平台名称及订阅范围。",

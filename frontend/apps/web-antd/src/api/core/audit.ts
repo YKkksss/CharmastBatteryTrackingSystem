@@ -39,7 +39,7 @@ export interface AuditRecord {
     operation?: 'activate' | 'content' | 'delete';
     qr_token?: string;
     revision_number?: number;
-    stage: 'approved' | 'returned' | 'submitted';
+    stage: 'approved' | 'cancelled' | 'returned' | 'submitted';
     submitted_name: string;
     template_name?: string;
   };

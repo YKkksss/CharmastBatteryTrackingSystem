@@ -8,6 +8,7 @@ REVIEWS = {
     "model_qr_withdraw_submit": "扫码页撤回",
 }
 DECISIONS = {
+    "model_qr_cancelled": "model_qr_submit",
     "management_request_approve": "management_request_submit",
     "management_request_reject": "management_request_submit",
     "batch_review_approve": "batch_review_submit", "batch_review_return": "batch_review_submit",
@@ -40,6 +41,9 @@ def review_body(action, changes, brand, actor, state, trace):
     if action in REVIEWS:
         impact = "申请正在等待审核，提交不代表变更已生效。"
         advice = f"请未参与本轮操作的管理员进入审核中心 → {module}，查看申请详情并核对变更。"
+    elif action == "model_qr_cancelled":
+        impact = "送审内容已保留为草稿，本次撤销不影响已发布页面。"
+        advice = "可在型号管理的二维码管理中继续编辑扫码页，确认后重新提交审核。"
     elif state == "审核通过":
         impact = "审批环节已完成，实际生效情况以执行或发布结果为准。"
         advice = "请在审核中心 → 我的申请查看后续处理结果。"
@@ -52,7 +56,7 @@ def review_body(action, changes, brand, actor, state, trace):
         ("品牌", safe_label(brand)), ("型号", safe_label(changes.get("model_name"))),
         ("批次", safe_label(changes.get("batch_code"))), ("模板", safe_label(changes.get("template_name"))),
         ("页面版本", safe_label(changes.get("page_version"))),
-        ("提交人" if action in REVIEWS else "审核人", safe_label(actor)),
+        ("提交人" if action in REVIEWS else "撤销人" if action == "model_qr_cancelled" else "审核人", safe_label(actor)),
         ("申请编号", safe_label(changes.get("review_id") or changes.get("request_id"))), *trace,
     )
 
@@ -125,7 +129,12 @@ async def inspect_audit(conn, emit, since):
                a.actor_id,a.actor_snapshot,a.changes,coalesce(a.changes->'after'->>'role',m.role),m.username
         FROM audit_events a LEFT JOIN brand_workspaces b ON a.brand_id=b.id
         LEFT JOIN app_users m ON a.object_kind='app_user' AND m.id::text=a.object_id
-        WHERE a.occurred_at >= %s AND a.action=ANY(%s) ORDER BY a.occurred_at,a.id
+        WHERE a.occurred_at >= %s AND a.action=ANY(%s)
+          AND NOT EXISTS (
+              SELECT 1 FROM model_qr_reviews r
+              WHERE a.action='model_qr_submit' AND r.id=(a.changes->>'review_id')::uuid AND r.status='cancelled'
+          )
+        ORDER BY a.occurred_at,a.id
     """, (since, actions))).fetchall()
     for uid, action, outcome, kind, target, at, brand, actor_id, actor, changes, role, member in events:
         changes = changes or {}
@@ -156,6 +165,11 @@ async def inspect_audit(conn, emit, since):
                 ORDER BY occurred_at DESC LIMIT 1
             """, (kind, target, original, at, changes.get("review_id"), changes.get("review_id")))).fetchone()
             if submission and submission[0]:
-                state = "已退回" if "return" in action or "reject" in action else "审核通过"
-                await emit(conn, str(uid), "result", REVIEWS[original] + state,
+                if action == "model_qr_cancelled":
+                    state = "已撤销"
+                    title = "扫码页审核申请已撤销"
+                else:
+                    state = "已退回" if "return" in action or "reject" in action else "审核通过"
+                    title = REVIEWS[original] + state
+                await emit(conn, str(uid), "result", title,
                            review_body(action, changes, brand, actor, state, trace), submission[0], False)

@@ -85,6 +85,7 @@ export interface ModelQr {
   brand_id: string;
   model_id: string;
   qr_name: string;
+  can_cancel_review?: boolean;
   can_decide?: boolean;
   created_at: string;
   error?: null | string;
@@ -98,7 +99,7 @@ export interface ModelQr {
   review_id?: null | string;
   review_reason?: null | string;
   review_required?: boolean;
-  review_status?: 'approved' | 'pending' | 'returned' | null;
+  review_status?: 'approved' | 'cancelled' | 'pending' | 'returned' | null;
   status: 'draft' | 'failed' | 'published' | 'publishing';
   token: string;
   unpublished_changes: boolean;
@@ -339,6 +340,13 @@ export const modelQrApi = {
     return requestClient.post<ModelQr>(
       `${entry(brand, model, qr.id)}/reviews`,
       {},
+      { headers: versionHeader(qr.version), showErrorMessage: false },
+    );
+  },
+  cancelReview(qr: ModelQr) {
+    return requestClient.post<ModelQr>(
+      `${entry(qr.brand_id, qr.model_id, qr.id)}/reviews/cancel`,
+      { expected_review_id: qr.review_id },
       { headers: versionHeader(qr.version), showErrorMessage: false },
     );
   },

@@ -239,6 +239,7 @@
     "submitted": "已提交",
     "approved": "已同意",
     "returned": "已退回",
+    "cancelled": "已撤销",
     "active": "启用",
     "admin": "管理员",
     "editor": "普通员工",
@@ -277,7 +278,8 @@
   "review": {
     "submitted": "{actor} 发起了「{target}」的修改审核",
     "approved": "{actor} 同意了 {submitter} 对「{target}」的修改申请",
-    "returned": "{actor} 退回了 {submitter} 对「{target}」的修改申请"
+    "returned": "{actor} 退回了 {submitter} 对「{target}」的修改申请",
+    "cancelled": "{actor} 撤销了 {submitter} 提交的「{target}」扫码页审核申请"
   },
   "outcomes": {
     "success": "成功",
@@ -318,6 +320,7 @@
     "model_qr_submit": "提交消费者扫码页审核",
     "model_qr_approved": "批准消费者扫码页",
     "model_qr_returned": "退回消费者扫码页",
+    "model_qr_cancelled": "撤销消费者扫码页审核",
     "model_qr_publish": "发布消费者扫码页",
     "model_qr_publication_retry": "重试发布消费者扫码页",
     "model_qr_rollback": "回滚消费者扫码页",

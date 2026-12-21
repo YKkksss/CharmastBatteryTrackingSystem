@@ -26,7 +26,7 @@ from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.model_qr_copy import NamedQr, RenameQr, copy_options, copy_translations, read_source
 from app.modules.catalog.model_qr_repository import (
-    allocate_name, qr_filename,
+    allocate_name, can_cancel_review, qr_filename,
     check_withdrawal_idle, create_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
     qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
@@ -74,6 +74,10 @@ class ModelQrDecision(EntryInput):
     decision: Literal["approve", "return"]
     reason: Annotated[str, Field(max_length=500)] = ""
     expected_review_id: UUID | None = None
+
+
+class ModelQrCancellation(EntryInput):
+    expected_review_id: UUID
 
 
 class ModelQrWithdrawalRequest(EntryInput):
@@ -715,33 +719,64 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
                                 status_code=201)
 
 
+@router.post(f"{ITEM}/reviews/cancel")
+async def cancel_model_qr_review(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                 body: ModelQrCancellation, session: SubmitQr):
+    return await finish_model_qr_review(request, brand_id, model_id, qr_id, session,
+                                        body.expected_review_id, "cancelled")
+
+
 @router.post(f"{ITEM}/reviews/decision")
 async def decide_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                           body: ModelQrDecision, session: Admin):
     if not request.app.state.settings.publication_review_required:
         raise ApiError(409, "MODEL_QR_REVIEW_DISABLED", "当前环境由管理员直接确认发布。")
-    version = require_version(request)
     reason = body.reason.strip()
     if body.decision == "return" and not reason:
         raise ApiError(422, "MODEL_QR_REVIEW_REASON_REQUIRED", "退回时请填写原因。")
+    status = "approved" if body.decision == "approve" else "returned"
+    return await finish_model_qr_review(request, brand_id, model_id, qr_id, session,
+                                        body.expected_review_id, status, reason)
+
+
+async def finish_model_qr_review(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
+                                 session: StaffSession, expected_review_id: UUID | None,
+                                 status: Literal["approved", "returned", "cancelled"], reason: str = ""):
+    version = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
-        await lock_permissions(connection, session)
+        if status == "cancelled":
+            await lock_permissions(connection, session, "model.qr.submit")
+        else:
+            await lock_permissions(connection, session)
         await writable_model(connection, brand_id, model_id)
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         match_version(version, row["version"])
         if row["review_status"] != "pending":
             raise ApiError(409, "MODEL_QR_REVIEW_NOT_PENDING", "当前二维码没有等待处理的审核。")
-        if body.expected_review_id is not None and body.expected_review_id != row["review_id"]:
+        if expected_review_id is not None and expected_review_id != row["review_id"]:
             raise ApiError(409, "MODEL_QR_REVIEW_CONFLICT", "当前审核轮次已变更，请重新核对后再处理。")
-        if session.user_id in row["participants"]:
+        if status == "cancelled":
+            if not can_cancel_review(row, session):
+                raise ApiError(403, "MODEL_QR_CANCEL_FORBIDDEN", "只有本次提交人或管理员可以撤销审核。")
+        elif session.user_id in row["participants"]:
             raise ApiError(403, "MODEL_QR_SELF_REVIEW", "提交或编辑本轮扫码页的员工不能审批。")
-        status = "approved" if body.decision == "approve" else "returned"
+        if expected_review_id is None:
+            prior = await connection.execute("""
+                SELECT 1 FROM public.model_qr_reviews
+                WHERE qr_id = %s AND page_version = %s AND status = 'cancelled' LIMIT 1
+            """, (qr_id, version))
+            if await prior.fetchone():
+                raise ApiError(409, "MODEL_QR_REVIEW_CONFLICT", "本版资料曾撤销送审，请刷新并核对最新申请。")
         review_id = row["review_id"]
         result = await connection.execute("""
             UPDATE public.model_qr_reviews SET status = %s, decided_by = %s, decided_at = now(), reason = %s
-            WHERE id = %s RETURNING snapshot, submitted_by
-        """, (status, session.user_id, reason or None, review_id))
-        snapshot, submitted_by = await result.fetchone()
+            WHERE id = %s AND qr_id = %s AND page_version = %s AND status = 'pending'
+            RETURNING snapshot, submitted_by
+        """, (status, session.user_id, reason or None, review_id, qr_id, version))
+        review = await result.fetchone()
+        if review is None:
+            raise ApiError(409, "MODEL_QR_REVIEW_CONFLICT", "当前审核轮次已变更，请刷新后重试。")
+        snapshot, submitted_by = review
         submitted_name = await review_submitter_name(
             connection, "model_qr_codes", qr_id, "model_qr_submit", review_id, submitted_by,
         )

@@ -68,6 +68,8 @@
   "pending": "Pending review",
   "approved": "Approved",
   "returned": "Returned",
+  "cancelled": "Cancelled",
+  "cancelledBy": "Cancelled by",
   "allRecords": "All records",
   "submittedBy": "Submitted by",
   "submittedAt": "Submitted at",

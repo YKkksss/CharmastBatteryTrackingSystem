@@ -9,6 +9,9 @@ import type { ModelQrComparison } from './model-qr';
 import { requestClient } from '#/api/request';
 
 export type ModelQrReviewKind = 'content' | 'withdrawal';
+export type ModelQrReviewQuery =
+  | BatchReviewQuery
+  | (Omit<BatchReviewQuery, 'status'> & { status: 'cancelled' });
 export type ModelQrReviewProtection = 'downloaded' | 'exported' | 'published';
 export type ModelQrReviewPublicationStatus =
   | 'previouslyPublished'
@@ -37,7 +40,7 @@ export interface ModelQrReview {
   reason: null | string;
   request_reason: null | string;
   review_kind: ModelQrReviewKind;
-  status: BatchReviewStatus;
+  status: BatchReviewStatus | 'cancelled';
   submitted_at: string;
   submitted_name: string;
   token: string;
@@ -55,7 +58,7 @@ export type ModelQrReviewDetail =
 const collection = '/model-qr-reviews';
 
 export const modelQrReviewApi = {
-  list(params: BatchReviewQuery, signal: AbortSignal) {
+  list(params: ModelQrReviewQuery, signal: AbortSignal) {
     return requestClient.get<CatalogPage<ModelQrReview>>(collection, {
       params,
       signal,

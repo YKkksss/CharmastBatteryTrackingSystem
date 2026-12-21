@@ -10,6 +10,8 @@ from app.modules.auth.notice_format import safe_label
 from app.modules.files.quota import GB, notify_growth
 from login_helpers import password_login
 from test_brand_configuration import brand_client
+from test_file_library import config
+from test_model_qr_review_cancel import prepare, submit
 from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
 
 
@@ -47,6 +49,51 @@ async def messages(client, **params):
     response = await client.get(PATH, params=params)
     assert response.status_code == 200, response.text
     return response.json()["data"]
+
+
+def test_cancelled_scan_page_notices(database_dsn, tmp_path, monkeypatch):
+    sent = []
+    monkeypatch.setattr("app.main.run_notices", idle)
+    monkeypatch.setattr(d, "send", lambda *args: sent.append(args[5]) or "")
+
+    async def check():
+        cfg = replace(config(tmp_path), publication_review_required=True)
+        async with brand_client(database_dsn, settings=cfg) as (admin, user_id):
+            path, code, headers, _ = await prepare(admin, database_dsn)
+            pool = admin._transport.app.state.database.pool
+            async with pool.connection() as conn:
+                await conn.execute("""
+                    INSERT INTO notification_bots(name,endpoint,fingerprint,suffix,enabled,topics)
+                    VALUES ('test','fixture','fixture','0000',true,ARRAY['review'])
+                """)
+            first = await submit(admin, path, headers)
+            assert (await admin.post(f"{path}/reviews/cancel", headers=headers, json=first)).status_code == 200
+            async with pool.connection() as conn:
+                await d.harvest(conn, None)
+                result, = await (await conn.execute("""
+                    SELECT title,body,recipient FROM notifications WHERE topic IN ('review','result')
+                """)).fetchall()
+                assert result[0] == "扫码页审核申请已撤销" and str(result[2]) == str(user_id)
+                assert "撤销人" in result[1] and "审核通过" not in result[1]
+                assert first["expected_review_id"] in result[1]
+                assert not await (await conn.execute("SELECT 1 FROM notification_outbox")).fetchone()
+            log = await admin.get("/api/v1/audit-events", params={"action": "model_qr_cancelled", "object_id": code["id"]})
+            event, = log.json()["data"]["items"]
+            assert event["review"]["stage"] == "cancelled" and event["review"]["submitted_name"]
+            second = await submit(admin, path, headers)
+            async with pool.connection() as conn:
+                await d.harvest(conn, None)
+            assert (await admin.post(f"{path}/reviews/cancel", headers=headers, json=second)).status_code == 200
+            await d.deliver(pool, tmp_path)
+            assert not sent
+            third = await submit(admin, path, headers)
+            async with pool.connection() as conn:
+                assert (await (await conn.execute("SELECT state FROM notification_outbox")).fetchone())[0] == "cancelled"
+                await d.harvest(conn, None)
+            await d.deliver(pool, tmp_path)
+            assert len(sent) == 1 and third["expected_review_id"] in sent[0]
+
+    run(check())
 
 
 def test_notifications(database_dsn, monkeypatch, tmp_path):

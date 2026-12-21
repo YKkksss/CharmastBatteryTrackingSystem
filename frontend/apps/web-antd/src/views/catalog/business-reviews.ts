@@ -1,5 +1,5 @@
 import type { BatchReview, BatchReviewQuery } from '#/api/core/batch-reviews';
-import type { ModelQrReview } from '#/api/core/model-qr-reviews';
+import type { ModelQrReview, ModelQrReviewQuery } from '#/api/core/model-qr-reviews';
 import type { ScanTemplateReview } from '#/api/core/scan-template-reviews';
 
 type Sources = {
@@ -8,8 +8,8 @@ type Sources = {
   template: ScanTemplateReview;
 };
 
-type Loader<T> = (
-  query: BatchReviewQuery,
+type Loader<T, Query = BatchReviewQuery> = (
+  query: Query,
   signal: AbortSignal,
 ) => Promise<{ items: T[]; page_size: number; total: number }>;
 
@@ -33,10 +33,25 @@ async function loadPrefix<K extends keyof Sources>(
 }
 
 export async function businessReviews(
-  query: BatchReviewQuery,
+  query: ModelQrReviewQuery,
   signal: AbortSignal,
-  sources: { [K in keyof Sources]: Loader<Sources[K]> },
+  sources: {
+    batch: Loader<BatchReview>;
+    modelQr: Loader<ModelQrReview, ModelQrReviewQuery>;
+    template: Loader<ScanTemplateReview>;
+  },
 ) {
+  if (query.status === 'cancelled') {
+    const { items, total } = await sources.modelQr(query, signal);
+    return {
+      items: items.map((item) => ({
+        ...item,
+        type: 'modelQr' as const,
+        rowKey: `modelQr:${item.id}`,
+      })),
+      total,
+    };
+  }
   const [batch, qr, template] = await Promise.all([
     loadPrefix('batch', sources.batch, query, signal),
     loadPrefix('modelQr', sources.modelQr, query, signal),

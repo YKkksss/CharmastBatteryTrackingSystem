@@ -68,6 +68,8 @@
   "pending": "待审核",
   "approved": "审核通过",
   "returned": "已退回",
+  "cancelled": "已撤销",
+  "cancelledBy": "撤销人",
   "allRecords": "全部记录",
   "submittedBy": "提交人",
   "submittedAt": "提交时间",
