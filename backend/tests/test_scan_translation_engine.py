@@ -238,15 +238,13 @@ def test_worker_automatically_retries_croatian_source_after_rate_limit(database_
     fields = {"capacity": "Kapacitet 15 Wh", "name": "Baterija"}
     calls = []
 
-    def batch(texts, source, target, _settings):
-        calls.append((source, target, sorted(texts)))
+    def translate(text, source, target, _settings):
+        calls.append((source, target))
         if len(calls) == 1:
             raise AliyunMTError("rate_limited")
-        return [text.replace("Capacity", "Kapazität").replace("Battery", "Batterie") for text in texts]
+        return Translation(text.replace("Kapacitet", "Kapazität").replace("Baterija", "Batterie"), None)
 
-    model = SimpleNamespace(translate=lambda text: {"Kapacitet": "Capacity", "Baterija": "Battery"}[text])
-    monkeypatch.setattr(translate_worker, "open_croatian_source_model", lambda _: model)
-    monkeypatch.setattr(translate_worker, "translate_batch", batch)
+    monkeypatch.setattr(translate_worker, "translate", translate)
     settings = AliyunMTSettings(croatian_source_model_dir=tmp_path)
     worker = {TRANSLATION_JOB: partial(translate_worker.run_translation, dsn=database_dsn, settings=settings)}
 
@@ -268,7 +266,7 @@ def test_worker_automatically_retries_croatian_source_after_rate_limit(database_
         assert dict(connection.execute("""
             SELECT field_key, translated_text FROM public.scan_translation_units WHERE subject_id = %s AND locale = 'de'
         """, (subject,)).fetchall()) == {"capacity": "Kapazität 15 Wh", "name": "Batterie"}
-    assert calls == [("en", "de", ["Battery", "Capacity ZXQP0000QXZ"])] * 2
+    assert calls == [("hr", "de")] * 2
 
 
 def test_draft_origin_updates_reuse_fields_expose_stale_manual_and_cancel_old_tasks(database_dsn, monkeypatch, synthetic_actor):

@@ -345,7 +345,7 @@ def test_qr_layout_uses_same_presentation_in_preview_and_static_release(tmp_path
         assert 'id="representative"' not in page
         basic = page.split('id="basic"', 1)[1].split("</section>", 1)[0]
         assert basic.index("<dt>Battery category</dt>") < basic.index("<dt>Battery name</dt>")
-    assert f'href="?qr={token}&amp;lang=de"' in html
+    assert 'id="languages"' not in html
     assert (release / "en.html").read_bytes() == (release / "index.html").read_bytes()
     approved["layout"]["home_visible"] = False
     hidden_home = render_page(approved, {"logo": "/logo.png"}).decode()

@@ -43,7 +43,7 @@ Windows 本机使用当前用户的普通凭据 `PBDMPS/AliyunMT/dev`，用户�
 
 消费者扫码页和品牌模板的翻译任务按语言保存进度和译文。原文变更后只补译发生变化的字段，已有手工译文保留供校对。目标语向失败时可以借助英语或法语转译，供应商拒绝合并文本时可使用 `alimt:GetBatchTranslate` 按字段重试。型号、数值、单位、证书编号、链接和模板变量在写入前逐字段校验。
 
-阿里云通用翻译当前对克罗地亚语 `hr` 可能返回 `10033`。自动回退需要在运行 worker 的 Python 环境安装可选依赖 `pip install ".[translation-croatian]"`，并用 `PBDMPS_TRANSLATION_CROATIAN_MODEL_DIR` 指向已准备好的本地模型目录。目录需包含 `encoder_model_quantized.onnx`、`decoder_model_quantized.onnx`、`source.spm`、`target.spm` 和 `vocab.json`。当源语为其他语言时，由阿里云先生成英文，再由本地模型翻译成克罗地亚语。未配置模型时，任务显示供应商失败状态，员工仍可手工编辑译文并送审。[OPUS-MT 量化模型](https://huggingface.co/ukrbublik/opus-mt-en-hr-int8-shift-att) · [配套分词器和词表](https://huggingface.co/Helsinki-NLP/opus-mt-en-zls/tree/f127a88f95d3550a38f6fe8075f91d0548220f3a)
+系统内克罗地亚语标识保留 `hr`，调用阿里云通用翻译时，单条和批量请求的源语言、目标语言均映射为 `hbs`。原文为克罗地亚语时也优先调用阿里云。自动回退需要在运行 worker 的 Python 环境安装可选依赖 `pip install ".[translation-croatian]"`，并用 `PBDMPS_TRANSLATION_CROATIAN_MODEL_DIR` 指向已准备好的本地模型目录。目录需包含 `encoder_model_quantized.onnx`、`decoder_model_quantized.onnx`、`source.spm`、`target.spm` 和 `vocab.json`。回退到本地模型且源语为其他语言时，由阿里云先生成英文，再由本地模型翻译成克罗地亚语。未配置模型时，任务显示供应商失败状态，员工仍可手工编辑译文并送审。[OPUS-MT 量化模型](https://huggingface.co/ukrbublik/opus-mt-en-hr-int8-shift-att) · [配套分词器和词表](https://huggingface.co/Helsinki-NLP/opus-mt-en-zls/tree/f127a88f95d3550a38f6fe8075f91d0548220f3a)
 
 以克罗地亚语为原文时，可安装 `pip install ".[translation-croatian-source]"`，并用 `PBDMPS_TRANSLATION_CROATIAN_SOURCE_MODEL_DIR` 指向反向模型。目录包含 `model.bin`、`config.json`、`shared_vocabulary.json`、`source.spm` 和 `target.spm`。回退时在本地生成英语，其他目标语言可以继续由阿里云从英语生成。[OPUS-MT 反向模型](https://huggingface.co/gaudi/opus-mt-zls-en-ctranslate2)
 
