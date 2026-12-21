@@ -339,6 +339,11 @@ def prepare_restored_release(
     except (OSError, AttributeError, ValueError, TypeError, KeyError) as error:
         raise PublicationError("PUBLICATION_ROLLBACK_SOURCE_INVALID") from error
 
+    if isinstance(route, ModelQrReleaseRoute):
+        languages = set(approved.get("required_languages") or [approved["locale"]])
+        expected_menu = languages if len(languages) > 1 else set()
+        if any(set(re.findall(r'<li data-locale="([^"]+)">', page.decode())) != expected_menu for page in pages.values()):
+            return prepare_release(root, route, confirmation_id, approved, objects, logo_bytes)
     projections = (approved, *(approved.get("translations") or {}).values())
     for projection in projections:
         rows = (row for section in (projection.get("page_content") or {}).get("sections", []) for row in section["rows"])

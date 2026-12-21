@@ -58,16 +58,17 @@ for (const choice of choices) {
 }
 const filter = document.querySelector('#language-filter');
 const empty = document.querySelector('#language-empty');
-filter.addEventListener('input', () => {
+filter?.addEventListener('input', () => {
   const query = filter.value.trim().toLowerCase();
   choices.forEach(choice => { choice.hidden = !choice.textContent.toLowerCase().includes(query); });
   empty.hidden = choices.some(choice => !choice.hidden);
 });
 const fallback = context.get('fallback');
-const unavailable = choices.find(choice => choice.dataset.locale === fallback);
 const notice = document.querySelector('#language-fallback');
-if (unavailable && fallback !== document.documentElement.lang) {
-  notice.querySelector('strong').textContent = unavailable.querySelector('.language-name').textContent;
+if (fallback && /^(?:[a-z]{2}|zh-CN)$/.test(fallback) && fallback !== document.documentElement.lang
+    && !choices.some(choice => choice.dataset.locale === fallback)) {
+  notice.querySelector('strong').textContent = Intl.DisplayNames
+    ? new Intl.DisplayNames([document.documentElement.lang], {type: 'language'}).of(fallback) : fallback;
   notice.hidden = false;
 }
 const header = document.querySelector('.page-header');
@@ -92,8 +93,7 @@ if (menu) {
 LANGUAGE_CSP = b64encode(sha256(LANGUAGE_SCRIPT.encode()).digest()).decode()
 AUTO_LANGUAGE_SCRIPT = """const target = new URL(location.href);
 if (!target.searchParams.has('lang') && !target.searchParams.has('fallback')) {
-  const languages = [...document.querySelectorAll('#languages li')].map(choice => choice.dataset.locale);
-  const available = document.documentElement.dataset.availableLanguages.split(' ');
+  const languages = document.documentElement.dataset.availableLanguages.split(' ');
   const preferences = navigator.languages?.length ? navigator.languages : [navigator.language];
   const match = preferences.filter(Boolean).map(preference => {
     const tag = preference.toLowerCase();
@@ -103,9 +103,7 @@ if (!target.searchParams.has('lang') && !target.searchParams.has('fallback')) {
       || languages.find(code => code.toLowerCase().split('-')[0] === base);
   }).find(Boolean);
   if (match && match !== document.documentElement.lang) {
-    const translated = available.includes(match);
-    target.searchParams.set('lang', translated ? match : 'en');
-    if (!translated) target.searchParams.set('fallback', match);
+    target.searchParams.set('lang', match);
     location.replace(target.href);
   }
 }"""
@@ -560,12 +558,16 @@ def display_month(value: str, locale: str) -> str:
     return value
 
 
-def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str = "") -> str:
+def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str, languages: set[str]) -> str:
     current = escape(LANGUAGE_NAMES.get(locale, locale))
     if draft:
         return f'<span class="language"><span class="sr-only">{escape(labels.language)} </span>{current}</span>'
+    if len(languages) < 2:
+        return ""
     options = []
     for code, english in ENGLISH_LANGUAGE_NAMES.items():
+        if code not in languages:
+            continue
         name = LANGUAGE_NAMES[code]
         label = name if name == english else f"{name} · {english}"
         marker = ' aria-current="true"' if code == locale else ""
@@ -784,7 +786,9 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     if accent and len(accent) == 7 and accent.startswith("#") and all(ch in "0123456789abcdefABCDEF" for ch in accent[1:]):
         accent_style = f'.brand-page{{--brand-accent:{accent}}}'
     static_language = draft or model_preview
-    automatic_languages = automatic_languages if not static_language else ()
+    languages = {locale, *(approved.get("required_languages") or ())}
+    control = language_control(locale, labels, static_language, approved.get("qr_token") or "", languages)
+    automatic_languages = automatic_languages if not static_language and len(languages) > 1 else ()
     automatic_csp = f" 'sha256-{AUTO_LANGUAGE_CSP}'" if automatic_languages else ""
     language_data = f' data-available-languages="{escape(" ".join(automatic_languages))}"' if automatic_languages else ""
     control_policy = "" if static_language else f'<meta http-equiv="Content-Security-Policy" content="script-src \'sha256-{LANGUAGE_CSP}\'{automatic_csp}; object-src \'none\'">'
@@ -808,7 +812,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <body id="top" class="brand-page" data-brand="{brand_code}"{layout_attr}>
 <a class="skip" href="{fragment_base}#content">{escape(labels.skip)}</a>
 <header class="page-header"><div class="wrap header-content"><div class="brand">{mark}</div>
-<div class="header-tools">{website_link}{language_control(locale, labels, static_language, approved.get("qr_token") or "")}</div>
+<div class="header-tools">{website_link}{control}</div>
 </div>{mobile_nav}</header>
 {language_notice}
 <main id="content">

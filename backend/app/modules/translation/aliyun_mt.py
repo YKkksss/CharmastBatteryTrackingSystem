@@ -75,7 +75,7 @@ def safe_request_id(value: object) -> str | None:
 
 
 def language_code(source: str) -> str:
-    return "zh" if source == "zh-CN" else source
+    return {"zh-CN": "zh", "hr": "hbs"}.get(source, source)
 
 
 def provider_client(settings: AliyunMTSettings) -> Client:

@@ -165,8 +165,8 @@ class TranslationRequests:
         self.source = source
         self.target = target
         self.bridge = None
-        self.croatian_fallback = source == "hr" and settings.croatian_source_model_dir is not None
-        self.native_preferred = self.croatian_fallback
+        self.croatian_fallback = False
+        self.native_preferred = False
         self.native_cache = {}
 
     def can_use_native_batch(self) -> bool:
