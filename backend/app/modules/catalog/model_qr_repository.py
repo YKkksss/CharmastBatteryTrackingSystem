@@ -201,7 +201,7 @@ async def read_qr_domain(connection, brand_id: UUID, *, locked: bool = False) ->
         SELECT id, host FROM public.brand_domains
         WHERE brand_id = %s
           AND (state = 'pending' OR
-               (state = 'verified' AND active_for_new_routes AND tls_expires_at > clock_timestamp()))
+               (state = 'verified' AND tls_expires_at > clock_timestamp()))
         ORDER BY active_for_new_routes DESC, created_at, id LIMIT 1{lock}
     """, (brand_id,))
     return await result.fetchone()
