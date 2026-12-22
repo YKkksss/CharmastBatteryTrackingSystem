@@ -574,7 +574,7 @@ def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str
         query = f"?qr={qr_token}&lang={code}" if qr_token else f"?lang={code}"
         options.append(f'<li data-locale="{code}"><a href="{escape(query)}"{marker}>'
                        f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></a></li>')
-    return f"""<button type="button" class="language" popovertarget="languages" aria-label="{escape(labels.language)} {current}">{current}</button>
+    return f"""<button type="button" class="language" popovertarget="languages" aria-haspopup="dialog" aria-label="{escape(labels.language)} {current}"><span>{current}</span><span class="language-chevron" aria-hidden="true"></span></button>
 <aside class="language-drawer" popover id="languages" aria-labelledby="language-heading">
 <header><h2 id="language-heading">{escape(labels.choose_language)}</h2><button type="button" popovertarget="languages"
  popovertargetaction="hide" aria-label="{escape(labels.close)}">×</button></header>
@@ -821,7 +821,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 {contents}
 <div class="sections">{content}</div>
 </div></main>
-<footer class="page-footer"><div class="wrap footer-inner"><span>{brand}</span><div>{website_link}<a href="{fragment_base}#top">{escape(labels.top)} <span aria-hidden="true">↑</span></a></div></div></footer>
+<footer class="page-footer"><div class="wrap footer-inner"><div>{website_link}<a href="{fragment_base}#top">{escape(labels.top)} <span aria-hidden="true">↑</span></a></div></div></footer>
 {language_script}
 </body></html>
 """.encode()
