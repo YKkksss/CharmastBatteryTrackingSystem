@@ -128,7 +128,8 @@ def test_consumer_language_and_empty_attachment_section():
     approved["brand_theme"]["official_website_url"] = "http://unapproved.example/"
     html = render_page(approved, {}).decode()
     assert '<html lang="zh-CN">' in html
-    assert '当前语言' in html and '简体中文' in html and '2026年12月' in html
+    assert '当前语言' not in html
+    assert '简体中文' in html and '2026年12月' in html
     assert '额定电压' in html and '基本信息' in html
     assert 'href="#documents"' not in html and 'id="documents"' not in html
     assert 'unapproved.example' not in html
