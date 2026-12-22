@@ -387,9 +387,9 @@ button.language .language-chevron {
   width: 7px;
   height: 7px;
   flex: none;
-  margin-top: -4px;
-  border-inline-end: 1.5px solid currentColor;
-  border-block-end: 1.5px solid currentColor;
+  margin-top: -3px;
+  border-inline-end: 2px solid currentColor;
+  border-block-end: 2px solid currentColor;
   transform: rotate(45deg);
 }
 
@@ -431,6 +431,20 @@ button.language .language-chevron {
   font-size: .75rem;
   letter-spacing: .04em;
   text-transform: uppercase;
+}
+
+button.language {
+  min-width: 104px;
+  justify-content: space-between;
+  padding-inline: 12px 14px;
+  border: 0;
+  border-bottom: 1.5px solid currentColor;
+  border-radius: 0;
+  background: transparent;
+}
+
+button.language:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }
 
 :where(.website, button.language, .document-jump, .mobile-nav summary):hover {
