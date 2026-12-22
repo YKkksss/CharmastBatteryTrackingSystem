@@ -135,6 +135,15 @@ def test_consumer_language_and_empty_attachment_section():
     assert 'unapproved.example' not in html
 
 
+def test_consumer_language_control_is_explicitly_selectable():
+    approved = approved_page("en")
+    approved["required_languages"] = ["en", "zh-CN"]
+    html = render_page(approved, {}).decode()
+    assert 'aria-haspopup="dialog"' in html
+    assert '<span class="language-chevron" aria-hidden="true"></span>' in html
+    assert 'border-bottom: 1.5px solid currentColor' in html
+
+
 def test_layout_title_fields_render_from_the_public_snapshot(tmp_path):
     approved = approved_page("zh-CN")
     approved["title_format"] = 1
