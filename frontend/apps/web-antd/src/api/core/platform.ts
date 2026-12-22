@@ -59,12 +59,36 @@ export const platform = ref<Platform>({
   registration: false,
   password_length: 12,
 });
+
+function cachedFavicon() {
+  try {
+    return localStorage.getItem('pbdmps-platform-favicon') || '';
+  } catch {
+    return '';
+  }
+}
+
+function cacheFavicon(value: string) {
+  try {
+    if (value) localStorage.setItem('pbdmps-platform-favicon', value);
+    else localStorage.removeItem('pbdmps-platform-favicon');
+  } catch {
+    return;
+  }
+}
+
+const savedFavicon = cachedFavicon();
+if (savedFavicon) platform.value.appearance.favicon = savedFavicon;
+
 export async function loadPlatform() {
   try {
     const info = await authRequestClient.get<Platform>('/auth/platform', {
       showErrorMessage: false,
     });
-    if (info?.appearance) platform.value = info;
+    if (info?.appearance) {
+      platform.value = info;
+      cacheFavicon(info.appearance.favicon);
+    }
   } catch {
     platform.value.registration = false;
   }

@@ -80,7 +80,7 @@ async function bootstrap(namespace: string) {
     if (favicon) {
       icon.href = favicon;
       if (!icon.isConnected) document.head.append(icon);
-    } else if (icon.href.startsWith('data:')) icon.remove();
+    }
     const route = router.currentRoute.value;
     const routeTitle =
       preferences.app.dynamicTitle && route.name !== 'Login'
