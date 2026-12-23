@@ -48,6 +48,7 @@ LANGUAGE_SCRIPT = """const choices = [...document.querySelectorAll('#languages l
 const context = new URLSearchParams(location.search);
 for (const choice of choices) {
   const link = choice.querySelector('a');
+  if (!link) continue;
   const target = new URL(link.href);
   const qr = target.searchParams.get('qr');
   target.search = context.toString();
@@ -66,7 +67,7 @@ filter?.addEventListener('input', () => {
 const fallback = context.get('fallback');
 const notice = document.querySelector('#language-fallback');
 if (fallback && /^(?:[a-z]{2}|zh-CN)$/.test(fallback) && fallback !== document.documentElement.lang
-    && !choices.some(choice => choice.dataset.locale === fallback)) {
+    && !choices.some(choice => choice.dataset.locale === fallback && choice.querySelector('a'))) {
   notice.querySelector('strong').textContent = Intl.DisplayNames
     ? new Intl.DisplayNames([document.documentElement.lang], {type: 'language'}).of(fallback) : fallback;
   notice.hidden = false;
@@ -563,18 +564,18 @@ def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str
     label_html = f'<span>{current}</span><span class="language-chevron" aria-hidden="true"></span>'
     if draft:
         return f'<span class="language"><span class="sr-only">{escape(labels.language)} </span>{label_html}</span>'
-    if len(languages) < 2:
-        return ""
     options = []
     for code, english in ENGLISH_LANGUAGE_NAMES.items():
-        if code not in languages:
-            continue
         name = LANGUAGE_NAMES[code]
         label = name if name == english else f"{name} · {english}"
-        marker = ' aria-current="true"' if code == locale else ""
-        query = f"?qr={qr_token}&lang={code}" if qr_token else f"?lang={code}"
-        options.append(f'<li data-locale="{code}"><a href="{escape(query)}"{marker}>'
-                       f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></a></li>')
+        if code in languages:
+            marker = ' aria-current="true"' if code == locale else ""
+            query = f"?qr={qr_token}&lang={code}" if qr_token else f"?lang={code}"
+            options.append(f'<li data-locale="{code}"><a href="{escape(query)}"{marker}>'
+                           f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></a></li>')
+        else:
+            options.append(f'<li data-locale="{code}" class="is-disabled" aria-disabled="true">'
+                           f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></li>')
     return f"""<button type="button" class="language" popovertarget="languages" aria-haspopup="dialog" aria-label="{escape(labels.language)} {current}">{label_html}</button>
 <aside class="language-drawer" popover id="languages" aria-labelledby="language-heading">
 <header><h2 id="language-heading">{escape(labels.choose_language)}</h2><button type="button" popovertarget="languages"
@@ -705,7 +706,8 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
         browser_title = "Battery Information"
         if model and model != "—" and "model" not in basic_hidden | summary_hidden:
             browser_title += f" · {escape(model)}"
-    icon = f'<link rel="icon" href="{escape(assets["favicon"])}">\n' if "favicon" in assets else ""
+    favicon = assets.get("logo") or assets.get("favicon")
+    icon = f'<link rel="icon" href="{escape(favicon)}">\n' if favicon else ""
     if "logo" in assets:
         if width := theme.get("logo_width"):
             logo_width = max(40, min(240, int(width)))

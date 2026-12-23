@@ -49,7 +49,7 @@ def test_brand_library_assets_are_visible_in_qr_preview(database_dsn, tmp_path):
             preview = await client.get(f"{codes}/{created.json()['data']['id']}/preview")
             assert preview.status_code == 200, preview.text
             html = preview.json()["data"]["html"]
-            assert f'<link rel="icon" href="{updated["library_favicon_preview_url"]}">' in html
+            assert f'<link rel="icon" href="{updated["library_logo_preview_url"]}">' in html
             assert f'src="{updated["library_logo_preview_url"]}"' in html
             assert 'width="160"' in html and 'href="https://example.com/logo"' in html
 

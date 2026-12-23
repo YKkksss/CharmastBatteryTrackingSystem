@@ -532,6 +532,19 @@ button.language:hover {
   text-decoration: none;
 }
 
+.language-drawer li.is-disabled {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: 10px;
+  min-height: 42px;
+  align-items: center;
+  padding: 8px 12px;
+  border-radius: min(10px, var(--corner));
+  color: var(--muted);
+  cursor: not-allowed;
+  opacity: .58;
+}
+
 .language-code {
   color: var(--muted);
   font: .8125rem/1.15 var(--mono-font);

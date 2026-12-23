@@ -67,13 +67,20 @@ def _menu_content(html: bytes) -> bytes:
 
 def _expected_menu(original: bytes, pages: dict) -> bytes:
     languages = {name[:-5].encode() for name in pages if name != "index.html" and name.endswith(".html")}
-    if len(languages) == 1:
-        original = re.sub(rb'<aside class="language-drawer" .*?</aside>', b'', original, count=1, flags=re.S)
-    else:
-        original = re.sub(
-            rb'<li data-locale="([^"]+)">.*?</li>',
-            lambda match: match[0] if match[1] in languages else b'', original, flags=re.S,
+    def normalize_language_item(match: re.Match[bytes]) -> bytes:
+        code, item = match.group(1), match.group(0)
+        if code in languages:
+            return item
+        item = re.sub(rb'<a\b[^>]*>(.*?)</a>', rb'\1', item, count=1, flags=re.S)
+        return re.sub(
+            rb'<li data-locale="' + re.escape(code) + rb'"(?: class="[^"]*")?(?: aria-disabled="[^"]*")?>',
+            b'<li data-locale="' + code + b'" class="is-disabled" aria-disabled="true">',
+            item, count=1,
         )
+
+    original = re.sub(
+        rb'<li data-locale="([^"]+)"[^>]*>.*?</li>', normalize_language_item, original, flags=re.S,
+    )
     scripts = re.findall(rb'<script>(.*?)</script>', original, re.S)
     for script, updated in zip(scripts, (LANGUAGE_SCRIPT, AUTO_LANGUAGE_SCRIPT), strict=False):
         replacement = updated.encode()
