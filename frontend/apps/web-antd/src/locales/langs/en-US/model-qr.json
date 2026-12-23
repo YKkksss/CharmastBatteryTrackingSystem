@@ -19,6 +19,14 @@
   "address": "Permanent address",
   "approveReview": "Approve",
   "bulkExport": "Export QR codes",
+  "exportTitle": "Choose what to export",
+  "exportCount": "QR codes selected: {count}",
+  "exportFormats": {
+    "xlsx": "QR code spreadsheet",
+    "svg": "SVG files",
+    "png": "PNG files"
+  },
+  "exportConfirm": "Export",
   "create": "Create QR code",
   "name": "QR code name",
   "nameHint": "Unique within this model, e.g. First batch",

@@ -6,6 +6,8 @@ import type { ScanLanguageProgress } from './scan-translations';
 
 import { requestClient } from '#/api/request';
 
+export const modelQrExportFormats = ['xlsx', 'svg', 'png'] as const;
+export type ModelQrExportFormat = (typeof modelQrExportFormats)[number];
 export type ModelQrExportStatus = 'failed' | 'queued' | 'running' | 'succeeded';
 
 export type ModelQrContentDraft = ContentDraft & {
@@ -145,10 +147,15 @@ export const modelQrApi = {
       signal,
     });
   },
-  createExport(qrIds: string[], key: string, signal?: AbortSignal) {
+  createExport(
+    qrIds: string[],
+    formats: readonly ModelQrExportFormat[],
+    key: string,
+    signal?: AbortSignal,
+  ) {
     return requestClient.post<{ resource_id: string }>(
       '/bulk-runs/qr-exports',
-      { delivery: 'package', selection: { qr_ids: qrIds } },
+      { delivery: 'package', formats, selection: { qr_ids: qrIds } },
       { headers: { 'Idempotency-Key': key }, signal },
     );
   },

@@ -6,12 +6,15 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import psycopg
+import pytest
 from openpyxl import load_workbook
+from pydantic import ValidationError
 
 from app.modules.catalog.model_qr_export import build_model_qr_export
 from app.modules.catalog.model_qr_publication import MODEL_QR_WITHDRAW, withdraw_model_qr
 from app.modules.catalog.qr_images import verify_qr
 from app.modules.catalog.qr_links import MODEL_QR_EXPORT_JOB
+from app.modules.catalog.qr_routes import ModelQrExportInput
 from app.worker import run_one
 from test_batch_links import audit_count, brand_row
 from test_batch_reviews import other_admin
@@ -22,6 +25,19 @@ from test_page_permissions_routes import grant_pages
 from test_file_library import config
 from test_qr_exports import EXPORTS, RUNS
 from test_staff_authentication import database_dsn, run
+
+
+def test_model_qr_export_defaults_to_all_formats():
+    body = ModelQrExportInput.model_validate({"selection": {"qr_ids": [uuid4()]}})
+    assert sorted(body.formats) == ["png", "svg", "xlsx"]
+
+
+@pytest.mark.parametrize("formats", [
+    None, "png", [], ["png", "png"], ["svg", "pdf"], ["png", "svg", "xlsx", "png"],
+])
+def test_model_qr_export_rejects_invalid_formats(formats):
+    with pytest.raises(ValidationError):
+        ModelQrExportInput.model_validate({"selection": {"qr_ids": [uuid4()]}, "formats": formats})
 
 
 def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
@@ -60,10 +76,14 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
             response = await client.post(EXPORTS, headers=headers, json=body)
             assert response.status_code == 202, response.text
             job_id = response.json()["data"]["resource_id"]
-            retry = await client.post(EXPORTS, headers=headers, json={"selection": {"qr_ids": list(reversed(ids))}})
+            retry = await client.post(EXPORTS, headers=headers, json={
+                "selection": {"qr_ids": list(reversed(ids))}, "formats": ["xlsx", "svg", "png"],
+            })
             assert retry.json()["data"]["resource_id"] == job_id
             clash = await client.post(EXPORTS, headers=headers, json={"selection": {"qr_ids": ids[:1]}})
             assert (clash.status_code, clash.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
+            changed = await client.post(EXPORTS, headers=headers, json={**body, "formats": ["png", "svg"]})
+            assert (changed.status_code, changed.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
             assert all(row["export_status"] == "queued" for row in await get_shared())
             target = f"{base}/{ids[0]}"
             version = {"If-Match": '"1"'}
@@ -77,19 +97,21 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
 
             result = (await client.get(f"{EXPORTS}/{job_id}")).json()["data"]
             assert result["state"] == "succeeded", result
+            assert result["formats"] == ["png", "svg", "xlsx"]
             assert result["qr_ids"] == ids and result["processed"] == result["total"] == 2
             assert all(row["export_status"] == "succeeded" and row["last_verified_at"] for row in await get_shared())
             artifact_path = f"{RUNS}/{job_id}/qr-artifacts"
             download = await client.get(f"{artifact_path}/qr-export.zip")
             assert download.status_code == 200, download.text
             headings = ["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件"]
+            manifest_csv = await client.get(f"{artifact_path}/manifest.csv")
+            assert manifest_csv.status_code == 200, manifest_csv.text
+            csv_rows = list(csv.reader(StringIO(manifest_csv.content.decode("utf-8-sig"))))
+            assert csv_rows[0] == headings and len(csv_rows) == 3
             with ZipFile(BytesIO(download.content)) as archive:
-                manifest_csv = archive.read("manifest.csv")
+                assert set(archive.namelist()) == {"manifest.xlsx", *(path for line in csv_rows[1:] for path in line[4:])}
                 manifest_xlsx = archive.read("manifest.xlsx")
-                assert (await client.get(f"{artifact_path}/manifest.csv")).content == manifest_csv
                 assert (await client.get(f"{artifact_path}/manifest.xlsx")).content == manifest_xlsx
-                csv_rows = list(csv.reader(StringIO(manifest_csv.decode("utf-8-sig"))))
-                assert csv_rows[0] == headings and len(csv_rows) == 3
                 workbook = load_workbook(BytesIO(manifest_xlsx))
                 sheet = workbook.active
                 assert [cell.value for cell in sheet[1]] == headings
@@ -99,6 +121,7 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
                 for row_no, line in enumerate(csv_rows[1:], 2):
                     brand_name, model_name, reference, url, png, svg = line
                     assert (brand_name, model_name, reference) == ("charmast", "新二维码", png)
+                    assert png.startswith("png/") and svg.startswith("svg/")
                     assert url in {code["url"] for code in codes}
                     assert [cell.value for cell in sheet[row_no]] == [brand_name, model_name, None, url, png, svg]
                     assert images[row_no - 1, 2]._data() == archive.read(png)
@@ -148,13 +171,27 @@ def test_operation_grants_control_model_qr_creation_and_download(database_dsn, t
             assert (await editor.get(f"{qr_url}/{qr['id']}/content")).status_code == 200
             download_path = f"{qr_url}/{qr['id']}/download/png"
             assert (await editor.get(download_path)).status_code == 403
-            export = await editor.post(EXPORTS, headers=headers, json={"selection": {"qr_ids": [qr["id"]]}})
+            body = {"selection": {"qr_ids": [qr["id"]]}, "formats": ["svg", "png"]}
+            export = await editor.post(EXPORTS, headers=headers, json=body)
             assert export.status_code == 202, export.text
             job_id = export.json()["data"]["resource_id"]
+            retry = await editor.post(EXPORTS, headers=headers, json={**body, "formats": ["png", "svg"]})
+            assert retry.json()["data"]["resource_id"] == job_id
             with psycopg.connect(database_dsn, autocommit=True) as connection:
                 assert run_one(connection, {MODEL_QR_EXPORT_JOB: partial(build_model_qr_export, root=tmp_path, test_only=False)})
-            assert (await editor.get(f"{EXPORTS}/{job_id}")).json()["data"]["state"] == "succeeded"
-            assert (await editor.get(f"{RUNS}/{job_id}/qr-artifacts/qr-export.zip")).status_code == 200
+            result = (await editor.get(f"{EXPORTS}/{job_id}")).json()["data"]
+            assert result["state"] == "succeeded", result
+            assert result["formats"] == ["png", "svg"]
+            assert {item["id"] for item in result["artifacts"]} == {"qr-export.zip", "manifest.csv", "verification.json"}
+            artifacts = f"{RUNS}/{job_id}/qr-artifacts"
+            assert (await editor.get(f"{artifacts}/manifest.xlsx")).status_code == 404
+            download = await editor.get(f"{artifacts}/qr-export.zip")
+            assert download.status_code == 200, download.text
+            with ZipFile(BytesIO(download.content)) as archive:
+                assert len(archive.namelist()) == 2
+                for kind, name in zip(("png", "svg"), sorted(archive.namelist()), strict=True):
+                    assert name.startswith(f"{kind}/") and name.endswith(f".{kind}")
+                    assert verify_qr(kind, archive.read(name), qr["url"]) >= 8
 
             await grant_pages(admin, user_id, ("page.links",), ("qr.export.bulk", "qr.export.single"))
             assert (await editor.get("/api/v1/model-qr-codes")).status_code == 200

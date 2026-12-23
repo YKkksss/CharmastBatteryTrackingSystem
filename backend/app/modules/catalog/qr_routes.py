@@ -17,7 +17,9 @@ from app.modules.catalog.batch_links import reserve_batch_link
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_idempotency_key, write_brand_audit
 from app.modules.catalog.entry_schemas import EntryInput, PaginationQuery, SearchText
 from app.modules.catalog.identity import canonical_public_host
-from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, select_model_export_rows
+from app.modules.catalog.model_qr_export import (
+    MODEL_EXPORT_FORMATS, ModelExportFormat, model_export_pin, model_export_selection_current, select_model_export_rows,
+)
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD
 from app.modules.catalog.qr_links import (
     MAX_QR_BATCHES, MODEL_QR_EXPORT_JOB, QR_JOB, RETENTION_DAYS, add_link_previews, list_links, public_link, qr_export_permission,
@@ -78,12 +80,15 @@ class ModelQrExportInput(EntryInput):
     delivery: Literal["package"] = "package"
     selection: ModelQrSelection
     purpose: Literal["preprint"] = "preprint"
+    formats: tuple[ModelExportFormat, ...] = Field(default=MODEL_EXPORT_FORMATS, min_length=1, max_length=3)
 
     @model_validator(mode="after")
     def validate_selection(self):
         ids = self.selection.qr_ids
         if len(ids) != len(set(ids)):
             raise ValueError("二维码选择不能重复。")
+        if len(self.formats) != len(set(self.formats)):
+            raise ValueError("导出内容不能重复。")
         return self
 
 
@@ -188,6 +193,7 @@ async def audit_export_request(connection, run_id: UUID, payload: dict, session:
             changes={
                 "count": count, "delivery": payload["delivery"], "purpose": payload["purpose"],
                 "test_only": payload["test_only"],
+                **({"formats": payload["formats"]} if "formats" in payload else {}),
             },
         )
 
@@ -198,6 +204,7 @@ async def queue_model_export(request: Request, body: ModelQrExportInput, session
     job_key = f"model-qr-export:{session.user_id}:{request_key}"
     qr_ids = sorted(body.selection.qr_ids)
     selection = [str(qr_id) for qr_id in qr_ids]
+    formats = sorted(body.formats)
     test_only = test_environment(request)
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "qr.export.bulk")
@@ -207,7 +214,9 @@ async def queue_model_export(request: Request, body: ModelQrExportInput, session
         """, (MODEL_QR_EXPORT_JOB, job_key))
         if previous := await existing.fetchone():
             run_id, payload = previous
-            if (payload["qr_ids"], payload["test_only"]) != (selection, test_only):
+            if (payload["qr_ids"], payload["test_only"], sorted(payload.get("formats", MODEL_EXPORT_FORMATS))) != (
+                selection, test_only, formats,
+            ):
                 raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔二维码导出。")
             return run_id
 
@@ -220,6 +229,7 @@ async def queue_model_export(request: Request, body: ModelQrExportInput, session
         payload = {
             "actor_id": str(session.user_id), "actor_name": session.display_name, "auth_version": session.auth_version,
             "request_id": request.state.request_id, "qr_ids": selection, "pins": [model_export_pin(row) for row in rows],
+            "formats": formats,
             "delivery": "package", "test_only": test_only, "purpose": "preprint", "image_standard": QR_IMAGE_STANDARD,
         }
         created = await connection.execute("""
@@ -341,7 +351,7 @@ async def get_qr_export(request: Request, run_id: UUID, session: Staff):
         job["artifacts"] = []
     return success(request, {
         **job, "batch_ids": payload.get("batch_ids", []),
-        **({"qr_ids": payload["qr_ids"]} if "qr_ids" in payload else {}),
+        **({"qr_ids": payload["qr_ids"], "formats": payload.get("formats", MODEL_EXPORT_FORMATS)} if "qr_ids" in payload else {}),
         "total": len(payload.get("qr_ids", payload.get("batch_ids", []))),
         "delivery": payload["delivery"], "test_only": payload["test_only"],
         "purpose": payload.get("purpose", "publication"), "confirmed_hosts": payload.get("confirmed_hosts"),

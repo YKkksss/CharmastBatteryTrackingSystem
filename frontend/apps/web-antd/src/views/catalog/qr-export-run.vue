@@ -20,7 +20,7 @@ import {
   Tag,
 } from 'ant-design-vue';
 
-import { modelQrApi } from '#/api/core/model-qr';
+import { modelQrApi, modelQrExportFormats } from '#/api/core/model-qr';
 import { qrApi } from '#/api/core/qr';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
@@ -201,7 +201,11 @@ async function retry() {
   retryKey ||= crypto.randomUUID();
   try {
     const { resource_id: next } = current.qr_ids?.length
-      ? await modelQrApi.createExport(current.qr_ids, retryKey)
+      ? await modelQrApi.createExport(
+          current.qr_ids,
+          current.formats ?? modelQrExportFormats,
+          retryKey,
+        )
       : await qrApi.create(
           current.batch_ids,
           current.delivery,

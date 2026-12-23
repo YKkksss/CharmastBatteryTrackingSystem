@@ -1,4 +1,3 @@
-import json
 from functools import partial
 from hashlib import sha256
 from io import BytesIO
@@ -139,7 +138,9 @@ def test_export_checks_real_https_and_rejects_a_different_page_with_status_200(d
             archive = await client.get(f"{artifacts}/qr-export.zip")
             assert archive.status_code == 200, archive.text
             with ZipFile(BytesIO(archive.content)) as package:
-                assert json.loads(package.read("verification.json")) == evidence.json()
+                assert set(package.namelist()) == {
+                    "manifest.xlsx", *(item[f"{kind}_file"] for item in records.values() for kind in ("png", "svg")),
+                }
                 for code in (published, sibling, other, draft):
                     item = records[code["id"]]
                     images = {kind: package.read(item[f"{kind}_file"]) for kind in ("png", "svg")}
