@@ -6,6 +6,7 @@ import tempfile
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from uuid import UUID
 
 from app.config import PUBLICATION_LOCALES
 from app.modules.catalog.publication_page import localized_approved, render_page
@@ -48,7 +49,11 @@ def _asset_names(route: ModelQrReleaseRoute, approved: dict, manifest: dict, lay
 
 
 def _validate_release(root: Path, route: ModelQrReleaseRoute, release: Path, manifest: dict) -> None:
-    if not release.is_dir() or manifest.get("confirmation_id") != release.name:
+    try:
+        confirmation_id = UUID(str(manifest.get("confirmation_id"))).hex
+    except (ValueError, TypeError, AttributeError):
+        confirmation_id = ""
+    if not release.is_dir() or confirmation_id != release.name:
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
     if (manifest.get("host"), manifest.get("path")) != (route.host, route.path):
         raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
