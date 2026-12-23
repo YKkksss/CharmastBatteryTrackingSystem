@@ -54,15 +54,17 @@ import { memberInvitationsEnabled } from '#/api/core/platform';
 import InviteStaff from './invite-staff.vue';
 import MemberAccountDialog from './member-account-dialog.vue';
 import MemberPermissionsDialog from './member-permissions-dialog.vue';
+import TransferAdminDialog from './transfer-admin-dialog.vue';
 import { useMemberAccess } from './use-member-access';
 
-const { administrator, allowsPage } = useStaffPermissions();
+const { administrator, allowsPage, superAdministrator } = useStaffPermissions();
 const canManage = computed(() => administrator.value && allowsPage('page.members'));
-const { canManageMember, canAssign, roleOptions } = useMemberAccess();
+const { canManageMember, canAssign, canTransferTo, roleOptions } = useMemberAccess();
 const activeTab = ref('members');
 const editor = useTemplateRef('editor');
 const authorization = useTemplateRef('authorization');
 const account = useTemplateRef('account');
+const transfer = useTemplateRef('transfer');
 const filters = reactive<{
   role: MemberRole | undefined;
   search: string;
@@ -132,12 +134,12 @@ const statuses = computed(() => [
 ]);
 const { rowSelection } = usePageRowSelection(() => data.value?.items);
 const columns = computed<TableColumnsType<TeamMember>>(() => [
-  { dataIndex: 'username', title: $t('members.username'), width: 180 },
-  { dataIndex: 'display_name', title: $t('members.displayName'), width: 165 },
-  { key: 'role', title: $t('members.role.label'), width: 140 },
-  { key: 'status', title: $t('members.status.label'), width: 115 },
+  { dataIndex: 'username', title: $t('members.username'), width: 135 },
+  { dataIndex: 'display_name', title: $t('members.displayName'), width: 125 },
+  { key: 'role', title: $t('members.role.label'), width: 110 },
+  { key: 'status', title: $t('members.status.label'), width: 90 },
   { key: 'created_at', title: $t('members.createdAt'), width: 175 },
-  { key: 'actions', title: $t('catalog.operations'), width: 340 },
+  { key: 'actions', title: $t('catalog.operations'), width: superAdministrator.value ? 460 : 340 },
 ]);
 const permissions = [
   { key: 'readCatalog', admin: 'assignable', editor: 'assignable' },
@@ -338,7 +340,7 @@ function assignPermissions() {
             :data-source="data.items"
             :loading="{ spinning: loading, delay: 200 }"
             :pagination="false"
-            :scroll="{ x: 1130 }"
+            :scroll="{ x: superAdministrator ? 1140 : 1050 }"
             row-key="id"
           >
             <template #emptyText>
@@ -384,7 +386,7 @@ function assignPermissions() {
               >{{ $t('members.readOnly') }}</span>
               <div
                 v-else-if="column.key === 'actions'"
-                class="flex flex-wrap items-center justify-center gap-x-1"
+                class="flex flex-wrap items-center justify-center gap-1"
               >
                 <Button
                   size="small"
@@ -415,6 +417,16 @@ function assignPermissions() {
                     ><LockKeyhole aria-hidden="true" class="size-4"
                   /></template>
                   {{ $t('members.account.resetPassword') }}
+                </Button>
+                <Button
+                  v-if="canTransferTo(record as TeamMember)"
+                  size="small"
+                  type="link"
+                  class="!text-orange-700 hover:!text-orange-600 dark:!text-orange-400"
+                  @click="transfer?.open(record as TeamMember)"
+                >
+                  <template #icon><Crown aria-hidden="true" class="size-4" /></template>
+                  {{ $t('members.transfer.title') }}
                 </Button>
               </div>
             </template>
@@ -534,5 +546,10 @@ function assignPermissions() {
       @changed="refreshMembers"
     />
     <MemberPermissionsDialog v-if="canManage" ref="authorization" />
+    <TransferAdminDialog
+      v-if="superAdministrator"
+      ref="transfer"
+      @changed="refreshMembers"
+    />
   </StaffPage>
 </template>

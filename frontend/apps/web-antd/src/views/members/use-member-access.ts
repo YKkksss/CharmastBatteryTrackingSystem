@@ -29,5 +29,11 @@ export function useMemberAccess() {
     return member.id !== auth.session?.user.id && canAssign(member.role);
   }
 
-  return { canAssign, canManageMember, roleOptions };
+  function canTransferTo(member: Pick<TeamMember, 'id' | 'role' | 'status'>) {
+    return auth.session?.user.role === 'super_admin' &&
+      member.id !== auth.session.user.id &&
+      member.role === 'admin' && member.status === 'active';
+  }
+
+  return { canAssign, canManageMember, canTransferTo, roleOptions };
 }

@@ -23,6 +23,22 @@
   "restricted": "无权限",
   "managementUnavailable": "当前后台还未提供成员管理接口。请确认后台已更新，再重新加载。",
   "memberNotFound": "该成员已不存在，请刷新成员列表。",
+  "transfer": {
+    "title": "转让总管理员",
+    "owner": "当前总管理员",
+    "recipient": "接任管理员",
+    "verify": "转让前，请验证当前总管理员的身份。",
+    "password": "密码认证",
+    "email": "邮箱验证",
+    "unbound": "当前账号未绑定邮箱，请使用密码认证。",
+    "address": "当前账号绑定邮箱：{email}",
+    "sent": "验证码已发送至 {email}，5 分钟内有效。",
+    "warning": "转让后，您将成为普通管理员，接任人将获得全部管理权限。双方均需重新登录，您无法自行撤销此次转让。",
+    "changed": "接任人的权限或状态已变更，请重新选择。",
+    "confirm": "确认转让",
+    "failed": "转让失败，请重试。",
+    "success": "总管理员已转让，请重新登录。"
+  },
   "assignment": {
     "title": "分配权限",
     "select": "搜索或选择{role}"

@@ -299,6 +299,12 @@ async def audit_detail(cursor, event, *, security):
     if action in {"model_qr_translation_edit", "brand_scan_template_translation_edit"}:
         changes.extend(translation_changes(data))
     metadata = projected(data, SECURITY_METADATA if security else BUSINESS_METADATA)
+    if security and action == "transfer_super_admin":
+        metadata = projected(data, {"previous_owner"})
+        if isinstance(after, dict) and after.get("username"):
+            metadata["new_owner"] = after["username"]
+        if data.get("method") in ("password", "email"):
+            metadata["verification_method"] = data["method"]
     if security and isinstance(metadata.get("missing_permissions"), list):
         metadata["missing_permissions"] = permission_labels(metadata["missing_permissions"])
     if security and isinstance(metadata.get("missing_pages"), list):

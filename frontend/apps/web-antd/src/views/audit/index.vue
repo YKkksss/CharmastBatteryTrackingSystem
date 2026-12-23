@@ -303,9 +303,14 @@ function formatValue(value: AuditValue, field?: string): string {
   if (typeof value === 'string') {
     if (
       field &&
-      ['locale', 'review_status', 'role', 'status', 'usage_class'].includes(
-        field,
-      ) &&
+      [
+        'locale',
+        'review_status',
+        'role',
+        'status',
+        'usage_class',
+        'verification_method',
+      ].includes(field) &&
       $te(`audit.values.${value}`)
     )
       return $t(`audit.values.${value}`);
