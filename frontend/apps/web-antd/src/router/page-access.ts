@@ -14,12 +14,25 @@ const staffPageCodes = [
   'page.analytics',
   'page.audit',
   'page.tutorial',
+  'page.messages',
 ];
+const adminPages = ['page.members', 'page.settings'];
 
 export const NO_PAGE_ACCESS_PATH = '/manage/no-page-access';
 
+export function staffRoles(role: StaffSession['user']['role']) {
+  return role === 'super_admin' ? [role, 'admin'] : [role];
+}
+
 export function staffAuthorities(session: StaffSession): string[] {
-  return [session.user.role, ...staffPageCodes];
+  const { role } = session.user;
+  const available =
+    role === 'editor' ? staffPageCodes : [...staffPageCodes, ...adminPages];
+  const pages =
+    role === 'super_admin' || session.pages === undefined
+      ? available
+      : available.filter((code) => session.pages?.includes(code));
+  return [...staffRoles(role), ...pages];
 }
 
 export function permitsRoute(

@@ -8,7 +8,7 @@ export default [
     path: '/manage/admin-change-requests',
     redirect: { name: 'BatchReviews', query: { section: 'management' } },
     meta: {
-      authority: ['admin', 'editor'],
+      authority: ['page.reviews'],
       hideInMenu: true,
       hideInTab: true,
       title: $t('management-requests.title'),
@@ -20,7 +20,7 @@ export default [
     component: () => import('#/views/management-requests/detail.vue'),
     meta: {
       activePath: '/manage/reviews',
-      authority: ['admin', 'editor'],
+      authority: ['page.reviews'],
       hideInMenu: true,
       title: $t('management-requests.detail'),
     },

@@ -10,10 +10,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSessionApi, logoutApi } from '#/api/core/auth';
 import { unreadCount } from '#/api/core/notifications';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { routes } from '#/router/routes';
 import { useAuthStore } from '#/store';
+import { useMemberAccess } from '#/views/members/use-member-access';
 
 import { createRouterGuard } from './guard';
+import { NO_PAGE_ACCESS_PATH } from './page-access';
 
 vi.mock('#/api/core/auth', () => ({
   getSessionApi: vi.fn(),
@@ -41,7 +44,7 @@ vi.mock('#/router/routes', async (importOriginal) => {
 });
 
 const workspace = '/dashboard/workspace';
-const tutorial = '/manage/help';
+const tutorial = '/help';
 const messages = '/manage/messages';
 const getSession = vi.mocked(getSessionApi);
 
@@ -96,8 +99,34 @@ beforeEach(() => {
 });
 
 describe('工作台页面权限', () => {
-  it('未获页面授权的维护专员可直达消息中心，未读徽标随消息状态变化', async () => {
-    getSession.mockResolvedValue(staffSession([]));
+  it.each([
+    ['super_admin', ['editor', 'admin']],
+    ['admin', ['editor']],
+    ['editor', []],
+  ] as const)('%s 的菜单和成员管理范围', async (role, allowed) => {
+    getSession.mockResolvedValue(staffSession(undefined, role));
+    const { access, router } = await setup();
+    await router.push(workspace);
+    const staff = useStaffPermissions();
+    const members = useMemberAccess();
+    expect(staff.superAdministrator.value).toBe(role === 'super_admin');
+    expect(staff.administrator.value).toBe(role !== 'editor');
+    const paths = access.accessMenus.map((menu) => menu.path);
+    for (const path of ['/manage/team/members', '/manage/settings']) {
+      expect(paths.includes(path)).toBe(role !== 'editor');
+    }
+    expect(members.roleOptions.value.map(({ value }) => value)).toEqual(allowed);
+    expect(members.canManageMember({ id: 'test-user', role: 'editor' })).toBe(false);
+    const roles = ['super_admin', 'admin', 'editor'] as const;
+    for (const target of roles) {
+      expect(members.canManageMember({ id: 'other', role: target })).toBe(
+        allowed.some((value) => value === target),
+      );
+    }
+  });
+
+  it('单独获消息授权后可直达消息中心，未读徽标随消息状态变化', async () => {
+    getSession.mockResolvedValue(staffSession(['page.messages']));
     const { access, router } = await setup();
 
     await router.push(messages);
@@ -115,7 +144,7 @@ describe('工作台页面权限', () => {
   });
 
   it('管理员侧栏在文件库与成员角色管理之间显示消息中心', async () => {
-    getSession.mockResolvedValue(staffSession([], 'admin'));
+    getSession.mockResolvedValue(staffSession(['page.files', 'page.messages', 'page.members'], 'admin'));
     const { access, router } = await setup();
 
     await router.push(messages);
@@ -129,35 +158,44 @@ describe('工作台页面权限', () => {
     ]);
   });
 
-  it('旧会话带部分页面许可时仍能访问品牌业务页面', async () => {
-    getSession.mockResolvedValue(staffSession(['page.tutorial']));
+  it('未授权页面及二级入口不可直达，公共教程仍可匿名访问', async () => {
+    getSession.mockResolvedValue(staffSession(['page.files']));
     const { access, router } = await setup();
 
     for (const path of [
       '/manage/brands/demo/batches/batch-1/preview',
       '/manage/models/demo/model-1/scan-preview',
       '/manage/jobs/export-1',
+      '/manage/help',
+      '/manage/analytics',
+      '/manage/reviews',
+      '/manage/admin-change-requests/detail',
+      '/manage/messages',
+      '/manage/team/members',
+      '/manage/settings',
     ]) {
       await router.push(path);
-      expect(router.currentRoute.value.path).toBe(path);
+      expect(router.currentRoute.value.path).toBe('/manage/files');
     }
-    expect(access.accessMenus.map((menu) => menu.path)).toEqual(
-      expect.arrayContaining([workspace, tutorial]),
-    );
+    expect(access.accessMenus.map((menu) => menu.path)).toEqual(['/manage/files']);
     await router.push({ name: 'BrandManagement' });
-    expect(router.currentRoute.value.name).toBe('BrandManagement');
-    await router.push('/manage/team/members');
-    expect(router.currentRoute.value.path).toBe(workspace);
+    expect(router.currentRoute.value.path).toBe('/manage/files');
+    getSession.mockClear();
+    await router.push(tutorial);
+    expect(router.currentRoute.value.path).toBe(tutorial);
+    expect(getSession).not.toHaveBeenCalled();
   });
 
-  it('旧会话未选页面时仍能进入工作台并退出', async () => {
-    getSession.mockResolvedValue(staffSession([]));
+  it.each(['editor', 'admin'] as const)('%s 显式清空页面权限时仍可修改个人资料和退出', async (role) => {
+    getSession.mockResolvedValue(staffSession([], role));
     vi.mocked(logoutApi).mockResolvedValue(undefined);
     const { access, auth, router } = await setup();
 
     await router.push(workspace);
-    expect(router.currentRoute.value.path).toBe(workspace);
-    expect(access.accessMenus.map((menu) => menu.path)).toContain(workspace);
+    expect(router.currentRoute.value.path).toBe(NO_PAGE_ACCESS_PATH);
+    expect(access.accessMenus).toEqual([]);
+    await router.push('/manage/me/security');
+    expect(router.currentRoute.value.name).toBe('PersonalProfile');
     expect(auth.session?.user.id).toBe('test-user');
 
     await auth.logout();
@@ -165,32 +203,52 @@ describe('工作台页面权限', () => {
     expect(auth.session).toBeNull();
   });
 
-  it('会话刷新后继续保留只读业务页面及其标签', async () => {
+  it.each(['editor', 'admin'] as const)('%s 刷新权限后关闭已撤销的页面并跳转', async (role) => {
     getSession.mockResolvedValue(
-      staffSession(['page.workspace', 'page.tutorial']),
+      staffSession(['page.workspace', 'page.tutorial'], role),
     );
     const { auth, router, tabbar } = await setup();
     await router.push(workspace);
     tabbar.addTab(router.currentRoute.value);
     expect(tabbar.getTabs.map((tab) => tab.path)).toContain(workspace);
 
-    getSession.mockResolvedValue(staffSession(['page.tutorial']));
+    getSession.mockResolvedValue(staffSession(['page.models'], role));
     await auth.refreshAccess();
 
-    expect(router.currentRoute.value.path).toBe(workspace);
-    expect(tabbar.getTabs.map((tab) => tab.path)).toContain(workspace);
+    expect(router.currentRoute.value.path).toBe('/manage/models');
+    expect(tabbar.getTabs.map((tab) => tab.path)).not.toContain(workspace);
   });
 
-  it('保留管理员和旧会话的默认工作台入口', async () => {
+  it('总管理员始终保留全部页面，缺省页面字段兼容旧会话', async () => {
     getSession.mockResolvedValue(staffSession());
     const { router } = await setup();
     await router.push(workspace);
     expect(router.currentRoute.value.path).toBe(workspace);
 
-    getSession.mockResolvedValue(staffSession([], 'admin'));
+    getSession.mockResolvedValue(staffSession([], 'super_admin'));
     const { access, router: adminRouter } = await setup();
     await adminRouter.push(workspace);
     expect(adminRouter.currentRoute.value.path).toBe(workspace);
     expect(access.accessMenus.map((menu) => menu.path)).toContain(tutorial);
+  });
+
+  it('普通管理员只显示获授权的管理入口，不因角色绕过操作权限', async () => {
+    getSession.mockResolvedValue(staffSession(['page.members', 'page.models'], 'admin'));
+    const { access, router } = await setup();
+    await router.push('/manage/settings');
+    expect(router.currentRoute.value.path).toBe('/manage/models');
+    expect(access.accessMenus.map((item) => item.path)).toEqual(['/manage/models', '/manage/team/members']);
+    const staff = useStaffPermissions();
+    expect(staff.administrator.value).toBe(true);
+    expect(staff.allows('model.create')).toBe(false);
+    expect(staff.allowsPage('page.settings')).toBe(false);
+  });
+
+  it('维护专员不允许获取成员管理和系统设置入口', async () => {
+    getSession.mockResolvedValue(staffSession(['page.members', 'page.settings', 'page.analytics']));
+    const { access, router } = await setup();
+    await router.push('/manage/team/members');
+    expect(router.currentRoute.value.path).toBe('/manage/analytics');
+    expect(access.accessMenus.map((item) => item.path)).toEqual(['/manage/analytics']);
   });
 });

@@ -40,6 +40,7 @@ import {
 } from '#/api/core/platform';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import BackupHistory from './backup-history.vue';
 import MessageChannels from './message-channels.vue';
@@ -106,6 +107,10 @@ const busy = ref(false);
 const error = ref('');
 const draft = computed(() => data.value?.appearance);
 const rules = computed(() => data.value?.policy);
+const { allowsPage, superAdministrator } = useStaffPermissions();
+const restrictedRegistration = computed(
+  () => !superAdministrator.value && rules.value?.registration_role === 'admin',
+);
 const deadlinePassed = ref(false);
 watch(
   () => rules.value?.until,
@@ -126,7 +131,7 @@ const registrationOpen = computed({
   get: () => !!rules.value?.registration && !deadlinePassed.value,
   set(enabled: boolean) {
     const policy = rules.value;
-    if (!policy) return;
+    if (!policy || (enabled && restrictedRegistration.value)) return;
     if (enabled && deadlinePassed.value) {
       Modal.confirm({
         title: '重新开放自主注册？',
@@ -466,6 +471,7 @@ function size(bytes: number) {
             </div>
             <Switch
               v-model:checked="registrationOpen"
+              :disabled="restrictedRegistration && !registrationOpen"
               aria-label="开放自主注册"
             />
           </div>
@@ -477,9 +483,14 @@ function size(bytes: number) {
             :message="`已于 ${displayTime(rules.until)} 到期，自主注册已关闭。`"
           />
           <div class="row">
-            <b>新注册用户角色</b>
+            <div>
+              <b>新注册用户角色</b>
+              <p v-if="restrictedRegistration">仅总管理员可开放或修改管理员注册。普通管理员可关闭注册。</p>
+              <p v-else-if="!superAdministrator">仅总管理员可修改新注册用户角色。</p>
+            </div>
             <Select
               v-model:value="rules.registration_role"
+              :disabled="!superAdministrator"
               aria-label="新注册用户角色"
               style="width: 160px"
               :options="[
@@ -499,17 +510,19 @@ function size(bytes: number) {
             <label
               >开放截止时间 · 留空长期开放<Input
                 v-model:value="until"
+                :disabled="restrictedRegistration"
                 type="datetime-local"
             /></label>
             <label
               >允许注册的邮箱域名<Select
                 v-model:value="rules.domains"
+                :disabled="restrictedRegistration"
                 mode="tags"
                 :token-separators="[',', ' ', '，']"
                 placeholder="不限域名"
             /></label>
           </template>
-          <div v-if="memberInvitationsEnabled" class="row">
+          <div v-if="memberInvitationsEnabled && allowsPage('page.members')" class="row">
             <div>
               <b>允许邀请注册</b>
               <p>每条邀请限用一次，关闭后未使用的邀请将作废。</p>

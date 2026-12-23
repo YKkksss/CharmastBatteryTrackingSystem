@@ -44,6 +44,10 @@
   "yes": "Yes",
   "no": "No",
   "fields": {
+    "qr_name": "QR code name",
+    "requested_quantity": "Requested quantity",
+    "po_number": "PO number",
+    "sn_code": "S/N code",
     "translations": "Translations",
     "origin": "Translation source",
     "layout": "Page layout",
@@ -314,6 +318,7 @@
   "actions": {
     "batch_qr_export_request": "Request batch QR code export",
     "model_qr_create": "Create model QR code",
+    "model_qr_rename": "Edit QR code details",
     "model_qr_content_update": "Edit consumer scan page",
     "model_qr_translation_queue": "Generate scan page translations",
     "model_qr_translation_edit": "Revise scan page translations",

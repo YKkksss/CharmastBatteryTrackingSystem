@@ -53,7 +53,7 @@ def test_brand_template_preview_numbers_only_visible_sections_in_display_order(d
 
 def test_template_preview_keeps_hidden_sample_items_selectable_and_new_codes_independent(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (editor, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, super_admin=True) as (editor, _), AsyncExitStack() as stack:
             reviewer = await other_admin(editor, editor._transport, stack, "layout-sample-reviewer")
             brand = (await brand_row(editor, "charmast"))["id"]
             base = f"{BRANDS}/{brand}"
@@ -126,7 +126,7 @@ def test_template_preview_keeps_hidden_sample_items_selectable_and_new_codes_ind
 
 def test_approved_brand_layout_is_assigned_to_new_codes_and_remains_independent(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (editor, editor_id), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, super_admin=True) as (editor, editor_id), AsyncExitStack() as stack:
             reviewer = await other_admin(editor, editor._transport, stack, "template-reviewer")
             brand = (await brand_row(editor, "charmast"))["id"]
             other_brand = (await brand_row(editor, "veger"))["id"]
@@ -279,7 +279,7 @@ def test_approved_brand_layout_is_assigned_to_new_codes_and_remains_independent(
 
 def test_restore_brand_scan_template_history_creates_an_independently_reviewed_revision(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (editor, editor_id), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, super_admin=True) as (editor, editor_id), AsyncExitStack() as stack:
             reviewer = await other_admin(editor, editor._transport, stack, "template-history-reviewer")
             brand = (await brand_row(editor, "charmast"))["id"]
             other_brand = (await brand_row(editor, "veger"))["id"]
@@ -442,7 +442,7 @@ def test_template_review_impact_is_confirmed_and_keeps_submission_scope(database
 
 def test_named_templates_separate_approval_activation_and_archiving_with_pinned_codes(database_dsn):
     async def check():
-        async with catalog_users(database_dsn) as (admin, editor, _), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, super_admin=True) as (admin, editor, _), AsyncExitStack() as stack:
             approver = await other_admin(admin, admin._transport, stack, "named-template-approver")
             brand = (await brand_row(admin, "charmast"))["id"]
             other_brand = (await brand_row(admin, "veger"))["id"]
@@ -563,7 +563,7 @@ def test_named_templates_separate_approval_activation_and_archiving_with_pinned_
 
 def test_named_template_revisions_remain_distinct_from_the_active_layout(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (editor, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, super_admin=True) as (editor, _), AsyncExitStack() as stack:
             approver = await other_admin(editor, editor._transport, stack, "named-history-approver")
             brand = (await brand_row(editor, "charmast"))["id"]
             collection = f"{BRANDS}/{brand}/scan-template/templates"
@@ -632,7 +632,7 @@ def test_category_defaults_on_new_codes_for_all_brands(database_dsn):
 
 def test_brand_content_defaults_are_copied_once_to_new_qr_pages_after_approval(database_dsn):
     async def check():
-        async with brand_client(database_dsn) as (editor, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, super_admin=True) as (editor, _), AsyncExitStack() as stack:
             reviewer = await other_admin(editor, editor._transport, stack, "content-default-reviewer")
             brand = (await brand_row(editor, "charmast"))["id"]
             base = f"{BRANDS}/{brand}"

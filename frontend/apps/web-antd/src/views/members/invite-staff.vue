@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { InvitationResult } from '#/api/core/platform';
-import type { MemberRole } from '#/api/core/members';
+import type { AssignableRole } from '#/api/core/members';
 import { ref } from 'vue';
 import { Copy, Inbox } from '@vben/icons';
 import { useMediaQuery } from '@vueuse/core';
@@ -16,14 +16,12 @@ import {
 import dayjs from 'dayjs';
 import { invitationDefaults, inviteStaff } from '#/api/core/platform';
 import InvitationHistory from './invitation-history.vue';
+import { useMemberAccess } from './use-member-access';
 
-const roles = [
-  { label: '维护专员', value: 'editor' },
-  { label: '管理员', value: 'admin' },
-];
+const { canAssign, roleOptions } = useMemberAccess();
 const visible = ref(false);
 const email = ref('');
-const role = ref<MemberRole>('editor');
+const role = ref<AssignableRole>('editor');
 const expires = ref(dayjs());
 const custom = ref(false);
 const busy = ref(false);
@@ -55,7 +53,7 @@ async function open() {
   }
 }
 async function generate() {
-  if (busy.value || result.value) return;
+  if (busy.value || result.value || !canAssign(role.value)) return;
   const recipient = email.value.trim();
   if (recipient && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient)) {
     message.warning('请填写有效的邮箱地址或留空');
@@ -110,8 +108,8 @@ async function copy(url: string) {
         <Select
           id="invitation-role"
           v-model:value="role"
-          :options="roles"
-          :disabled="busy"
+          :options="roleOptions"
+          :disabled="busy || roleOptions.length < 2"
         />
       </div>
       <div class="grid gap-2">

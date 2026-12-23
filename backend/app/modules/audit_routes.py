@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, m
 from app.errors import ApiError
 from app.modules.audit_changes import audit_detail
 from app.modules.auth.permissions import check_pages
-from app.modules.auth.member_routes import require_member_admin
+from app.modules.auth.member_routes import require_audit_admin
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, validate_display_text
@@ -45,7 +45,7 @@ BUSINESS_ACTIONS = [
     "brand_scan_template_update", "brand_scan_template_submit", "brand_scan_template_approved", "brand_scan_template_returned",
     "brand_scan_template_restore", "brand_scan_template_create",
     "brand_scan_template_translation_queue", "brand_scan_template_translation_edit",
-    "model_qr_create", "model_qr_content_update", "model_qr_submit", "model_qr_approved", "model_qr_returned",
+    "model_qr_create", "model_qr_rename", "model_qr_content_update", "model_qr_submit", "model_qr_approved", "model_qr_returned",
     "model_qr_cancelled",
     "model_qr_publish", "model_qr_publication_retry", "model_qr_rollback", "model_qr_delete", "model_qr_withdraw",
     "model_qr_translation_queue", "model_qr_translation_edit",
@@ -133,7 +133,7 @@ def audit_summary(row: dict) -> dict:
 
 async def audit_scope(scope: AuditScope, session: StaffSession) -> tuple[str, list[str]]:
     if scope == "security":
-        await require_member_admin(session)
+        await require_audit_admin(session)
         return SECURITY_SCOPE, SECURITY_ACTIONS
     check_pages(session, "page.audit")
     return BUSINESS_SCOPE, BUSINESS_ACTIONS

@@ -44,6 +44,10 @@
   "yes": "是",
   "no": "否",
   "fields": {
+    "qr_name": "二维码标识",
+    "requested_quantity": "申请数量",
+    "po_number": "PO 号",
+    "sn_code": "S/N 码",
     "translations": "译文",
     "origin": "译文来源",
     "layout": "页面排版",
@@ -314,6 +318,7 @@
   "actions": {
     "batch_qr_export_request": "发起批次二维码导出",
     "model_qr_create": "新建型号二维码",
+    "model_qr_rename": "编辑二维码基础信息",
     "model_qr_content_update": "修改消费者扫码页",
     "model_qr_translation_queue": "生成扫码页译文",
     "model_qr_translation_edit": "修订扫码页译文",

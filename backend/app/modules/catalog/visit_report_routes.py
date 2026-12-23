@@ -8,6 +8,7 @@ from openpyxl.cell import WriteOnlyCell
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin, require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection
@@ -16,7 +17,7 @@ from app.modules.catalog.visit_reports import VisitExport, VisitOptions, VisitQu
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["访问统计"], dependencies=[Depends(require_staff)])
+router = APIRouter(prefix="/api/v1", tags=["访问统计"], dependencies=[Depends(require_page("page.analytics"))])
 COVERAGE_LABELS = {"complete": "完整覆盖", "partial": "部分覆盖", "not_collected": "未采集"}
 SOURCE_LABELS = {"qr": "二维码入口", "direct": "普通访问", "unknown": "来源未知"}
 GAP_LABELS = {
@@ -48,7 +49,7 @@ async def get_visit_details(
 ):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        data = await visit_details(connection, query, show_ip=session.role == "admin")
+        data = await visit_details(connection, query, show_ip=is_admin(session.role))
     return success(request, {**data, "page": query.page, "page_size": query.page_size})
 
 

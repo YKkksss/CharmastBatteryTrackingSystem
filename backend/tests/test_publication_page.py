@@ -69,6 +69,7 @@ def test_consumer_layout_escapes_approved_content_and_links_only_public_files():
     assert '<html lang="en">' in html
     assert 'href="https://charmast.com/"' in html
     assert '<img src="/batch/files/logo.png" alt="charmast"' in html
+    assert '<span class="brand-wordmark">charmast</span>' in html
     assert '<h1>Battery pack &lt;12 Wh&gt;</h1>' in html
     assert '<dt>Colour</dt><dd>Yellow</dd>' in html
     assert '<dt>Batch number</dt><dd>0001</dd>' in html

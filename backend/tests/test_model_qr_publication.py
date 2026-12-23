@@ -182,7 +182,7 @@ def test_model_qr_review_verifies_candidate_before_publication_and_withdraws(dat
 
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (client, operator_id), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (client, operator_id), AsyncExitStack() as stack:
             reviewer = await other_admin(client, client._transport, stack, "model-qr-verifier")
             brand = await brand_row(client, "charmast")
             verify_existing_domain(database_dsn, brand["id"])

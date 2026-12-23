@@ -19,7 +19,7 @@ from app.main import create_app
 from app.migrate import migrate
 from app.modules.auth.bootstrap import bootstrap_administrator
 from app.modules.auth.member_routes import ChangePasswordBody, CreateMemberBody, ResetPasswordBody
-from app.modules.auth.permissions import ALL_OPERATIONS, ALL_PAGES
+from app.modules.auth.permissions import ALL_OPERATIONS, ALL_PAGES, EDITOR_PAGES
 from app.modules.auth.routes import LoginBody, PREAUTH_COOKIE, SESSION_COOKIE
 from app.modules.auth.security import cookie_digest, csrf_token, hash_password, password_digest, verify_csrf, verify_password
 
@@ -364,11 +364,11 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             last_admin = await admin.patch(f"{users_path}/{admin_id}/access", headers=admin_headers, json={
                 "version": 1, "role": "editor", "status": "active",
             })
-            assert (last_admin.status_code, last_admin.json()["code"]) == (409, "LAST_ADMIN_REQUIRED")
+            assert (last_admin.status_code, last_admin.json()["code"]) == (403, "ACCESS_DENIED")
             next_admin = await admin.post(users_path, headers=admin_headers, json={
                 "username": "admin.02", "password": "t-" + uuid4().hex[:24], "role": "admin",
             })
-            assert next_admin.status_code == 201 and next_admin.json()["data"]["role"] == "admin"
+            assert (next_admin.status_code, next_admin.json()["code"]) == (403, "ACCESS_DENIED")
             members = await admin.get(users_path, params={"q": "EDITOR", "role": "editor", "status": "active", "page_size": 10})
             assert members.status_code == 200
             listed = members.json()["data"]
@@ -377,7 +377,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
 
             for client in (editor, second_editor):
                 assert (await login(client, member["username"], editor_password)).status_code == 200
-            assert set((await editor.get(session_path)).json()["data"]["capabilities"]) == {"catalog.read", *ALL_OPERATIONS, *ALL_PAGES}
+            assert set((await editor.get(session_path)).json()["data"]["capabilities"]) == {"catalog.read", *ALL_OPERATIONS, *EDITOR_PAGES}
             brands = await editor.get("/api/v1/brands")
             assert brands.status_code == 200
             brand_id = brands.json()["data"]["items"][0]["id"]
@@ -399,26 +399,26 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert (missing.status_code, missing.json()["code"]) == (404, "MEMBER_NOT_FOUND")
             initial = (await admin.get(permissions_path)).json()["data"]
             assert set(initial["permissions"]) == ALL_OPERATIONS
-            assert set(initial["pages"]) == ALL_PAGES
+            assert set(initial["pages"]) == EDITOR_PAGES
             assert (await second_editor.get(permissions_path)).status_code == 403
             granted = ["variant.create", "batch.create"]
-            requested_pages = ["page.brands", "page.models"]
-            granted_pages = sorted(ALL_PAGES)
+            requested_pages = ["page.brands", "page.models", "page.sites"]
+            granted_pages = sorted(requested_pages)
             body = {"version": initial["version"], "permissions": granted, "pages": requested_pages}
             assert (await editor.put(permissions_path, headers=editor_headers, json=body)).status_code == 403
             assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "permissions": ["team.manage"]})).status_code == 422
             assert (await admin.put(permissions_path, headers=admin_headers, json={**body, "pages": ["team.manage"]})).status_code == 422
             updated = await admin.put(permissions_path, headers=admin_headers, json=body)
             assert updated.status_code == 200
-            assert updated.json()["data"]["permissions"] == ["variant.create"]
+            assert set(updated.json()["data"]["permissions"]) == set(granted)
             assert sorted(updated.json()["data"]["pages"]) == granted_pages
-            assert all(item["required"] for item in updated.json()["data"]["available_pages"])
+            assert not any(item["required"] for item in updated.json()["data"]["available_pages"])
             preserved = await admin.put(permissions_path, headers=admin_headers, json={
-                "version": updated.json()["data"]["version"], "permissions": ["variant.create"],
+                "version": updated.json()["data"]["version"], "permissions": granted,
             })
             assert preserved.json()["data"] == updated.json()["data"]
             assert (await admin.put(permissions_path, headers=admin_headers, json=body)).status_code == 409
-            assert (await admin.put(f"{users_path}/{admin_id}/permissions", headers=admin_headers, json=body)).status_code == 409
+            assert (await admin.put(f"{users_path}/{admin_id}/permissions", headers=admin_headers, json=body)).status_code == 403
             session = (await editor.get(session_path)).json()["data"]
             assert session["capabilities"] == ["catalog.read", "variant.create", *granted_pages]
             assert session["pages"] == granted_pages
@@ -475,8 +475,8 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             assert audit == [
                 ("member_create", admin_id, {"after": {"username": "editor.01", "role": "editor", "status": "active"}}),
                 ("member_permissions_update", admin_id, {
-                    "before": {"username": "editor.01", "permissions": sorted(ALL_OPERATIONS), "pages": sorted(ALL_PAGES)},
-                    "after": {"username": "editor.01", "permissions": ["variant.create"], "pages": granted_pages},
+                    "before": {"username": "editor.01", "permissions": sorted(ALL_OPERATIONS), "pages": sorted(EDITOR_PAGES)},
+                    "after": {"username": "editor.01", "permissions": sorted(granted), "pages": granted_pages},
                 }),
                 ("password_change", UUID(member["id"]), {}),
                 ("member_access_update", admin_id, {

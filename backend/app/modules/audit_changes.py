@@ -248,6 +248,14 @@ async def audit_detail(cursor, event, *, security):
     fields = MEMBER_FIELDS if security else ENTRY_FIELDS
     if action in {"brand_scan_template_create", "brand_scan_template_update", "brand_scan_template_restore"}:
         fields = SCAN_LAYOUT_FIELDS
+    elif action in {"model_qr_create", "model_qr_rename"}:
+        fields = frozenset({"qr_name", "requested_quantity", "po_number", "sn_code"})
+        if action == "model_qr_create":
+            data = {**data, "after": {key: data[key] for key in fields if data.get(key) is not None}}
+        else:
+            data = {**data, **{
+                key: {"qr_name": data[key]} for key in ("before", "after") if isinstance(data.get(key), str)
+            }}
     elif action == "brand_seo_settings_update":
         fields = frozenset({"verification_status", "verification_host"})
     root = ("attachments",) if action == "batch_attachment_update" else ()

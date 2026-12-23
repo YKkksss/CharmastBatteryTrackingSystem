@@ -8,6 +8,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.config import PUBLICATION_LOCALES, CosSettings
+from app.modules.auth.permissions import effective_pages
 from app.modules.catalog.batch_review_lock import batch_review_lock_key
 from app.modules.catalog.publication_store import (
     PublicationError, ReleaseRoute, activate_release, current_release, point_to_release, prepare_release,
@@ -34,7 +35,8 @@ def read_candidate(connection, confirmation_id: UUID, *, locked: bool = False) -
                     AND m.status = 'active' AND v.status = 'active'
                     AND d.state = 'verified' AND d.tls_expires_at > CURRENT_TIMESTAMP
                     AND r.state IN ('reserved', 'serving')) AS route_allowed,
-                   (u.role = 'admin' AND u.status = 'active') AS actor_allowed
+                   u.role AS actor_role, u.page_permissions AS actor_pages,
+                   (u.role IN ('admin', 'super_admin') AND u.status = 'active') AS actor_allowed
             FROM public.emergency_publication_confirmations c
             JOIN public.production_batches b ON b.brand_id = c.brand_id AND b.id = c.batch_id
             JOIN public.brand_workspaces w ON w.id = c.brand_id
@@ -50,6 +52,9 @@ def read_candidate(connection, confirmation_id: UUID, *, locked: bool = False) -
         row = cursor.fetchone()
     if row is None:
         raise PublicationError("PUBLICATION_CONFIRMATION_MISSING")
+    pages = effective_pages(row.pop("actor_role"), row.pop("actor_pages"))
+    required = "page.reviews" if row["formal_review"] else "page.batches"
+    row["actor_allowed"] = row["actor_allowed"] and required in pages
     return row
 
 

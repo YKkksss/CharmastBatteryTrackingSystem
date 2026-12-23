@@ -140,9 +140,11 @@ def publish_model_qr(
     row = read_model_qr(connection, qr_id, locked=True)
     if row["job_id"] != job_id or row["deleted_at"] is not None:
         return {"status": "superseded"}
+    required = ["page.reviews"] if payload.get("review_id") and not payload.get("rollback") else ["page.models", "page.links"]
     actor = connection.execute("""
-        SELECT id FROM public.app_users WHERE id = %s AND role = 'admin' AND status = 'active' FOR SHARE
-    """, (UUID(payload["confirmed_by"]),)).fetchone()
+        SELECT id FROM public.app_users WHERE id = %s AND role IN ('admin', 'super_admin') AND status = 'active'
+            AND (role = 'super_admin' OR page_permissions IS NULL OR page_permissions && %s::text[]) FOR SHARE
+    """, (UUID(payload["confirmed_by"]), required)).fetchone()
     if actor is None:
         raise PublicationError("PUBLICATION_PERMISSION_CHANGED")
     route = ModelQrReleaseRoute(row["host"], row["path"], row["token"])
@@ -213,8 +215,12 @@ def withdraw_model_qr(connection, job_id: UUID, payload: dict, *, publication_ro
         if row["deleted_at"] is not None:
             return {"status": "superseded"}
         review = connection.execute("""
-            SELECT snapshot->>'base_release_id', snapshot->>'url' FROM public.model_qr_withdrawal_reviews
-            WHERE id = %s AND qr_id = %s AND status = 'approved'
+            SELECT r.snapshot->>'base_release_id', r.snapshot->>'url' FROM public.model_qr_withdrawal_reviews r
+            JOIN public.app_users u ON u.id = r.decided_by
+            WHERE r.id = %s AND r.qr_id = %s AND r.status = 'approved'
+                AND u.status = 'active' AND u.role IN ('admin', 'super_admin')
+                AND (u.role = 'super_admin' OR u.page_permissions IS NULL OR 'page.reviews' = ANY(u.page_permissions))
+            FOR SHARE OF u
         """, (UUID(review_id), qr_id)).fetchone()
         expected_release = str(row["published_release_id"]) if row["published_release_id"] else None
         if review is None or review != (expected_release, row["url"]):

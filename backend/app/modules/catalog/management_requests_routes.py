@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.config import ManagementRequestType
 from app.errors import ApiError
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import check_pages, is_admin, lock_permissions, require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import (
@@ -24,6 +24,11 @@ from app.responses import success
 router = APIRouter(prefix="/api/v1/admin-change-requests", tags=["管理变更申请"])
 Staff = Annotated[StaffSession, Depends(require_staff)]
 Administrator = Annotated[StaffSession, Depends(require_brand_admin)]
+ReviewPage = Depends(require_page("page.reviews"))
+TARGET_PAGES = {
+    "domain_create": "page.sites", "domain_update": "page.sites", "model": "page.models",
+    "batch": "page.batches", "file": "page.files", "file_version": "page.files",
+}
 RequestState = Literal["pending", "approved", "rejected", "applied", "conflict", "withdrawn"]
 
 
@@ -131,7 +136,7 @@ class Application(BaseModel):
         return validate_display_text(value, "\n\r\t") if isinstance(value, str) else value
 
 
-@router.get("")
+@router.get("", dependencies=[ReviewPage])
 async def index(
     request: Request,
     session: Staff,
@@ -152,14 +157,19 @@ async def index(
 
 @router.get("/active")
 async def active(request: Request, session: Staff, brand_id: UUID | None = None):
+    check_pages(session, "page.reviews", "page.brands", *TARGET_PAGES.values())
+    review_access = "page.reviews" in session.pages
+    targets = [kind for kind, page in TARGET_PAGES.items() if page in session.pages]
     async with brand_connection(request) as connection:
         cursor = await connection.execute("""
             SELECT CASE WHEN applicant_id = %s OR %s THEN id END, brand_id, request_type, target_kind, target_id
             FROM public.management_change_requests
             WHERE state IN ('pending', 'approved') AND (brand_id IS NOT NULL OR target_id IS NOT NULL)
                 AND (%s::uuid IS NULL OR brand_id = %s)
-                AND (request_type IN ('brand_delete','brand_update') OR target_kind IS NOT NULL)
-        """, (session.user_id, session.role == "admin", brand_id, brand_id))
+                AND ((request_type IN ('brand_delete','brand_update') AND %s)
+                     OR (target_kind IS NOT NULL AND (%s OR target_kind = ANY(%s::text[]))))
+        """, (session.user_id, is_admin(session.role), brand_id, brand_id,
+              review_access or "page.brands" in session.pages, review_access, targets))
         rows = await cursor.fetchall()
     return success(request, [
         dict(zip(("id", "brand_id", "request_type", "target_kind", "target_id"), row)) for row in rows
@@ -168,6 +178,13 @@ async def active(request: Request, session: Staff, brand_id: UUID | None = None)
 
 @router.post("", status_code=201)
 async def create(request: Request, body: ChangeSubmission, session: Staff):
+    if isinstance(body, ManualRequest):
+        if body.target_kind:
+            check_pages(session, "page.reviews", TARGET_PAGES[body.target_kind])
+        else:
+            check_pages(session, "page.reviews")
+    else:
+        check_pages(session, "page.reviews", "page.brands")
     key = require_idempotency_key(request, "提交管理变更申请")
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session)
@@ -179,7 +196,7 @@ async def create(request: Request, body: ChangeSubmission, session: Staff):
     return response
 
 
-@router.get("/{request_id}")
+@router.get("/{request_id}", dependencies=[ReviewPage])
 async def detail(request: Request, request_id: UUID, session: Staff):
     async with brand_connection(request) as connection:
         record = await read_request(connection, request_id, session)
@@ -194,7 +211,7 @@ def check_processing(record, session, expected, state):
         raise ApiError(409, "MANAGEMENT_REQUEST_ALREADY_PROCESSED", "该申请当前不可执行此操作，请刷新查看处理结果。")
 
 
-@router.post("/{request_id}/decision")
+@router.post("/{request_id}/decision", dependencies=[ReviewPage])
 async def decision(request: Request, request_id: UUID, body: Decision, session: Administrator):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -205,7 +222,7 @@ async def decision(request: Request, request_id: UUID, body: Decision, session: 
     return version_response(request, result)
 
 
-@router.post("/{request_id}/apply")
+@router.post("/{request_id}/apply", dependencies=[ReviewPage])
 async def apply(request: Request, request_id: UUID, body: Application, session: Administrator):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -216,7 +233,7 @@ async def apply(request: Request, request_id: UUID, body: Application, session: 
     return version_response(request, result)
 
 
-@router.post("/{request_id}/withdraw")
+@router.post("/{request_id}/withdraw", dependencies=[ReviewPage])
 async def withdraw(request: Request, request_id: UUID, session: Staff):
     expected = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():

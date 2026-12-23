@@ -15,6 +15,7 @@ from app.config import read_settings
 from app.errors import ApiError
 from app.main import create_app
 from app.modules.auth.bootstrap import bootstrap_administrator
+from app.modules.auth.super_admin import assign_super_admin
 from app.modules.catalog.logos import normalized_logo
 from test_staff_authentication import ORIGIN, TEST_DATABASE, database_dsn, run
 
@@ -74,9 +75,12 @@ def test_svg_logo_rejects_unsafe_or_oversized_input(source):
 
 
 @asynccontextmanager
-async def brand_client(dsn, *, settings=None):
-    password = "local-" + uuid4().hex[:24]
+async def brand_client(dsn, *, settings=None, super_admin=False, password=None):
+    if password is None:
+        password = "local-" + uuid4().hex[:24]
     user_id = bootstrap_administrator(dsn, "brand-admin", "品牌管理员", password)
+    if super_admin:
+        assign_super_admin(dsn, "brand-admin")
     settings = replace(settings or read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn)
     app = create_app(settings)
     async with app.router.lifespan_context(app):

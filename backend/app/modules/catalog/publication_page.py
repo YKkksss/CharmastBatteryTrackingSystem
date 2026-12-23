@@ -704,7 +704,10 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
             dimensions = f'width="{logo_width}" height="36" style="width:{logo_width}px"'
         else:
             dimensions = 'width="120" height="36"'
-        mark = f'<img src="{escape(assets["logo"])}" alt="{brand}" {dimensions}>'
+        mark = (
+            f'<img src="{escape(assets["logo"])}" alt="{brand}" {dimensions}>'
+            f'<span class="brand-wordmark">{brand}</span>'
+        )
     else:
         mark = f'<span class="brand-emblem" aria-hidden="true"></span><span class="brand-wordmark">{brand}</span>'
     website = https_website(theme.get("official_website_url"))

@@ -1,5 +1,5 @@
 import type { LoginResult } from './auth';
-import type { MemberRole } from './members';
+import type { AssignableRole } from './members';
 import { ref } from 'vue';
 import { authRequestClient, requestClient } from '#/api/request';
 
@@ -23,7 +23,7 @@ export interface Settings {
   policy: {
     file_capacity_gb?: number | null;
     registration: boolean;
-    registration_role: MemberRole;
+    registration_role: AssignableRole;
     until: string | null;
     domains: string[];
     invitations: boolean;
@@ -59,12 +59,36 @@ export const platform = ref<Platform>({
   registration: false,
   password_length: 12,
 });
+
+function cachedFavicon() {
+  try {
+    return localStorage.getItem('pbdmps-platform-favicon') || '';
+  } catch {
+    return '';
+  }
+}
+
+function cacheFavicon(value: string) {
+  try {
+    if (value) localStorage.setItem('pbdmps-platform-favicon', value);
+    else localStorage.removeItem('pbdmps-platform-favicon');
+  } catch {
+    return;
+  }
+}
+
+const savedFavicon = cachedFavicon();
+if (savedFavicon) platform.value.appearance.favicon = savedFavicon;
+
 export async function loadPlatform() {
   try {
     const info = await authRequestClient.get<Platform>('/auth/platform', {
       showErrorMessage: false,
     });
-    if (info?.appearance) platform.value = info;
+    if (info?.appearance) {
+      platform.value = info;
+      cacheFavicon(info.appearance.favicon);
+    }
   } catch {
     platform.value.registration = false;
   }
@@ -104,14 +128,14 @@ export interface InvitationResult {
 export interface InvitationRecord extends Omit<InvitationResult, 'url'> {
   url: string | null;
   email: string | null;
-  role: MemberRole;
+  role: AssignableRole;
   issuer: string;
   created_at: string | null;
   status: 'pending' | 'expired' | 'used' | 'revoked' | 'inactive';
   registered_user: string | null;
 }
 export function inviteStaff(
-  role: MemberRole,
+  role: AssignableRole,
   email?: string,
   expires_at?: string,
 ) {

@@ -5,11 +5,12 @@ import { useAuthStore } from '#/store';
 
 export function useStaffPermissions() {
   const auth = useAuthStore();
-  const administrator = computed(() => auth.session?.user.role === 'admin');
   const capabilities = computed(() => new Set(auth.session?.capabilities));
   const authorities = computed(() =>
     auth.session ? staffAuthorities(auth.session) : [],
   );
+  const administrator = computed(() => authorities.value.includes('admin'));
+  const superAdministrator = computed(() => auth.session?.user.role === 'super_admin');
 
   function allows(...codes: string[]) {
     return codes.every((code) => capabilities.value.has(code));
@@ -19,5 +20,5 @@ export function useStaffPermissions() {
     return authorities.value.includes(code);
   }
 
-  return { administrator, allows, allowsPage };
+  return { administrator, allows, allowsPage, superAdministrator };
 }

@@ -1,30 +1,53 @@
 <script setup lang="ts">
 import type { ModelQr } from '#/api/core/model-qr';
 
-import { ref } from 'vue';
+import { computed, ref, shallowRef, useTemplateRef } from 'vue';
 
 import { SquarePen } from '@vben/icons';
 import { Button, Form, FormItem, Input, Modal, Tooltip, message } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
+import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
-const props = defineProps<{ qr: ModelQr; editable: boolean }>();
+import QrBasicFields from './qr-basic-fields.vue';
+
+const props = defineProps<{
+  buttonOnly?: boolean;
+  editable: boolean;
+  modelName: string;
+  qr: ModelQr;
+}>();
 const emit = defineEmits<{ saved: [] }>();
 const open = ref(false);
 const saving = ref(false);
-const name = ref('');
-const previous = ref('');
+const previous = shallowRef<ModelQr>();
+const basic = useTemplateRef<InstanceType<typeof QrBasicFields>>('basic');
+const changed = computed((): boolean => {
+  const before = previous.value;
+  const fields = basic.value?.input;
+  if (!before || !fields || !props.editable) return false;
+  return fields.qr_name !== before.qr_name
+    || fields.requested_quantity !== before.requested_quantity
+    || fields.po_number !== before.po_number
+    || fields.sn_code !== before.sn_code;
+});
+
+function show() {
+  previous.value = { ...props.qr };
+  open.value = true;
+}
+
 async function save() {
-  if (!name.value.trim() || saving.value) return;
+  const fields = basic.value?.input;
+  if (!previous.value || !fields || !changed.value || saving.value) return;
   saving.value = true;
   try {
-    const { brand_id, model_id } = props.qr;
-    await modelQrApi.rename(brand_id, model_id, { ...props.qr, qr_name: previous.value }, name.value.trim());
+    await modelQrApi.updateBasicInfo(previous.value, fields);
     open.value = false;
     emit('saved');
   } catch (error) {
-    message.error(error instanceof Error ? error.message : $t('model-qr.renameFailed'));
+    message.error(getApiMessage(error, $t('model-qr.editBasicFailed')));
   } finally {
     saving.value = false;
   }
@@ -32,21 +55,30 @@ async function save() {
 </script>
 
 <template>
-  <div class="flex items-center justify-center gap-1 text-center">
+  <template v-if="buttonOnly">
+    <Button v-if="editable" size="small" type="link" @click="show">
+      <template #icon><SquarePen class="size-4" /></template>
+      {{ $t('model-qr.edit') }}
+    </Button>
+  </template>
+  <div v-else class="flex items-center justify-center gap-1 text-center">
     <span class="min-w-0 break-all font-medium">{{ qr.qr_name }}</span>
-    <Tooltip v-if="editable" :title="$t('model-qr.rename')">
-      <Button size="small" type="link" :aria-label="$t('model-qr.rename')"
-        @click="previous = name = qr.qr_name; open = true">
+    <Tooltip v-if="editable" :title="$t('model-qr.editBasic')">
+      <Button size="small" type="link" :aria-label="$t('model-qr.editBasic')" @click="show">
         <SquarePen class="size-4" />
       </Button>
     </Tooltip>
   </div>
-  <Modal v-model:open="open" centered :title="$t('model-qr.rename')" :confirm-loading="saving"
-    :ok-button-props="{ disabled: !name.trim() || name.trim() === previous }" @ok="save">
-    <Form layout="vertical" class="pt-4">
-      <FormItem required :label="$t('model-qr.name')">
-        <Input v-model:value="name" show-count :maxlength="50" :disabled="saving" />
+  <Modal v-model:open="open" centered :width="540" :z-index="1080"
+    :title="$t('model-qr.editBasic')" :confirm-loading="saving"
+    :closable="!saving" :mask-closable="!saving" :keyboard="!saving"
+    :cancel-button-props="{ disabled: saving }" :ok-text="$t('catalog.save')"
+    :ok-button-props="{ disabled: !changed }" @ok="save">
+    <Form v-if="open" layout="vertical" class="max-h-[65dvh] overflow-y-auto px-1 pt-4" @finish="save">
+      <FormItem :label="$t('catalog.brandModel')">
+        <Input :value="modelName" readonly />
       </FormItem>
+      <QrBasicFields ref="basic" :initial="previous" :disabled="saving" />
     </Form>
   </Modal>
 </template>

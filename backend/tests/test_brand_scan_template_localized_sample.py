@@ -43,7 +43,7 @@ async def manual_translation(client, path, locale, values):
 @pytest.mark.parametrize(("sample_locale", "template_locale"), [("en", "zh-CN"), ("zh-CN", "en")])
 def test_template_preview_combines_current_qr_translations_and_falls_back(database_dsn, tmp_path, sample_locale, template_locale):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (editor, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=config(tmp_path), super_admin=True) as (editor, _), AsyncExitStack() as stack:
             reviewer = await other_admin(editor, editor._transport, stack, "sample-language-reviewer")
             brand = (await brand_row(editor, "charmast"))["id"]
             other_brand = (await brand_row(editor, "veger"))["id"]

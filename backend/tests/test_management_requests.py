@@ -34,7 +34,7 @@ async def process(client, row, decision, note=None):
 
 def test_management_request_brand_approval_privacy_and_atomicity(database_dsn):
     async def check():
-        async with catalog_users(database_dsn) as (admin, editor, _), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, super_admin=True) as (admin, editor, _), AsyncExitStack() as stack:
             transport = editor._transport
             reviewer = await other_admin(admin, transport, stack, "management-reviewer")
             anonymous = await stack.enter_async_context(httpx.AsyncClient(transport=transport, base_url=ORIGIN))

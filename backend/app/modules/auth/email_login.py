@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.errors import ApiError
 from app.modules.auth.login_events import LoginAttempt
+from app.modules.auth.permissions import STAFF_ROLES
 from app.modules.auth.repository import StaffAccount, find_account, reserve_credential_attempt
 from app.modules.auth.login_questions import Answer, consume_question
 from app.modules.auth.platform_policy import load_policy
@@ -71,7 +72,7 @@ async def request_code(request: Request, body: StartLogin) -> Response:
             raise ApiError(429, "RATE_LIMITED", "请在上次请求 60 秒后再发送验证码。")
         await connection.execute("DELETE FROM public.login_email_cooldowns WHERE requested_at < now() - interval '1 hour'")
         account = await find_account(connection, body.email)
-        if not account or account.status != "active" or account.role not in {"admin", "editor"}:
+        if not account or account.status != "active" or account.role not in STAFF_ROLES:
             return response
         code = generate_code()
         result = await connection.execute("""
@@ -119,7 +120,7 @@ async def verify_code(request: Request, body: VerifyLogin) -> Response:
                 WHERE c.challenge_digest = %s AND c.browser_digest = %s AND c.delivered
                   AND c.expires_at > clock_timestamp() AND c.failures < 5
                   AND u.auth_version = c.auth_version AND u.status = 'active'
-                  AND u.role IN ('admin','editor') AND u.email IS NOT NULL
+                  AND u.role IN ('super_admin','admin','editor') AND u.email IS NOT NULL
                 FOR UPDATE OF c, u
             """, (cookie_digest(body.challenge), cookie_digest(browser)))
             row = await cursor.fetchone()

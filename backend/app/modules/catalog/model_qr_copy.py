@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi.encoders import jsonable_encoder
-from pydantic import AfterValidator, Field, ValidationError
+from pydantic import AfterValidator, Field, ValidationError, field_validator, model_validator
 
 from app.errors import ApiError
 from app.modules.catalog.batch_attachments import BatchAttachment, attachment_fields, resolve_refs
@@ -24,14 +24,37 @@ class QrSource(EntryInput):
     release_id: UUID | None = None
 
 
-class NamedQr(EntryInput):
+class QrBasicFields(EntryInput):
+    requested_quantity: int | None = Field(default=None, gt=0, le=2_147_483_647, strict=True)
+    po_number: str | None = None
+    sn_code: str | None = None
+
+    @field_validator("po_number", "sn_code")
+    @classmethod
+    def normalize_code(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = validate_display_text(value)
+        if len(value) > 128:
+            raise ValueError("PO 号和 S/N 码最多为 128 个字符。")
+        return value or None
+
+
+class NamedQr(QrBasicFields):
     qr_name: QrName | None = None
     source: QrSource | None = None
 
 
-class RenameQr(EntryInput):
+class RenameQr(QrBasicFields):
     qr_name: QrName
     previous_name: QrName
+    basic_version: int | None = Field(default=None, gt=0, strict=True)
+
+    @model_validator(mode="after")
+    def require_basic_version(self):
+        if self.basic_version is None and self.model_fields_set.intersection(QrBasicFields.model_fields):
+            raise ValueError("编辑二维码基础信息需要提供当前版本。")
+        return self
 
 
 def usable(document):

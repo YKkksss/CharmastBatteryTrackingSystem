@@ -9,7 +9,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import is_admin, lock_permissions
 from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_not_found, match_version, write_brand_audit
@@ -730,7 +730,7 @@ async def update_catalog_entry(
     await read_brand_status(connection, brand_id, write=True)
     current = await fetch_entry(connection, entry, brand_id, entry_id, parent_id, locked=True)
     match_version(expected, current["version"])
-    if body.status == "archived" and session.role != "admin":
+    if body.status == "archived" and not is_admin(session.role):
         raise ApiError(403, "ACCESS_DENIED", "只有管理员可以申请归档。")
     if current["status"] != "active" or (body.status is not None and body.status != current["status"]):
         raise ApiError(409, "STATE_CONFLICT", "当前状态不能修改，此阶段仅支持在用记录的资料维护。")
@@ -739,7 +739,7 @@ async def update_catalog_entry(
     changes = {field: value for field, value in updates.items() if value != current[field]}
     audit_changes = dict(changes)
     if entry is BATCH:
-        if "usage_class" in changes and session.role != "admin":
+        if "usage_class" in changes and not is_admin(session.role):
             issued = await connection.execute("""
                 SELECT 1 FROM public.batch_routes
                 WHERE brand_id = %s AND batch_id = %s

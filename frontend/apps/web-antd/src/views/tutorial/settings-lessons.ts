@@ -157,7 +157,7 @@ export const settingsLesson: Lesson = {
       frame: 'actual-settings-registration-roles',
       target: [2023, 342, 160, 107],
       title: '指定新注册用户角色',
-      detail: '在下拉框选择「维护专员」或「管理员」。一般选维护专员。选择管理员会让所有符合条件的新注册用户获得成员管理和系统设置权限。',
+      detail: '仅总管理员可选择「维护专员」或「管理员」。建议选择维护专员。默认角色为管理员时，普通管理员可以关闭自主注册，但不能开启或调整注册范围。',
     },
     {
       frame: 'actual-settings-registration-open',

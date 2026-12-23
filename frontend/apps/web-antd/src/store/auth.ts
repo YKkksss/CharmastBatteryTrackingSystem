@@ -14,7 +14,7 @@ import { defineStore } from 'pinia';
 import { getSessionApi, loginApi, logoutApi } from '#/api/core/auth';
 import { getApiMessage, getHttpStatus } from '#/api/request';
 import { $t } from '#/locales';
-import { staffAuthorities } from '#/router/page-access';
+import { staffAuthorities, staffRoles } from '#/router/page-access';
 import { safeReturnPath } from '#/router/return-path';
 import { routes } from '#/router/routes';
 
@@ -75,7 +75,7 @@ export const useAuthStore = defineStore('auth', () => {
         userStore.setUserInfo({
           avatar: result.user.avatar || '',
           realName: result.user.display_name,
-          roles: [result.user.role],
+          roles: staffRoles(result.user.role),
           userId: result.user.id,
           username: result.user.username,
         });

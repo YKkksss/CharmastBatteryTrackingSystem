@@ -76,6 +76,7 @@ const preprintHost = computed(() =>
 const canPreprint = computed(
   () =>
     administrator.value &&
+    allows('qr.export.single') &&
     Boolean(link.value?.blocked_reason) &&
     Boolean(preprintHost.value) &&
     !checking.value &&

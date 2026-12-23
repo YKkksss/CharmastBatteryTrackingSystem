@@ -24,10 +24,11 @@ import {
 import { getApiErrorCode, getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
-import { useAuthStore } from '#/store';
+
+import { useMemberAccess } from './use-member-access';
 
 const emit = defineEmits<{ changed: [] }>();
-const auth = useAuthStore();
+const { canAssign, canManageMember, roleOptions } = useMemberAccess();
 const member = shallowRef<TeamMember>();
 const mode = ref<'access' | 'password'>('access');
 const role = ref<MemberRole>('editor');
@@ -51,6 +52,9 @@ const dirty = computed(() =>
 const canSave = computed(
   () =>
     dirty.value &&
+    !!member.value &&
+    canManageMember(member.value) &&
+    canAssign(role.value) &&
     !loading.value &&
     !saving.value &&
     (mode.value === 'password' || !!version.value),
@@ -73,10 +77,6 @@ const [Dialog, modal] = useVbenModal({
   onConfirm: save,
 });
 onBeforeUnmount(() => controller?.abort());
-const roles = computed(() => [
-  { value: 'editor', label: $t('members.role.editor') },
-  { value: 'admin', label: $t('members.role.admin') },
-]);
 const statuses = computed(() => [
   { value: 'active', label: $t('members.status.active') },
   { value: 'disabled', label: $t('members.status.disabled') },
@@ -93,6 +93,12 @@ async function load() {
   try {
     const result = await readMemberPermissions(target.id, current.signal);
     if (controller !== current) return;
+    if (!canAssign(result.role)) {
+      version.value = undefined;
+      error.value = $t('members.account.accessChanged');
+      emit('changed');
+      return;
+    }
     role.value = result.role;
     status.value = result.status === 'active' ? 'active' : 'disabled';
     original.value = result;
@@ -110,6 +116,7 @@ async function load() {
 }
 
 function open(target: TeamMember, action: 'access' | 'password') {
+  if (!canManageMember(target)) return;
   controller?.abort();
   controller = undefined;
   member.value = target;
@@ -127,7 +134,7 @@ function open(target: TeamMember, action: 'access' | 'password') {
 
 async function save() {
   const target = member.value;
-  if (!target || !canSave.value) return;
+  if (!target || !canSave.value || !canAssign(role.value)) return;
   const updatingPassword = mode.value === 'password';
   const length = Array.from(password.value).length;
   if (
@@ -173,8 +180,7 @@ async function save() {
         : 'members.account.saved',
     ),
   );
-  if (target.id === auth.session?.user.id) await auth.expireSession();
-  else emit('changed');
+  emit('changed');
 }
 
 defineExpose({ open });
@@ -222,7 +228,8 @@ defineExpose({ open });
           <Select
             id="update-member-role"
             v-model:value="role"
-            :options="roles"
+            :disabled="roleOptions.length < 2 || loading || saving || !version"
+            :options="roleOptions"
           />
         </FormItem>
         <FormItem

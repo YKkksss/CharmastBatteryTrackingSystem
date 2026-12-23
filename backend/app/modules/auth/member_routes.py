@@ -8,7 +8,9 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 from app.errors import ApiError
 from app.modules.auth.platform_policy import load_policy
-from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions
+from app.modules.auth.permissions import (
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, check_managed_role, check_pages, is_admin,
+)
 from app.modules.auth.repository import (
     personal_profile, revoke_other_session,
     StaffSession, change_password, create_member, find_account, list_members, permission_view, read_member_permissions,
@@ -46,7 +48,7 @@ class MemberQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     q: str = Field(default="", max_length=120)
-    role: Role | None = None
+    role: Role | Literal["super_admin"] | None = None
     status: Status | None = None
     page: int = Field(default=1, ge=1, le=1_000_000)
     page_size: int = Field(default=20, ge=1, le=100)
@@ -120,13 +122,19 @@ class ChangePasswordBody(BaseModel):
         return self
 
 
-async def require_member_admin(session: Staff) -> StaffSession:
-    if session.role != "admin":
-        raise ApiError(403, "ACCESS_DENIED", "只有管理员可以管理成员账号。")
-    return session
+def require_admin_page(page: str):
+    async def dependency(session: Staff) -> StaffSession:
+        if not is_admin(session.role):
+            raise ApiError(403, "ACCESS_DENIED", "只有管理员可以执行此操作。")
+        check_pages(session, page)
+        return session
+    return dependency
 
 
-Admin = Annotated[StaffSession, Depends(require_member_admin)]
+Admin = Annotated[StaffSession, Depends(require_admin_page("page.members"))]
+SettingsAdmin = Annotated[StaffSession, Depends(require_admin_page("page.settings"))]
+require_audit_admin = require_admin_page("page.audit")
+AuditAdmin = Annotated[StaffSession, Depends(require_audit_admin)]
 
 
 @router.get("/team/users")
@@ -138,6 +146,7 @@ async def get_members(request: Request, query: Annotated[MemberQuery, Query()], 
 
 @router.post("/team/users", status_code=201)
 async def post_member(request: Request, body: CreateMemberBody, session: Admin) -> Response:
+    check_managed_role(session.role, body.role)
     async with auth_connection(request) as connection:
         (await load_policy(connection)).validate_password(body.password)
     async with password_slots(request):
@@ -150,14 +159,11 @@ async def post_member(request: Request, body: CreateMemberBody, session: Admin) 
 
 
 @router.get("/team/users/{member_id}/permissions")
-async def get_member_permissions(request: Request, member_id: UUID, _session: Admin) -> Response:
+async def get_member_permissions(request: Request, member_id: UUID, session: Admin) -> Response:
     async with auth_connection(request) as connection:
         member = await read_member_permissions(connection, member_id)
-    view = permission_view(
-        effective_permissions(member["role"], member["operation_permissions"], member["page_permissions"]),
-        effective_pages(member["role"]), member["permissions_version"],
-    )
-    return success(request, {**view, "role": member["role"], "status": member["status"]})
+    check_managed_role(session.role, member["role"])
+    return success(request, permission_view(session, member))
 
 
 @router.put("/team/users/{member_id}/permissions")

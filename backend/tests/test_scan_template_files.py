@@ -15,7 +15,7 @@ from test_staff_authentication import database_dsn, run
 
 def test_template_file_inheritance(database_dsn, tmp_path):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=config(tmp_path), super_admin=True) as (client, _), AsyncExitStack() as stack:
             reviewer = await other_admin(client, client._transport, stack, "template-file-reviewer")
             brand = (await brand_row(client, "charmast"))["id"]
             base = f"{BRANDS}/{brand}"

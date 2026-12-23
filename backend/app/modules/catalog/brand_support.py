@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import PoolTimeout
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.responses import success
@@ -37,17 +38,19 @@ def brand_access_denied() -> ApiError:
 
 
 async def require_brand_admin(session: StaffSession = Depends(require_staff)) -> StaffSession:
-    if session.role != "admin":
+    if not is_admin(session.role):
         raise brand_access_denied()
     return session
 
 
 async def lock_brand_admin(connection, session: StaffSession) -> None:
+    if not is_admin(session.role):
+        raise brand_access_denied()
     result = await connection.execute("""
         SELECT id FROM public.app_users
-        WHERE id = %s AND role = 'admin' AND status = 'active' AND auth_version = %s
+        WHERE id = %s AND role = %s AND status = 'active' AND auth_version = %s
         FOR SHARE
-    """, (session.user_id, session.auth_version))
+    """, (session.user_id, session.role, session.auth_version))
     if await result.fetchone() is None:
         raise brand_access_denied()
 

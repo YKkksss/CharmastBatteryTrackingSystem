@@ -51,7 +51,7 @@ async def submit(client, path, headers):
 def test_cancel_requires_submitter_or_admin_and_current_review(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with catalog_users(database_dsn, settings) as (admin, editor, editor_id), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, settings, super_admin=True) as (admin, editor, editor_id), AsyncExitStack() as stack:
             await grant(admin, editor_id, "model.qr.submit", "model.qr.edit")
             reviewer = await other_admin(admin, admin._transport, stack, "qr-cancel-admin")
             path, code, headers, draft = await prepare(admin, database_dsn)
@@ -108,7 +108,7 @@ def test_cancel_requires_submitter_or_admin_and_current_review(database_dsn, tmp
 def test_cancellation_racing_approval_has_one_outcome(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with catalog_users(database_dsn, settings) as (admin, editor, editor_id), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, settings, super_admin=True) as (admin, editor, editor_id), AsyncExitStack() as stack:
             await grant(admin, editor_id, "model.qr.submit")
             reviewer = await other_admin(admin, admin._transport, stack, "qr-race-admin")
             path, _, headers, _ = await prepare(admin, database_dsn)
@@ -137,7 +137,7 @@ def test_cancel_preserves_published_page_and_edited_draft(database_dsn, tmp_path
 
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with catalog_users(database_dsn, settings) as (admin, _, _), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, settings, super_admin=True) as (admin, _, _), AsyncExitStack() as stack:
             reviewer = await other_admin(admin, admin._transport, stack, "qr-live-admin")
             path, code, headers, draft = await prepare(admin, database_dsn)
             first = await submit(admin, path, headers)

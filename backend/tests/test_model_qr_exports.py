@@ -42,7 +42,7 @@ def test_model_qr_export_rejects_invalid_formats(formats):
 
 def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (client, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=config(tmp_path), super_admin=True) as (client, _), AsyncExitStack() as stack:
             reviewer = await other_admin(client, client._transport, stack, "export-withdraw-reviewer")
             brand = await brand_row(client, "charmast")
             model_path = f"{BRANDS}/{brand['id']}/models"
@@ -160,7 +160,7 @@ def test_operation_grants_control_model_qr_creation_and_download(database_dsn, t
             await grant_pages(admin, user_id, ("page.links",))
             assert (await editor.get("/api/v1/model-qr-codes")).status_code == 200
             assert (await editor.get("/api/v1/catalog/content-layout")).status_code == 200
-            assert (await editor.get(model_url)).status_code == 200
+            assert (await editor.get(model_url)).status_code == 403
             assert (await editor.post(qr_url, headers=headers, json={})).status_code == 403
 
             await grant_pages(admin, user_id, ("page.links",), ("model.qr.create", "model.qr.edit", "qr.export.bulk"))
@@ -202,5 +202,9 @@ def test_operation_grants_control_model_qr_creation_and_download(database_dsn, t
                 json={"selection": {"qr_ids": [qr["id"]]}},
             )
             assert new_export.status_code == 202, new_export.text
+            await grant_pages(admin, user_id, ("page.models",), ("qr.export.single",))
+            assert (await editor.get(model_url)).status_code == 200
+            assert (await editor.get(download_path)).status_code == 200
+            assert (await editor.get("/api/v1/model-qr-codes")).status_code == 403
 
     run(check())

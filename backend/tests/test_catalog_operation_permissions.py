@@ -10,6 +10,7 @@ from login_helpers import password_login
 from app.config import read_settings
 from app.main import create_app
 from app.modules.auth.bootstrap import bootstrap_administrator
+from app.modules.auth.super_admin import assign_super_admin
 from app.modules.catalog import qr_tasks
 from app.modules.catalog.qr_links import QR_JOB
 from app.worker import run_one
@@ -39,10 +40,12 @@ async def login(client, name, password):
 
 
 @asynccontextmanager
-async def catalog_users(dsn, settings=None):
+async def catalog_users(dsn, settings=None, *, super_admin=False):
     admin_password = "local-" + uuid4().hex[:24]
     editor_password = "local-" + uuid4().hex[:24]
     bootstrap_administrator(dsn, "catalog-admin", "目录管理员", admin_password)
+    if super_admin:
+        assign_super_admin(dsn, "catalog-admin")
     app = create_app(replace(settings or read_settings({"DATABASE_URL": TEST_DATABASE}), database_url=dsn))
     transport = httpx.ASGITransport(app=app)
     async with (

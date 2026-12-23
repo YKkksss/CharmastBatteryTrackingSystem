@@ -31,7 +31,7 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
 
     async def check():
         cfg = replace(read_settings({"DATABASE_URL": TEST_DATABASE}), file_root=tmp_path)
-        async with brand_client(database_dsn, settings=cfg) as (owner, _):
+        async with brand_client(database_dsn, settings=cfg, super_admin=True, password=password) as (owner, _):
             response = await owner.post("/api/v1/team/users", json={
                 "username": "second-admin", "password": password, "role": "admin",
             })
@@ -107,7 +107,8 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
                 assert (await guest.post(INVITE, json={"email": email})).status_code == 403
                 assert (await guest.get(INVITE)).status_code == 403
                 assert (await guest.post(f"{INVITE}/{uuid4()}/revoke")).status_code == 403
-                assert await login(owner, "new-staff") == 200
+                async with httpx.AsyncClient(transport=owner._transport, base_url=ORIGIN) as other_browser:
+                    assert await login(other_browser, "new-staff") == 200
                 assert (await guest.get("/api/v1/auth/session")).status_code == 401
                 await csrf(guest)
                 before = (await send({"email": "before@example.com"})).json()["data"]
@@ -120,7 +121,10 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
                 assert denied.status_code == 400 and denied.json()["code"] == "INVALID_CODE"
                 assert (await guest.get("/api/v1/auth/session")).status_code == 401
                 recipient = "invite@example.org"
-                issued = (await admin.post(INVITE, json={"email": recipient, "role": "admin"})).json()["data"]
+                assert (await admin.post(INVITE, json={"email": recipient, "role": "admin"})).status_code == 403
+                issued = (await owner.post(INVITE, json={"email": recipient, "role": "admin"})).json()["data"]
+                assert (await admin.get(INVITE)).json()["data"]["items"] == []
+                assert (await admin.post(f"{INVITE}/{issued['id']}/revoke")).status_code == 409
                 token = issued["token"]
                 assert issued["delivery"] == "sent" and issued["url"] == ORIGIN + "/#/auth/login#invite=" + token
                 assert delivered[0][1:3] == (recipient, issued["url"])
@@ -132,7 +136,7 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
                     "encrypted_password": seal_password(password,challenge,info["public_key"]), "code": sent[-1][2], "challenge": challenge})
                 assert enrolled.json()["data"]["user"]["status"] == "active"
                 assert enrolled.json()["data"]["user"]["role"] == "admin"
-                record = (await admin.get(INVITE)).json()["data"]["items"][0]
+                record = (await owner.get(INVITE)).json()["data"]["items"][0]
                 assert record["status"] == "used" and record["registered_user"] == "invited-editor"
                 assert record["url"] is None and record["delivery"] == "sent"
                 assert (await admin.post(f"{INVITE}/{record['id']}/revoke")).status_code == 409
@@ -148,10 +152,20 @@ def test_settings_limits_and_registration(database_dsn, monkeypatch, tmp_path):
                 body["version"] += 1
                 body["policy"].update(registration=True, registration_role="admin", invitations=False)
                 assert (await admin.post(INVITE, json={})).status_code == 200
-                assert (await admin.put(SETTINGS, json=body)).status_code == 200
+                assert (await admin.put(SETTINGS, json=body)).status_code == 403
+                assert (await owner.put(SETTINGS, json=body)).status_code == 200
                 assert (await admin.post(INVITE, json={})).status_code == 403
-                records = (await admin.get(INVITE)).json()["data"]["items"]
+                records = (await owner.get(INVITE)).json()["data"]["items"]
                 assert [i["status"] for i in records] == ["revoked", "used"]
+                body["version"] += 1
+                for change in ({"domains": []}, {"until": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}):
+                    updated = {**body, "policy": {**body["policy"], **change}}
+                    assert (await admin.put(SETTINGS, json=updated)).status_code == 403
+                body["policy"]["registration"] = False
+                assert (await admin.put(SETTINGS, json=body)).status_code == 200
+                body["version"] += 1
+                body["policy"]["registration"] = True
+                assert (await admin.put(SETTINGS, json=body)).status_code == 403
     run(check())
 
 

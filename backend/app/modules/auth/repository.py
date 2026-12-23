@@ -8,7 +8,8 @@ from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
 from app.modules.auth.permissions import (
-    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions, lock_permissions,
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, assigned_permissions, check_managed_role, effective_pages, effective_permissions,
+    lock_permissions,
 )
 
 
@@ -62,7 +63,7 @@ class StaffSession:
 
     @property
     def pages(self) -> frozenset[str]:
-        return effective_pages(self.role)
+        return effective_pages(self.role, self.page_permissions)
 
     def view(self) -> dict:
         pages = sorted(self.pages)
@@ -80,7 +81,7 @@ class StaffSession:
                 "role": self.role,
                 "status": self.status,
             },
-            "capabilities": ["catalog.read", *(["team.manage"] if self.role == "admin" else ()), *operations, *pages],
+            "capabilities": ["catalog.read", *(["team.manage"] if "page.members" in pages else ()), *operations, *pages],
             "pages": pages,
             "mfa_verified_at": self.mfa_verified_at,
         }
@@ -143,7 +144,7 @@ async def find_session(
             FROM public.user_sessions AS s
             JOIN public.app_users AS u ON u.id = s.user_id
             WHERE s.token_digest = %s AND s.revoked_at IS NULL AND s.expires_at > CURRENT_TIMESTAMP
-              AND u.status = 'active' AND u.role IN ('admin', 'editor') AND u.auth_version = s.auth_version
+              AND u.status = 'active' AND u.role IN ('super_admin', 'admin', 'editor') AND u.auth_version = s.auth_version
         """, (token_digest,))
         session = await cursor.fetchone()
 
@@ -270,22 +271,38 @@ async def list_members(
                   AND (%s = '' OR strpos(lower(username), lower(%s)) > 0
                                OR strpos(lower(display_name), lower(%s)) > 0)
             ), page AS (
-                SELECT * FROM matches ORDER BY created_at DESC, id LIMIT %s OFFSET %s
+                SELECT * FROM matches
+                ORDER BY (role='super_admin') DESC, (role='admin') DESC, created_at DESC, id LIMIT %s OFFSET %s
             )
             SELECT (SELECT count(*) FROM matches) AS total,
-                   COALESCE((SELECT jsonb_agg(page ORDER BY created_at DESC, id) FROM page), '[]') AS items
+                   COALESCE((SELECT jsonb_agg(page ORDER BY (role='super_admin') DESC, (role='admin') DESC,
+                             created_at DESC, id) FROM page), '[]') AS items
         """, (role, role, status, status, q, q, q, page_size, (page - 1) * page_size))
         result = await cursor.fetchone()
     return {**result, "page": page, "page_size": page_size}
 
 
-def permission_view(permissions: frozenset[str], pages: frozenset[str], version: int) -> dict:
+def permission_view(actor: StaffSession, member: dict) -> dict:
+    role = member["role"]
+    permissions = assigned_permissions(role, member["operation_permissions"])
+    pages = effective_pages(role, member["page_permissions"])
+    available_pages = effective_pages(role)
+    actor_permissions = actor.permissions
+    actor_pages = actor.pages
     return {
         "permissions": [code for code in OPERATION_PERMISSIONS if code in permissions],
-        "available": [{"code": code, "group": group, "label": label} for code, (group, label) in OPERATION_PERMISSIONS.items()],
+        "available": [
+            {"code": code, "group": group, "label": label, "assignable": code in actor_permissions}
+            for code, (group, label) in OPERATION_PERMISSIONS.items()
+        ],
         "pages": [code for code in PAGE_PERMISSIONS if code in pages],
-        "available_pages": [{"code": code, "label": label, "required": True} for code, label in PAGE_PERMISSIONS.items()],
-        "version": version,
+        "available_pages": [
+            {"code": code, "label": label, "required": False, "assignable": code in actor_pages}
+            for code, label in PAGE_PERMISSIONS.items() if code in available_pages
+        ],
+        "version": member["permissions_version"],
+        "role": role,
+        "status": member["status"],
     }
 
 
@@ -302,38 +319,50 @@ async def read_member_permissions(connection: AsyncConnection, member_id: UUID, 
     return member
 
 
+async def lock_managed_member(connection: AsyncConnection, actor: StaffSession, member_id: UUID) -> dict:
+    await connection.execute("SELECT pg_advisory_xact_lock(27314427)")
+    await lock_permissions(connection, actor)
+    member = await read_member_permissions(connection, member_id, lock=True)
+    check_managed_role(actor.role, member["role"])
+    return member
+
+
 async def update_member_permissions(
     connection: AsyncConnection, actor: StaffSession, member_id: UUID, permissions: list[str], version: int, request_id: UUID,
     *, pages: list[str] | None = None,
 ) -> dict:
     async with connection.transaction():
-        await lock_permissions(connection, actor)
-        if actor.role != "admin":
-            raise ApiError(403, "ACCESS_DENIED", "只有管理员可以分配成员权限。")
-        member = await read_member_permissions(connection, member_id, lock=True)
-        if member["role"] != "editor":
-            raise ApiError(409, "ADMIN_PERMISSIONS_FIXED", "管理员的权限由管理员身份决定。")
+        member = await lock_managed_member(connection, actor, member_id)
         if member["permissions_version"] != version:
             raise ApiError(409, "VERSION_MISMATCH", "成员权限已被修改，请刷新后重新核对。")
-        before = effective_permissions(member["role"], member["operation_permissions"], member["page_permissions"])
-        after = effective_permissions(member["role"], permissions, pages)
-        allowed_pages = effective_pages(member["role"])
-        if before == after:
-            return permission_view(before, allowed_pages, version)
+        role = member["role"]
+        before = assigned_permissions(role, member["operation_permissions"])
+        before_pages = effective_pages(role, member["page_permissions"])
+        after = frozenset(permissions)
+        after_pages = before_pages if pages is None else frozenset(pages)
+        if not after_pages <= effective_pages(role):
+            raise ApiError(403, "ACCESS_DENIED", "不能向维护专员分配管理员专属页面。")
+        if not (before ^ after) <= actor.permissions or not (before_pages ^ after_pages) <= actor.pages:
+            raise ApiError(403, "ACCESS_DENIED", "只能调整本人拥有的页面和操作权限。")
+        if before == after and before_pages == after_pages:
+            return permission_view(actor, member)
+        stored = sorted(after) if before != after else member["operation_permissions"]
+        stored_pages = sorted(after_pages) if before_pages != after_pages else member["page_permissions"]
         await connection.execute("""
-            UPDATE public.app_users SET operation_permissions = %s, page_permissions = NULL,
+            UPDATE public.app_users SET operation_permissions = %s, page_permissions = %s,
                 permissions_version = permissions_version + 1,
                 updated_at = CURRENT_TIMESTAMP WHERE id = %s
-        """, (sorted(after), member_id))
+        """, (stored, stored_pages, member_id))
         await connection.execute("""
             INSERT INTO public.audit_events
                 (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
             VALUES (%s, 'employee', %s, 'app_user', %s, 'member_permissions_update', 'success', %s, %s)
         """, (actor.user_id, actor.display_name, str(member_id), Jsonb({
-            "before": {"username": member["username"], "permissions": sorted(before), "pages": sorted(allowed_pages)},
-            "after": {"username": member["username"], "permissions": sorted(after), "pages": sorted(allowed_pages)},
+            "before": {"username": member["username"], "permissions": sorted(before), "pages": sorted(before_pages)},
+            "after": {"username": member["username"], "permissions": sorted(after), "pages": sorted(after_pages)},
         }), request_id))
-    return permission_view(after, allowed_pages, version + 1)
+        member.update(operation_permissions=stored, page_permissions=stored_pages, permissions_version=version + 1)
+        return permission_view(actor, member)
 
 
 async def revoke_member_sessions(connection: AsyncConnection, member_id: UUID) -> None:
@@ -347,9 +376,8 @@ async def update_member_access(
     connection: AsyncConnection, actor: StaffSession, member_id: UUID, role: str, status: str, version: int, request_id: UUID,
 ) -> dict:
     async with connection.transaction():
-        await connection.execute("SELECT pg_advisory_xact_lock(27314427)")
-        await lock_permissions(connection, actor)
-        member = await read_member_permissions(connection, member_id, lock=True)
+        member = await lock_managed_member(connection, actor, member_id)
+        check_managed_role(actor.role, role)
         if member["permissions_version"] != version:
             raise ApiError(409, "VERSION_MISMATCH", "成员信息已被修改，请刷新后重新核对。")
         if status == "active" and not member["has_password"]:
@@ -358,12 +386,6 @@ async def update_member_access(
         after = {"username": member["username"], "role": role, "status": status}
         if before == after:
             return {**after, "version": version}
-        if member["role"] == "admin" and member["status"] == "active" and (role, status) != ("admin", "active"):
-            remaining = await connection.execute("""
-                SELECT 1 FROM public.app_users WHERE id <> %s AND role = 'admin' AND status = 'active' LIMIT 1
-            """, (member_id,))
-            if await remaining.fetchone() is None:
-                raise ApiError(409, "LAST_ADMIN_REQUIRED", "至少保留一个启用的管理员账号。")
         await connection.execute("""
             UPDATE public.app_users SET role = %s, status = %s,
                 disabled_at = CASE WHEN %s = 'disabled' THEN COALESCE(disabled_at, CURRENT_TIMESTAMP) ELSE NULL END,
@@ -383,9 +405,7 @@ async def reset_member_password(
     connection: AsyncConnection, actor: StaffSession, member_id: UUID, password_hash: str, request_id: UUID,
 ) -> None:
     async with connection.transaction():
-        await connection.execute("SELECT pg_advisory_xact_lock(27314427)")
-        await lock_permissions(connection, actor)
-        await read_member_permissions(connection, member_id, lock=True)
+        await lock_managed_member(connection, actor, member_id)
         await connection.execute("""
             UPDATE public.app_users SET password_hash = %s, auth_version = auth_version + 1, updated_at = CURRENT_TIMESTAMP
             WHERE id = %s
@@ -401,13 +421,8 @@ async def create_member(
     connection: AsyncConnection, session: StaffSession, username: str, role: str, password_hash: str, request_id: UUID,
 ) -> dict:
     async with connection.transaction():
-        actor = await connection.execute("""
-            SELECT 1 FROM public.app_users
-            WHERE id = %s AND status = 'active' AND role = 'admin' AND auth_version = %s
-            FOR SHARE
-        """, (session.user_id, session.auth_version))
-        if await actor.fetchone() is None:
-            raise ApiError(403, "ACCESS_DENIED", "只有管理员可以创建成员账号。")
+        await lock_permissions(connection, session)
+        check_managed_role(session.role, role)
         async with connection.cursor(row_factory=dict_row) as cursor:
             await cursor.execute(f"""
                 INSERT INTO public.app_users (username, display_name, role, status, password_hash)

@@ -67,7 +67,7 @@ export interface StaffUser {
   avatar?: null | string;
   display_name: string;
   id: string;
-  role: 'admin' | 'editor';
+  role: 'admin' | 'editor' | 'super_admin';
   status: 'active';
   username: string;
 }

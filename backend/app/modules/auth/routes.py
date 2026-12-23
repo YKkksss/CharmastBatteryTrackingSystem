@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.config import ConfigurationError, read_origins
 from app.errors import ApiError, api_error_handler
 from app.modules.auth.login_events import LoginAttempt
+from app.modules.auth.permissions import STAFF_ROLES
 from app.modules.auth.repository import (
     StaffSession,
     create_session,
@@ -266,7 +267,7 @@ async def login(request: Request, body: LoginBody) -> Response:
         )
 
     request.state.login_attempt = LoginAttempt(body.username, "password")
-    usable = account is not None and account.role in {"admin", "editor"} and account.status == "active"
+    usable = account is not None and account.role in STAFF_ROLES and account.status == "active"
     async with password_slots(request):
         password = decrypt_password(private, body.question, body.encrypted_password)
         verified = await to_thread(verify_password, password, account.password_hash if usable else None)

@@ -60,7 +60,7 @@ async def post_batch_review(
     return response
 
 
-@router.post(f"{REVIEWS}/{{review_id}}/decision")
+@router.post(f"{REVIEWS}/{{review_id}}/decision", dependencies=[Depends(require_page("page.reviews"))])
 async def post_batch_review_decision(request: Request, review_id: UUID, body: DecideBatchReview, session: Approve):
     settings = request.app.state.settings
     async with brand_connection(request) as connection, connection.transaction():

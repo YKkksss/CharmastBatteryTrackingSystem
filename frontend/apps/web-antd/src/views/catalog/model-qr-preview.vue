@@ -165,7 +165,7 @@ defineExpose({ open });
       <iframe
         v-else-if="previewHtml"
         class="h-[52vh] w-full rounded-md border border-border bg-white"
-        sandbox=""
+        sandbox="allow-same-origin"
         :srcdoc="previewHtml"
         :title="$t('content-editor.preview')"
       ></iframe>

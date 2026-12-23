@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from psycopg.rows import dict_row
 
 from app.errors import ApiError
-from app.modules.auth.permissions import require_page
+from app.modules.auth.permissions import is_admin, require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_support import brand_connection
 from app.modules.catalog.entry_repository import add_search, page_result
@@ -107,7 +107,7 @@ def review_view(row: dict, session: StaffSession, formal_review: bool) -> dict:
     return {
         **row,
         "can_decide": (
-            (formal_review or row["review_kind"] == "withdrawal") and session.role == "admin"
+            (formal_review or row["review_kind"] == "withdrawal") and is_admin(session.role)
             and row["status"] == "pending" and active
             and str(session.user_id) not in {str(person) for person in participants}
         ),

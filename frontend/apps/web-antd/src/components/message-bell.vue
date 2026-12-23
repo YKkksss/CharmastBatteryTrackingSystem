@@ -29,6 +29,7 @@ import {
   unreadCount,
 } from '#/api/core/notifications';
 import type { Notice } from '#/api/core/notifications';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { useCatalogLoad } from '#/views/catalog/catalog-state';
 const kinds = {
   alert: [CircleAlert, '#cd4141'],
@@ -41,6 +42,7 @@ const open = ref(false),
   unread = ref(false),
   saving = ref(false);
 const router = useRouter();
+const { allowsPage } = useStaffPermissions();
 const { data, error, loading, reload } = useCatalogLoad(
   unread,
   (onlyUnread, signal) =>
@@ -74,7 +76,7 @@ function markAll() {
 async function go(item?: Notice) {
   if (item && !item.seen) await mark(item.id);
   open.value = false;
-  await router.push((item && relatedPage(item)?.path) || '/manage/messages');
+  await router.push((item && relatedPage(item, allowsPage)?.path) || '/manage/messages');
 }
 watch(readVersion, reload);
 watch(open, (v) => {
@@ -134,7 +136,7 @@ onUnmounted(() => {
         </header>
         <h3 :class="{ new: !item.seen }">{{ item.title }}</h3>
         <p>{{ item.body }}</p>
-        <footer v-if="!item.seen || relatedPage(item)">
+        <footer v-if="!item.seen || relatedPage(item, allowsPage)">
           <Button
             v-if="!item.seen"
             :disabled="saving"
@@ -144,12 +146,12 @@ onUnmounted(() => {
             >标为已读</Button
           >
           <Button
-            v-if="relatedPage(item)"
+            v-if="relatedPage(item, allowsPage)"
             :disabled="saving"
             type="link"
             size="small"
             @click="go(item)"
-            >{{ relatedPage(item)?.label }}</Button
+            >{{ relatedPage(item, allowsPage)?.label }}</Button
           >
         </footer>
       </div>

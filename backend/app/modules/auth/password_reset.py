@@ -88,7 +88,7 @@ async def issue_reset(request, body, browser, tasks, session=None):
                 SELECT %s, %s, %s, u.id, u.auth_version, %s, %s, clock_timestamp()+make_interval(mins => %s)
                 FROM (VALUES (%s::text)) AS target(email)
                 LEFT JOIN app_users u ON lower(btrim(u.email))=target.email
-                    AND u.status='active' AND u.role IN ('admin','editor')
+                    AND u.status='active' AND u.role IN ('super_admin','admin','editor')
                 RETURNING user_id, expires_at
             """, (challenge, address, cookie_digest(browser), code_digest(token, code), private, EXPIRE_MINUTES, body.email))
             user_id, expires = await result.fetchone()
@@ -127,7 +127,7 @@ async def complete_reset(request, body, browser, session=None):
             FROM password_reset_challenges c JOIN app_users u ON u.id=c.user_id
             WHERE c.challenge_digest=%s AND c.browser_digest=%s AND c.email_digest=%s
                 AND c.delivered AND c.failures<5 AND c.private_key IS NOT NULL AND c.expires_at>clock_timestamp()
-                AND u.status='active' AND u.role IN ('admin','editor') AND u.auth_version=c.auth_version
+                AND u.status='active' AND u.role IN ('super_admin','admin','editor') AND u.auth_version=c.auth_version
                 AND lower(btrim(u.email))=%s
             FOR UPDATE OF u, c
         """, (challenge, cookie_digest(browser), email_digest(body.email), body.email))

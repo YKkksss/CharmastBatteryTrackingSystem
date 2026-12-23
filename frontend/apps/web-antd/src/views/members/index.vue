@@ -2,6 +2,7 @@
 import type { TableColumnsType } from 'ant-design-vue';
 
 import type {
+  AssignableRole,
   MemberQuery,
   MemberRole,
   MemberStatus,
@@ -12,6 +13,7 @@ import { computed, reactive, ref, shallowRef, useTemplateRef } from 'vue';
 
 import {
   Check,
+  Crown,
   Eraser,
   LockKeyhole,
   Plus,
@@ -20,13 +22,13 @@ import {
   Settings,
   SquarePen,
 } from '@vben/icons';
-import { useUserStore } from '@vben/stores';
 
 import {
   Alert,
   Button,
   Empty,
   Input,
+  Segmented,
   Select,
   Skeleton,
   Table,
@@ -38,6 +40,7 @@ import {
 import { listMembers } from '#/api/core/members';
 import StaffPage from '#/components/staff-page.vue';
 import { usePageRowSelection } from '#/composables/use-page-row-selection';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
@@ -51,11 +54,11 @@ import { memberInvitationsEnabled } from '#/api/core/platform';
 import InviteStaff from './invite-staff.vue';
 import MemberAccountDialog from './member-account-dialog.vue';
 import MemberPermissionsDialog from './member-permissions-dialog.vue';
+import { useMemberAccess } from './use-member-access';
 
-const userStore = useUserStore();
-const canManage = computed(
-  () => userStore.userInfo?.roles?.includes('admin') ?? false,
-);
+const { administrator, allowsPage } = useStaffPermissions();
+const canManage = computed(() => administrator.value && allowsPage('page.members'));
+const { canManageMember, canAssign, roleOptions } = useMemberAccess();
 const activeTab = ref('members');
 const editor = useTemplateRef('editor');
 const authorization = useTemplateRef('authorization');
@@ -75,33 +78,35 @@ const { data, error, loading, reload } = useCatalogLoad(
   listMembers,
 );
 const { apply, schedule } = useTableSearch(applyFilters);
-const editorSearch = ref('');
-const editorTerm = ref('');
-const selectedEditor = shallowRef<TeamMember>();
-const { schedule: scheduleEditorSearch, apply: applyEditorSearch } =
+const targetRole = ref<AssignableRole>('editor');
+const memberSearch = ref('');
+const memberTerm = ref('');
+const selectedMember = shallowRef<TeamMember>();
+const { schedule: scheduleMemberSearch, apply: applyMemberSearch } =
   useTableSearch(() => {
-    editorTerm.value = editorSearch.value.trim().slice(0, 120);
+    memberTerm.value = memberSearch.value.trim().slice(0, 120);
   });
 const {
-  data: editorPage,
-  error: editorError,
-  loading: loadingEditors,
-  reload: reloadEditors,
+  data: targetPage,
+  error: targetError,
+  loading: loadingTargets,
+  reload: reloadTargets,
 } = useCatalogLoad(
   computed<MemberQuery | undefined>(() =>
-    canManage.value && activeTab.value === 'roles'
-      ? { page: 1, page_size: 20, q: editorTerm.value, role: 'editor' }
+    canManage.value && activeTab.value === 'roles' && canAssign(targetRole.value)
+      ? { page: 1, page_size: 20, q: memberTerm.value, role: targetRole.value }
       : undefined,
   ),
   listMembers,
 );
-const noEditors = computed(
-  () =>
-    !editorTerm.value && !loadingEditors.value && editorPage.value?.total === 0,
+const targetMembers = computed(() =>
+  (targetPage.value?.items ?? []).filter(
+    (item) => item.role === targetRole.value && canManageMember(item),
+  ),
 );
-const editorOptions = computed(() => {
-  const items = editorPage.value?.items ?? [];
-  const selected = selectedEditor.value;
+const memberOptions = computed(() => {
+  const items = targetMembers.value;
+  const selected = selectedMember.value;
   const records =
     selected && !items.some((item) => item.id === selected.id)
       ? [selected, ...items]
@@ -116,6 +121,7 @@ const filtered = computed(() =>
   Boolean(query.value.q || query.value.role || query.value.status),
 );
 const roles = computed(() => [
+  { label: $t('members.role.super_admin'), value: 'super_admin' },
   { label: $t('members.role.admin'), value: 'admin' },
   { label: $t('members.role.editor'), value: 'editor' },
 ]);
@@ -128,24 +134,27 @@ const { rowSelection } = usePageRowSelection(() => data.value?.items);
 const columns = computed<TableColumnsType<TeamMember>>(() => [
   { dataIndex: 'username', title: $t('members.username'), width: 180 },
   { dataIndex: 'display_name', title: $t('members.displayName'), width: 165 },
-  { key: 'role', title: $t('members.role.label'), width: 125 },
+  { key: 'role', title: $t('members.role.label'), width: 140 },
   { key: 'status', title: $t('members.status.label'), width: 115 },
   { key: 'created_at', title: $t('members.createdAt'), width: 175 },
-  { key: 'actions', title: $t('catalog.operations'), width: 300 },
+  { key: 'actions', title: $t('catalog.operations'), width: 340 },
 ]);
 const permissions = [
-  { key: 'readCatalog', editor: 'assignable' },
-  { key: 'maintainDrafts', editor: 'assignable' },
-  { key: 'changePassword', editor: 'allowed' },
-  { key: 'manageFiles', editor: 'assignable' },
-  { key: 'publishBatches', editor: 'restricted' },
-  { key: 'manageBrands', editor: 'restricted' },
-  { key: 'manageMembers', editor: 'restricted' },
+  { key: 'readCatalog', admin: 'assignable', editor: 'assignable' },
+  { key: 'maintainDrafts', admin: 'assignable', editor: 'assignable' },
+  { key: 'changePassword', admin: 'allowed', editor: 'allowed' },
+  { key: 'manageFiles', admin: 'assignable', editor: 'assignable' },
+  { key: 'publishBatches', admin: 'assignable', editor: 'restricted' },
+  { key: 'manageBrands', admin: 'assignable', editor: 'restricted' },
+  { key: 'manageMembers', admin: 'assignable', editor: 'restricted' },
+  { key: 'manageAdmins', admin: 'restricted', editor: 'restricted' },
+  { key: 'registrationRole', admin: 'restricted', editor: 'restricted' },
 ] as const;
 const permissionColumns = computed<
   TableColumnsType<(typeof permissions)[number]>
 >(() => [
   { key: 'permission', title: $t('members.permission.label'), width: 330 },
+  { key: 'super_admin', title: $t('members.role.super_admin'), width: 175 },
   { key: 'admin', title: $t('members.role.admin'), width: 135 },
   { key: 'editor', title: $t('members.role.editor'), width: 135 },
 ]);
@@ -181,36 +190,43 @@ function paginate(page: number, size: number) {
   query.value = { ...query.value, page, page_size: size };
 }
 
-function searchEditors(term: string) {
-  editorSearch.value = term;
-  scheduleEditorSearch();
+function changeRole(value: unknown) {
+  if ((value !== 'admin' && value !== 'editor') || !canAssign(value)) return;
+  selectedMember.value = undefined;
+  targetRole.value = value;
+  memberSearch.value = '';
+  applyMemberSearch();
 }
 
-function selectEditor(id: unknown) {
-  if (selectedEditor.value?.id !== id) {
-    selectedEditor.value = editorPage.value?.items.find(
-      (item) => item.id === id,
-    );
+function searchMembers(term: string) {
+  memberSearch.value = term;
+  scheduleMemberSearch();
+}
+
+function selectMember(id: unknown) {
+  if (selectedMember.value?.id !== id) {
+    selectedMember.value = targetMembers.value.find((item) => item.id === id);
   }
+  memberSearch.value = '';
+  applyMemberSearch();
 }
 
 function refreshMembers() {
-  selectedEditor.value = undefined;
+  selectedMember.value = undefined;
   reload();
-  reloadEditors();
+  reloadTargets();
 }
 
 function memberCreated(member: TeamMember) {
   refreshMembers();
-  if (activeTab.value === 'roles' && member.role === 'editor') {
-    editorSearch.value = '';
-    applyEditorSearch();
-    selectedEditor.value = member;
+  if (activeTab.value === 'roles' && canManageMember(member)) {
+    changeRole(member.role);
+    selectedMember.value = member;
   }
 }
 
 function assignPermissions() {
-  if (selectedEditor.value) authorization.value?.open(selectedEditor.value);
+  if (selectedMember.value) authorization.value?.open(selectedMember.value);
 }
 </script>
 
@@ -256,7 +272,7 @@ function assignPermissions() {
               v-model:value="filters.search"
               :aria-label="$t('members.search')"
               :placeholder="$t('members.search')"
-              class="w-64 max-w-full"
+              class="max-w-full flex-[1_1_16rem]"
               :maxlength="120"
               allow-clear
               @update:value="() => schedule()"
@@ -322,7 +338,7 @@ function assignPermissions() {
             :data-source="data.items"
             :loading="{ spinning: loading, delay: 200 }"
             :pagination="false"
-            :scroll="{ x: 1080 }"
+            :scroll="{ x: 1130 }"
             row-key="id"
           >
             <template #emptyText>
@@ -344,10 +360,13 @@ function assignPermissions() {
               </div>
               <Tag
                 v-else-if="column.key === 'role'"
-                :color="record.role === 'admin' ? 'blue' : undefined"
+                :color="record.role === 'super_admin' ? 'gold' : record.role === 'admin' ? 'blue' : undefined"
                 class="m-0"
               >
-                {{ $t(`members.role.${record.role}`) }}
+                <span class="inline-flex items-center gap-1 align-middle">
+                  <Crown v-if="record.role === 'super_admin'" aria-hidden="true" class="size-3.5" />
+                  {{ $t(`members.role.${record.role}`) }}
+                </span>
               </Tag>
               <Tag
                 v-else-if="column.key === 'status'"
@@ -359,9 +378,13 @@ function assignPermissions() {
               <span v-else-if="column.key === 'created_at'">{{
                 displayTime(record.created_at)
               }}</span>
+              <span
+                v-else-if="column.key === 'actions' && !canManageMember(record as TeamMember)"
+                class="text-sm text-muted-foreground"
+              >{{ $t('members.readOnly') }}</span>
               <div
                 v-else-if="column.key === 'actions'"
-                class="flex flex-wrap items-center gap-x-1"
+                class="flex flex-wrap items-center justify-center gap-x-1"
               >
                 <Button
                   size="small"
@@ -374,7 +397,6 @@ function assignPermissions() {
                   {{ $t('members.account.edit') }}
                 </Button>
                 <Button
-                  v-if="record.role === 'editor'"
                   size="small"
                   type="link"
                   @click="authorization?.open(record as TeamMember)"
@@ -385,7 +407,6 @@ function assignPermissions() {
                   {{ $t('members.authorization.title') }}
                 </Button>
                 <Button
-                  v-if="record.id !== userStore.userInfo?.userId"
                   size="small"
                   type="link"
                   @click="account?.open(record as TeamMember, 'password')"
@@ -417,54 +438,55 @@ function assignPermissions() {
               {{ $t('members.assignment.title') }}
             </h2>
             <Alert
-              v-if="editorError"
-              :message="editorError"
+              v-if="targetError"
+              :message="targetError"
               show-icon
               type="error"
             >
               <template #action>
-                <Button size="small" @click="reloadEditors">
+                <Button size="small" @click="reloadTargets">
                   {{ $t('catalog.reload') }}
                 </Button>
               </template>
             </Alert>
-            <div
-              v-else-if="noEditors"
-              class="flex flex-wrap items-center gap-3"
-            >
-              <span class="text-sm text-muted-foreground">{{
-                $t('members.assignment.empty')
-              }}</span>
-              <Button type="primary" @click="editor?.open()">
-                <template #icon
-                  ><Plus aria-hidden="true" class="size-4"
-                /></template>
-                {{ $t('members.assignment.addEditor') }}
-              </Button>
-            </div>
-            <div v-else class="flex flex-wrap items-center gap-2">
+            <div class="flex flex-wrap items-center gap-3">
+              <Segmented
+                v-if="roleOptions.length > 1"
+                :aria-label="$t('members.role.label')"
+                :options="roleOptions"
+                :value="targetRole"
+                @change="changeRole"
+              />
               <Select
-                :aria-label="$t('members.assignment.selectEditor')"
+                :key="targetRole"
+                :aria-label="$t('members.assignment.select', { role: $t('members.role.' + targetRole) })"
                 :filter-option="false"
-                :loading="loadingEditors"
-                :options="editorOptions"
-                :placeholder="$t('members.assignment.selectEditor')"
-                :value="selectedEditor?.id"
-                class="w-64 max-w-full"
+                :loading="loadingTargets"
+                :options="memberOptions"
+                :placeholder="$t('members.assignment.select', { role: $t('members.role.' + targetRole) })"
+                :value="selectedMember?.id"
+                class="w-72 max-w-full"
                 allow-clear
                 show-search
-                @change="selectEditor"
-                @search="searchEditors"
+                @change="selectMember"
+                @search="searchMembers"
               />
               <Button
                 type="primary"
-                :disabled="!selectedEditor"
+                :disabled="!selectedMember || !canManageMember(selectedMember)"
                 @click="assignPermissions"
               >
                 <template #icon
                   ><Settings aria-hidden="true" class="size-4"
                 /></template>
                 {{ $t('members.authorization.title') }}
+              </Button>
+              <Button
+                v-if="!memberTerm && !loadingTargets && targetPage?.total === 0"
+                @click="editor?.open()"
+              >
+                <template #icon><Plus aria-hidden="true" class="size-4" /></template>
+                {{ $t('members.create') }}
               </Button>
             </div>
           </div>
@@ -475,7 +497,7 @@ function assignPermissions() {
             :columns="permissionColumns"
             :data-source="[...permissions]"
             :pagination="false"
-            :scroll="{ x: 600 }"
+            :scroll="{ x: 775 }"
             row-key="key"
           >
             <template #bodyCell="{ column, record }">
@@ -483,17 +505,17 @@ function assignPermissions() {
                 $t(`members.permission.${record.key}`)
               }}</span>
               <span
-                v-else
+                v-else-if="column.key === 'super_admin' || column.key === 'admin' || column.key === 'editor'"
                 class="inline-flex items-center justify-center gap-1.5"
               >
                 <template
-                  v-if="column.key === 'admin' || record.editor === 'allowed'"
+                  v-if="column.key === 'super_admin' || record[column.key] === 'allowed'"
                 >
                   <Check aria-hidden="true" class="size-4 text-success" />
                   {{ $t('members.allowed') }}
                 </template>
                 <span v-else class="text-muted-foreground">{{
-                  $t(`members.${record.editor}`)
+                  $t(`members.${record[column.key]}`)
                 }}</span>
               </span>
             </template>
