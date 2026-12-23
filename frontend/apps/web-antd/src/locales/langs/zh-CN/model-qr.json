@@ -4,6 +4,14 @@
   "afterChange": "送审值",
   "beforeChange": "当前公开值",
   "bulkExport": "批量导出二维码",
+  "exportTitle": "选择导出内容",
+  "exportCount": "已选 {count} 张二维码",
+  "exportFormats": {
+    "xlsx": "二维码表格文件",
+    "svg": "SVG 文件",
+    "png": "PNG 文件"
+  },
+  "exportConfirm": "确认导出",
   "changeField": "项目",
   "changeNotDisplayed": "未显示",
   "changeSection": "栏目",

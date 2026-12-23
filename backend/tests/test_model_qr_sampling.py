@@ -1,17 +1,21 @@
+import csv
 import json
 import ssl
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
+from io import BytesIO
 from time import monotonic
 from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
+from openpyxl import load_workbook
 
 from app.modules.catalog import model_qr_sampling
 from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, write_model_export_files
 from app.modules.catalog.publication_verification import OnlineVerificationError
+from app.modules.catalog.qr_images import verify_qr
 from app.modules.catalog.qr_tasks import QrExportFailure
 
 
@@ -22,7 +26,7 @@ def export_row(*, brand_id=None, model_id=None, published=True):
     path = f"/battery-info/utopia/m-{model_id.hex}"
     url = f"https://{host}{path}?qr={token}"
     return {
-        "id": uuid4(), "brand_id": brand_id or uuid4(), "model_id": model_id, "brand": "品牌台账",
+        "id": uuid4(), "qr_name": "同名码", "brand_id": brand_id or uuid4(), "model_id": model_id, "brand": "品牌台账",
         "brand_code": "brand", "model": "型号台账", "host": host, "path": path, "url": url, "token": token,
         "published_at": datetime.now(timezone.utc) if published else None, "publication_id": uuid4() if published else None,
         "published_version": 3 if published else None, "release_version": "3" if published else None,
@@ -77,6 +81,55 @@ def test_export_pins_keep_legacy_packages_and_bind_new_publication_version():
     assert model_export_selection_current([draft], [draft_pin])
 
 
+@pytest.mark.parametrize("formats", [
+    ["png"], ["svg"], ["xlsx"], ["png", "svg"], ["png", "xlsx"], ["svg", "xlsx"], ["png", "svg", "xlsx"],
+])
+def test_model_export_packages_only_selected_formats(tmp_path, formats):
+    rows = [export_row(published=False), export_row(published=False)]
+    items = write_model_export_files(
+        tmp_path, rows, {"test_only": True, "purpose": "preprint", "formats": formats},
+        publication_root=None, verify_port=443, verify_ca_file=None,
+    )
+    assert json.loads((tmp_path / "verification.json").read_text(encoding="utf-8")) == items
+    with (tmp_path / "manifest.csv").open(encoding="utf-8-sig", newline="") as manifest:
+        csv_rows = list(csv.DictReader(manifest))
+    assert (tmp_path / "manifest.xlsx").exists() == ("xlsx" in formats)
+    paths = [
+        {kind: f"{kind}/TEST-PREPRINT-qr-同名码-{row['id'].hex}.{kind}" for kind in ("png", "svg") if kind in formats}
+        for row in rows
+    ]
+    expected = [path for files in paths for path in files.values()]
+    if "xlsx" in formats:
+        expected.append("manifest.xlsx")
+    with ZipFile(tmp_path / "qr-export.zip") as package:
+        assert sorted(package.namelist()) == sorted(expected)
+        for row, item, files, line in zip(rows, items, paths, csv_rows, strict=True):
+            assert item["qr_id"] == str(row["id"]) and item["url"] == row["url"]
+            assert item["png_status"] == item["svg_status"] == "passed"
+            assert (item["png_file"], item["svg_file"]) == (files.get("png"), files.get("svg"))
+            assert line["完整 URL"] == row["url"]
+            assert (line["PNG 文件"], line["SVG 文件"]) == (files.get("png", ""), files.get("svg", ""))
+            for kind, path in files.items():
+                data = package.read(path)
+                assert sha256(data).hexdigest() == item[f"{kind}_sha256"]
+                assert verify_qr(kind, data, row["url"]) == item["qr_version"]
+        if "xlsx" not in formats:
+            return
+        workbook_data = package.read("manifest.xlsx")
+    assert workbook_data == (tmp_path / "manifest.xlsx").read_bytes()
+    workbook = load_workbook(BytesIO(workbook_data))
+    sheet = workbook.active
+    assert [cell.value for cell in sheet[1]] == ["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件"]
+    assert sheet.max_row == 3 and len(sheet._images) == 2
+    images = {(image.anchor._from.row, image.anchor._from.col): image for image in sheet._images}
+    for number, (row, item, files) in enumerate(zip(rows, items, paths, strict=True), 2):
+        assert [cell.value for cell in sheet[number]] == [
+            row["brand"], row["model"], None, row["url"], files.get("png"), files.get("svg"),
+        ]
+        assert verify_qr("png", images[number - 1, 2]._data(), row["url"]) == item["qr_version"]
+    workbook.close()
+
+
 @pytest.mark.parametrize("outcome", ["passed", "failed"])
 def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
     monkeypatch, tmp_path, outcome,
@@ -109,8 +162,11 @@ def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
         assert not (delivery / "manifest.csv").exists()
     else:
         items = write_model_export_files(delivery, [published, pending], payload, **options)
+        assert json.loads((delivery / "verification.json").read_text(encoding="utf-8")) == items
         with ZipFile(delivery / "qr-export.zip") as package:
-            assert json.loads(package.read("verification.json")) == items
+            assert set(package.namelist()) == {
+                "manifest.xlsx", *(item[f"{kind}_file"] for item in items for kind in ("png", "svg")),
+            }
         assert items[0]["sample_http_status"] == 200
         assert items[0]["page_sha256"] == expected_hash
     assert len(calls) == 1

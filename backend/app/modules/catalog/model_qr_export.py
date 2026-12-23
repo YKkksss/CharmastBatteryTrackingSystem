@@ -7,13 +7,14 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
+from typing import Literal, get_args
 from uuid import UUID
-from app.modules.catalog.model_qr_repository import qr_filename
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from psycopg.rows import dict_row
 from segno import DataOverflowError
 
+from app.modules.catalog.model_qr_repository import qr_filename
 from app.modules.catalog.model_qr_sampling import has_publication, model_qr_sample_ids, model_qr_sample_result, publication_identity
 from app.modules.catalog.publication_verification import VERIFY_SECONDS
 from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, verify_qr
@@ -21,6 +22,10 @@ from app.modules.catalog.qr_tasks import (
     QrExportFailure, actor_current, artifact_prefix, audit_export, collect_artifacts, csv_value, export_folder, export_root,
 )
 from app.modules.catalog.qr_workbook import MODEL_COLUMNS, write_qr_workbook
+
+
+ModelExportFormat = Literal["png", "svg", "xlsx"]
+MODEL_EXPORT_FORMATS = get_args(ModelExportFormat)
 
 
 MODEL_EXPORT_ROWS = """
@@ -105,6 +110,8 @@ def write_model_export_files(
             pass
     exported_at = datetime.now(timezone.utc).isoformat()
     prefix = artifact_prefix(payload)
+    formats = payload.get("formats", MODEL_EXPORT_FORMATS)
+    workbook_images = []
     csv_path = directory / "manifest.csv"
     workbook_path = directory / "manifest.xlsx"
     verification_path = directory / "verification.json"
@@ -131,7 +138,7 @@ def write_model_export_files(
                 raise QrExportFailure("QR_CAPACITY_EXCEEDED", [*items, {**item, "error": "QR_CAPACITY_EXCEEDED"}]) from None
 
             for file_format, image in images.items():
-                name = f"{stem}.{file_format}"
+                name = f"{file_format}/{stem}.{file_format}" if file_format in formats else None
                 try:
                     version = verify_qr(file_format, image, row["url"])
                     if item.get("qr_version", version) != version:
@@ -143,7 +150,10 @@ def write_model_export_files(
                     "qr_version": version, f"{file_format}_file": name, f"{file_format}_status": "passed",
                     f"{file_format}_sha256": sha256(image).hexdigest(),
                 })
-                archive.writestr(name, image)
+                if name:
+                    archive.writestr(name, image)
+            if "xlsx" in formats:
+                workbook_images.append(images["png"])
             items.append(item)
 
         deadline = monotonic() + VERIFY_SECONDS
@@ -159,13 +169,16 @@ def write_model_export_files(
             writer = csv.writer(output)
             writer.writerow([title for title, _width in MODEL_COLUMNS])
             writer.writerows(
-                [csv_value(item[key]) for key in ("brand", "model", "png_file", "url", "png_file", "svg_file")]
+                [csv_value(value) for value in (
+                    item["brand"], item["model"], item["png_file"] or item["svg_file"], item["url"],
+                    item["png_file"], item["svg_file"],
+                )]
                 for item in items
             )
-        write_qr_workbook(workbook_path, items, archive, model_qrs=True)
+        if "xlsx" in formats:
+            write_qr_workbook(workbook_path, items, workbook_images, model_qrs=True)
+            archive.write(workbook_path, workbook_path.name)
         verification_path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
-        for path in (csv_path, workbook_path, verification_path):
-            archive.write(path, path.name)
     return items
 
 
@@ -198,7 +211,10 @@ def build_model_qr_export(
             WHERE id = ANY(%s::uuid[])
         """, (payload["qr_ids"],))
         label = f"{artifact_prefix(payload)}qr-{job_id.hex}"
-        artifacts = collect_artifacts(directory, ["qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"], label)
+        files = ["qr-export.zip", "manifest.csv"]
+        if "xlsx" in payload.get("formats", MODEL_EXPORT_FORMATS):
+            files.append("manifest.xlsx")
+        artifacts = collect_artifacts(directory, [*files, "verification.json"], label)
         final = export_folder(root, job_id)
         if final.exists():
             shutil.rmtree(final)

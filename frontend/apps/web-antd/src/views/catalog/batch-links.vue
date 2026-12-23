@@ -1,7 +1,11 @@
 <script lang="ts" setup>
 import type { TableColumnsType, TableProps } from 'ant-design-vue';
 
-import type { GlobalModelQr, ModelQr } from '#/api/core/model-qr';
+import type {
+  GlobalModelQr,
+  ModelQr,
+  ModelQrExportFormat,
+} from '#/api/core/model-qr';
 
 import { computed, onActivated, ref, useTemplateRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -9,7 +13,6 @@ import { useRoute, useRouter } from 'vue-router';
 import { useVbenModal } from '@vben/common-ui';
 import {
   Copy,
-  Download,
   Eraser,
   Plus,
   RotateCw,
@@ -52,6 +55,7 @@ import {
   useTableSearch,
 } from './catalog-state';
 import ModelQrEditor from './model-qr-editor.vue';
+import ModelQrExportModal from './model-qr-export-modal.vue';
 import ModelQrPreview from './model-qr-preview.vue';
 import QrCreationFields from './qr-creation-fields.vue';
 import QrNameCell from './qr-name-cell.vue';
@@ -296,8 +300,9 @@ async function copyLink(url: string) {
   }
 }
 
-async function exportCodes() {
-  const success = await exportSelected(selectedIds.value);
+async function exportCodes(formats: ModelQrExportFormat[]) {
+  if (!canExport.value) return;
+  const success = await exportSelected(selectedIds.value, formats);
   if (success) selectedIds.value = [];
   reload();
 }
@@ -327,14 +332,12 @@ async function exportCodes() {
       >
         {{ $t('qr.viewRun') }}
       </Button>
-      <Button
+      <ModelQrExportModal
         v-if="canExport && selectedIds.length"
+        :count="selectedIds.length"
         :loading="exporting"
-        @click="exportCodes"
-      >
-        <template #icon><Download class="size-4" /></template>
-        {{ $t('model-qr.bulkExport') }}
-      </Button>
+        @confirm="exportCodes"
+      />
       <Button v-if="canCreate" type="primary" @click="openCreation">
         <template #icon><Plus class="size-4" /></template>
         {{ $t('model-qr.create') }}

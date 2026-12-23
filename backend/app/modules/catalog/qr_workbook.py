@@ -1,6 +1,6 @@
+from collections.abc import Iterable
 from io import BytesIO
 from pathlib import Path
-from zipfile import ZipFile
 
 from openpyxl import Workbook
 from openpyxl.drawing.image import Image
@@ -22,7 +22,7 @@ MODEL_COLUMNS = (
 )
 
 
-def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile, *, model_qrs: bool = False) -> None:
+def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *, model_qrs: bool = False) -> None:
     book = Workbook()
     sheet = book.active
     sheet.title = "二维码清单"
@@ -53,7 +53,7 @@ def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile, *, model_
         cell.font = header_font
         cell.alignment = centered
 
-    for row_number, item in enumerate(items, 2):
+    for row_number, (item, png) in enumerate(zip(items, images, strict=True), 2):
         sheet.row_dimensions[row_number].height = 111
         if model_qrs:
             values = (item["brand"], item["model"], None, item["url"], item["png_file"], item["svg_file"])
@@ -80,7 +80,7 @@ def write_qr_workbook(path: Path, items: list[dict], archive: ZipFile, *, model_
         url_cell.hyperlink = item["url"]
         url_cell.font = link_font
 
-        image = Image(BytesIO(archive.read(item["png_file"])))
+        image = Image(BytesIO(png))
         image.anchor = TwoCellAnchor(
             editAs="twoCell",
             _from=AnchorMarker(col=qr_column - 1, row=row_number - 1, colOff=pixels_to_EMU(12), rowOff=pixels_to_EMU(8)),

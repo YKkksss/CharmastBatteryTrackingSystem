@@ -1,11 +1,11 @@
 <script lang="ts" setup>
 import type { TableColumnsType } from 'ant-design-vue';
 
-import type { ModelQr } from '#/api/core/model-qr';
+import type { ModelQr, ModelQrExportFormat } from '#/api/core/model-qr';
 
 import { computed, ref, useTemplateRef, watch } from 'vue';
 
-import { Download, Eye, Plus, RotateCw, SquarePen, Trash2 } from '@vben/icons';
+import { Eye, Plus, RotateCw, SquarePen, Trash2 } from '@vben/icons';
 
 import { Alert, Button, Form, FormItem, Input, Modal, Popconfirm, Table, Tag } from 'ant-design-vue';
 import QrCreationFields from './qr-creation-fields.vue';
@@ -21,6 +21,7 @@ import CatalogPagination from './catalog-pagination.vue';
 import { displayTime, useCatalogLoad } from './catalog-state';
 import ModelQrCancelReview from './model-qr-cancel-review.vue';
 import ModelQrEditor from './model-qr-editor.vue';
+import ModelQrExportModal from './model-qr-export-modal.vue';
 import ModelQrPreview from './model-qr-preview.vue';
 import ModelQrWithdrawal from './model-qr-withdrawal.vue';
 import { useModelQrExport } from './use-model-qr-export';
@@ -112,8 +113,9 @@ function openPreview(qr: ModelQr) {
   preview.value?.open(props.brandId, props.modelId, qr);
 }
 
-async function exportRows() {
-  if (await exportSelected(selectedIds.value)) {
+async function exportRows(formats: ModelQrExportFormat[]) {
+  if (!canExport.value) return;
+  if (await exportSelected(selectedIds.value, formats)) {
     clearSelection();
     reload();
   }
@@ -180,14 +182,12 @@ function paginate(current: number, size: number) {
       >
         {{ $t('qr.viewRun') }}
       </Button>
-      <Button
+      <ModelQrExportModal
         v-if="canExport && selectedIds.length"
+        :count="selectedIds.length"
         :loading="exporting"
-        @click="exportRows"
-      >
-        <template #icon><Download class="size-4" /></template>
-        {{ $t('model-qr.bulkExport') }}
-      </Button>
+        @confirm="exportRows"
+      />
       <Button :disabled="loading" @click="refresh">
         <template #icon><RotateCw class="size-4" /></template>
         {{ $t('catalog.reload') }}

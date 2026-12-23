@@ -90,6 +90,7 @@ def audit_export(connection, job_id: UUID, payload: dict, outcome: str, code: st
             Jsonb({
                 "count": count, "delivery": payload["delivery"], "test_only": payload["test_only"], "error": code,
                 "purpose": payload.get("purpose", "publication"),
+                **({"formats": payload["formats"]} if "formats" in payload else {}),
             }),
             payload["request_id"],
         ))
@@ -304,7 +305,7 @@ def build_files(
         archive.write(directory / "verification.json", "verification.json")
         if package:
             workbook_path = directory / "manifest.xlsx"
-            write_qr_workbook(workbook_path, items, archive)
+            write_qr_workbook(workbook_path, items, (archive.read(item["png_file"]) for item in items))
             archive.write(workbook_path, workbook_path.name)
     return items, ["qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"] if package else ["batch.png", "batch.svg"]
 

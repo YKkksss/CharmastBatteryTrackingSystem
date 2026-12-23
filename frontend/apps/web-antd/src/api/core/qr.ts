@@ -1,4 +1,5 @@
 import type { CatalogPage } from '#/api/core/catalog';
+import type { ModelQrExportFormat } from '#/api/core/model-qr';
 
 import { requestClient } from '#/api/request';
 
@@ -83,6 +84,7 @@ export interface QrExportRun {
   delivery: QrDelivery;
   expired: boolean;
   expires_at: null | string;
+  formats?: ModelQrExportFormat[];
   id: string;
   last_error: null | string;
   processed: number;
