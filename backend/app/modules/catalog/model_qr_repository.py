@@ -22,6 +22,7 @@ from app.modules.catalog.scan_title_inheritance import effective_scan_layout, mo
 
 QR_PUBLIC_FIELDS = """
     q.id, q.qr_name, q.brand_id, q.model_id, q.url, q.token, q.created_at, q.published_at, q.published_version, q.template_revision_id,
+    q.requested_quantity, q.po_number, q.sn_code, q.basic_version,
     p.version, j.state AS job_state, j.kind AS job_kind, j.last_error, w.code AS brand_code,
     CASE WHEN j.kind = 'model_qr.publish' AND j.state = 'failed'
         AND j.payload->>'qr_id' = q.id::text AND j.payload #>> '{approved,public_url}' = q.url
@@ -136,7 +137,7 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         **{key: row[key] for key in (
             "id", "url", "token", "version", "created_at", "published_at", "brand_id", "model_id",
             "brand_code", "brand_name", "model_name", "export_status", "last_verified_at", "template_revision_id",
-            "generation_verification", "qr_name",
+            "generation_verification", "qr_name", "requested_quantity", "po_number", "sn_code", "basic_version",
             "withdrawal_review_id", "withdrawal_review_status", "withdrawal_review_reason",
         )},
         "status": "publishing" if pending else (
@@ -191,7 +192,7 @@ async def qr_list(
         if value is not None:
             filters.append(f"{column} = %s")
             params.append(value)
-    add_search(filters, params, ("w.internal_name", "m.brand_model", "q.qr_name", "q.url", "q.token"), query.q)
+    add_search(filters, params, ("w.internal_name", "m.brand_model", "q.qr_name", "q.po_number", "q.sn_code", "q.url", "q.token"), query.q)
     selection = f"SELECT {QR_PUBLIC_FIELDS} {QR_JOINS} WHERE {' AND '.join(filters)}"
     page = await page_result(connection, selection, "created_at DESC, id", params, query)
     return {**page, "items": [qr_view(row, session, review_required) for row in page["items"]]}
@@ -287,20 +288,29 @@ async def initial_qr_page(connection, brand_id, model, imported_page, template, 
     return template_revision_id, document, locale, page_layout(scan_layout)
 
 
-async def create_qr(
-    connection, brand_id: UUID, model: dict, user_id: UUID, key: str, *,
-    imported_page: ContentEdit | None = None, template: dict | None = None, max_bytes: int | None = None,
-    name: str | None = None, copied_page: tuple | None = None,
-) -> tuple[dict, bool]:
-    model_id = UUID(str(model["id"]))
+async def existing_qr(connection, brand_id: UUID, model_id: UUID, user_id: UUID, key: str, request_hash: bytes | None):
     result = await connection.execute("""
-        SELECT id, deleted_at FROM public.model_qr_codes
+        SELECT id, deleted_at, request_hash FROM public.model_qr_codes
         WHERE brand_id = %s AND model_id = %s AND created_by = %s AND request_key = %s
     """, (brand_id, model_id, user_id, key))
     if old := await result.fetchone():
         if old[1] is not None:
             raise ApiError(409, "MODEL_QR_DELETED", "该请求对应的二维码已删除，请重新新建。")
-        return await one_qr(connection, brand_id, model_id, old[0]), False
+        if old[2] is not None and old[2] != request_hash:
+            raise ApiError(409, "IDEMPOTENCY_CONFLICT", "此幂等键已用于另一笔二维码创建请求。")
+        return await one_qr(connection, brand_id, model_id, old[0])
+    return None
+
+
+async def create_qr(
+    connection, brand_id: UUID, model: dict, user_id: UUID, key: str, *,
+    imported_page: ContentEdit | None = None, template: dict | None = None, max_bytes: int | None = None,
+    name: str | None = None, copied_page: tuple | None = None, request_hash: bytes | None = None,
+    requested_quantity: int | None = None, po_number: str | None = None, sn_code: str | None = None,
+) -> tuple[dict, bool]:
+    model_id = UUID(str(model["id"]))
+    if old := await existing_qr(connection, brand_id, model_id, user_id, key, request_hash):
+        return old, False
     domain = await read_qr_domain(connection, brand_id, locked=True)
     if domain is None or not production_host(domain[1]):
         raise ApiError(409, "PUBLIC_DOMAIN_REQUIRED", "请先为品牌登记正式扫码子域名。")
@@ -322,10 +332,12 @@ async def create_qr(
     )
     result = await connection.execute("""
         INSERT INTO public.model_qr_codes (brand_id, model_id, domain_id, host, path, token, url, created_by,
-            request_key, template_revision_id, qr_name, generation_verification)
+            request_key, template_revision_id, qr_name, generation_verification,
+            request_hash, requested_quantity, po_number, sn_code)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                jsonb_build_object('verified_at', clock_timestamp()) || %s) RETURNING id
-    """, (brand_id, model_id, domain_id, host, path, token, url, user_id, key, template_revision_id, qr_name, Jsonb(verification)))
+                jsonb_build_object('verified_at', clock_timestamp()) || %s, %s, %s, %s, %s) RETURNING id
+    """, (brand_id, model_id, domain_id, host, path, token, url, user_id, key, template_revision_id, qr_name,
+          Jsonb(verification), request_hash, requested_quantity, po_number, sn_code))
     qr_id = (await result.fetchone())[0]
     await connection.execute("""
         INSERT INTO public.model_qr_pages (qr_id, source_data, source_locale, updated_by, layout)

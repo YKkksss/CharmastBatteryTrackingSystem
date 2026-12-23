@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import type { CopyOption, QrCreation } from '#/api/core/model-qr';
 
-import { computed, ref, watch } from 'vue';
+import { computed, ref, useTemplateRef, watch } from 'vue';
 
-import { Alert, FormItem, Input, Radio, RadioGroup, Select, Spin } from 'ant-design-vue';
+import { Alert, FormItem, Radio, RadioGroup, Select, Spin } from 'ant-design-vue';
 
 import { modelQrApi } from '#/api/core/model-qr';
 import { $t } from '#/locales';
 
+import QrBasicFields from './qr-basic-fields.vue';
+
 const props = defineProps<{ brand?: string; model?: string; disabled: boolean }>();
-const name = ref('');
+const basic = useTemplateRef('basic');
 const reuse = ref(false);
 const options = ref<CopyOption[]>([]);
 const selected = ref<string>();
@@ -18,7 +20,6 @@ const loading = ref(false);
 const error = ref(false);
 const choices = computed(() => options.value.filter((row) => row.draft_version || row.release_id));
 const row = computed(() => choices.value.find((x) => x.qr_id === selected.value));
-const duplicate = computed(() => options.value.some((x) => x.qr_name.toLowerCase() === name.value.trim().toLowerCase()));
 watch(() => [props.brand, props.model], async (_, __, onCleanup) => {
   let current = true;
   onCleanup(() => { current = false; });
@@ -38,24 +39,20 @@ watch(() => [props.brand, props.model], async (_, __, onCleanup) => {
 }, { immediate: true });
 watch(row, (value) => { live.value = !!value?.release_id; });
 const input = computed<QrCreation | undefined>(() => {
-  const qr_name = name.value.trim();
-  if (!qr_name || duplicate.value || loading.value || error.value || !props.model) return;
-  if (!reuse.value) return { qr_name };
+  const fields = basic.value?.input;
+  if (!fields || loading.value || error.value || !props.model) return;
+  if (!reuse.value) return fields;
   const item = row.value;
   if (!item) return;
   const version = live.value ? item.published_version : item.draft_version;
   if (!version) return;
-  return { qr_name, source: { qr_id: item.qr_id, version, release_id: live.value ? item.release_id ?? undefined : undefined } };
+  return { ...fields, source: { qr_id: item.qr_id, version, release_id: live.value ? item.release_id ?? undefined : undefined } };
 });
 defineExpose({ input });
 </script>
 
 <template>
-  <FormItem required :label="$t('model-qr.name')" :validate-status="duplicate ? 'error' : undefined"
-    :help="duplicate ? $t('model-qr.duplicate') : undefined">
-    <Input v-model:value="name" :disabled="disabled" :maxlength="50" show-count
-      :placeholder="$t('model-qr.nameHint')" />
-  </FormItem>
+  <QrBasicFields ref="basic" :disabled="disabled" :options="options" />
   <Spin v-if="loading" class="mb-4" />
   <Alert v-else-if="error" type="error" show-icon :message="$t('model-qr.optionError')" />
   <template v-else-if="choices.length">

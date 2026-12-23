@@ -70,11 +70,15 @@ const selectedIds = computed(() =>
 );
 const columns = computed<TableColumnsType<ModelQr>>(() => [
   { title: $t('model-qr.qr'), key: 'qr', width: 82 },
-  { title: $t('model-qr.name'), key: 'name', width: 174 },
+  { title: $t('model-qr.name'), key: 'name', width: 140 },
   { title: $t('model-qr.address'), key: 'url' },
+  { title: $t('model-qr.requestedQuantity'), key: 'requested_quantity', width: 105 },
+  { title: $t('model-qr.poNumber'), key: 'po_number', width: 127 },
+  { title: $t('model-qr.snCode'), key: 'sn_code', width: 137 },
   { title: $t('model-qr.pageStatus'), key: 'status', width: 112 },
-  { title: $t('model-qr.createdAt'), key: 'created_at', width: 178 },
-  { title: $t('model-qr.pageActions'), key: 'action', width: 205 },
+  { title: $t('model-qr.createdAt'), key: 'created_at', width: 160 },
+  { title: $t('model-qr.qrActions'), key: 'qrActions', width: 144 },
+  { title: $t('model-qr.pageActions'), key: 'action', width: 194 },
 ]);
 const colors: Record<ModelQr['status'], string> = {
   draft: 'default',
@@ -121,14 +125,16 @@ async function exportRows(formats: ModelQrExportFormat[]) {
   }
 }
 
+function canDelete(qr: ModelQr) {
+  return props.canEdit && isAdmin.value && !qr.withdrawal_required && !qr.withdrawal_can_request;
+}
+
+function deletionDisabled(qr: ModelQr) {
+  return saving.value || qr.status === 'publishing' || qr.review_status === 'pending';
+}
+
 async function removeRow(qr: ModelQr) {
-  if (
-    !props.canEdit ||
-    !isAdmin.value ||
-    qr.status === 'publishing' ||
-    qr.review_status === 'pending'
-  )
-    return;
+  if (!canDelete(qr) || deletionDisabled(qr)) return;
   await persist(
     () => modelQrApi.remove(props.brandId, props.modelId, qr),
     () => {
@@ -210,15 +216,15 @@ function paginate(current: number, size: number) {
       :loading="loading"
       :pagination="false"
       :row-selection="canExport ? rowSelection : undefined"
-      :scroll="{ x: 1090 }"
+      :scroll="{ x: 1460 }"
       row-key="id"
       size="middle"
       table-layout="fixed"
     >
       <template #bodyCell="{ column, record }">
-        <QrNameCell v-if="column.key === 'name'" :qr="record as ModelQr" :editable="canEditPage" @saved="reload" />
+        <span v-if="column.key === 'name'" class="break-all font-medium">{{ record.qr_name }}</span>
         <button
-          v-if="column.key === 'qr'"
+          v-else-if="column.key === 'qr'"
           type="button"
           class="inline-flex rounded-sm"
           :aria-label="$t('model-qr.preview')"
@@ -235,6 +241,13 @@ function paginate(current: number, size: number) {
         <code v-else-if="column.key === 'url'" class="break-all text-xs">{{
           record.url
         }}</code>
+        <span v-else-if="column.key === 'requested_quantity'" class="tabular-nums">
+          {{ record.requested_quantity ?? '—' }}
+        </span>
+        <span
+          v-else-if="column.key === 'po_number' || column.key === 'sn_code'"
+          class="break-all"
+        >{{ record[column.key] || '—' }}</span>
         <Tag
           v-else-if="column.key === 'status'"
           :color="colors[record.status as ModelQr['status']]"
@@ -265,8 +278,39 @@ function paginate(current: number, size: number) {
           {{ displayTime(record.created_at) }}
         </time>
         <div
+          v-else-if="column.key === 'qrActions'"
+          class="flex flex-wrap items-center justify-center gap-2"
+        >
+          <QrNameCell
+            v-if="canEditPage"
+            :qr="record as ModelQr"
+            :model-name="modelName"
+            :editable="canEditPage"
+            button-only
+            @saved="reload"
+          />
+          <Popconfirm
+            v-if="canDelete(record as ModelQr)"
+            :title="$t('model-qr.deleteConfirm')"
+            :disabled="deletionDisabled(record as ModelQr)"
+            @confirm="removeRow(record as ModelQr)"
+          >
+            <Button
+              type="link"
+              size="small"
+              class="!p-0"
+              :disabled="deletionDisabled(record as ModelQr)"
+              danger
+            >
+              <template #icon><Trash2 class="size-4" /></template>
+              {{ $t('catalog.deleteModel') }}
+            </Button>
+          </Popconfirm>
+          <span v-if="!canEditPage && !canDelete(record as ModelQr)">—</span>
+        </div>
+        <div
           v-else-if="column.key === 'action'"
-          class="flex flex-wrap items-center gap-2"
+          class="flex flex-wrap items-center justify-center gap-2"
         >
           <Button
             type="link"
@@ -285,7 +329,7 @@ function paginate(current: number, size: number) {
             @click="editPage(record as ModelQr)"
           >
             <template #icon><SquarePen class="size-4" /></template>
-            {{ $t('model-qr.edit') }}
+            {{ $t('content-editor.batchEdit') }}
           </Button>
           <ModelQrCancelReview
             v-if="record.review_status === 'pending' && canSubmit"
@@ -305,31 +349,6 @@ function paginate(current: number, size: number) {
             @requested="reload"
             @refresh="reload"
           />
-          <Popconfirm
-            v-else-if="canEdit && isAdmin && !record.withdrawal_required"
-            :title="$t('model-qr.deleteConfirm')"
-            :disabled="
-              saving ||
-              record.status === 'publishing' ||
-              record.review_status === 'pending'
-            "
-            @confirm="removeRow(record as ModelQr)"
-          >
-            <Button
-              type="link"
-              size="small"
-              class="!p-0"
-              :disabled="
-                saving ||
-                record.status === 'publishing' ||
-                record.review_status === 'pending'
-              "
-              danger
-            >
-              <template #icon><Trash2 class="size-4" /></template>
-              {{ $t('catalog.deleteModel') }}
-            </Button>
-          </Popconfirm>
         </div>
       </template>
     </Table>
@@ -342,11 +361,12 @@ function paginate(current: number, size: number) {
     />
   </section>
 
-  <Modal v-model:open="creating" centered :width="540" :confirm-loading="saving"
+  <Modal v-model:open="creating" centered :width="560" :confirm-loading="saving"
+    :z-index="1080" :body-style="{ maxHeight: 'calc(100dvh - 175px)', overflowY: 'auto' }"
     :closable="!saving" :mask-closable="!saving" :keyboard="!saving" :cancel-button-props="{ disabled: saving }"
     :ok-button-props="{ disabled: !formFields?.input }" :ok-text="$t('model-qr.generate')"
     :title="$t('model-qr.create')" @ok="newQr">
-    <Form v-if="creating" layout="vertical" class="py-3">
+    <Form v-if="creating" layout="vertical" class="px-1 pt-3">
       <Alert v-if="error" class="mb-4" show-icon type="error" :message="error" />
       <FormItem :label="$t('catalog.brandModel')">
         <Input :value="modelName" readonly />

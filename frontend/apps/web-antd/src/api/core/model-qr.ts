@@ -78,15 +78,21 @@ export interface CopyOption {
   release_id: null | string;
 }
 
-export interface QrCreation {
+export interface QrBasicInfo {
+  po_number: null | string;
   qr_name: string;
+  requested_quantity: null | number;
+  sn_code: null | string;
+}
+
+export interface QrCreation extends QrBasicInfo {
   source?: { qr_id: string; release_id?: string; version: number };
 }
 
-export interface ModelQr {
+export interface ModelQr extends QrBasicInfo {
+  basic_version: number;
   brand_id: string;
   model_id: string;
-  qr_name: string;
   can_cancel_review?: boolean;
   can_decide?: boolean;
   created_at: string;
@@ -178,10 +184,14 @@ export const modelQrApi = {
   copyOptions(brand: string, model: string) {
     return requestClient.get<CopyOption[]>(`${collection(brand, model)}/copy-options`);
   },
-  rename(brand: string, model: string, qr: ModelQr, name: string) {
-    return requestClient.request(`${entry(brand, model, qr.id)}/name`, {
+  updateBasicInfo(qr: ModelQr, fields: QrBasicInfo) {
+    return requestClient.request(`${entry(qr.brand_id, qr.model_id, qr.id)}/name`, {
       method: 'PATCH',
-      data: { previous_name: qr.qr_name, qr_name: name },
+      data: {
+        ...fields,
+        basic_version: qr.basic_version,
+        previous_name: qr.qr_name,
+      },
     });
   },
   create(brand: string, model: string, key: string, body: QrCreation) {

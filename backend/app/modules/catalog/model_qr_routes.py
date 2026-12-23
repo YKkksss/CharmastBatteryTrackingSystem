@@ -1,4 +1,5 @@
 from functools import partial
+from hashlib import sha256
 from urllib.parse import quote
 from typing import Annotated, Literal
 from uuid import UUID
@@ -24,10 +25,10 @@ from app.modules.catalog.brand_support import (
 from app.modules.catalog.content_routes import ContentPreview, Staff, render_scan_preview
 from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
-from app.modules.catalog.model_qr_copy import NamedQr, RenameQr, copy_options, copy_translations, read_source
+from app.modules.catalog.model_qr_copy import NamedQr, QrBasicFields, RenameQr, copy_options, copy_translations, read_source
 from app.modules.catalog.model_qr_repository import (
     allocate_name, can_cancel_review, qr_filename,
-    check_withdrawal_idle, create_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
+    check_withdrawal_idle, create_qr, existing_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
     qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
 from app.modules.catalog.model_qr_history import snapshot_html, snapshot_locales
@@ -149,13 +150,23 @@ async def rename_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUI
         row = await one_qr(connection, brand_id, model_id, qr_id, locked=True)
         if row["qr_name"] != body.previous_name:
             raise ApiError(409, "QR_NAME_CHANGED", "标识已被修改，请刷新后重试。")
-        name = await allocate_name(connection, model_id, body.qr_name, qr_id)
-        if name != row["qr_name"]:
-            await connection.execute("UPDATE public.model_qr_codes SET qr_name = %s WHERE id = %s", (name, qr_id))
+        version = row["basic_version"]
+        if body.basic_version is not None and version != body.basic_version:
+            raise ApiError(409, "QR_BASIC_INFO_CHANGED", "二维码基础信息已被修改，请刷新后重试。")
+        before = {key: row[key] for key in ("qr_name", *QrBasicFields.model_fields)}
+        after = {**before, **body.model_dump(include=set(before), exclude_unset=True)}
+        if before != after:
+            if before["qr_name"] != after["qr_name"]:
+                await allocate_name(connection, model_id, after["qr_name"], qr_id)
+            await connection.execute("""
+                UPDATE public.model_qr_codes SET qr_name = %s, requested_quantity = %s, po_number = %s, sn_code = %s,
+                    basic_version = basic_version + 1 WHERE id = %s
+            """, (after["qr_name"], after["requested_quantity"], after["po_number"], after["sn_code"], qr_id))
+            version += 1
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_rename",
                                     object_kind="model_qr_codes", object_id=qr_id,
-                                    changes={"before": row["qr_name"], "after": name})
-        return success(request, {"qr_name": name})
+                                    changes={"before": before, "after": after})
+        return success(request, {**after, "basic_version": version, "created_at": row["created_at"]})
 
 
 @router.post(BASE, status_code=201)
@@ -165,14 +176,19 @@ async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, sessio
         await lock_permissions(connection, session, "model.qr.create")
         model = await writable_model(connection, brand_id, model_id)
         limit = request.app.state.settings.max_attachment_bytes
-        selection = body.source if body else None
+        body = body or NamedQr()
+        request_hash = sha256(body.model_dump_json().encode()).digest()
+        selection = body.source
         if selection and not body.qr_name:
             raise ApiError(422, "MODEL_QR_NAME_REQUIRED", "请填写二维码标识。")
         copied, translations = None, None
-        if selection:
+        if selection and not await existing_qr(connection, brand_id, model_id, session.user_id, key, request_hash):
             copied, translations = await read_source(connection, brand_id, model_id, selection, limit)
-        row, created = await create_qr(connection, brand_id, model, session.user_id, key, max_bytes=limit,
-                                       name=body.qr_name if body else None, copied_page=copied)
+        row, created = await create_qr(
+            connection, brand_id, model, session.user_id, key, max_bytes=limit, name=body.qr_name,
+            copied_page=copied, request_hash=request_hash, requested_quantity=body.requested_quantity,
+            po_number=body.po_number, sn_code=body.sn_code,
+        )
         if created:
             if selection:
                 page = await qr_translation_page(connection, brand_id, model, row)
@@ -180,6 +196,7 @@ async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, sessio
             await write_brand_audit(connection, request.state.request_id, session, brand_id, action="model_qr_create",
                                     object_kind="model_qr_codes", object_id=row["id"], changes={
                                         "qr_name": row["qr_name"], "source": jsonable_encoder(selection),
+                                        **{key: row[key] for key in QrBasicFields.model_fields},
                                         "url": row["url"], "template_revision_id": row["template_revision_id"],
                                     })
     image_url = await run_in_threadpool(encode_qr_preview, row["url"])

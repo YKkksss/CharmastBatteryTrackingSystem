@@ -123,11 +123,15 @@ const { data, error, loading, reload } = useCatalogLoad(
 );
 
 const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
-  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 140 },
-  { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 185 },
-  { title: $t('model-qr.name'), key: 'name', width: 174 },
+  { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 110 },
+  { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 130 },
+  { title: $t('model-qr.name'), key: 'name', width: 145 },
   { title: $t('model-qr.qr'), key: 'qr', width: 120 },
   { title: $t('model-qr.qrAddress'), key: 'url' },
+  { title: $t('model-qr.requestedQuantity'), key: 'requested_quantity', width: 105 },
+  { title: $t('model-qr.poNumber'), key: 'po_number', width: 127 },
+  { title: $t('model-qr.snCode'), key: 'sn_code', width: 137 },
+  { title: $t('model-qr.qrCreatedAt'), key: 'created_at', width: 160 },
   { title: $t('model-qr.exportStatusLabel'), key: 'export', width: 120 },
   { title: $t('model-qr.lastVerified'), key: 'verified', width: 170 },
 ]);
@@ -416,7 +420,8 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
         :row-selection="canExport ? rowSelection : undefined"
-        :scroll="{ x: 1160 }"
+        :scroll="{ x: 1610 }"
+        table-layout="fixed"
         row-key="id"
         size="middle"
       >
@@ -427,12 +432,17 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
           />
         </template>
         <template #bodyCell="{ column, record }">
-          <QrNameCell v-if="column.key === 'name'" :qr="record as GlobalModelQr"
-            :editable="allows('model.qr.edit')" @saved="reload" />
-          <span v-if="column.dataIndex === 'brand_name'" class="wrap-anywhere">
+          <QrNameCell
+            v-if="column.key === 'name'"
+            :qr="record as GlobalModelQr"
+            :model-name="record.model_name || '—'"
+            :editable="allows('model.qr.edit')"
+            @saved="reload"
+          />
+          <span v-else-if="column.dataIndex === 'brand_name'" class="wrap-anywhere">
             {{ record.brand_name || '—' }}
           </span>
-          <span v-else-if="column.dataIndex === 'model_name'">
+          <span v-else-if="column.dataIndex === 'model_name'" class="break-all">
             {{ record.model_name || '—' }}
           </span>
           <div
@@ -498,6 +508,16 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
               /></template>
             </Button>
           </div>
+          <span v-else-if="column.key === 'requested_quantity'" class="tabular-nums">
+            {{ record.requested_quantity ?? '—' }}
+          </span>
+          <span
+            v-else-if="column.key === 'po_number' || column.key === 'sn_code'"
+            class="break-all"
+          >{{ record[column.key] || '—' }}</span>
+          <time v-else-if="column.key === 'created_at'" :datetime="record.created_at">
+            {{ displayTime(record.created_at) }}
+          </time>
           <template v-else-if="column.key === 'export'">
             <Tag
               v-if="record.export_status"
@@ -531,6 +551,7 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
     </section>
     <CreateModal
       centered
+      class="w-[560px] max-w-full"
       :fullscreen-button="false"
       :submitting="creating"
       :confirm-disabled="!createBrandId || !createModelId || !formFields?.input"
