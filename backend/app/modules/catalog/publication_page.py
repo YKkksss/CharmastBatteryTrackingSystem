@@ -561,8 +561,9 @@ def display_month(value: str, locale: str) -> str:
 
 def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str, languages: set[str]) -> str:
     current = escape(LANGUAGE_NAMES.get(locale, locale))
+    label_html = f'<span>{current}</span><span class="language-chevron" aria-hidden="true"></span>'
     if draft:
-        return f'<span class="language"><span class="sr-only">{escape(labels.language)} </span>{current}</span>'
+        return f'<span class="language"><span class="sr-only">{escape(labels.language)} </span>{label_html}</span>'
     if len(languages) < 2:
         return ""
     options = []
@@ -575,7 +576,7 @@ def language_control(locale: str, labels: PageLabels, draft: bool, qr_token: str
         query = f"?qr={qr_token}&lang={code}" if qr_token else f"?lang={code}"
         options.append(f'<li data-locale="{code}"><a href="{escape(query)}"{marker}>'
                        f'<span class="language-code">{code}</span><span class="language-name" lang="{code}">{escape(label)}</span></a></li>')
-    return f"""<button type="button" class="language" popovertarget="languages" aria-haspopup="dialog" aria-label="{escape(labels.language)} {current}"><span>{current}</span><span class="language-chevron" aria-hidden="true"></span></button>
+    return f"""<button type="button" class="language" popovertarget="languages" aria-haspopup="dialog" aria-label="{escape(labels.language)} {current}">{label_html}</button>
 <aside class="language-drawer" popover id="languages" aria-labelledby="language-heading">
 <header><h2 id="language-heading">{escape(labels.choose_language)}</h2><button type="button" popovertarget="languages"
  popovertargetaction="hide" aria-label="{escape(labels.close)}">×</button></header>
