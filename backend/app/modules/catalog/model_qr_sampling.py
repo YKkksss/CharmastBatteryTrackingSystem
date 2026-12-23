@@ -1,12 +1,14 @@
 import json
 import re
 import ssl
+from base64 import b64encode
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
 from uuid import UUID
 
 from app.modules.catalog.identity import IdentityInputError, production_host
+from app.modules.catalog.publication_page import AUTO_LANGUAGE_SCRIPT, LANGUAGE_SCRIPT
 from app.modules.catalog.publication_store import ModelQrReleaseRoute, PublicationError, current_release
 from app.modules.catalog.publication_verification import OnlineVerificationError, verify_response
 
@@ -49,6 +51,57 @@ def publication_identity(row: dict) -> dict | None:
     return {key: identity[key] for key in ("brand_name", "model")}
 
 
+def _menu_content(html: bytes) -> bytes:
+    head, boundary, body = html.partition(b"</head>")
+    if not boundary or b'<main id="content">' not in body or b"</main>" not in body:
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    head = re.sub(rb'<style(?: (?:id|class|data-[\w-]+)="[\w-]+")*>[^<]*</style>', b'', head).rstrip()
+    body = re.sub(rb'(<div class="wrap footer-inner">)<span>[^<]*</span>', rb'\1', body, count=1)
+    body = re.sub(
+        rb'<button type="button" class="language" popovertarget="languages"(?: aria-haspopup="dialog")? aria-label="[^"]*">'
+        rb'(?:[^<]*|<span>[^<]*</span><span class="language-chevron" aria-hidden="true"></span>)</button>\n?',
+        b'', body, count=1,
+    )
+    return head + boundary + body
+
+
+def _expected_menu(original: bytes, pages: dict) -> bytes:
+    languages = {name[:-5].encode() for name in pages if name != "index.html" and name.endswith(".html")}
+    if len(languages) == 1:
+        original = re.sub(rb'<aside class="language-drawer" .*?</aside>', b'', original, count=1, flags=re.S)
+    else:
+        original = re.sub(
+            rb'<li data-locale="([^"]+)">.*?</li>',
+            lambda match: match[0] if match[1] in languages else b'', original, flags=re.S,
+        )
+    scripts = re.findall(rb'<script>(.*?)</script>', original, re.S)
+    for script, updated in zip(scripts, (LANGUAGE_SCRIPT, AUTO_LANGUAGE_SCRIPT), strict=False):
+        replacement = updated.encode()
+        original = original.replace(b'<script>' + script + b'</script>', b'<script>' + replacement + b'</script>')
+        original = original.replace(b64encode(sha256(script).digest()), b64encode(sha256(replacement).digest()))
+    return _menu_content(original)
+
+
+def _served_index(release: Path, pages: dict) -> tuple[int, str]:
+    index = release / "index.html"
+    digest = pages["index.html"]
+    size = index.stat().st_size
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or size <= 0:
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    menu = release / "language-menu" / "index.html"
+    if menu.parent.is_symlink() or menu.is_symlink() or index.is_symlink():
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    if not menu.exists():
+        return size, digest
+    original = index.read_bytes()
+    if sha256(original).hexdigest() != digest or not menu.is_file():
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    served = menu.read_bytes()
+    if _menu_content(served) != _expected_menu(original, pages):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    return len(served), sha256(served).hexdigest()
+
+
 def verify_model_qr_page(
     row: dict, *, publication_root: Path | None, port: int, tls: ssl.SSLContext, deadline: float,
 ) -> dict:
@@ -81,10 +134,7 @@ def verify_model_qr_page(
             or manifest["path"] != row["path"]
         ):
             raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
-        digest = manifest["pages"]["index.html"]
-        size = (release / "index.html").stat().st_size
-        if not isinstance(digest, str) or re.fullmatch(r"[a-f0-9]{64}", digest) is None or size <= 0:
-            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+        size, digest = _served_index(release, manifest["pages"])
     except IdentityInputError as error:
         raise PublicationError("QR_PUBLICATION_DOMAIN_UNVERIFIED") from error
     except OSError as error:

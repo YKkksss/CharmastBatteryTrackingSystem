@@ -1,6 +1,7 @@
 import csv
 import json
 import ssl
+from base64 import b64encode
 from collections import Counter
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -14,9 +15,11 @@ from openpyxl import load_workbook
 
 from app.modules.catalog import model_qr_sampling
 from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, write_model_export_files
+from app.modules.catalog.publication_page import LANGUAGE_CSP, LANGUAGE_SCRIPT, render_page
 from app.modules.catalog.publication_verification import OnlineVerificationError
 from app.modules.catalog.qr_images import verify_qr
 from app.modules.catalog.qr_tasks import QrExportFailure
+from test_publication_page import approved_page
 
 
 def export_row(*, brand_id=None, model_id=None, published=True):
@@ -49,6 +52,54 @@ def prepare_sample(monkeypatch, folder, row):
     (release / "index.html").write_bytes(html)
     monkeypatch.setattr(model_qr_sampling, "current_release", lambda root, route: release)
     return release, len(html), digest
+
+
+@pytest.mark.parametrize("locales", [["en"], ["en", "fr"]])
+def test_export_verifies_served_language_menu_and_keeps_release_evidence(monkeypatch, tmp_path, locales):
+    row = export_row()
+    release, _, _ = prepare_sample(monkeypatch, tmp_path, row)
+    page = {**approved_page(), "qr_token": row["token"], "required_languages": ["en", "de", "fr"]}
+    original = render_page(page, {})
+    legacy_script = LANGUAGE_SCRIPT.replace("filter?.addEventListener", "filter.addEventListener").encode()
+    original = original.replace(LANGUAGE_SCRIPT.encode(), legacy_script)
+    original = original.replace(LANGUAGE_CSP.encode(), b64encode(sha256(legacy_script).digest()))
+    original = original.replace(b'<div class="wrap footer-inner">', b'<div class="wrap footer-inner"><span>charmast</span>')
+    (release / "index.html").write_bytes(original)
+    manifest = json.loads((release / "manifest.json").read_bytes())
+    manifest["pages"] = {name: sha256(original).hexdigest() for name in ["index.html", *(f"{s}.html" for s in locales)]}
+    metadata = json.dumps(manifest).encode()
+    row["manifest_sha256"] = sha256(metadata).hexdigest()
+    (release / "manifest.json").write_bytes(metadata)
+    menu = release / "language-menu" / "index.html"
+    menu.parent.mkdir()
+    served = render_page({**page, "required_languages": locales}, {}).replace(b"</style>", b".language{gap:6px}</style>")
+    menu.write_bytes(served)
+
+    def verify(route, path, resource, media_type, size, digest, **kwargs):
+        if (size, digest) != (len(served), sha256(served).hexdigest()):
+            raise OnlineVerificationError("PUBLICATION_ONLINE_CONTENT_MISMATCH", resource, 200)
+
+    monkeypatch.setattr(model_qr_sampling, "verify_response", verify)
+
+    def sample():
+        return model_qr_sampling.model_qr_sample_result(
+            row, publication_root=tmp_path, port=443, tls=ssl.create_default_context(), deadline=monotonic() + 5,
+        )
+
+    evidence = sample()
+    assert evidence["sample_status"] == "passed", evidence
+    assert evidence["page_sha256"] == sha256(served).hexdigest()
+    assert (release / "manifest.json").read_bytes() == metadata
+    (release / "index.html").write_bytes(original.replace(b"PB100", b"PB200"))
+    assert sample()["online_error"] == "PUBLICATION_RELEASE_MISMATCH"
+    (release / "index.html").write_bytes(original)
+    for before, after in [(b"PB100", b"PB200"), (b"<script>", b"<script>unexpected();"),
+                          (b"<style>", b'<style onload="unexpected()">')]:
+        menu.write_bytes(served.replace(before, after))
+        assert sample()["online_error"] == "PUBLICATION_RELEASE_MISMATCH"
+    menu.write_bytes(served)
+    served = served.replace(b"PB100", b"PB200")
+    assert sample()["online_error"] == "PUBLICATION_ONLINE_CONTENT_MISMATCH"
 
 
 def test_batch_sampling_covers_brands_and_prefers_different_models():
