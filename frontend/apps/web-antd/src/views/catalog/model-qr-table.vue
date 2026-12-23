@@ -329,7 +329,7 @@ function paginate(current: number, size: number) {
             @click="editPage(record as ModelQr)"
           >
             <template #icon><SquarePen class="size-4" /></template>
-            {{ $t('content-editor.batchEdit') }}
+            {{ $t('model-qr.edit') }}
           </Button>
           <ModelQrCancelReview
             v-if="record.review_status === 'pending' && canSubmit"
