@@ -78,7 +78,7 @@ def test_qr_titles_inherit_pinned_model_defaults_and_reset_independently(databas
             assert preview.status_code == 200, preview.text
             html = preview.json()["data"]["html"]
             assert "<h1>型号模板 型号 45</h1>" in html
-            assert "<title>自定义 型号 45" in html
+            assert "<title>Battery Information · 型号 45</title>" in html
             saved = await owner.put(first_page, headers=version(customized), json={**payload, "title_overrides": reset})
             assert saved.status_code == 200, saved.text
             assert saved.json()["data"]["layout"] == {**first_default, **reset}

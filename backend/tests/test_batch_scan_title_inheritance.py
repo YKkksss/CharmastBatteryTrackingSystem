@@ -106,7 +106,7 @@ def test_batch_inherits_pinned_title_overrides_and_freezes_published_settings(da
             assert frozen["title_format"] == 1
             html = render_page(frozen, {}, dynamic_titles=True).decode()
             assert "<h1>批次 TITLE-NEW</h1>" in html
-            assert "<title>资料 TITLE-NEW · " in html
+            assert f'<title>Battery Information · {frozen["identity"]["model"]}</title>' in html
             assert 'id="manufacturer"' in html
 
             model_after = await editor.get(model_draft)

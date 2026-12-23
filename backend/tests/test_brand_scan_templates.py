@@ -84,11 +84,11 @@ def test_template_preview_keeps_hidden_sample_items_selectable_and_new_codes_ind
             demo = await editor.post(f"{template}/preview", json={"layout": title_layout})
             assert demo.status_code == 200, demo.text
             assert "<h1>DEMO-PB-001</h1>" in demo.json()["data"]["html"]
-            assert "<title>DEMO-202611-01 · " in demo.json()["data"]["html"]
+            assert "<title>Battery Information · DEMO-PB-001</title>" in demo.json()["data"]["html"]
             actual = await editor.post(f"{template}/preview", json={"layout": title_layout, "sample_qr_id": original["id"]})
             assert actual.status_code == 200, actual.text
             assert "<h1>模板排序样本</h1>" in actual.json()["data"]["html"]
-            assert "<title>— · " in actual.json()["data"]["html"]
+            assert "<title>Battery Information · 模板排序样本</title>" in actual.json()["data"]["html"]
             preview = await editor.post(f"{template}/preview", json={"layout": layout, "sample_qr_id": original["id"]})
             assert preview.status_code == 200, preview.text
             result = preview.json()["data"]

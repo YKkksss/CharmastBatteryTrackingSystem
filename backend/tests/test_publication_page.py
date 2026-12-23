@@ -7,7 +7,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.config import PUBLICATION_LOCALES
-from app.modules.catalog import publication_verification
+from app.modules.catalog import publication_store, publication_verification
 from app.modules.catalog.entry_content import FACTORY_LOCATION_LABELS
 from app.modules.catalog.product_content import visible_files
 from app.modules.catalog.publication_page import BRAND_HOSTS, project_for_page, render_page
@@ -172,7 +172,7 @@ def test_layout_title_fields_render_from_the_public_snapshot(tmp_path):
     release, _ = prepare_release(tmp_path, route, uuid4(), approved, {}, None)
     for html in (render_page(approved, {}, model_preview=True).decode(), (release / "index.html").read_text(encoding="utf-8")):
         assert "<h1>资料 &lt;PB100&gt; {{batch_code}} · —</h1>" in html
-        assert "<title>Battery pack &lt;12 Wh&gt; · 0001 · 2026年12月 · charmast</title>" in html
+        assert "<title>Battery Information · &lt;PB100&gt; {{batch_code}}</title>" in html
         assert "Internal ID" not in html
 
 
@@ -183,7 +183,7 @@ def test_layout_title_fields_preserve_absent_values_and_legacy_literals(tmp_path
 
     current = render_page(approved, {}).decode()
     assert "<h1>Information —</h1>" in current
-    assert "<title>Old {{unknown}} · charmast</title>" in current
+    assert "<title>Battery Information · PB100</title>" in current
 
     legacy = render_page(approved, {}, dynamic_titles=False).decode()
     assert "<h1>Information {{batch_code}}</h1>" in legacy
@@ -206,6 +206,7 @@ def test_summary_identity_respects_basic_visibility(model_preview):
     html = render_page(approved, {}, model_preview=model_preview).decode()
     assert '<dl class="identity"><div><dt>Batch number</dt><dd>0001</dd></div></dl>' in html
     assert all(value not in html for value in ("PB100", "Yellow", "2026-12"))
+    assert "<title>Battery Information</title>" in html
 
     hidden.append("batch_code")
     approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en")
@@ -309,7 +310,7 @@ def test_visible_empty_fields_render_as_dashes(draft_preview):
     approved["page_content"] = project_for_page(document, approved["basic_info"], approved["identity"], "en",
                                                 draft_preview=draft_preview)
     html = render_page(approved, {}, model_preview=draft_preview).decode()
-    assert "<h1>—</h1>" in html and "<title>— · charmast</title>" in html
+    assert "<h1>—</h1>" in html and "<title>Battery Information · PB100</title>" in html
     assert '<p class="hero-description">—</p>' in html
     assert '<dt>Manufactured</dt><dd>—</dd>' in html
     for label in ("Country of origin", "Email", "Container code", "HTTPS address"):
@@ -360,7 +361,7 @@ def test_qr_layout_uses_same_presentation_in_preview_and_static_release(tmp_path
         assert 'data-page-layout="single_column"' in page
         assert "--page-heading:#123ABC" in page and "--page-table-background:#FFEEDD" in page
         assert "invalid color" not in page
-        assert "<h1>New &lt;H1&gt;</h1>" in page and "<title>Other &lt;title&gt; · charmast</title>" in page
+        assert "<h1>New &lt;H1&gt;</h1>" in page and "<title>Battery Information · PB100</title>" in page
         assert 'href="https://example.test/support"' in page
         assert page.index('id="manufacturer"') < page.index('id="basic"')
         assert 'id="representative"' not in page
@@ -516,6 +517,13 @@ def test_model_qr_publishes_verifies_and_restores_all_language_files(tmp_path, m
     approved["translations"]["fr"]["ui_labels"] = {
         "brand_website": '<Accueil "test">', "field_labels": {"rated_voltage": "Tension nominale"},
     }
+    old_id = uuid4()
+    with monkeypatch.context() as previous:
+        previous.setattr(publication_store, "RELEASE_LAYOUT", 9)
+        old_release = prepare_release(tmp_path, route, old_id, approved, {}, None)
+    assert " · charmast</title>" in (old_release[0] / "index.html").read_text(encoding="utf-8")
+    assert prepare_release(tmp_path, route, old_id, approved, {}, None) == old_release
+
     release_id = uuid4()
     release, manifest_hash = prepare_release(tmp_path, route, release_id, approved, {}, None)
     assert (release / "index.html").read_bytes() == (release / "en.html").read_bytes()
@@ -524,6 +532,7 @@ def test_model_qr_publishes_verifies_and_restores_all_language_files(tmp_path, m
         page = (release / f"{locale}.html").read_text(encoding="utf-8")
         assert f'<html lang="{locale}"' in page
         assert f"<h1>{locale} sample</h1>" in page
+        assert "<title>Battery Information · PB100</title>" in page
         assert f'?qr={route.token}&amp;lang=es' in page
     french = (release / "fr.html").read_text(encoding="utf-8")
     assert "&lt;Accueil &quot;test&quot;&gt;" in french and "Tension nominale" in french
