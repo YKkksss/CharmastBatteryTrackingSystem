@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.errors import ApiError
 from app.modules.files.quota import GB, validate_capacity
-from app.modules.auth.member_routes import Admin, CurrentPassword, check_current_password
+from app.modules.auth.member_routes import SettingsAdmin, CurrentPassword, check_current_password
 from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.platform_policy import PlatformPolicy
 from app.modules.auth.routes import auth_connection
@@ -85,7 +85,7 @@ async def public_settings(request: Request):
 
 
 @router.get("/system/settings")
-async def settings(request: Request, session: Admin):
+async def settings(request: Request, session: SettingsAdmin):
     cfg = request.app.state.settings
     async with auth_connection(request) as conn:
         row = await (await conn.execute("""
@@ -117,7 +117,7 @@ async def settings(request: Request, session: Admin):
 
 
 @router.put("/system/settings")
-async def update_settings(request: Request, body: UpdateSettings, session: Admin):
+async def update_settings(request: Request, body: UpdateSettings, session: SettingsAdmin):
     async with auth_connection(request) as conn:
         version, old, policy = await (await conn.execute("SELECT version, appearance, policy FROM platform_settings")).fetchone()
     if version != body.version:
@@ -177,7 +177,7 @@ def check_storage(cos, key, size):
 
 
 @router.post("/system/check/{service}")
-async def test_service(request: Request, service: Literal["mail", "cos", "translation"], session: Admin):
+async def test_service(request: Request, service: Literal["mail", "cos", "translation"], session: SettingsAdmin):
     cfg = request.app.state.settings
     async with auth_connection(request) as conn:
         await reserve_credential_attempt(conn, datetime.now(timezone.utc), "check:" + service,

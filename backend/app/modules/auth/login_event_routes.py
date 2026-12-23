@@ -4,7 +4,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 
 from app.modules.auth.login_events import LOGIN_RETENTION, LoginMethod, LoginOutcome
-from app.modules.auth.member_routes import Admin
+from app.modules.auth.member_routes import AuditAdmin
 from app.modules.auth.routes import auth_connection
 from app.modules.catalog.brand_support import validate_display_text
 from app.modules.catalog.entry_repository import add_search
@@ -31,7 +31,7 @@ class LoginEventQuery(PaginationQuery):
 
 
 @router.get("/login-events")
-async def list_login_events(request: Request, query: Annotated[LoginEventQuery, Query()], _session: Admin):
+async def list_login_events(request: Request, query: Annotated[LoginEventQuery, Query()], _session: AuditAdmin):
     conditions = ["occurred_at >= now() - %s"]
     params: list[object] = [LOGIN_RETENTION]
     add_search(conditions, params, ("account",), query.account_contains)

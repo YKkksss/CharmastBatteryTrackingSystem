@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from app.errors import ApiError
+from app.modules.auth.permissions import lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.brand_profiles import BrandProfilePatch, lock_profile, save_profile_revision
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, require_brand_admin, require_idempotency_key, version_response
@@ -15,7 +16,7 @@ from app.modules.catalog.identity import validate_brand_code
 from app.modules.catalog.logos import LOGO_MEDIA_TYPES, MAX_UPLOAD_BYTES, prepare_logo, read_upload, store_brand_logo
 
 
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_page("page.brands")), Depends(require_permission("brand.draft.edit"))])
 BrandAdmin = Annotated[StaffSession, Depends(require_brand_admin)]
 MAX_LOGO_BASE64_BYTES = 4 * ((MAX_UPLOAD_BYTES + 2) // 3)
 MAX_SETTINGS_BYTES = MAX_LOGO_BASE64_BYTES + 32 * 1024
@@ -103,6 +104,7 @@ async def create_settings(request: Request, session: BrandAdmin):
     )
     async with brand_connection(request) as connection, connection.transaction():
         await lock_brand_admin(connection, session)
+        await lock_permissions(connection, session, "brand.draft.edit")
         brand = await create_brand(
             connection, workspace, session, request.state.request_id, request_key,
             initial_profile=body.profile.model_dump(exclude_unset=True), logo_data=logo_data,
@@ -120,6 +122,7 @@ async def update_settings(request: Request, brand_id: UUID, session: BrandAdmin)
     updates = body.profile.model_dump(exclude_unset=True)
     async with brand_connection(request) as connection, connection.transaction():
         await lock_brand_admin(connection, session)
+        await lock_permissions(connection, session, "brand.draft.edit")
         brand = await update_brand(connection, brand_id, workspace, body.workspace_version, session, request.state.request_id)
         profile = await lock_profile(connection, brand_id, body.profile_version)
         if logo_data is not None:

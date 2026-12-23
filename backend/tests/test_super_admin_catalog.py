@@ -30,7 +30,7 @@ def test_brand_admin_lock_rechecks_exact_current_role(role):
 
 @pytest.mark.parametrize("role,admin", [("admin", True), ("super_admin", True), ("editor", False)])
 def test_catalog_review_authority_and_self_review(role, admin):
-    actor = SimpleNamespace(user_id=uuid4(), role=role, permissions=set())
+    actor = SimpleNamespace(user_id=uuid4(), role=role, permissions=set(), pages={"page.reviews"})
     policy = SimpleNamespace(publication_review_required=True)
     other = uuid4()
     batch = {"status": "pending", "participants": [{"id": str(other)}]}

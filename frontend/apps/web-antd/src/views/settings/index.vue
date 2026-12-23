@@ -107,7 +107,7 @@ const busy = ref(false);
 const error = ref('');
 const draft = computed(() => data.value?.appearance);
 const rules = computed(() => data.value?.policy);
-const { superAdministrator } = useStaffPermissions();
+const { allowsPage, superAdministrator } = useStaffPermissions();
 const restrictedRegistration = computed(
   () => !superAdministrator.value && rules.value?.registration_role === 'admin',
 );
@@ -522,7 +522,7 @@ function size(bytes: number) {
                 placeholder="不限域名"
             /></label>
           </template>
-          <div v-if="memberInvitationsEnabled" class="row">
+          <div v-if="memberInvitationsEnabled && allowsPage('page.members')" class="row">
             <div>
               <b>允许邀请注册</b>
               <p>每条邀请限用一次，关闭后未使用的邀请将作废。</p>

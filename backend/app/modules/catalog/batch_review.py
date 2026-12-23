@@ -88,7 +88,7 @@ def decision_blocker(row: dict, session: StaffSession, settings: Settings) -> st
         return "review_closed"
     if not settings.publication_review_required:
         return "workflow_disabled"
-    if not is_admin(session.role):
+    if not is_admin(session.role) or "page.reviews" not in session.pages:
         return "admin_only"
     if any(person["id"] == str(session.user_id) for person in row["participants"]):
         return "self_review"

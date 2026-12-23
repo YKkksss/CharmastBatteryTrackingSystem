@@ -9,15 +9,15 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from app.errors import ApiError
-from app.modules.auth.member_routes import Admin
+from app.modules.auth.member_routes import SettingsAdmin
 from app.modules.auth.notice_delivery import PATTERN, seal
-from app.modules.auth.permissions import is_admin, lock_permissions
+from app.modules.auth.permissions import is_admin, lock_permissions, require_page
 from app.modules.auth.repository import StaffSession
-from app.modules.auth.routes import auth_connection, require_staff
+from app.modules.auth.routes import auth_connection
 from app.responses import success
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["消息中心"])
-Staff = Annotated[StaffSession, Depends(require_staff)]
+Staff = Annotated[StaffSession, Depends(require_page("page.messages"))]
 Topic = Literal["alert", "recovery", "security", "review"]
 SCOPE = "(n.recipient=%s OR (n.recipient IS NULL AND %s))"
 CATEGORY = """CASE
@@ -148,7 +148,7 @@ async def mark_batch_read(request: Request, session: Staff, body: ReadBatch):
 
 
 @router.get("/bots")
-async def settings(request: Request, session: Admin):
+async def settings(request: Request, session: SettingsAdmin):
     async with auth_connection(request) as conn, conn.cursor(row_factory=dict_row) as cur:
         await cur.execute("SELECT id,name,enabled,topics,suffix,version FROM notification_bots ORDER BY name")
         bots = await cur.fetchall()
@@ -185,7 +185,7 @@ async def cancel(conn, bot_id):
 
 
 @router.put("/bots")
-async def configure(request: Request, session: Admin, body: Bot, bot_id: UUID | None = None):
+async def configure(request: Request, session: SettingsAdmin, body: Bot, bot_id: UUID | None = None):
     url = body.url.get_secret_value().strip() if body.url else ""
     if (url or not bot_id) and not PATTERN.fullmatch(url):
         raise ApiError(400,"BAD_HOOK","请输入完整的飞书群机器人 Webhook 地址。")
@@ -217,7 +217,7 @@ async def configure(request: Request, session: Admin, body: Bot, bot_id: UUID | 
 
 
 @router.post("/bots/{bot_id}/{action}")
-async def operate(request: Request, session: Admin, bot_id: UUID, version: int, action: Literal["test","remove"]):
+async def operate(request: Request, session: SettingsAdmin, bot_id: UUID, version: int, action: Literal["test","remove"]):
     async with auth_connection(request) as conn, conn.transaction():
         name, enabled, *_ = await lock_bot(conn,session,bot_id,version)
         if action=="remove":

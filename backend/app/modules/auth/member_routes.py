@@ -9,7 +9,7 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 from app.errors import ApiError
 from app.modules.auth.platform_policy import load_policy
 from app.modules.auth.permissions import (
-    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, check_managed_role, effective_pages, effective_permissions, is_admin,
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, check_managed_role, check_pages, is_admin,
 )
 from app.modules.auth.repository import (
     personal_profile, revoke_other_session,
@@ -122,13 +122,19 @@ class ChangePasswordBody(BaseModel):
         return self
 
 
-async def require_member_admin(session: Staff) -> StaffSession:
-    if not is_admin(session.role):
-        raise ApiError(403, "ACCESS_DENIED", "只有管理员可以管理成员账号。")
-    return session
+def require_admin_page(page: str):
+    async def dependency(session: Staff) -> StaffSession:
+        if not is_admin(session.role):
+            raise ApiError(403, "ACCESS_DENIED", "只有管理员可以执行此操作。")
+        check_pages(session, page)
+        return session
+    return dependency
 
 
-Admin = Annotated[StaffSession, Depends(require_member_admin)]
+Admin = Annotated[StaffSession, Depends(require_admin_page("page.members"))]
+SettingsAdmin = Annotated[StaffSession, Depends(require_admin_page("page.settings"))]
+require_audit_admin = require_admin_page("page.audit")
+AuditAdmin = Annotated[StaffSession, Depends(require_audit_admin)]
 
 
 @router.get("/team/users")
@@ -153,14 +159,11 @@ async def post_member(request: Request, body: CreateMemberBody, session: Admin) 
 
 
 @router.get("/team/users/{member_id}/permissions")
-async def get_member_permissions(request: Request, member_id: UUID, _session: Admin) -> Response:
+async def get_member_permissions(request: Request, member_id: UUID, session: Admin) -> Response:
     async with auth_connection(request) as connection:
         member = await read_member_permissions(connection, member_id)
-    view = permission_view(
-        effective_permissions(member["role"], member["operation_permissions"], member["page_permissions"]),
-        effective_pages(member["role"]), member["permissions_version"],
-    )
-    return success(request, {**view, "role": member["role"], "status": member["status"]})
+    check_managed_role(session.role, member["role"])
+    return success(request, permission_view(session, member))
 
 
 @router.put("/team/users/{member_id}/permissions")

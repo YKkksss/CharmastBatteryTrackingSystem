@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.errors import ApiError
-from app.modules.auth.member_routes import Admin
+from app.modules.auth.member_routes import SettingsAdmin
 from app.modules.auth.permissions import lock_permissions
 from app.modules.auth.routes import auth_connection
 from app.modules.auth.ses import mailbox
@@ -48,7 +48,7 @@ def read_status():
 
 
 @router.get("")
-async def history(request: Request, session: Admin):
+async def history(request: Request, session: SettingsAdmin):
     return success(request, read_status())
 
 
@@ -85,10 +85,10 @@ async def change(request, session, notification=None):
 
 
 @router.post("")
-async def trigger(request: Request, session: Admin):
+async def trigger(request: Request, session: SettingsAdmin):
     return await change(request, session)
 
 
 @router.put("/notification")
-async def notify(request: Request, body: Notification, session: Admin):
+async def notify(request: Request, body: Notification, session: SettingsAdmin):
     return await change(request, session, body)

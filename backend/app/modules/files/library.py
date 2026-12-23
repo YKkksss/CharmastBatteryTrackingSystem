@@ -281,6 +281,7 @@ async def create_library_version(
     connection, file_id: UUID, body: CreateVersion, key: str, session: StaffSession, settings: Settings, request_id: str,
 ) -> tuple[dict, bool]:
     await lock_brand_admin(connection, session)
+    await lock_permissions(connection, session, "file.upload")
     await connection.execute("SELECT pg_advisory_xact_lock(%s)", (FILE_LIBRARY_LOCK,))
     request_hash = sha256(file_id.bytes + request_digest(body)).digest()
     previous = await replay_registration(connection, session, key, request_hash)

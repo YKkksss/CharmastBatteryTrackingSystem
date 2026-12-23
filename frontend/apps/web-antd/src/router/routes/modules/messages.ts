@@ -8,7 +8,7 @@ export default [
     path: '/manage/messages',
     component: () => import('#/views/messages/index.vue'),
     meta: {
-      authority: ['admin', 'editor'],
+      authority: ['page.messages'],
       badgeVariants: 'destructive',
       fullPathKey: false,
       icon: 'lucide:bell',

@@ -13,6 +13,7 @@ import { useEventListener } from '@vueuse/core';
 import ChangePasswordDialog from '#/components/change-password-dialog.vue';
 import PlatformMark from '#/components/platform-mark.vue';
 import MessageBell from '#/components/message-bell.vue';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 import { staffHomePath } from '#/router/page-access';
 import { useAuthStore } from '#/store';
@@ -24,6 +25,7 @@ const serviceName = '电池资料与追溯服务';
 const userStore = useUserStore();
 const authStore = useAuthStore();
 const accessStore = useAccessStore();
+const { allowsPage } = useStaffPermissions();
 const homePath = computed(() =>
   staffHomePath(accessStore.accessMenus, preferences.app.defaultHomePath),
 );
@@ -51,7 +53,7 @@ function handleLogout() {
 }
 
 useEventListener(window, 'focus', () => {
-  if (authStore.session?.user.role === 'editor') {
+  if (authStore.session && authStore.session.user.role !== 'super_admin') {
     void authStore.refreshAccess();
   }
 });
@@ -117,7 +119,7 @@ watch(
       </span>
     </template>
     <template #notification>
-      <MessageBell />
+      <MessageBell v-if="allowsPage('page.messages')" />
     </template>
     <template #user-dropdown>
       <UserDropdown

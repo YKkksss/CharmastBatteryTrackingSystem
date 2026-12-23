@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
 from app.modules.auth.permissions import (
-    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, check_managed_role, effective_pages, effective_permissions, is_admin,
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, assigned_permissions, check_managed_role, effective_pages, effective_permissions,
     lock_permissions,
 )
 
@@ -63,7 +63,7 @@ class StaffSession:
 
     @property
     def pages(self) -> frozenset[str]:
-        return effective_pages(self.role)
+        return effective_pages(self.role, self.page_permissions)
 
     def view(self) -> dict:
         pages = sorted(self.pages)
@@ -81,7 +81,7 @@ class StaffSession:
                 "role": self.role,
                 "status": self.status,
             },
-            "capabilities": ["catalog.read", *(["team.manage"] if is_admin(self.role) else ()), *operations, *pages],
+            "capabilities": ["catalog.read", *(["team.manage"] if "page.members" in pages else ()), *operations, *pages],
             "pages": pages,
             "mfa_verified_at": self.mfa_verified_at,
         }
@@ -282,13 +282,27 @@ async def list_members(
     return {**result, "page": page, "page_size": page_size}
 
 
-def permission_view(permissions: frozenset[str], pages: frozenset[str], version: int) -> dict:
+def permission_view(actor: StaffSession, member: dict) -> dict:
+    role = member["role"]
+    permissions = assigned_permissions(role, member["operation_permissions"])
+    pages = effective_pages(role, member["page_permissions"])
+    available_pages = effective_pages(role)
+    actor_permissions = actor.permissions
+    actor_pages = actor.pages
     return {
         "permissions": [code for code in OPERATION_PERMISSIONS if code in permissions],
-        "available": [{"code": code, "group": group, "label": label} for code, (group, label) in OPERATION_PERMISSIONS.items()],
+        "available": [
+            {"code": code, "group": group, "label": label, "assignable": code in actor_permissions}
+            for code, (group, label) in OPERATION_PERMISSIONS.items()
+        ],
         "pages": [code for code in PAGE_PERMISSIONS if code in pages],
-        "available_pages": [{"code": code, "label": label, "required": True} for code, label in PAGE_PERMISSIONS.items()],
-        "version": version,
+        "available_pages": [
+            {"code": code, "label": label, "required": False, "assignable": code in actor_pages}
+            for code, label in PAGE_PERMISSIONS.items() if code in available_pages
+        ],
+        "version": member["permissions_version"],
+        "role": role,
+        "status": member["status"],
     }
 
 
@@ -319,29 +333,36 @@ async def update_member_permissions(
 ) -> dict:
     async with connection.transaction():
         member = await lock_managed_member(connection, actor, member_id)
-        if member["role"] != "editor":
-            raise ApiError(409, "ADMIN_PERMISSIONS_FIXED", "管理员的权限由管理员身份决定。")
         if member["permissions_version"] != version:
             raise ApiError(409, "VERSION_MISMATCH", "成员权限已被修改，请刷新后重新核对。")
-        before = effective_permissions(member["role"], member["operation_permissions"], member["page_permissions"])
-        after = effective_permissions(member["role"], permissions, pages)
-        allowed_pages = effective_pages(member["role"])
-        if before == after:
-            return permission_view(before, allowed_pages, version)
+        role = member["role"]
+        before = assigned_permissions(role, member["operation_permissions"])
+        before_pages = effective_pages(role, member["page_permissions"])
+        after = frozenset(permissions)
+        after_pages = before_pages if pages is None else frozenset(pages)
+        if not after_pages <= effective_pages(role):
+            raise ApiError(403, "ACCESS_DENIED", "不能向维护专员分配管理员专属页面。")
+        if not (before ^ after) <= actor.permissions or not (before_pages ^ after_pages) <= actor.pages:
+            raise ApiError(403, "ACCESS_DENIED", "只能调整本人拥有的页面和操作权限。")
+        if before == after and before_pages == after_pages:
+            return permission_view(actor, member)
+        stored = sorted(after) if before != after else member["operation_permissions"]
+        stored_pages = sorted(after_pages) if before_pages != after_pages else member["page_permissions"]
         await connection.execute("""
-            UPDATE public.app_users SET operation_permissions = %s, page_permissions = NULL,
+            UPDATE public.app_users SET operation_permissions = %s, page_permissions = %s,
                 permissions_version = permissions_version + 1,
                 updated_at = CURRENT_TIMESTAMP WHERE id = %s
-        """, (sorted(after), member_id))
+        """, (stored, stored_pages, member_id))
         await connection.execute("""
             INSERT INTO public.audit_events
                 (actor_id, actor_kind, actor_snapshot, object_kind, object_id, action, outcome, changes, correlation_id)
             VALUES (%s, 'employee', %s, 'app_user', %s, 'member_permissions_update', 'success', %s, %s)
         """, (actor.user_id, actor.display_name, str(member_id), Jsonb({
-            "before": {"username": member["username"], "permissions": sorted(before), "pages": sorted(allowed_pages)},
-            "after": {"username": member["username"], "permissions": sorted(after), "pages": sorted(allowed_pages)},
+            "before": {"username": member["username"], "permissions": sorted(before), "pages": sorted(before_pages)},
+            "after": {"username": member["username"], "permissions": sorted(after), "pages": sorted(after_pages)},
         }), request_id))
-    return permission_view(after, allowed_pages, version + 1)
+        member.update(operation_permissions=stored, page_permissions=stored_pages, permissions_version=version + 1)
+        return permission_view(actor, member)
 
 
 async def revoke_member_sessions(connection: AsyncConnection, member_id: UUID) -> None:

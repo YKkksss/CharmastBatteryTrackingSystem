@@ -48,7 +48,8 @@ from app.modules.translation.engine import queue_translation, register_translati
 from app.responses import success
 
 
-router = APIRouter(prefix="/api/v1", tags=["型号二维码"], dependencies=[Depends(require_page("page.models", "page.links"))])
+router = APIRouter(prefix="/api/v1", tags=["型号二维码"])
+qr_pages = APIRouter(dependencies=[Depends(require_page("page.models", "page.links"))])
 Admin = Annotated[StaffSession, Depends(require_brand_admin)]
 BASE = "/brands/{brand_id}/models/{model_id}/qr-codes"
 ITEM = f"{BASE}/{{qr_id}}"
@@ -63,7 +64,7 @@ class ModelQrQuery(PageQuery):
     model_id: UUID | None = None
 
 
-@router.get("/model-qr-codes", dependencies=[Depends(require_page("page.links"))])
+@qr_pages.get("/model-qr-codes", dependencies=[Depends(require_page("page.links"))])
 async def list_all_model_qrs(request: Request, query: Annotated[ModelQrQuery, Query()], session: Staff):
     async with brand_connection(request) as connection:
         data = await qr_list(connection, query, session, request.app.state.settings.publication_review_required,
@@ -126,7 +127,7 @@ async def writable_model(connection, brand_id: UUID, model_id: UUID) -> dict:
     return model
 
 
-@router.get(BASE)
+@qr_pages.get(BASE)
 async def list_model_qrs(request: Request, brand_id: UUID, model_id: UUID, query: Annotated[PageQuery, Query()], session: Staff):
     async with brand_connection(request) as connection:
         await fetch_entry(connection, MODEL, brand_id, model_id)
@@ -135,14 +136,14 @@ async def list_model_qrs(request: Request, brand_id: UUID, model_id: UUID, query
     return success(request, data)
 
 
-@router.get(f"{BASE}/copy-options")
+@qr_pages.get(f"{BASE}/copy-options")
 async def list_copy_options(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr):
     async with brand_connection(request) as connection:
         await fetch_entry(connection, MODEL, brand_id, model_id)
         return success(request, await copy_options(connection, brand_id, model_id))
 
 
-@router.patch(f"{ITEM}/name")
+@qr_pages.patch(f"{ITEM}/name")
 async def rename_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: RenameQr, session: EditQr):
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "model.qr.edit")
@@ -169,7 +170,7 @@ async def rename_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUI
         return success(request, {**after, "basic_version": version, "created_at": row["created_at"]})
 
 
-@router.post(BASE, status_code=201)
+@qr_pages.post(BASE, status_code=201)
 async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr, body: NamedQr | None = None):
     key = require_idempotency_key(request, "新建二维码")
     async with brand_connection(request) as connection, connection.transaction():
@@ -203,7 +204,7 @@ async def post_model_qr(request: Request, brand_id: UUID, model_id: UUID, sessio
     return version_response(request, {**view(request, row, session), "image_url": image_url}, status_code=201 if created else 200)
 
 
-@router.get(f"{ITEM}/image")
+@qr_pages.get(f"{ITEM}/image")
 async def get_model_qr_image(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
@@ -213,7 +214,7 @@ async def get_model_qr_image(request: Request, brand_id: UUID, model_id: UUID, q
     })
 
 
-@router.get(f"{ITEM}/thumbnail")
+@qr_pages.get(f"{ITEM}/thumbnail")
 async def get_model_qr_thumbnail(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
@@ -223,7 +224,7 @@ async def get_model_qr_thumbnail(request: Request, brand_id: UUID, model_id: UUI
     )
 
 
-@router.get(f"{ITEM}/download/{{file_format}}")
+@qr_pages.get(f"{ITEM}/download/{{file_format}}")
 async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                             file_format: Literal["png", "svg"],
                             session: Annotated[StaffSession, Depends(require_permission("qr.export.single"))]):
@@ -248,7 +249,7 @@ async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr
     })
 
 
-@router.get(f"{ITEM}/content")
+@qr_pages.get(f"{ITEM}/content")
 async def get_model_qr_content(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
@@ -256,7 +257,7 @@ async def get_model_qr_content(request: Request, brand_id: UUID, model_id: UUID,
     return version_response(request, data)
 
 
-@router.put(f"{ITEM}/content")
+@qr_pages.put(f"{ITEM}/content")
 async def put_model_qr_content(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, body: ModelQrContentEdit, session: EditQr):
     version = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -306,7 +307,7 @@ async def sync_qr_translation_source(connection, brand_id: UUID, model: dict, ro
         await register_translation_source(connection, "qr", row["id"], locale, units, **unit_options(locale, units))
 
 
-@router.get(f"{ITEM}/translations")
+@qr_pages.get(f"{ITEM}/translations")
 async def get_qr_translations(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, session: Staff):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
@@ -317,8 +318,8 @@ async def get_qr_translations(request: Request, brand_id: UUID, model_id: UUID, 
     return success(request, data)
 
 
-@router.post(f"{ITEM}/translations")
-@router.patch(f"{ITEM}/translations")
+@qr_pages.post(f"{ITEM}/translations")
+@qr_pages.patch(f"{ITEM}/translations")
 async def write_qr_translations(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                 body: TranslationRequest | TranslationEdit, session: EditQr):
     async with brand_connection(request) as connection, connection.transaction():
@@ -364,7 +365,7 @@ async def write_qr_translations(request: Request, brand_id: UUID, model_id: UUID
     return success(request, data)
 
 
-@router.get(f"{ITEM}/content/exchange/{{file_format}}")
+@qr_pages.get(f"{ITEM}/content/exchange/{{file_format}}")
 async def export_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                 file_format: Literal["csv", "xlsx"]):
     async with brand_connection(request) as connection, connection.transaction():
@@ -380,7 +381,7 @@ async def export_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID
     })
 
 
-@router.post(f"{ITEM}/content/exchange/{{file_format}}/preview")
+@qr_pages.post(f"{ITEM}/content/exchange/{{file_format}}/preview")
 async def import_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                 file_format: Literal["csv", "xlsx"], session: EditQr):
     data = bytearray()
@@ -415,7 +416,7 @@ async def import_model_qr_draft(request: Request, brand_id: UUID, model_id: UUID
     })
 
 
-@router.get(f"{ITEM}/preview")
+@qr_pages.get(f"{ITEM}/preview")
 async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
         model = await fetch_entry(connection, MODEL, brand_id, model_id)
@@ -440,7 +441,7 @@ async def get_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID,
     return success(request, {"html": html, "locales": locales})
 
 
-@router.post(f"{ITEM}/content/preview")
+@qr_pages.post(f"{ITEM}/content/preview")
 async def post_model_qr_preview(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                 body: ModelQrContentPreview, locale: str | None = None):
     async with brand_connection(request) as connection, connection.transaction():
@@ -512,7 +513,7 @@ async def approved_page(connection, brand_id: UUID, model: dict, row: dict, file
     return approved, profile["revision_id"]
 
 
-@router.post(f"{ITEM}/publish", status_code=202)
+@qr_pages.post(f"{ITEM}/publish", status_code=202)
 async def publish_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, session: Admin):
     if request.app.state.settings.publication_review_required:
         raise ApiError(409, "MODEL_QR_REVIEW_REQUIRED", "请先提交二维码审核。")
@@ -538,7 +539,7 @@ async def publish_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_
     return version_response(request, view(request, row, session), status_code=202)
 
 
-@router.post(f"{ITEM}/publication-jobs/{{job_id}}/retry", status_code=202)
+@qr_pages.post(f"{ITEM}/publication-jobs/{{job_id}}/retry", status_code=202)
 async def retry_model_qr_publication(
     request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, job_id: UUID, session: Admin,
 ):
@@ -580,7 +581,7 @@ async def retry_model_qr_publication(
     return success(request, {"job_id": retry_id, "failed_job_id": job_id}, status_code=202)
 
 
-@router.delete(ITEM)
+@qr_pages.delete(ITEM)
 async def delete_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, session: Admin):
     version = require_version(request)
     async with brand_connection(request) as connection, connection.transaction():
@@ -600,7 +601,7 @@ async def delete_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
     return success(request, {"id": qr_id})
 
 
-@router.post(f"{ITEM}/withdrawal-reviews", status_code=201)
+@qr_pages.post(f"{ITEM}/withdrawal-reviews", status_code=201)
 async def submit_model_qr_withdrawal(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                    body: ModelQrWithdrawalRequest, session: SubmitQr):
     version = require_version(request)
@@ -637,7 +638,7 @@ async def submit_model_qr_withdrawal(request: Request, brand_id: UUID, model_id:
     return version_response(request, view(request, row, session), status_code=201)
 
 
-@router.post(f"{ITEM}/withdrawal-reviews/decision")
+@router.post(f"{ITEM}/withdrawal-reviews/decision", dependencies=[Depends(require_page("page.reviews"))])
 async def decide_model_qr_withdrawal(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                     body: ModelQrWithdrawalDecision, session: Admin):
     version = require_version(request)
@@ -685,7 +686,7 @@ async def decide_model_qr_withdrawal(request: Request, brand_id: UUID, model_id:
     return version_response(request, view(request, row, session))
 
 
-@router.post(f"{ITEM}/reviews", status_code=201)
+@qr_pages.post(f"{ITEM}/reviews", status_code=201)
 async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID, session: SubmitQr):
     if not request.app.state.settings.publication_review_required:
         raise ApiError(409, "MODEL_QR_REVIEW_DISABLED", "当前环境由管理员直接确认发布。")
@@ -736,14 +737,14 @@ async def submit_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_i
                                 status_code=201)
 
 
-@router.post(f"{ITEM}/reviews/cancel")
+@qr_pages.post(f"{ITEM}/reviews/cancel")
 async def cancel_model_qr_review(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                                  body: ModelQrCancellation, session: SubmitQr):
     return await finish_model_qr_review(request, brand_id, model_id, qr_id, session,
                                         body.expected_review_id, "cancelled")
 
 
-@router.post(f"{ITEM}/reviews/decision")
+@router.post(f"{ITEM}/reviews/decision", dependencies=[Depends(require_page("page.reviews"))])
 async def decide_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                           body: ModelQrDecision, session: Admin):
     if not request.app.state.settings.publication_review_required:
@@ -812,3 +813,6 @@ async def finish_model_qr_review(request: Request, brand_id: UUID, model_id: UUI
             },
         )
         return version_response(request, view(request, await one_qr(connection, brand_id, model_id, qr_id), session))
+
+
+router.include_router(qr_pages)

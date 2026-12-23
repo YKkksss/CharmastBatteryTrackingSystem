@@ -52,8 +52,8 @@ function setupAccessGuard(router: Router) {
     const accessStore = useAccessStore();
     const result = await authStore.restoreSession(
       accessStore.isAccessChecked &&
-        authStore.session?.user.role === 'editor' &&
-        authStore.session.pages !== undefined,
+        authStore.session?.user.role !== 'super_admin' &&
+        authStore.session?.pages !== undefined,
     );
     const next = safeReturnPath(
       isLogin ? to.query.redirect : to.fullPath,
@@ -113,7 +113,6 @@ function setupAccessGuard(router: Router) {
     const home = staffHomePath(accessStore.accessMenus, defaultPath);
     if (
       !permitsRoute(router.resolve(to.fullPath).meta.authority, authorities) ||
-      (home === NO_PAGE_ACCESS_PATH && to.path !== home) ||
       (home !== NO_PAGE_ACCESS_PATH && to.path === NO_PAGE_ACCESS_PATH)
     ) {
       return { path: home, replace: true };

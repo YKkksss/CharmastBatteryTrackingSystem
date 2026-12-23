@@ -16,7 +16,7 @@
   "search": "Search username or display name",
   "allRoles": "All roles",
   "allStatuses": "All statuses",
-  "roleHelp": "Administrator permissions are fixed. Action permissions are assigned per editor account.",
+  "roleHelp": "Super administrators have full access. Page and action permissions are assigned per administrator or editor account.",
   "readOnly": "Read only",
   "allowed": "Allowed",
   "assignable": "Assigned per member",
@@ -25,18 +25,18 @@
   "memberNotFound": "This member no longer exists. Refresh the member list.",
   "assignment": {
     "title": "Assign permissions",
-    "selectEditor": "Select an editor",
-    "empty": "There are no editors yet.",
-    "addEditor": "Add an editor"
+    "select": "Search or select: {role}"
   },
   "authorization": {
     "title": "Permissions",
     "pages": "Business pages",
-    "pagesHelp": "All active staff can view business pages across all brands.",
+    "pagesHelp": "Removing access to a page preserves the selected actions, but they cannot be used on that page.",
+    "selected": "{count} of {total} selected",
+    "selectAll": "Select all",
+    "clear": "Clear",
+    "locked": "You cannot change permissions you do not have. Locked items keep their current values.",
     "pagesUnavailable": "Unable to load business pages. Check that the server is up to date, then reload.",
     "operations": "Action permissions",
-    "administrators": "Administrators only",
-    "administratorsHelp": "Staff management, domain settings, approvals, publication, rollback, advance QR issuance, and formal deletion.",
     "save": "Save permissions",
     "saved": "Member permissions updated.",
     "loadFailed": "Unable to load this member's permissions. Try again.",

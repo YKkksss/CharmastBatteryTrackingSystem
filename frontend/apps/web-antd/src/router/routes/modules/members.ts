@@ -8,7 +8,7 @@ export default [
     path: '/manage/settings',
     component: () => import('#/views/settings/index.vue'),
     meta: {
-      authority: ['admin'],
+      authority: ['page.settings'],
       icon: 'lucide:settings',
       order: 61.5,
       title: '系统设置',
@@ -19,7 +19,7 @@ export default [
     path: '/manage/team/members',
     component: () => import('#/views/members/index.vue'),
     meta: {
-      authority: ['admin'],
+      authority: ['page.members'],
       icon: 'lucide:users-round',
       order: 59,
       title: $t('page.team.membersAndRoles'),

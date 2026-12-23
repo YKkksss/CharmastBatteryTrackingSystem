@@ -54,7 +54,7 @@ def seed_visits(dsn):
 def test_staff_report_export_filters_and_coverage(database_dsn, monkeypatch):
     async def check():
         async with catalog_users(database_dsn) as (admin, editor, user_id):
-            await grant_pages(admin, user_id, ())
+            await grant_pages(admin, user_id, ("page.analytics",))
             async with httpx.AsyncClient(transport=editor._transport, base_url=ORIGIN) as anonymous:
                 for url in (REPORT, OPTIONS, EXPORT):
                     assert (await anonymous.get(url, params=RANGE)).status_code in (401, 405)

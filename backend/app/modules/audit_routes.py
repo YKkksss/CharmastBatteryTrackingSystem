@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BeforeValidator, Field, StringConstraints, m
 from app.errors import ApiError
 from app.modules.audit_changes import audit_detail
 from app.modules.auth.permissions import check_pages
-from app.modules.auth.member_routes import require_member_admin
+from app.modules.auth.member_routes import require_audit_admin
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, validate_display_text
@@ -133,7 +133,7 @@ def audit_summary(row: dict) -> dict:
 
 async def audit_scope(scope: AuditScope, session: StaffSession) -> tuple[str, list[str]]:
     if scope == "security":
-        await require_member_admin(session)
+        await require_audit_admin(session)
         return SECURITY_SCOPE, SECURITY_ACTIONS
     check_pages(session, "page.audit")
     return BUSINESS_SCOPE, BUSINESS_ACTIONS

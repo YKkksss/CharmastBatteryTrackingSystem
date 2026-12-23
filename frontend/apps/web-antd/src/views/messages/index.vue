@@ -40,12 +40,14 @@ import {
   unreadCount,
 } from '#/api/core/notifications';
 import StaffPage from '#/components/staff-page.vue';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { useCatalogLoad, useTableSearch } from '../catalog/catalog-state';
 import CatalogPagination from '../catalog/catalog-pagination.vue';
 
 const { RangePicker } = DatePicker;
 const compact = useMediaQuery('(max-width: 800px)');
 const router = useRouter();
+const { allowsPage } = useStaffPermissions();
 const category = ref<keyof typeof categories>('all');
 const status = ref<'all' | 'unread' | 'read'>('all');
 const range = ref<[string, string]>();
@@ -92,7 +94,7 @@ const { data, loading, error, reload } = useCatalogLoad(
 const unread = computed(
   () => data.value?.items.filter((n) => !n.seen).map((n) => n.id) ?? [],
 );
-const related = computed(() => detail.value && relatedPage(detail.value));
+const related = computed(() => detail.value && relatedPage(detail.value, allowsPage));
 watch([readVersion, unreadCount], reload);
 watch(data, (feed) => {
   selected.value = selected.value.filter((id) => unread.value.includes(id));

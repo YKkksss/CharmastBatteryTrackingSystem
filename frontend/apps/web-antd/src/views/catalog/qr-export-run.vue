@@ -50,7 +50,7 @@ const canDownload = computed(() => {
   const current = job.value;
   if (!current) return false;
   if (isModelRun.value) return allows('qr.export.bulk');
-  if (current.purpose === 'preprint') return administrator.value;
+  if (current.purpose === 'preprint' && !administrator.value) return false;
   return allows(
     current.delivery === 'single' ? 'qr.export.single' : 'qr.export.bulk',
   );
@@ -95,7 +95,9 @@ const items = useCatalogLoad(
     ),
 );
 const returnToModels = computed(
-  () => route.query.from === 'models' || !allowsPage('page.links'),
+  () =>
+    (route.query.from === 'models' && allowsPage('page.models')) ||
+    !allowsPage('page.links'),
 );
 const back = computed(() =>
   returnToModels.value

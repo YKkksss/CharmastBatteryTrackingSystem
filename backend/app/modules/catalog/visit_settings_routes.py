@@ -5,15 +5,14 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.errors import ApiError
-from app.modules.auth.permissions import is_admin
+from app.modules.auth.permissions import is_admin, require_page
 from app.modules.auth.repository import StaffSession
-from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, write_brand_audit
 from app.responses import success
 
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["访问统计"])
-Staff = Annotated[StaffSession, Depends(require_staff)]
+Staff = Annotated[StaffSession, Depends(require_page("page.analytics", "page.settings"))]
 READY = "coalesce(collector_at > now() - interval '90 seconds', false)"
 SETTINGS_COLUMNS = f"""enabled_at, coverage_start, processed_through_at, retention_days, enabled,
     {READY} AS ready, collecting AND {READY} AS collecting, geo_ready AND {READY} AS geo_ready"""

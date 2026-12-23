@@ -55,7 +55,8 @@ TEMPLATE_FIELDS = (
 
 def can_decide(row: dict, session) -> bool:
     return (
-        is_admin(session.role) and row["brand_status"] == "active" and row["review_status"] == "pending"
+        is_admin(session.role) and "page.reviews" in session.pages
+        and row["brand_status"] == "active" and row["review_status"] == "pending"
         and session.user_id not in row["participants"]
     )
 

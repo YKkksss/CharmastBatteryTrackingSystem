@@ -2,11 +2,11 @@ from uuid import uuid4
 
 import psycopg
 
-from app.modules.auth.permissions import ALL_PAGES
+from app.modules.auth.permissions import EDITOR_PAGES
 from test_batch_links import brand_row
 from test_brand_configuration import BRANDS
 from test_catalog_entries import sample
-from test_catalog_operation_permissions import catalog_users, grant
+from test_catalog_operation_permissions import catalog_users
 from test_model_import import confirmed, preview_product
 from test_staff_authentication import database_dsn, run
 
@@ -26,11 +26,7 @@ def test_enabled_staff_can_read_business_pages_across_brands(database_dsn):
             brand = await brand_row(admin, "charmast")
             prefix = f"{BRANDS}/{brand['id']}"
             model_path, model, variant = await sample(admin, prefix)
-            with psycopg.connect(database_dsn) as connection:
-                connection.execute(
-                    "UPDATE public.app_users SET page_permissions = %s, operation_permissions = %s WHERE id = %s",
-                    (["page.batches"], [], user_id),
-                )
+            await grant_pages(admin, user_id, EDITOR_PAGES)
 
             assert (await editor.get(f"{prefix}/batches")).status_code == 200
             assert (await editor.get("/api/v1/catalog/owners")).status_code == 200
@@ -66,12 +62,22 @@ def test_enabled_staff_can_read_business_pages_across_brands(database_dsn):
             assert (await editor.get("/api/v1/audit-events", params={"scope": "security"})).status_code == 403
             assert (await admin.get("/api/v1/audit-events", params={"scope": "security"})).status_code == 200
             assert (await editor.get("/api/v1/team/users")).status_code == 403
-            assert set((await editor.get("/api/v1/auth/session")).json()["data"]["pages"]) == ALL_PAGES
+            assert set((await editor.get("/api/v1/auth/session")).json()["data"]["pages"]) == EDITOR_PAGES
+            await grant_pages(admin, user_id, [])
+            assert (await editor.get("/api/v1/auth/session")).json()["data"]["pages"] == []
+            for path in (
+                BRANDS, f"{prefix}/models", f"{prefix}/batches", "/api/v1/files", "/api/v1/brand-domains",
+                "/api/v1/model-qr-codes", "/api/v1/audit-events", "/api/v1/dashboard/summary",
+                "/api/v1/analytics/visits?from_date=2026-12-01&to_date=2026-12-31", "/api/v1/notifications",
+            ):
+                response = await editor.get(path)
+                assert response.status_code == 403, (path, response.text)
+            assert (await editor.get("/api/v1/me/profile")).status_code == 200
 
     run(check())
 
 
-def test_import_respects_legacy_page_limit_until_operation_is_explicitly_granted(database_dsn):
+def test_import_respects_batch_page_until_explicitly_granted(database_dsn):
     async def check():
         async with catalog_users(database_dsn) as (admin, editor, user_id):
             brand = await brand_row(admin, "charmast")
@@ -89,9 +95,9 @@ def test_import_respects_legacy_page_limit_until_operation_is_explicitly_granted
             )
             assert result.status_code == 403 and result.json()["details"]["missing_permissions"] == ["batch.create"]
             assert (await editor.get(models)).json()["data"]["total"] == 0
-            assert (await editor.get(f"{BRANDS}/{brand['id']}/batches")).status_code == 200
+            assert (await editor.get(f"{BRANDS}/{brand['id']}/batches")).status_code == 403
 
-            await grant(admin, user_id, *operations)
+            await grant_pages(admin, user_id, ("page.models", "page.batches"), operations)
             row = await preview_product(editor, models, "黑色")
             assert not row["errors"]
             imported = await editor.post(

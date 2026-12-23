@@ -430,7 +430,7 @@ function revoke(authorized: FileBrandGrant) {
               >{{ $t('files.edit') }}</Button
             >
             <Button
-              v-if="administrator && !file.trashed_at"
+              v-if="administrator && allows('file.upload') && !file.trashed_at"
               type="primary"
               :disabled="busy"
               @click="uploadOpen = true"
@@ -919,7 +919,7 @@ function revoke(authorized: FileBrandGrant) {
         @close="recycle = undefined"
       />
       <UploadDialog
-        v-if="administrator"
+        v-if="administrator && allows('file.upload')"
         v-model:open="uploadOpen"
         :target-file="file"
         @saved="

@@ -130,6 +130,7 @@ def can_cancel_review(row: dict, session) -> bool:
 
 def qr_view(row: dict, session, review_required: bool) -> dict:
     administrator = is_admin(session.role)
+    reviewer = administrator and "page.reviews" in session.pages
     pending = row["job_state"] in {"queued", "running"}
     withdrawal_status = row["job_state"] if row["job_kind"] == "model_qr.withdraw" else None
     withdrawal_required = bool(qr_protection_reasons(row))
@@ -155,14 +156,14 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
             and row["export_status"] not in {"queued", "running"}
         ),
         "withdrawal_can_decide": (
-            administrator and row["withdrawal_review_status"] == "pending"
+            reviewer and row["withdrawal_review_status"] == "pending"
             and session.user_id != row["withdrawal_submitted_by"]
         ),
         "withdrawal_job_status": withdrawal_status,
         "withdrawal_job_error": row["last_error"] if withdrawal_status == "failed" else None,
         "retry_publication_job_id": (row["retryable_publication_job_id"]
                                      if administrator and row.get("withdrawal_review_status") != "pending" else None),
-        "can_decide": (review_required and administrator and row["review_status"] == "pending"
+        "can_decide": (review_required and reviewer and row["review_status"] == "pending"
                        and str(session.user_id) not in {str(user_id) for user_id in row["participants"]}),
     }
 

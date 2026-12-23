@@ -105,6 +105,7 @@ def authorized_actor(connection, payload: dict, *, locked: bool = False):
         FROM public.app_users u
         JOIN public.user_sessions s ON s.user_id = u.id AND s.id = %s
         WHERE u.id = %s AND u.role IN ('admin', 'super_admin') AND u.status = 'active' AND u.auth_version = %s
+          AND (u.role = 'super_admin' OR u.page_permissions IS NULL OR 'page.sites' = ANY(u.page_permissions))
           AND s.auth_version = u.auth_version
           AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
         {lock}

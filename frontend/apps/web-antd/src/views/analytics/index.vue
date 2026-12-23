@@ -34,6 +34,7 @@ import {
 import { analyticsApi, dimensions } from '#/api/core/analytics';
 import { getApiMessage } from '#/api/request';
 import StaffPage from '#/components/staff-page.vue';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import CatalogPagination from '../catalog/catalog-pagination.vue';
@@ -56,6 +57,7 @@ import VisitDetails from './visit-details.vue';
 const { RangePicker } = DatePicker;
 const route = useRoute();
 const router = useRouter();
+const { allowsPage } = useStaffPermissions();
 const context = useCatalogBrand('CatalogAnalytics', {
   allowAllBrands: true,
   preferSavedBrand: true,
@@ -488,7 +490,7 @@ async function download(format: 'csv' | 'xlsx') {
           <template #description>
             {{ $t(`analytics.${notice}Hint`) }}
             <RouterLink
-              v-if="settings?.can_edit"
+              v-if="settings?.can_edit && allowsPage('page.settings')"
               class="text-primary"
               to="/manage/settings?section=analytics"
               >{{ $t('analytics.settings') }}</RouterLink

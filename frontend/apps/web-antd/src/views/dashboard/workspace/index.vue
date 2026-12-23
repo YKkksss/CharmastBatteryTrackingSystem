@@ -549,7 +549,7 @@ watch(
               @click="request = { type: 'brand_update', brand }">
               <template #icon><SquarePen class="size-4" /></template>{{ $t('management-requests.brandEdit') }}
             </Button>
-            <RouterLink v-if="pending.get(brand.id)?.id" class="text-sm text-primary"
+            <RouterLink v-if="allowsPage('page.reviews') && pending.get(brand.id)?.id" class="text-sm text-primary"
               :to="{name:'ManagementRequestDetail',params:{requestId:pending.get(brand.id)?.id}}">
               {{ $t('management-requests.pending') }}
             </RouterLink>

@@ -58,13 +58,16 @@ PAGE_PERMISSIONS = {
     "page.links": "链接与二维码",
     "page.sites": "网站绑定",
     "page.files": "文件库",
+    "page.messages": "消息中心",
+    "page.members": "成员角色管理",
     "page.analytics": "访问统计",
     "page.audit": "业务操作日志",
+    "page.settings": "系统设置",
     "page.tutorial": "使用教程",
 }
 ALL_PAGES = frozenset(PAGE_PERMISSIONS)
-LEGACY_REQUIRED_PAGES = frozenset({"page.files", "page.sites"})
-LEGACY_OPERATION_PAGES = {
+EDITOR_PAGES = ALL_PAGES - {"page.members", "page.settings"}
+OPERATION_PAGES = {
     "brand.draft.edit": ("page.brands",),
     "model.create": ("page.models",),
     "model.edit": ("page.models",),
@@ -84,27 +87,33 @@ LEGACY_OPERATION_PAGES = {
     "model.import": ("page.models",),
     "batch.import": ("page.batches",),
     "file.upload": ("page.files",),
-    "qr.export.single": ("page.links", "page.batches"),
+    "qr.export.single": ("page.links", "page.models", "page.batches"),
     "qr.export.bulk": ("page.links", "page.models"),
 }
 
 
-def effective_permissions(
-    role: str, stored: Iterable[str] | None, legacy_pages: Iterable[str] | None,
-) -> frozenset[str]:
-    if is_admin(role):
-        return ALL_OPERATIONS
-    if role != "editor":
+def assigned_permissions(role: str, stored: Iterable[str] | None) -> frozenset[str]:
+    if role not in STAFF_ROLES:
         return frozenset()
-    operations = ALL_OPERATIONS if stored is None else ALL_OPERATIONS.intersection(stored)
-    if legacy_pages is None:
-        return operations
-    pages = LEGACY_REQUIRED_PAGES.union(legacy_pages)
-    return frozenset(code for code in operations if not pages.isdisjoint(LEGACY_OPERATION_PAGES[code]))
+    if role == "super_admin" or stored is None:
+        return ALL_OPERATIONS
+    return ALL_OPERATIONS.intersection(stored)
 
 
-def effective_pages(role: str) -> frozenset[str]:
-    return ALL_PAGES if role in STAFF_ROLES else frozenset()
+def effective_pages(role: str, stored: Iterable[str] | None = None) -> frozenset[str]:
+    if role not in STAFF_ROLES:
+        return frozenset()
+    available = EDITOR_PAGES if role == "editor" else ALL_PAGES
+    if role == "super_admin" or stored is None:
+        return available
+    return available.intersection(stored)
+
+
+def effective_permissions(
+    role: str, stored: Iterable[str] | None, stored_pages: Iterable[str] | None,
+) -> frozenset[str]:
+    pages = effective_pages(role, stored_pages)
+    return frozenset(code for code in assigned_permissions(role, stored) if not pages.isdisjoint(OPERATION_PAGES[code]))
 
 
 def check_allowed_pages(allowed: frozenset[str], codes: tuple[str, ...]) -> None:
@@ -164,4 +173,7 @@ async def lock_permissions(connection, session: StaffSession, *codes: str) -> No
     """, (session.id, session.user_id))
     if await active.fetchone() is None:
         raise ApiError(401, "SESSION_EXPIRED", "登录会话已失效，请重新登录。")
-    check_allowed(effective_permissions(session.role, *account), codes)
+    permissions = effective_permissions(session.role, *account)
+    check_allowed(permissions, codes)
+    if session.pages != effective_pages(session.role, account[1]) or session.permissions != permissions:
+        raise ApiError(403, "ACCESS_DENIED", "当前账号权限已变更，请刷新页面。")

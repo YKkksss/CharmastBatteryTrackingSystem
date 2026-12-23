@@ -40,6 +40,7 @@ interface CreateMemberInput {
 }
 
 export interface AssignablePage {
+  assignable: boolean;
   code: string;
   label: string;
   required?: boolean;
@@ -96,7 +97,7 @@ export function getMemberDialogError(error: unknown, fallback: string): string {
 
 export function updateMemberPermissions(
   id: string,
-  input: Pick<MemberPermissions, 'permissions' | 'version'>,
+  input: Pick<MemberPermissions, 'pages' | 'permissions' | 'version'>,
 ) {
   return requestClient.put<MemberPermissions>(
     `/team/users/${id}/permissions`,

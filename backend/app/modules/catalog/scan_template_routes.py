@@ -104,7 +104,7 @@ async def post_scan_template_review(request: Request, brand_id: UUID, session: E
     return await submit_template_reply(request, brand_id, None, TemplateReview(operation="content", activate_on_approval=True), session)
 
 
-@router.post("/reviews/decision")
+@review_router.post("/brands/{brand_id}/scan-template/reviews/decision", dependencies=[Depends(require_page("page.reviews"))])
 async def post_scan_template_decision(request: Request, brand_id: UUID, body: TemplateDecision, session: Admin):
     return await decide_template_reply(request, brand_id, None, None, body, session)
 
@@ -266,7 +266,10 @@ async def post_named_scan_template_review(request: Request, brand_id: UUID, temp
     return await submit_template_reply(request, brand_id, template_id, body, session)
 
 
-@router.post("/templates/{template_id}/reviews/{review_id}/decision")
+@review_router.post(
+    "/brands/{brand_id}/scan-template/templates/{template_id}/reviews/{review_id}/decision",
+    dependencies=[Depends(require_page("page.reviews"))],
+)
 async def post_named_scan_template_decision(
     request: Request, brand_id: UUID, template_id: UUID, review_id: UUID, body: TemplateDecision, session: Admin,
 ):
