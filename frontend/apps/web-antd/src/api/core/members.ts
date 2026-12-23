@@ -70,6 +70,34 @@ export function createMember(input: CreateMemberInput) {
   return requestClient.post<TeamMember>('/team/users', input);
 }
 
+export function requestAdminTransfer(
+  id: string,
+  version: number,
+  method: 'email' | 'password',
+) {
+  return requestClient.post<{
+    challenge: string;
+    public_key?: string;
+    resend_after?: number;
+  }>(`/team/users/${id}/transfer/request`, { method, version }, {
+    showErrorMessage: false,
+  });
+}
+
+export function confirmAdminTransfer(
+  id: string,
+  input: { challenge: string; version: number } & (
+    | { code: string; method: 'email' }
+    | { encrypted_password: string; method: 'password' }
+  ),
+) {
+  return requestClient.post<{ transferred: true }>(
+    `/team/users/${id}/transfer`,
+    input,
+    { showErrorMessage: false },
+  );
+}
+
 export function readMemberPermissions(id: string, signal?: AbortSignal) {
   return requestClient.get<
     MemberPermissions & Pick<TeamMember, 'role' | 'status'>

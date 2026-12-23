@@ -24,6 +24,7 @@ from app.modules.audit_routes import router as audit_router
 from app.modules.auth.login_event_routes import router as login_event_router
 from app.modules.auth.login_events import load_login_countries
 from app.modules.auth.member_routes import router as member_router
+from app.modules.auth.super_admin_transfer import router as transfer_router
 from app.modules.auth.profile_routes import router as profile_router
 from app.modules.auth.platform_routes import router as platform_router
 from app.modules.auth.backup_routes import router as backup_router
@@ -164,6 +165,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
     app.include_router(password_router)
     app.include_router(login_event_router)
     app.include_router(member_router)
+    app.include_router(transfer_router)
     app.include_router(profile_router)
     app.include_router(platform_router)
     app.include_router(backup_router)

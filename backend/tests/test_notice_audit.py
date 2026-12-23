@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+from app.modules.audit_changes import audit_detail
 from app.modules.auth.notice_audit import health_body, inspect_audit, review_body, security_body
 
 
@@ -42,6 +43,33 @@ def test_member_permissions_and_platform_notifications_hide_private_values():
     changes = {"before": {"permissions": ["old"]}, "after": {"permissions": ["new1", "new2"]}}
     rights = security_body("member_permissions_update", changes, "管理员", "业务员", [])
     assert "新增 2 项，移除 1 项" in rights and "业务员" in rights and "new1" not in rights
+
+
+def test_transfer_success_emits_one_redacted_security_notice_for_admins_and_bots():
+    now = datetime(2026, 12, 1, 3, 4, tzinfo=UTC)
+    uid, actor, target = uuid4(), uuid4(), uuid4()
+    db, emit = AsyncMock(), AsyncMock()
+    changes = {
+        "before": {"username": "new.owner", "role": "admin"},
+        "after": {"username": "new.owner", "role": "super_admin"},
+        "previous_owner": "previous.owner", "method": "email", "email": "private@example.com", "code": "123456",
+    }
+    db.execute.return_value.fetchall.return_value = [
+        (uid, "transfer_super_admin", outcome, "app_user", str(target), now, None, actor,
+         "operator", changes, "super_admin", "current.username")
+        for outcome in ("failure", "success")
+    ]
+    run(inspect_audit(db, emit, now))
+    assert "transfer_super_admin" in db.execute.await_args.args[1][1]
+    emit.assert_awaited_once()
+    conn, source, topic, title, message = emit.await_args.args
+    assert conn is db and source == str(uid) and topic == "security" and title == "总管理员权限已转让"
+    assert all(value in message for value in ("previous.owner", "new.owner", "重新登录", "普通管理员", str(uid)))
+    assert "private" not in message and "123456" not in message
+    detail = run(audit_detail(db, {"action": "transfer_super_admin", "changes": changes}, security=True))
+    assert detail["metadata"] == {
+        "previous_owner": "previous.owner", "new_owner": "new.owner", "verification_method": "email",
+    }
 
 
 def test_personal_notifications_never_sent_to_bots():

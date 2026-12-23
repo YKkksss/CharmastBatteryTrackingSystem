@@ -31,6 +31,11 @@ class EmailAction(StrEnum):
     RESET_PASSWORD = "重置密码"
     BIND_EMAIL = "绑定邮箱"
     CHANGE_EMAIL = "修改邮箱"
+    TRANSFER_SUPER_ADMIN = "转让总管理员"
+
+    @property
+    def expire_minutes(self) -> int:
+        return 5 if self is EmailAction.TRANSFER_SUPER_ADMIN else EXPIRE_MINUTES
 
 
 class EmailDeliveryError(Exception):
@@ -59,7 +64,7 @@ def send_code(settings: Settings, recipient: str, action: EmailAction, code: str
         "system_name": settings.mail_system_name,
         "action": action.value,
         "code": code,
-        "expire_minutes": str(EXPIRE_MINUTES),
+        "expire_minutes": str(action.expire_minutes),
     })
 
 

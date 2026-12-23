@@ -23,6 +23,22 @@
   "restricted": "Restricted",
   "managementUnavailable": "This server does not have the member management endpoint. Check that the server has been updated, then reload.",
   "memberNotFound": "This member no longer exists. Refresh the member list.",
+  "transfer": {
+    "title": "Transfer ownership",
+    "owner": "Current owner",
+    "recipient": "New owner",
+    "verify": "Verify your identity as the current owner to transfer ownership.",
+    "password": "Password",
+    "email": "Email code",
+    "unbound": "No email is linked to your account. Use your password instead.",
+    "address": "Your linked email: {email}",
+    "sent": "Code sent to {email}. It expires in 5 minutes.",
+    "warning": "You will become an administrator and the new owner will receive all permissions. Both accounts must sign in again. You cannot undo this transfer.",
+    "changed": "The selected account has changed. Select an administrator again.",
+    "confirm": "Confirm transfer",
+    "failed": "Transfer failed. Try again.",
+    "success": "Ownership transferred. Sign in again."
+  },
   "assignment": {
     "title": "Assign permissions",
     "select": "Search or select: {role}"

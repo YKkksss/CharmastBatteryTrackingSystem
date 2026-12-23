@@ -18,7 +18,8 @@ DECISIONS = {
 }
 HEALTH = {"file_public_availability": "公开页或附件访问", "file_capacity_alert": "文件库容量"}
 SECURITY = {"member_access_update": "成员权限或状态已修改", "member_permissions_update": "成员权限已修改",
-            "member_password_reset": "成员密码已重置", "platform_update": "系统设置已更新"}
+            "member_password_reset": "成员密码已重置", "platform_update": "系统设置已更新",
+            "transfer_super_admin": "总管理员权限已转让"}
 REQUESTS = {
     "brand_create": "新增品牌", "brand_update": "修改品牌", "brand_delete": "删除品牌",
     "domain_change": "网站绑定变更", "security_change": "安全设置变更",
@@ -93,6 +94,14 @@ def health_body(action, changes, brand, failed, trace):
 
 def security_body(action, changes, actor, member, trace):
     before, after = changes.get("before") or {}, changes.get("after") or {}
+    if action == "transfer_super_admin":
+        return details(
+            "成员角色管理", "总管理员权限已转让给接任人。",
+            "原总管理员已变为普通管理员，接任人获得全部权限。双方的登录会话已失效，需要重新登录。",
+            "请核对交接双方。如发现异常，请立即联系平台负责人，并在「成员与安全日志」中核查记录。",
+            ("原总管理员", safe_label(changes.get("previous_owner") or actor)),
+            ("新总管理员", safe_label(after.get("username") or member)), *trace,
+        )
     if action == "platform_update":
         changed = [label for key, label in SETTINGS.items() if before.get(key) != after.get(key)]
         return details(

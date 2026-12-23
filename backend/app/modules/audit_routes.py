@@ -56,7 +56,7 @@ SECURITY_ACTIONS = [
     "platform_update", "member_invite", "member_invite_revoke", "member_register",
     "update_avatar", "bind_email",
     "login", "logout", "login_failed", "password_change", "member_create", "member_permissions_update",
-    "member_access_update", "member_password_reset", "permission_denied",
+    "member_access_update", "member_password_reset", "transfer_super_admin", "permission_denied",
 ]
 SUMMARY_COLUMNS = "id, occurred_at, actor_id, actor_kind, actor_snapshot, brand_id, object_kind, object_id, action, outcome"
 BUSINESS_SCOPE = (
