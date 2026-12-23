@@ -8,7 +8,7 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from app.config import CosSettings
+from app.config import CosSettings, PUBLICATION_LOCALES
 from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.publication_page import localized_approved, render_page
 from app.modules.files.storage import materialize_blob
@@ -341,9 +341,8 @@ def prepare_restored_release(
         raise PublicationError("PUBLICATION_ROLLBACK_SOURCE_INVALID") from error
 
     if isinstance(route, ModelQrReleaseRoute):
-        languages = set(approved.get("required_languages") or [approved["locale"]])
-        expected_menu = languages if len(languages) > 1 else set()
-        if any(set(re.findall(r'<li data-locale="([^"]+)">', page.decode())) != expected_menu for page in pages.values()):
+        expected_menu = set(PUBLICATION_LOCALES)
+        if any(set(re.findall(r'<li data-locale="([^"]+)"', page.decode())) != expected_menu for page in pages.values()):
             return prepare_release(root, route, confirmation_id, approved, objects, logo_bytes)
     projections = (approved, *(approved.get("translations") or {}).values())
     for projection in projections:
