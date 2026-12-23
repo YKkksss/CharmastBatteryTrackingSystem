@@ -364,11 +364,11 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             last_admin = await admin.patch(f"{users_path}/{admin_id}/access", headers=admin_headers, json={
                 "version": 1, "role": "editor", "status": "active",
             })
-            assert (last_admin.status_code, last_admin.json()["code"]) == (409, "LAST_ADMIN_REQUIRED")
+            assert (last_admin.status_code, last_admin.json()["code"]) == (403, "ACCESS_DENIED")
             next_admin = await admin.post(users_path, headers=admin_headers, json={
                 "username": "admin.02", "password": "t-" + uuid4().hex[:24], "role": "admin",
             })
-            assert next_admin.status_code == 201 and next_admin.json()["data"]["role"] == "admin"
+            assert (next_admin.status_code, next_admin.json()["code"]) == (403, "ACCESS_DENIED")
             members = await admin.get(users_path, params={"q": "EDITOR", "role": "editor", "status": "active", "page_size": 10})
             assert members.status_code == 200
             listed = members.json()["data"]
@@ -418,7 +418,7 @@ def test_admin_creates_members_and_editor_can_only_change_own_password(database_
             })
             assert preserved.json()["data"] == updated.json()["data"]
             assert (await admin.put(permissions_path, headers=admin_headers, json=body)).status_code == 409
-            assert (await admin.put(f"{users_path}/{admin_id}/permissions", headers=admin_headers, json=body)).status_code == 409
+            assert (await admin.put(f"{users_path}/{admin_id}/permissions", headers=admin_headers, json=body)).status_code == 403
             session = (await editor.get(session_path)).json()["data"]
             assert session["capabilities"] == ["catalog.read", "variant.create", *granted_pages]
             assert session["pages"] == granted_pages

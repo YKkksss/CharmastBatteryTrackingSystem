@@ -27,7 +27,7 @@ def test_retry_requeues_only_the_failed_approved_snapshot(database_dsn, tmp_path
 
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with catalog_users(database_dsn, settings) as (owner, employee, _), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, settings, super_admin=True) as (owner, employee, _), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "qr-retry-approver")
             brand = await brand_row(owner, "charmast")
             verify_existing_domain(database_dsn, brand["id"])

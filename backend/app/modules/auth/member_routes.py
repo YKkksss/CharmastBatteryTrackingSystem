@@ -8,7 +8,9 @@ from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validat
 
 from app.errors import ApiError
 from app.modules.auth.platform_policy import load_policy
-from app.modules.auth.permissions import OPERATION_PERMISSIONS, PAGE_PERMISSIONS, effective_pages, effective_permissions
+from app.modules.auth.permissions import (
+    OPERATION_PERMISSIONS, PAGE_PERMISSIONS, check_managed_role, effective_pages, effective_permissions, is_admin,
+)
 from app.modules.auth.repository import (
     personal_profile, revoke_other_session,
     StaffSession, change_password, create_member, find_account, list_members, permission_view, read_member_permissions,
@@ -46,7 +48,7 @@ class MemberQuery(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     q: str = Field(default="", max_length=120)
-    role: Role | None = None
+    role: Role | Literal["super_admin"] | None = None
     status: Status | None = None
     page: int = Field(default=1, ge=1, le=1_000_000)
     page_size: int = Field(default=20, ge=1, le=100)
@@ -121,7 +123,7 @@ class ChangePasswordBody(BaseModel):
 
 
 async def require_member_admin(session: Staff) -> StaffSession:
-    if session.role != "admin":
+    if not is_admin(session.role):
         raise ApiError(403, "ACCESS_DENIED", "只有管理员可以管理成员账号。")
     return session
 
@@ -138,6 +140,7 @@ async def get_members(request: Request, query: Annotated[MemberQuery, Query()], 
 
 @router.post("/team/users", status_code=201)
 async def post_member(request: Request, body: CreateMemberBody, session: Admin) -> Response:
+    check_managed_role(session.role, body.role)
     async with auth_connection(request) as connection:
         (await load_policy(connection)).validate_password(body.password)
     async with password_slots(request):

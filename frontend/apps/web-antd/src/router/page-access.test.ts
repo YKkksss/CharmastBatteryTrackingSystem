@@ -10,8 +10,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { getSessionApi, logoutApi } from '#/api/core/auth';
 import { unreadCount } from '#/api/core/notifications';
+import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { routes } from '#/router/routes';
 import { useAuthStore } from '#/store';
+import { useMemberAccess } from '#/views/members/use-member-access';
 
 import { createRouterGuard } from './guard';
 
@@ -41,7 +43,7 @@ vi.mock('#/router/routes', async (importOriginal) => {
 });
 
 const workspace = '/dashboard/workspace';
-const tutorial = '/manage/help';
+const tutorial = '/help';
 const messages = '/manage/messages';
 const getSession = vi.mocked(getSessionApi);
 
@@ -96,6 +98,32 @@ beforeEach(() => {
 });
 
 describe('工作台页面权限', () => {
+  it.each([
+    ['super_admin', ['editor', 'admin']],
+    ['admin', ['editor']],
+    ['editor', []],
+  ] as const)('%s 的菜单和成员管理范围', async (role, allowed) => {
+    getSession.mockResolvedValue(staffSession([], role));
+    const { access, router } = await setup();
+    await router.push(workspace);
+    const staff = useStaffPermissions();
+    const members = useMemberAccess();
+    expect(staff.superAdministrator.value).toBe(role === 'super_admin');
+    expect(staff.administrator.value).toBe(role !== 'editor');
+    const paths = access.accessMenus.map((menu) => menu.path);
+    for (const path of ['/manage/team/members', '/manage/settings']) {
+      expect(paths.includes(path)).toBe(role !== 'editor');
+    }
+    expect(members.roleOptions.value.map(({ value }) => value)).toEqual(allowed);
+    expect(members.canManageMember({ id: 'test-user', role: 'editor' })).toBe(false);
+    const roles = ['super_admin', 'admin', 'editor'] as const;
+    for (const target of roles) {
+      expect(members.canManageMember({ id: 'other', role: target })).toBe(
+        allowed.some((value) => value === target),
+      );
+    }
+  });
+
   it('未获页面授权的维护专员可直达消息中心，未读徽标随消息状态变化', async () => {
     getSession.mockResolvedValue(staffSession([]));
     const { access, router } = await setup();

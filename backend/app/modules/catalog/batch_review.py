@@ -8,7 +8,7 @@ from pydantic import StringConstraints, field_validator, model_validator
 
 from app.config import Settings
 from app.errors import ApiError
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import is_admin, lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.batch_attachments import draft_for_attachments
 from app.modules.catalog.batch_links import route_target
@@ -88,7 +88,7 @@ def decision_blocker(row: dict, session: StaffSession, settings: Settings) -> st
         return "review_closed"
     if not settings.publication_review_required:
         return "workflow_disabled"
-    if session.role != "admin":
+    if not is_admin(session.role):
         return "admin_only"
     if any(person["id"] == str(session.user_id) for person in row["participants"]):
         return "self_review"

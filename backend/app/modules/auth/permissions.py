@@ -11,6 +11,20 @@ if TYPE_CHECKING:
     from app.modules.auth.repository import StaffSession
 
 
+ADMIN_ROLES = frozenset({"admin", "super_admin"})
+STAFF_ROLES = ADMIN_ROLES | {"editor"}
+MANAGED_ROLES = {"super_admin": {"admin", "editor"}, "admin": {"editor"}}
+
+
+def is_admin(role: str) -> bool:
+    return role in ADMIN_ROLES
+
+
+def check_managed_role(actor_role: str, target_role: str) -> None:
+    if target_role not in MANAGED_ROLES.get(actor_role, ()):
+        raise ApiError(403, "ACCESS_DENIED", "只能管理下级角色的账号，不能管理本人、同级或上级账号。")
+
+
 OPERATION_PERMISSIONS = {
     "brand.draft.edit": ("品牌管理", "编辑品牌公开资料草稿"),
     "model.create": ("型号管理", "新建型号"),
@@ -78,7 +92,7 @@ LEGACY_OPERATION_PAGES = {
 def effective_permissions(
     role: str, stored: Iterable[str] | None, legacy_pages: Iterable[str] | None,
 ) -> frozenset[str]:
-    if role == "admin":
+    if is_admin(role):
         return ALL_OPERATIONS
     if role != "editor":
         return frozenset()
@@ -90,7 +104,7 @@ def effective_permissions(
 
 
 def effective_pages(role: str) -> frozenset[str]:
-    return ALL_PAGES if role in {"admin", "editor"} else frozenset()
+    return ALL_PAGES if role in STAFF_ROLES else frozenset()
 
 
 def check_allowed_pages(allowed: frozenset[str], codes: tuple[str, ...]) -> None:

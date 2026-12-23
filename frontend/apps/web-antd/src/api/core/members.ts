@@ -9,6 +9,7 @@ import {
 import { $t } from '#/locales';
 
 export type MemberRole = StaffUser['role'];
+export type AssignableRole = Exclude<MemberRole, 'super_admin'>;
 export type MemberStatus = 'active' | 'disabled' | 'invited';
 
 export interface TeamMember extends Omit<StaffUser, 'status'> {
@@ -34,7 +35,7 @@ interface MemberPage {
 
 interface CreateMemberInput {
   password: string;
-  role: MemberRole;
+  role: AssignableRole;
   username: string;
 }
 
@@ -106,7 +107,7 @@ export function updateMemberPermissions(
 
 export function updateMemberAccess(
   id: string,
-  input: { role: MemberRole; status: 'active' | 'disabled'; version: number },
+  input: { role: AssignableRole; status: 'active' | 'disabled'; version: number },
 ) {
   return requestClient.request(`/team/users/${id}/access`, {
     data: input,

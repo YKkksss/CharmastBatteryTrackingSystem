@@ -18,8 +18,12 @@ const staffPageCodes = [
 
 export const NO_PAGE_ACCESS_PATH = '/manage/no-page-access';
 
+export function staffRoles(role: StaffSession['user']['role']) {
+  return role === 'super_admin' ? [role, 'admin'] : [role];
+}
+
 export function staffAuthorities(session: StaffSession): string[] {
-  return [session.user.role, ...staffPageCodes];
+  return [...staffRoles(session.user.role), ...staffPageCodes];
 }
 
 export function permitsRoute(

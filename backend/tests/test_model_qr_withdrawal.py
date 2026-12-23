@@ -19,7 +19,7 @@ from test_staff_authentication import database_dsn, run
 def test_downloaded_code_requires_independent_withdrawal_review(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (owner, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (owner, _), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "withdrawal-reviewer")
             brand = await brand_row(owner, "charmast")
             brand_path = f"{BRANDS}/{brand['id']}"

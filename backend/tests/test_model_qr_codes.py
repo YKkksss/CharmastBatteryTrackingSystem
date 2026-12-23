@@ -26,7 +26,7 @@ from test_staff_authentication import database_dsn, run
 def test_qr_titles_inherit_pinned_model_defaults_and_reset_independently(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (owner, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (owner, _), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "qr-title-reviewer")
             brand = (await brand_row(owner, "charmast"))["id"]
             base = f"{BRANDS}/{brand}"
@@ -230,7 +230,7 @@ def test_model_qr_creation_requires_both_generated_images_to_decode(database_dsn
 def test_model_qr_formal_review_freezes_page_and_requires_other_admin(database_dsn, tmp_path):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (owner, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (owner, _), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "qr-approver")
             brand = await brand_row(owner, "charmast")
             models = f"{BRANDS}/{brand['id']}/models"

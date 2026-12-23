@@ -13,8 +13,10 @@ import {
 } from 'ant-design-vue';
 import dayjs from 'dayjs';
 import { invitationRecords, revokeInvitation } from '#/api/core/platform';
+import { useMemberAccess } from './use-member-access';
 
 const emit = defineEmits<{ copy: [url: string] }>();
+const { canAssign } = useMemberAccess();
 const rows = ref<InvitationRecord[]>([]);
 const page = ref(1);
 const total = ref(0);
@@ -105,7 +107,7 @@ function time(value: string | null) {
     >
       <template #bodyCell="{ column, record: item }">
         <template v-if="column.key === 'link'">
-          <div v-if="item.url" class="flex items-center gap-2">
+          <div v-if="item.url && canAssign(item.role)" class="flex items-center gap-2">
             <span class="min-w-0 truncate select-all" :title="item.url">{{
               item.url
             }}</span>
@@ -160,7 +162,7 @@ function time(value: string | null) {
         </template>
         <template v-else-if="column.key === 'actions'">
           <Popconfirm
-            v-if="['pending', 'inactive'].includes(item.status)"
+            v-if="canAssign(item.role) && ['pending', 'inactive'].includes(item.status)"
             title="作废后此链接将立即失效，确认作废？"
             ok-text="确认作废"
             cancel-text="取消"

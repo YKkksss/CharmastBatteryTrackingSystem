@@ -14,7 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from psycopg.types.json import Jsonb
 from segno import DataOverflowError
 
-from app.modules.auth.permissions import effective_permissions
+from app.modules.auth.permissions import effective_permissions, is_admin
 from app.modules.catalog.publication_store import PublicationError, ReleaseRoute, current_release
 from app.modules.catalog.publication_verification import OnlineVerificationError, VERIFY_SECONDS, verify_response
 from app.modules.catalog.publication_worker import read_receipt
@@ -71,7 +71,7 @@ def actor_current(connection, payload: dict, *, lock: bool = False) -> bool:
     if account is None:
         return False
     role, stored, stored_pages = account
-    if "qr_ids" not in payload and role != "admin" and (payload.get("purpose") == "preprint" or not payload.get("issued_only")):
+    if "qr_ids" not in payload and not is_admin(role) and (payload.get("purpose") == "preprint" or not payload.get("issued_only")):
         return False
     return qr_export_permission(payload["delivery"]) in effective_permissions(role, stored, stored_pages)
 

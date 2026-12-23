@@ -31,7 +31,7 @@ def test_batch_inherits_pinned_title_overrides_and_freezes_published_settings(da
     async def check():
         settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)},
                            publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (editor, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (editor, _), AsyncExitStack() as stack:
             reviewer = await other_admin(editor, editor._transport, stack, "batch-title-reviewer")
             brand = await brand_row(editor, "charmast")
             brand_path = f"{BRANDS}/{brand['id']}"

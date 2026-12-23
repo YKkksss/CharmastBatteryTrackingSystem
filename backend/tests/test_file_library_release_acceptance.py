@@ -53,7 +53,7 @@ def test_shared_pdf_and_product_image_remain_available_after_one_batch_changes(d
     roles = {"pdf": "report", "png": "product_image"}
 
     async def check():
-        async with brand_client(database_dsn, settings=settings) as (staff, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (staff, _), AsyncExitStack() as stack:
             reviewer = await other_admin(staff, staff._transport, stack, "phase24-reviewer")
             anonymous = await stack.enter_async_context(httpx.AsyncClient(transport=staff._transport, base_url=ORIGIN))
             public = await stack.enter_async_context(httpx.AsyncClient(

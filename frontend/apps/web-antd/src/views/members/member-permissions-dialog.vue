@@ -29,6 +29,9 @@ import { getHttpStatus } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
+import { useMemberAccess } from './use-member-access';
+
+const { canManageMember } = useMemberAccess();
 const member = shallowRef<TeamMember>();
 const original = shallowRef<MemberPermissions>();
 const selectedOperations = shallowRef(new Set<string>());
@@ -73,7 +76,7 @@ const groups = computed(() => {
   return [...result];
 });
 const canSave = computed(
-  () => dirty.value && !stale.value && !loading.value && !saving.value,
+  () => !!member.value && canManageMember(member.value) && dirty.value && !stale.value && !loading.value && !saving.value,
 );
 const dismiss = useDialogDismiss({
   close: () => modal.close(),
@@ -154,7 +157,7 @@ async function load() {
 }
 
 function open(target: TeamMember) {
-  if (target.role !== 'editor') return;
+  if (target.role !== 'editor' || !canManageMember(target)) return;
   reset();
   member.value = target;
   modal.open();

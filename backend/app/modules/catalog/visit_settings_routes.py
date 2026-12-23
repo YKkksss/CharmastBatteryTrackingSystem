@@ -5,6 +5,7 @@ from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection, lock_brand_admin, write_brand_audit
@@ -36,12 +37,12 @@ async def visit_settings(request: Request, session: Staff):
             SELECT {SETTINGS_COLUMNS} FROM public.visit_statistics_settings WHERE singleton
         """)
         settings = await cursor.fetchone()
-    return success(request, {**settings, "can_edit": session.role == "admin"})
+    return success(request, {**settings, "can_edit": is_admin(session.role)})
 
 
 @router.patch("/settings")
 async def update_visit_retention(request: Request, body: VisitRetention | VisitSwitch, session: Staff):
-    if session.role != "admin":
+    if not is_admin(session.role):
         raise ApiError(403, "ACCESS_DENIED", "只有管理员可以修改访问统计设置。")
     async with brand_connection(request) as connection, connection.transaction():
         await lock_brand_admin(connection, session)

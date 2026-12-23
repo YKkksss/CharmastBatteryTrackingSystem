@@ -1,5 +1,5 @@
 {
-  "description": "Manage staff accounts and assign each editor page and action permissions.",
+  "description": "Super administrators manage administrators and editors. Administrators can only manage editors.",
   "membersTab": "Members",
   "rolesTab": "Roles and permissions",
   "create": "Add member",
@@ -16,7 +16,8 @@
   "search": "Search username or display name",
   "allRoles": "All roles",
   "allStatuses": "All statuses",
-  "roleHelp": "Page access and action permissions are assigned per editor account.",
+  "roleHelp": "Administrator permissions are fixed. Action permissions are assigned per editor account.",
+  "readOnly": "Read only",
   "allowed": "Allowed",
   "assignable": "Assigned per member",
   "restricted": "Restricted",
@@ -42,6 +43,7 @@
     "saveFailed": "Unable to save permissions. Try again."
   },
   "account": {
+    "accessChanged": "The member's role has changed. You can no longer manage this account.",
     "edit": "Edit account",
     "resetPassword": "Reset password",
     "newPassword": "New password",
@@ -52,7 +54,12 @@
     "loadFailed": "Unable to load this account. Try reloading.",
     "saveFailed": "Unable to save this account change."
   },
-  "role": { "label": "Role", "admin": "Administrator", "editor": "Editor" },
+  "role": {
+    "label": "Role",
+    "super_admin": "Super administrator",
+    "admin": "Administrator",
+    "editor": "Editor"
+  },
   "status": {
     "label": "Account status",
     "active": "Active",
@@ -67,6 +74,8 @@
     "manageFiles": "Upload files to the library",
     "publishBatches": "Confirm or retry batch publication",
     "manageBrands": "Add brands, manage domain settings, and formally delete records",
-    "manageMembers": "Create and view staff accounts"
+    "manageMembers": "Create and manage editors",
+    "manageAdmins": "Create and manage administrators",
+    "registrationRole": "Set the default role for new registrations"
   }
 }

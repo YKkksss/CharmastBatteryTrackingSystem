@@ -47,7 +47,7 @@ def test_complete_exchange_restores_actual_scan_translations(database_dsn, tmp_p
 
     async def check():
         settings = config(tmp_path, publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (client, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (client, _), AsyncExitStack() as stack:
             reviewer = await other_admin(client, client._transport, stack, "phase09-reviewer")
             brand_id = (await brand_row(client, "charmast"))["id"]
             model = await create(client, f"{BRANDS}/{brand_id}/models", brand_model="EX-25")

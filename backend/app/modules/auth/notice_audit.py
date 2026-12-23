@@ -1,5 +1,6 @@
 from app.modules.auth.notice_format import details, safe_label, time_text
 from app.modules.auth.notice_jobs import ERRORS
+from app.modules.auth.permissions import is_admin
 
 
 REVIEWS = {
@@ -31,7 +32,7 @@ SETTINGS = {
     "session_days": "登录有效期", "concurrent": "多设备登录", "password_length": "密码长度",
     "attempts": "登录重试次数", "file_capacity_gb": "文件库容量上限",
 }
-ROLES = {"editor": "维护专员", "admin": "管理员"}
+ROLES = {"editor": "维护专员", "admin": "管理员", "super_admin": "总管理员"}
 STATES = {"active": "启用", "disabled": "停用"}
 
 
@@ -148,7 +149,7 @@ async def inspect_audit(conn, emit, since):
         elif action in REVIEWS:
             await emit(conn, str(uid), "review", REVIEWS[action] + "待审核",
                        review_body(action, changes, brand, actor, "待审核", trace))
-        elif action in SECURITY or (action in ("member_create", "member_register") and role == "admin"):
+        elif action in SECURITY or (action in ("member_create", "member_register") and is_admin(role)):
             await emit(conn, str(uid), "security", SECURITY.get(action, "新增管理员账号"),
                        security_body(action, changes, actor, member, trace))
         elif action in ("password_change", "bind_email") and actor_id:

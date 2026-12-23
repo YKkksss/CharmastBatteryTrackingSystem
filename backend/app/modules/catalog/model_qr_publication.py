@@ -141,7 +141,7 @@ def publish_model_qr(
     if row["job_id"] != job_id or row["deleted_at"] is not None:
         return {"status": "superseded"}
     actor = connection.execute("""
-        SELECT id FROM public.app_users WHERE id = %s AND role = 'admin' AND status = 'active' FOR SHARE
+        SELECT id FROM public.app_users WHERE id = %s AND role IN ('admin', 'super_admin') AND status = 'active' FOR SHARE
     """, (UUID(payload["confirmed_by"]),)).fetchone()
     if actor is None:
         raise PublicationError("PUBLICATION_PERMISSION_CHANGED")

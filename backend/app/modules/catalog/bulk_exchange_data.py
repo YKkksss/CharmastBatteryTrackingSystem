@@ -11,7 +11,7 @@ from pydantic import AfterValidator, Field, StringConstraints, TypeAdapter, Vali
 from app.config import PUBLICATION_LOCALES
 from app.errors import ApiError
 from app.modules.audit_changes import qr_content_audit
-from app.modules.auth.permissions import check_permissions, lock_permissions
+from app.modules.auth.permissions import check_permissions, is_admin, lock_permissions
 from app.modules.catalog.batch_attachments import resolve_refs
 from app.modules.catalog.batch_review_lock import ensure_batch_review_editable
 from app.modules.catalog.brand_support import validate_display_text, write_brand_audit
@@ -579,7 +579,7 @@ async def validate_exchange(
                 validation_issues(row, error)
         if not row.issues:
             parse_content(row)
-            if row.sheet == "batches" and row.target and row.target["issued"] and session.role != "admin":
+            if row.sheet == "batches" and row.target and row.target["issued"] and not is_admin(session.role):
                 if row.target["usage_class"] != row.body.usage_class:
                     row.problem("usage_class", "ACCESS_DENIED", "已出码或公开的批次仅管理员可更改用途。")
             if row.sheet == "batches" and row.content:

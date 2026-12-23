@@ -28,6 +28,7 @@
   "profile": "My profile",
   "username": "Username",
   "admin": "Administrator",
+  "super_admin": "Super administrator",
   "editor": "Editor",
   "active": "Active",
   "email": "Email",

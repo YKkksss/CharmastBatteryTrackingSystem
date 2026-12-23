@@ -10,7 +10,7 @@ from pydantic import Field, model_validator
 from starlette.responses import FileResponse
 
 from app.errors import ApiError
-from app.modules.auth.permissions import check_pages, check_permissions, lock_permissions, require_page
+from app.modules.auth.permissions import check_pages, check_permissions, is_admin, lock_permissions, require_page
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.batch_links import reserve_batch_link
@@ -114,7 +114,7 @@ async def get_batch_links(request: Request, query: Annotated[LinkQuery, Query()]
     async with brand_connection(request) as connection:
         data = await list_links(connection, query, isolation=test_only)
     if query.include_preview and "qr.export.single" in session.permissions:
-        await to_thread(add_link_previews, data["items"], allow_preprint=session.role == "admin")
+        await to_thread(add_link_previews, data["items"], allow_preprint=is_admin(session.role))
     return success(request, {**data, "test_only": test_only})
 
 
@@ -128,12 +128,12 @@ async def get_batch_qr_link(request: Request, batch_id: UUID, session: Staff):
         row = rows[0]
         link = public_link(row, isolation=test_only)
         run_ids = {"publication": None, "preprint": None}
-        purposes = run_ids if session.role == "admin" else ("publication",)
+        purposes = run_ids if is_admin(session.role) else ("publication",)
         if "qr.export.single" not in session.permissions:
             purposes = ()
         for purpose in purposes:
             if row["route_id"] is None or safety_block(
-                row, isolation=test_only, purpose=purpose, issued_only=session.role != "admin",
+                row, isolation=test_only, purpose=purpose, issued_only=not is_admin(session.role),
             ):
                 continue
             identity = {
@@ -178,7 +178,7 @@ def check_export_rows(
 def authorize_qr_export(session: StaffSession, delivery: str, purpose: str) -> None:
     pages = ("page.links",) if delivery == "package" else ("page.batches", "page.links")
     check_pages(session, *pages)
-    if purpose == "preprint" and session.role != "admin":
+    if purpose == "preprint" and not is_admin(session.role):
         raise ApiError(403, "ACCESS_DENIED", "只有管理员可以提前生成印刷二维码。")
     check_permissions(session, qr_export_permission(delivery))
 
@@ -259,7 +259,7 @@ async def create_qr_export(request: Request, body: QrExportInput | ModelQrExport
     test_only = test_environment(request)
     purpose = body.purpose
     authorize_qr_export(session, body.delivery, purpose)
-    issued_only = session.role != "admin"
+    issued_only = not is_admin(session.role)
     hosts = {str(batch_id): host for batch_id, host in body.confirmed_hosts.items()} if body.confirmed_hosts else None
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, qr_export_permission(body.delivery))
@@ -418,7 +418,7 @@ async def download_qr_artifact(
             rows = await selected_links(connection, [UUID(batch_id) for batch_id in payload["batch_ids"]])
             if [selection_pin(row, purpose=purpose) for row in rows] != payload["pins"] or any(
                 safety_block(
-                    row, isolation=payload["test_only"], purpose=purpose, issued_only=session.role != "admin",
+                    row, isolation=payload["test_only"], purpose=purpose, issued_only=not is_admin(session.role),
                 ) for row in rows
             ):
                 raise ApiError(409, "QR_SELECTION_CHANGED", "批次发布状态或版本已变化，请重新导出。")

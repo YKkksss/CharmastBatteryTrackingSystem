@@ -97,7 +97,7 @@ def test_qr_audit_records_changed_titles_layout_and_manual_translation(database_
 def test_qr_translation_coordinates_draft_and_frozen_review(database_dsn, tmp_path, coverage):
     async def check():
         settings = replace(config(tmp_path), publication_review_required=True)
-        async with brand_client(database_dsn, settings=settings) as (owner, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (owner, _), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "translation-reviewer")
             brand = (await brand_row(owner, "charmast"))["id"]
             model = await create(owner, f"{BRANDS}/{brand}/models", brand_model="QR-DEMO-25")
@@ -204,7 +204,7 @@ def test_qr_translation_coordinates_draft_and_frozen_review(database_dsn, tmp_pa
 
 def test_new_qr_reuses_partial_template_translations_and_queues_only_missing_fields(database_dsn, tmp_path):
     async def check():
-        async with brand_client(database_dsn, settings=config(tmp_path)) as (owner, owner_id), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=config(tmp_path), super_admin=True) as (owner, owner_id), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "template-translation-reviewer")
             brand = (await brand_row(owner, "charmast"))["id"]
             base = f"{BRANDS}/{brand}"

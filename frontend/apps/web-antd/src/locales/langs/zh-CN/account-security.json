@@ -28,6 +28,7 @@
   "profile": "个人信息",
   "username": "用户名",
   "admin": "管理员",
+  "super_admin": "总管理员",
   "editor": "维护专员",
   "active": "已启用",
   "email": "邮箱",

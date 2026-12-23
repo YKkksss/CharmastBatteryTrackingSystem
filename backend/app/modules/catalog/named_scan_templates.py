@@ -4,6 +4,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin
 from app.modules.catalog.brand_support import match_version, write_brand_audit
 from app.modules.catalog.bulk_validation import calculate_digest
 from app.modules.catalog.entry_repository import read_brand_status, resource_not_found
@@ -54,7 +55,7 @@ TEMPLATE_FIELDS = (
 
 def can_decide(row: dict, session) -> bool:
     return (
-        session.role == "admin" and row["brand_status"] == "active" and row["review_status"] == "pending"
+        is_admin(session.role) and row["brand_status"] == "active" and row["review_status"] == "pending"
         and session.user_id not in row["participants"]
     )
 

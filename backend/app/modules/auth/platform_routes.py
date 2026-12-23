@@ -98,9 +98,10 @@ async def settings(request: Request, session: Admin):
                 (SELECT max(name) FROM pbdmps_migrations),
                 (SELECT count(*) FROM staff_invitations i JOIN app_users u ON i.issued_by=u.id
                  WHERE i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>now()
-                 AND u.role='admin' AND u.status='active')
+                 AND (u.role='super_admin' OR (u.role='admin' AND i.role='editor'))
+                 AND (i.role='editor' OR %s) AND u.status='active')
             FROM platform_settings
-        """)).fetchone()
+        """, (session.role == "super_admin",))).fetchone()
     return success(request, {
         "version": row[0], "appearance": Appearance(**row[1]).model_dump(),
         "policy": PlatformPolicy(**row[2]).model_dump(), "updated_at": row[3],
@@ -123,6 +124,13 @@ async def update_settings(request: Request, body: UpdateSettings, session: Admin
         raise ApiError(409, "VERSION_MISMATCH", "设置已被修改，请刷新后再保存。")
     before = Appearance(**old).model_dump()
     previous = PlatformPolicy(**policy)
+    if session.role != "super_admin" and (
+        previous.registration_role != body.policy.registration_role
+        or (previous.registration_role == "admin" and body.policy.registration and (
+            not previous.registration or previous.until != body.policy.until or previous.domains != body.policy.domains
+        ))
+    ):
+        raise ApiError(403, "ACCESS_DENIED", "只有总管理员可以调整新用户角色或开放管理员注册。")
     if "file_capacity_gb" not in body.policy.model_fields_set:
         body.policy.file_capacity_gb = previous.file_capacity_gb
     if previous != body.policy:

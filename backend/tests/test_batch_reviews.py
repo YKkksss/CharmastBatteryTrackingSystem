@@ -65,7 +65,7 @@ def test_formal_review_freezes_material_blocks_self_review_and_decides_once(data
     async def check():
         settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)},
                            publication_review_required=True)
-        async with catalog_users(database_dsn, settings) as (creator, editor, editor_id), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, settings, super_admin=True) as (creator, editor, editor_id), AsyncExitStack() as stack:
             approver = await other_admin(creator, creator._transport, stack, "review-approver")
             second = await other_admin(creator, creator._transport, stack, "review-second")
             brand, batch, path = await initialize_batch(creator, database_dsn)
@@ -144,7 +144,7 @@ def test_return_reopens_draft_and_retains_participants_on_resubmission(database_
     async def check():
         settings = replace(config(tmp_path), emergency_publication_languages={"charmast": ("en",)},
                            publication_review_required=True)
-        async with catalog_users(database_dsn, settings) as (creator, editor, editor_id), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, settings, super_admin=True) as (creator, editor, editor_id), AsyncExitStack() as stack:
             approver = await other_admin(creator, creator._transport, stack, "review-returner")
             _, original_batch, path = await initialize_batch(creator, database_dsn)
             original = await read_preview(editor, path)

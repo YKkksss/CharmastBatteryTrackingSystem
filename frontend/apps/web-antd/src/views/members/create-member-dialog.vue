@@ -1,7 +1,7 @@
 <script lang="ts" setup>
-import type { MemberRole, TeamMember } from '#/api/core/members';
+import type { AssignableRole, TeamMember } from '#/api/core/members';
 
-import { computed, reactive, ref } from 'vue';
+import { reactive, ref } from 'vue';
 
 import { useVbenModal } from '@vben/common-ui';
 import { Plus } from '@vben/icons';
@@ -21,18 +21,17 @@ import { getApiMessage } from '#/api/request';
 import { useDialogDismiss } from '#/composables/use-dialog-dismiss';
 import { $t } from '#/locales';
 
+import { useMemberAccess } from './use-member-access';
+
 const emit = defineEmits<{ created: [member: TeamMember] }>();
 const form = reactive({
   password: '',
-  role: 'editor' as MemberRole,
+  role: 'editor' as AssignableRole,
   username: '',
 });
 const error = ref('');
 const saving = ref(false);
-const roles = computed(() => [
-  { label: $t('members.role.editor'), value: 'editor' },
-  { label: $t('members.role.admin'), value: 'admin' },
-]);
+const { canAssign, roleOptions } = useMemberAccess();
 const dismiss = useDialogDismiss({
   close: () => dialogApi.close(),
   isBusy: () => saving.value,
@@ -60,7 +59,7 @@ function open() {
 }
 
 async function submit() {
-  if (saving.value) return;
+  if (saving.value || !canAssign(form.role)) return;
   const username = form.username.trim().toLowerCase();
   if (!/^[a-z0-9][a-z0-9._-]{2,63}$/.test(username)) {
     error.value = $t('members.usernameHint');
@@ -143,7 +142,8 @@ defineExpose({ open });
         <Select
           id="new-member-role"
           v-model:value="form.role"
-          :options="roles"
+          :disabled="roleOptions.length < 2"
+          :options="roleOptions"
         />
       </FormItem>
     </Form>

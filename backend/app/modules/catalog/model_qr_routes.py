@@ -11,7 +11,7 @@ from pydantic import AfterValidator, Field, ValidationError
 
 from app.errors import ApiError
 from app.modules.audit_changes import qr_content_audit, translation_audit
-from app.modules.auth.permissions import lock_permissions, require_page, require_permission
+from app.modules.auth.permissions import is_admin, lock_permissions, require_page, require_permission
 from app.modules.auth.repository import StaffSession
 from app.modules.catalog.batch_attachments import attachment_fields, resolve_refs
 from app.modules.catalog.batch_publication import publication_files
@@ -597,7 +597,7 @@ async def submit_model_qr_withdrawal(request: Request, brand_id: UUID, model_id:
         match_version(version, row["version"])
         check_withdrawal_available(row)
         protection_reasons = qr_protection_reasons(row)
-        if not protection_reasons and session.role == "admin":
+        if not protection_reasons and is_admin(session.role):
             raise ApiError(409, "MODEL_QR_WITHDRAWAL_REVIEW_NOT_REQUIRED", "未公开、未导出也未下载的二维码可以直接删除。")
         snapshot = {
             "base_release_id": row["published_release_id"], "brand_name": row["brand_name"],

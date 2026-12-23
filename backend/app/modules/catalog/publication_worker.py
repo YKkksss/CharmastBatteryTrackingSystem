@@ -34,7 +34,7 @@ def read_candidate(connection, confirmation_id: UUID, *, locked: bool = False) -
                     AND m.status = 'active' AND v.status = 'active'
                     AND d.state = 'verified' AND d.tls_expires_at > CURRENT_TIMESTAMP
                     AND r.state IN ('reserved', 'serving')) AS route_allowed,
-                   (u.role = 'admin' AND u.status = 'active') AS actor_allowed
+                   (u.role IN ('admin', 'super_admin') AND u.status = 'active') AS actor_allowed
             FROM public.emergency_publication_confirmations c
             JOIN public.production_batches b ON b.brand_id = c.brand_id AND b.id = c.batch_id
             JOIN public.brand_workspaces w ON w.id = c.brand_id

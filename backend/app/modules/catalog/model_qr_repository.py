@@ -7,6 +7,7 @@ from psycopg.types.json import Jsonb
 from segno import DataOverflowError
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin
 from app.modules.catalog.batch_attachments import BatchAttachment, attachment_fields, list_revision_refs, resolve_refs
 from app.modules.catalog.brand_profiles import load_profile
 from app.modules.catalog.entry_repository import add_search, page_result, resource_not_found
@@ -120,13 +121,14 @@ def check_withdrawal_idle(row: dict) -> None:
 
 def can_cancel_review(row: dict, session) -> bool:
     return row["review_status"] == "pending" and (
-        session.role == "admin" or (
+        is_admin(session.role) or (
             session.user_id == row["review_submitted_by"] and "model.qr.submit" in session.permissions
         )
     )
 
 
 def qr_view(row: dict, session, review_required: bool) -> dict:
+    administrator = is_admin(session.role)
     pending = row["job_state"] in {"queued", "running"}
     withdrawal_status = row["job_state"] if row["job_kind"] == "model_qr.withdraw" else None
     withdrawal_required = bool(qr_protection_reasons(row))
@@ -147,19 +149,19 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         "can_cancel_review": can_cancel_review(row, session),
         "withdrawal_required": withdrawal_required,
         "withdrawal_can_request": (
-            (withdrawal_required or session.role != "admin") and not pending
+            (withdrawal_required or not administrator) and not pending
             and row["review_status"] != "pending" and row["withdrawal_review_status"] != "pending"
             and row["export_status"] not in {"queued", "running"}
         ),
         "withdrawal_can_decide": (
-            session.role == "admin" and row["withdrawal_review_status"] == "pending"
+            administrator and row["withdrawal_review_status"] == "pending"
             and session.user_id != row["withdrawal_submitted_by"]
         ),
         "withdrawal_job_status": withdrawal_status,
         "withdrawal_job_error": row["last_error"] if withdrawal_status == "failed" else None,
         "retry_publication_job_id": (row["retryable_publication_job_id"]
-                                     if session.role == "admin" and row.get("withdrawal_review_status") != "pending" else None),
-        "can_decide": (review_required and session.role == "admin" and row["review_status"] == "pending"
+                                     if administrator and row.get("withdrawal_review_status") != "pending" else None),
+        "can_decide": (review_required and administrator and row["review_status"] == "pending"
                        and str(session.user_id) not in {str(user_id) for user_id in row["participants"]}),
     }
 

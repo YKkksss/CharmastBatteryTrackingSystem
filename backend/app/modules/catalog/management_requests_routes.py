@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from app.config import ManagementRequestType
 from app.errors import ApiError
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import is_admin, lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import (
@@ -159,7 +159,7 @@ async def active(request: Request, session: Staff, brand_id: UUID | None = None)
             WHERE state IN ('pending', 'approved') AND (brand_id IS NOT NULL OR target_id IS NOT NULL)
                 AND (%s::uuid IS NULL OR brand_id = %s)
                 AND (request_type IN ('brand_delete','brand_update') OR target_kind IS NOT NULL)
-        """, (session.user_id, session.role == "admin", brand_id, brand_id))
+        """, (session.user_id, is_admin(session.role), brand_id, brand_id))
         rows = await cursor.fetchall()
     return success(request, [
         dict(zip(("id", "brand_id", "request_type", "target_kind", "target_id"), row)) for row in rows

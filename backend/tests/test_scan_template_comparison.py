@@ -15,7 +15,7 @@ from test_staff_authentication import database_dsn, run
 
 def test_template_reviews_freeze_comparison_and_language_states(database_dsn):
     async def check():
-        async with catalog_users(database_dsn) as (admin, editor, _), AsyncExitStack() as stack:
+        async with catalog_users(database_dsn, super_admin=True) as (admin, editor, _), AsyncExitStack() as stack:
             approver = await other_admin(admin, admin._transport, stack, "template-compare")
             brand = (await brand_row(admin, "charmast"))["id"]
             other = (await brand_row(admin, "veger"))["id"]

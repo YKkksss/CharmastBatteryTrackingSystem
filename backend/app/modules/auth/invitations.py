@@ -12,7 +12,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 from app.errors import ApiError
 from app.modules.auth.member_routes import Admin
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import check_managed_role, lock_permissions
 from app.modules.auth.platform_policy import load_policy
 from app.modules.auth.repository import AUDIT_SQL
 from app.modules.auth.routes import auth_connection, auth_context
@@ -59,7 +59,8 @@ async def check_access(conn, rules, email, invitation):
             SELECT i.role FROM staff_invitations i JOIN app_users u ON u.id=i.issued_by
             WHERE (i.email IS NULL OR i.email=%s) AND i.token_digest=%s
               AND i.used_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>clock_timestamp()
-              AND u.role='admin' AND u.status='active' FOR UPDATE OF i
+              AND (u.role='super_admin' OR (u.role='admin' AND i.role='editor'))
+              AND u.status='active' FOR UPDATE OF i FOR SHARE OF u
         """, (email, invitation))).fetchone()
         if not rules.invitations or not row:
             raise ApiError(403, "INVITE_INVALID", "邀请已失效或邮箱与邀请不符。")
@@ -76,6 +77,7 @@ async def audit(conn, request, session, invitation_id, action):
 
 @router.post("")
 async def invite(request: Request, body: Invitation, session: Admin):
+    check_managed_role(session.role, body.role)
     origin, _ = auth_context(request, require_header=True)
     prefix = origin + ("/#" if body.hash_router else "") + "/auth/login#invite="
     invitation_id = uuid4()
@@ -95,7 +97,8 @@ async def invite(request: Request, body: Invitation, session: Admin):
             await conn.execute("""
                 UPDATE staff_invitations SET revoked_at=clock_timestamp()
                 WHERE email=%s AND revoked_at IS NULL AND used_at IS NULL AND expires_at>now()
-            """, (body.email,))
+                  AND (role='editor' OR %s)
+            """, (body.email, session.role == "super_admin"))
         try:
             key = await to_thread(invitation_key, request.app.state.settings.file_root, True)
         except OSError:
@@ -129,20 +132,25 @@ async def defaults(request: Request, session: Admin):
 
 @router.get("")
 async def invitations(request: Request, session: Admin, page: int = Query(1, ge=1, le=10000000)):
+    all_roles = session.role == "super_admin"
     async with auth_connection(request) as conn:
         policy = await load_policy(conn)
-        total = (await (await conn.execute("SELECT count(*) FROM staff_invitations")).fetchone())[0]
+        total = (await (await conn.execute(
+            "SELECT count(*) FROM staff_invitations WHERE role='editor' OR %s", (all_roles,),
+        )).fetchone())[0]
         rows = await (await conn.execute("""
             SELECT i.id, i.email, i.role, u.display_name, i.created_at, i.expires_at,
                 CASE WHEN i.used_at IS NOT NULL THEN 'used'
                      WHEN i.revoked_at IS NOT NULL THEN 'revoked'
                      WHEN i.expires_at<=now() THEN 'expired'
-                     WHEN u.status!='active' OR u.role!='admin' THEN 'inactive'
+                     WHEN u.status!='active' OR NOT (u.role='super_admin' OR (u.role='admin' AND i.role='editor'))
+                         THEN 'inactive'
                      ELSE 'pending' END, i.delivery, i.link_prefix, i.token_digest, joined.username
             FROM staff_invitations i JOIN app_users u ON i.issued_by=u.id
             LEFT JOIN app_users joined ON joined.id=i.used_by
+            WHERE i.role='editor' OR %s
             ORDER BY i.created_at DESC NULLS LAST, i.id DESC LIMIT 10 OFFSET %s
-        """, ((page-1)*10,))).fetchall()
+        """, (all_roles, (page-1)*10))).fetchall()
     try:
         key = await to_thread(invitation_key, request.app.state.settings.file_root)
     except OSError:
@@ -167,7 +175,8 @@ async def revoke(request: Request, invitation_id: UUID, session: Admin):
         result = await conn.execute("""
             UPDATE staff_invitations SET revoked_at=clock_timestamp()
             WHERE id=%s AND used_at IS NULL AND revoked_at IS NULL AND expires_at>clock_timestamp()
-        """, (invitation_id,))
+              AND (role='editor' OR %s)
+        """, (invitation_id, session.role == "super_admin"))
         if not result.rowcount:
             raise ApiError(409, "INVITE_INVALID", "该邀请已使用或失效，请刷新记录。")
         await audit(conn, request, session, invitation_id, "member_invite_revoke")

@@ -100,7 +100,7 @@ def test_model_qr_formal_release_lifecycle_with_isolated_https(database_dsn, tmp
             ).fetchone()
 
     async def check():
-        async with brand_client(database_dsn, settings=settings) as (owner, _), AsyncExitStack() as stack:
+        async with brand_client(database_dsn, settings=settings, super_admin=True) as (owner, _), AsyncExitStack() as stack:
             reviewer = await other_admin(owner, owner._transport, stack, "phase08-reviewer")
             second_reviewer = await other_admin(owner, owner._transport, stack, "phase08-reviewer-two")
             https = await stack.enter_async_context(httpx.AsyncClient(

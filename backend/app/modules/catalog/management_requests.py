@@ -5,6 +5,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin
 from app.modules.catalog.management_targets import apply_target, prepare_target, snapshot
 from app.modules.catalog.brand_domain_routes import lock_active_brand
 from app.modules.catalog.brand_support import write_brand_audit
@@ -53,7 +54,7 @@ async def list_requests(connection, session, *, page, page_size, brand_id, reque
     """
     async with connection.cursor(row_factory=dict_row) as cursor:
         await cursor.execute(with_query, (
-            session.role == "admin" and not mine, session.user_id,
+            is_admin(session.role) and not mine, session.user_id,
             brand_id, brand_id, request_type, request_type, state, state, page_size, (page - 1) * page_size,
         ))
         result = await cursor.fetchone()
@@ -65,7 +66,7 @@ async def read_request(connection, request_id: UUID, session, *, locked: bool = 
         await cursor.execute(f"""
             SELECT {REQUEST_FIELDS} {REQUEST_SOURCE}
             WHERE r.id = %s AND (%s::boolean OR r.applicant_id = %s)
-        """ + (" FOR UPDATE OF r" if locked else ""), (request_id, session.role == "admin", session.user_id))
+        """ + (" FOR UPDATE OF r" if locked else ""), (request_id, is_admin(session.role), session.user_id))
         row = await cursor.fetchone()
     if row is None:
         raise request_missing()

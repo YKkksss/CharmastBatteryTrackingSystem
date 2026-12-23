@@ -1,5 +1,5 @@
 {
-  "description": "管理员工账号和每位维护专员的页面及操作权限。",
+  "description": "总管理员可管理管理员和维护专员，管理员仅可管理维护专员。",
   "membersTab": "成员",
   "rolesTab": "角色与权限",
   "create": "新增成员",
@@ -16,7 +16,8 @@
   "search": "搜索用户名或展示名称",
   "allRoles": "全部角色",
   "allStatuses": "全部状态",
-  "roleHelp": "维护专员可访问的页面和可执行的操作按账号分配。",
+  "roleHelp": "总管理员与管理员的业务权限固定，维护专员的操作权限按账号分配。",
+  "readOnly": "只读",
   "allowed": "允许",
   "assignable": "按成员分配",
   "restricted": "无权限",
@@ -42,6 +43,7 @@
     "saveFailed": "无法保存权限，请重试。"
   },
   "account": {
+    "accessChanged": "成员角色已变更，当前账号不能再管理该成员。",
     "edit": "编辑账号",
     "resetPassword": "重置密码",
     "newPassword": "新密码",
@@ -52,7 +54,12 @@
     "loadFailed": "无法读取该账号的状态，请重新加载。",
     "saveFailed": "无法保存该账号的变更。"
   },
-  "role": { "label": "角色", "admin": "管理员", "editor": "维护专员" },
+  "role": {
+    "label": "角色",
+    "super_admin": "总管理员",
+    "admin": "管理员",
+    "editor": "维护专员"
+  },
   "status": {
     "label": "账号状态",
     "active": "启用",
@@ -67,6 +74,8 @@
     "manageFiles": "上传文件并入库",
     "publishBatches": "确认或重试批次发布",
     "manageBrands": "新增品牌、管理网站绑定和正式删除",
-    "manageMembers": "创建和查看成员账号"
+    "manageMembers": "创建和管理维护专员",
+    "manageAdmins": "创建和管理管理员",
+    "registrationRole": "设置新注册用户角色"
   }
 }

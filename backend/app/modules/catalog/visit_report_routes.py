@@ -8,6 +8,7 @@ from openpyxl.cell import WriteOnlyCell
 from starlette.concurrency import run_in_threadpool
 
 from app.errors import ApiError
+from app.modules.auth.permissions import is_admin
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import require_staff
 from app.modules.catalog.brand_support import brand_connection
@@ -48,7 +49,7 @@ async def get_visit_details(
 ):
     async with brand_connection(request) as connection, connection.transaction():
         await connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        data = await visit_details(connection, query, show_ip=session.role == "admin")
+        data = await visit_details(connection, query, show_ip=is_admin(session.role))
     return success(request, {**data, "page": query.page, "page_size": query.page_size})
 
 

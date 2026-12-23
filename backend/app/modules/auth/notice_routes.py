@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from app.errors import ApiError
 from app.modules.auth.member_routes import Admin
 from app.modules.auth.notice_delivery import PATTERN, seal
-from app.modules.auth.permissions import lock_permissions
+from app.modules.auth.permissions import is_admin, lock_permissions
 from app.modules.auth.repository import StaffSession
 from app.modules.auth.routes import auth_connection, require_staff
 from app.responses import success
@@ -88,7 +88,7 @@ def inbox_filters(query: InboxQuery):
 @router.get("")
 async def inbox(request: Request, session: Staff, query: Annotated[InboxQuery, Query()]):
     filters, params = inbox_filters(query)
-    scope = (session.user_id, session.user_id, session.role == "admin")
+    scope = (session.user_id, session.user_id, is_admin(session.role))
     base = f"""FROM notifications n LEFT JOIN notification_reads r
         ON r.notice_id=n.id AND r.user_id=%s WHERE {SCOPE}"""
     async with auth_connection(request) as conn, conn.cursor(row_factory=dict_row) as cur:
@@ -133,7 +133,7 @@ async def record_reads(request: Request, session: StaffSession, ids: list[UUID] 
             INSERT INTO notification_reads(user_id,notice_id)
             SELECT %s,id FROM notifications n WHERE {SCOPE} AND (%s::uuid[] IS NULL OR id=ANY(%s))
             ON CONFLICT DO NOTHING
-        """, (session.user_id, session.user_id, session.role=="admin", ids, ids))
+        """, (session.user_id, session.user_id, is_admin(session.role), ids, ids))
     return success(request, True)
 
 

@@ -29,6 +29,7 @@ export {
   ClipboardPaste,
   Copy,
   CornerDownLeft,
+  Crown,
   Download,
   Ellipsis,
   Eraser,
