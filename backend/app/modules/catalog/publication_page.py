@@ -660,7 +660,8 @@ def scan_layout_title_values(approved: dict, *, dynamic_titles: bool = True) -> 
 
 
 def render_page(approved: dict, assets: dict[str, str], *, host: str | None = None, model_preview: bool = False,
-                dynamic_titles: bool = True, automatic_languages: tuple[str, ...] = ()) -> bytes:
+                dynamic_titles: bool = True, automatic_languages: tuple[str, ...] = (),
+                legacy_browser_title: bool = False) -> bytes:
     identity = approved["identity"]
     theme = approved["brand_theme"]
     locale = approved["locale"]
@@ -695,8 +696,15 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
     summary_values = {**identity, "manufacture_month": display_month(identity.get("manufacture_month") or "", locale)}
     titles = scan_layout_title_values(approved, dynamic_titles=dynamic_titles)
     title = escape((titles.get("h1") or heading) if summary_visible and "heading" not in summary_hidden else labels.heading)
-    browser_title = escape((titles.get("title") or summary_fields.get("page_title", heading) or "—")
-                           if "page_title" not in summary_hidden else labels.heading)
+    if legacy_browser_title:
+        old_title = ((titles.get("title") or summary_fields.get("page_title", heading) or "—")
+                     if "page_title" not in summary_hidden else labels.heading)
+        browser_title = f"{escape(old_title)} · {brand}"
+    else:
+        model = (identity.get("model") or "").strip()
+        browser_title = "Battery Information"
+        if model and model != "—" and "model" not in basic_hidden | summary_hidden:
+            browser_title += f" · {escape(model)}"
     icon = f'<link rel="icon" href="{escape(assets["favicon"])}">\n' if "favicon" in assets else ""
     if "logo" in assets:
         if width := theme.get("logo_width"):
@@ -810,7 +818,7 @@ def render_page(approved: dict, assets: dict[str, str], *, host: str | None = No
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 {control_policy}
-{icon}<title>{browser_title} · {brand}</title>
+{icon}<title>{browser_title}</title>
 <style>{PAGE_CSS}{accent_style}{layout_style}</style>
 </head>
 <body id="top" class="brand-page" data-brand="{brand_code}"{layout_attr}>

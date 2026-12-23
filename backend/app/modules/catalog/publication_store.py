@@ -19,7 +19,7 @@ MEDIA_EXTENSIONS = {
     "application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg",
     "image/webp": "webp", "image/gif": "gif",
 }
-RELEASE_LAYOUT = 9
+RELEASE_LAYOUT = 10
 
 
 class PublicationError(RuntimeError):
@@ -205,7 +205,7 @@ def check_manifest(release: Path, manifest: dict, locale: str) -> str:
     expected = encoded_json(manifest)
     if stored != expected:
         layout = manifest["layout_version"]
-        if layout == RELEASE_LAYOUT:
+        if layout >= 9:
             raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
         try:
             previous = json.loads(stored)
@@ -261,6 +261,7 @@ def prepare_release(
         f"{language}.html": render_page(
             localized_approved(approved, language), assets, host=route.host, dynamic_titles=dynamic_titles,
             automatic_languages=automatic_languages if language == "en" else (),
+            legacy_browser_title=layout < 10,
         )
         for language in locales
     }
