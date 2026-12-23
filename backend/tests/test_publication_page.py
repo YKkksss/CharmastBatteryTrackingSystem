@@ -129,7 +129,8 @@ def test_consumer_language_and_empty_attachment_section():
     approved["brand_theme"]["official_website_url"] = "http://unapproved.example/"
     html = render_page(approved, {}).decode()
     assert '<html lang="zh-CN">' in html
-    assert '当前语言' not in html
+    assert 'aria-haspopup="dialog"' in html
+    assert '当前语言' in html
     assert '简体中文' in html and '2026年12月' in html
     assert '额定电压' in html and '基本信息' in html
     assert 'href="#documents"' not in html and 'id="documents"' not in html
@@ -138,12 +139,29 @@ def test_consumer_language_and_empty_attachment_section():
 
 def test_consumer_language_control_is_explicitly_selectable():
     approved = approved_page("en")
-    assert 'class="language"' not in render_page(approved, {}).decode()
+    html = render_page(approved, {}).decode()
+    assert 'aria-haspopup="dialog"' in html
+    assert '<li data-locale="de" class="is-disabled" aria-disabled="true">' in html
     approved["required_languages"] = ["en", "zh-CN"]
     html = render_page(approved, {}).decode()
     assert 'aria-haspopup="dialog"' in html
     assert '<span class="language-chevron" aria-hidden="true"></span>' in html
+    assert '<li data-locale="zh-CN"><a ' in html
+    assert '<li data-locale="de" class="is-disabled" aria-disabled="true">' in html
     assert 'border-bottom: 1.5px solid currentColor' in html
+
+
+def test_brand_logo_is_used_as_favicon_fallback():
+    html = render_page(approved_page("en"), {"logo": "/brand-logo.png"}).decode()
+    assert '<link rel="icon" href="/brand-logo.png">' in html
+
+
+def test_brand_logo_takes_precedence_over_scan_page_favicon():
+    html = render_page(approved_page("en"), {
+        "logo": "/brand-logo.png", "favicon": "/scan-page-favicon.png",
+    }).decode()
+    assert '<link rel="icon" href="/brand-logo.png">' in html
+    assert '<link rel="icon" href="/scan-page-favicon.png">' not in html
 
 
 @pytest.mark.parametrize("draft, model_preview", [(True, False), (False, True), (True, True)])
@@ -367,7 +385,7 @@ def test_qr_layout_uses_same_presentation_in_preview_and_static_release(tmp_path
         assert 'id="representative"' not in page
         basic = page.split('id="basic"', 1)[1].split("</section>", 1)[0]
         assert basic.index("<dt>Battery category</dt>") < basic.index("<dt>Battery name</dt>")
-    assert 'id="languages"' not in html
+    assert 'id="languages"' in html
     assert (release / "en.html").read_bytes() == (release / "index.html").read_bytes()
     approved["layout"]["home_visible"] = False
     hidden_home = render_page(approved, {"logo": "/logo.png"}).decode()
