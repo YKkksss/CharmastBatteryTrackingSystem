@@ -383,7 +383,7 @@ a {
   transition: background-color .15s ease, border-color .15s ease;
 }
 
-button.language .language-chevron {
+.language .language-chevron {
   width: 7px;
   height: 7px;
   flex: none;
@@ -433,7 +433,7 @@ button.language .language-chevron {
   text-transform: uppercase;
 }
 
-button.language {
+.header-tools .language {
   min-width: 104px;
   justify-content: space-between;
   padding-inline: 12px 14px;

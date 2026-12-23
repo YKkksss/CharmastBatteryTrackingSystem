@@ -137,11 +137,21 @@ def test_consumer_language_and_empty_attachment_section():
 
 def test_consumer_language_control_is_explicitly_selectable():
     approved = approved_page("en")
+    assert 'class="language"' not in render_page(approved, {}).decode()
     approved["required_languages"] = ["en", "zh-CN"]
     html = render_page(approved, {}).decode()
     assert 'aria-haspopup="dialog"' in html
     assert '<span class="language-chevron" aria-hidden="true"></span>' in html
     assert 'border-bottom: 1.5px solid currentColor' in html
+
+
+@pytest.mark.parametrize("draft, model_preview", [(True, False), (False, True), (True, True)])
+def test_scan_preview_shows_language_chevron_without_public_navigation(draft, model_preview):
+    approved = {**approved_page(), "draft_preview": draft, "required_languages": ["en", "zh-CN"]}
+    html = render_page(approved, {}, model_preview=model_preview).decode()
+    assert '<span>English</span><span class="language-chevron" aria-hidden="true"></span>' in html
+    assert 'popovertarget="languages"' not in html and 'id="languages"' not in html
+    assert "<script" not in html
 
 
 def test_layout_title_fields_render_from_the_public_snapshot(tmp_path):
