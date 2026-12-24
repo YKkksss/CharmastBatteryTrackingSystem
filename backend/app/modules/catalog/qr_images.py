@@ -2,6 +2,7 @@ from base64 import b64encode
 from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
+from uuid import UUID
 
 import resvg_py
 import segno
@@ -13,6 +14,11 @@ QR_IMAGE_STANDARD = "v8-h"
 MIN_QR_VERSION = 8
 QR_ERROR_LEVEL = "H"
 QR_QUIET_ZONE = 4
+
+
+def qr_filename(name: str, qr_id: UUID) -> str:
+    safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in name)
+    return f"qr-{safe}-{qr_id.hex}"
 
 
 class QrDecodeError(ValueError):

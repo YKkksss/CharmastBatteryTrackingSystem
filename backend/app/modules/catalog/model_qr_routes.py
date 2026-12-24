@@ -27,7 +27,7 @@ from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.model_qr_copy import NamedQr, QrBasicFields, RenameQr, copy_options, copy_translations, read_source
 from app.modules.catalog.model_qr_repository import (
-    allocate_name, can_cancel_review, qr_filename,
+    allocate_name, can_cancel_review,
     check_withdrawal_idle, create_qr, existing_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
     qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
@@ -35,7 +35,7 @@ from app.modules.catalog.model_qr_history import snapshot_html, snapshot_locales
 from app.modules.catalog.product_content import apply_form, content_image_slots, missing_required_fields, visible_files
 from app.modules.catalog.product_templates import ContentEdit
 from app.modules.catalog.publication_page import project_for_page
-from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, encode_qr_thumbnail, verify_qr
+from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, encode_qr_thumbnail, qr_filename, verify_qr
 from app.modules.catalog.review_audit import review_audit_data, review_submitter_name
 from app.modules.catalog.scan_content_exchange import SCAN_CONTENT_EXCHANGE_MAX_BYTES, export_scan_content, import_scan_content
 from app.modules.catalog.scan_layout import ScanPageLayout, ScanTitleLayout
