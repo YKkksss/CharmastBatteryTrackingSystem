@@ -165,8 +165,8 @@ def test_preprint_downloads_fixed_codes_before_dns_or_publication(database_dsn, 
             assert detail["link"]["blocked_reason"] == "domain_unverified"
             assert (detail["link"]["preprinted_at"] is None) is test_only
             progress = (await client.get(f"{EXPORTS}/{single}")).json()["data"]
-            assert {item["id"] for item in progress["artifacts"]} == {"batch.png", "batch.svg"}
-            for kind in ("png", "svg"):
+            assert {item["id"] for item in progress["artifacts"]} == {"batch.png", "batch.svg", "batch.pdf"}
+            for kind in ("png", "svg", "pdf"):
                 image = await client.get(f"{RUNS}/{single}/qr-artifacts/batch.{kind}")
                 assert image.status_code == 200
                 verify_qr(kind, image.content, route["qr_url"])

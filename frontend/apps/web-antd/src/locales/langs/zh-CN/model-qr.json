@@ -9,6 +9,7 @@
   "exportFormats": {
     "xlsx": "二维码表格文件",
     "svg": "SVG 文件",
+    "pdf": "矢量 PDF（镭雕版）",
     "png": "PNG 文件"
   },
   "exportConfirm": "确认导出",

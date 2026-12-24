@@ -80,7 +80,7 @@ class ModelQrExportInput(EntryInput):
     delivery: Literal["package"] = "package"
     selection: ModelQrSelection
     purpose: Literal["preprint"] = "preprint"
-    formats: tuple[ModelExportFormat, ...] = Field(default=MODEL_EXPORT_FORMATS, min_length=1, max_length=3)
+    formats: tuple[ModelExportFormat, ...] = Field(default=MODEL_EXPORT_FORMATS, min_length=1, max_length=4)
 
     @model_validator(mode="after")
     def validate_selection(self):
@@ -389,7 +389,7 @@ async def get_qr_items(request: Request, run_id: UUID, query: Annotated[QrItemsQ
 @router.get(f"{RUN}/qr-artifacts/{{artifact_id}}")
 async def download_qr_artifact(
     request: Request, run_id: UUID,
-    artifact_id: Literal["batch.png", "batch.svg", "qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"],
+    artifact_id: Literal["batch.png", "batch.svg", "batch.pdf", "qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"],
     session: Staff,
     preview: bool = False,
 ):

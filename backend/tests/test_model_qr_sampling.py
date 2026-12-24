@@ -135,7 +135,7 @@ def test_export_pins_keep_legacy_packages_and_bind_new_publication_version():
 
 
 @pytest.mark.parametrize("formats", [
-    ["png"], ["svg"], ["xlsx"], ["png", "svg"], ["png", "xlsx"], ["svg", "xlsx"], ["png", "svg", "xlsx"],
+    ["png"], ["svg"], ["pdf"], ["xlsx"], ["png", "svg"], ["png", "xlsx"], ["svg", "xlsx"], ["png", "svg", "pdf", "xlsx"],
 ])
 def test_model_export_packages_only_selected_formats(tmp_path, formats):
     rows = [export_row(published=False), export_row(published=False)]
@@ -149,7 +149,7 @@ def test_model_export_packages_only_selected_formats(tmp_path, formats):
         csv_rows = list(csv.DictReader(manifest))
     assert (tmp_path / "manifest.xlsx").exists() == ("xlsx" in formats)
     paths = [
-        {kind: f"{kind}/TEST-PREPRINT-qr-同名码-{row['id'].hex}.{kind}" for kind in ("png", "svg") if kind in formats}
+            {kind: f"{kind}/TEST-PREPRINT-qr-同名码-{row['id'].hex}.{kind}" for kind in ("png", "svg", "pdf") if kind in formats}
         for row in rows
     ]
     expected = [path for files in paths for path in files.values()]
@@ -159,10 +159,10 @@ def test_model_export_packages_only_selected_formats(tmp_path, formats):
         assert sorted(package.namelist()) == sorted(expected)
         for row, item, files, line in zip(rows, items, paths, csv_rows, strict=True):
             assert item["qr_id"] == str(row["id"]) and item["url"] == row["url"]
-            assert item["png_status"] == item["svg_status"] == "passed"
-            assert (item["png_file"], item["svg_file"]) == (files.get("png"), files.get("svg"))
+            assert all(item[f"{kind}_status"] == "passed" for kind in ("png", "svg", "pdf"))
+            assert tuple(item[f"{kind}_file"] for kind in ("png", "svg", "pdf")) == tuple(files.get(kind) for kind in ("png", "svg", "pdf"))
             assert line["完整 URL"] == row["url"]
-            assert (line["PNG 文件"], line["SVG 文件"]) == (files.get("png", ""), files.get("svg", ""))
+            assert (line["PNG 文件"], line["SVG 文件"], line["PDF 文件"]) == tuple(files.get(kind, "") for kind in ("png", "svg", "pdf"))
             for kind, path in files.items():
                 data = package.read(path)
                 assert sha256(data).hexdigest() == item[f"{kind}_sha256"]
@@ -174,16 +174,16 @@ def test_model_export_packages_only_selected_formats(tmp_path, formats):
     workbook = load_workbook(BytesIO(workbook_data))
     sheet = workbook.active
     assert [cell.value for cell in sheet[1]] == [
-        "品牌", "品牌型号", "二维码", "完整 URL", "申请数量", "PO 号", "S/N 码", "二维码创建时间", "PNG 文件", "SVG 文件",
+        "品牌", "品牌型号", "二维码", "完整 URL", "申请数量", "PO 号", "S/N 码", "二维码创建时间", "PNG 文件", "SVG 文件", "PDF 文件",
     ]
-    assert sheet.auto_filter.ref == "A1:J3"
+    assert sheet.auto_filter.ref == "A1:K3"
     assert sheet["F2"].data_type == sheet["G2"].data_type == "s"
     assert sheet.max_row == 3 and len(sheet._images) == 2
     images = {(image.anchor._from.row, image.anchor._from.col): image for image in sheet._images}
     for number, (row, item, files) in enumerate(zip(rows, items, paths, strict=True), 2):
         assert [cell.value for cell in sheet[number]] == [
             row["brand"], row["model"], None, row["url"], row["requested_quantity"], row["po_number"],
-            row["sn_code"], datetime(2026, 12, 2, 2, 23, 45), files.get("png"), files.get("svg"),
+            row["sn_code"], datetime(2026, 12, 2, 2, 23, 45), files.get("png"), files.get("svg"), files.get("pdf"),
         ]
         assert sheet.cell(number, 4).hyperlink.target == row["url"]
         assert sheet.cell(number, 8).number_format == "yyyy-mm-dd hh:mm"
@@ -226,7 +226,7 @@ def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
         assert json.loads((delivery / "verification.json").read_text(encoding="utf-8")) == items
         with ZipFile(delivery / "qr-export.zip") as package:
             assert set(package.namelist()) == {
-                "manifest.xlsx", *(item[f"{kind}_file"] for item in items for kind in ("png", "svg")),
+                "manifest.xlsx", *(item[f"{kind}_file"] for item in items for kind in ("png", "svg", "pdf")),
             }
         assert items[0]["sample_http_status"] == 200
         assert items[0]["page_sha256"] == expected_hash
@@ -235,7 +235,7 @@ def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
     assert items[0]["published_identity"] == {"brand_name": "公开品牌", "model": "已发布型号"}
     assert (items[0]["brand"], items[0]["model"]) == ("公开品牌", "已发布型号")
     assert items[0]["manifest_sha256"] == published["manifest_sha256"]
-    assert all(item["png_status"] == item["svg_status"] == "passed" for item in items)
+    assert all(all(item[f"{kind}_status"] == "passed" for kind in ("png", "svg", "pdf")) for item in items)
 
 
 def test_model_qr_snapshot_mismatch_stops_before_network(monkeypatch, tmp_path):

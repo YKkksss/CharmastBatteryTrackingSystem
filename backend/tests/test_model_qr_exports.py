@@ -30,11 +30,11 @@ from test_staff_authentication import database_dsn, run
 
 def test_model_qr_export_defaults_to_all_formats():
     body = ModelQrExportInput.model_validate({"selection": {"qr_ids": [uuid4()]}})
-    assert sorted(body.formats) == ["png", "svg", "xlsx"]
+    assert sorted(body.formats) == ["pdf", "png", "svg", "xlsx"]
 
 
 @pytest.mark.parametrize("formats", [
-    None, "png", [], ["png", "png"], ["svg", "pdf"], ["png", "svg", "xlsx", "png"],
+    None, "png", [], ["png", "png"], ["png", "svg", "pdf", "xlsx", "png"],
 ])
 def test_model_qr_export_rejects_invalid_formats(formats):
     with pytest.raises(ValidationError):
@@ -78,7 +78,7 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
             assert response.status_code == 202, response.text
             job_id = response.json()["data"]["resource_id"]
             retry = await client.post(EXPORTS, headers=headers, json={
-                "selection": {"qr_ids": list(reversed(ids))}, "formats": ["xlsx", "svg", "png"],
+                "selection": {"qr_ids": list(reversed(ids))}, "formats": ["xlsx", "svg", "pdf", "png"],
             })
             assert retry.json()["data"]["resource_id"] == job_id
             clash = await client.post(EXPORTS, headers=headers, json={"selection": {"qr_ids": ids[:1]}})
@@ -98,13 +98,13 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
 
             result = (await client.get(f"{EXPORTS}/{job_id}")).json()["data"]
             assert result["state"] == "succeeded", result
-            assert result["formats"] == ["png", "svg", "xlsx"]
+            assert result["formats"] == ["pdf", "png", "svg", "xlsx"]
             assert result["qr_ids"] == ids and result["processed"] == result["total"] == 2
             assert all(row["export_status"] == "succeeded" and row["last_verified_at"] for row in await get_shared())
             artifact_path = f"{RUNS}/{job_id}/qr-artifacts"
             download = await client.get(f"{artifact_path}/qr-export.zip")
             assert download.status_code == 200, download.text
-            headings = ["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件"]
+            headings = ["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件", "PDF 文件"]
             manifest_csv = await client.get(f"{artifact_path}/manifest.csv")
             assert manifest_csv.status_code == 200, manifest_csv.text
             csv_rows = list(csv.reader(StringIO(manifest_csv.content.decode("utf-8-sig"))))
@@ -118,21 +118,21 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
                 assert [cell.value for cell in sheet[1]] == [
                     *headings[:4], "申请数量", "PO 号", "S/N 码", "二维码创建时间", *headings[4:],
                 ]
-                assert sheet.max_row == len(csv_rows) and sheet.max_column == 10
+                assert sheet.max_row == len(csv_rows) and sheet.max_column == 11
                 images = {(image.anchor._from.row, image.anchor._from.col): image for image in sheet._images}
                 assert set(images) == {(1, 2), (2, 2)}
                 for row_no, line in enumerate(csv_rows[1:], 2):
-                    brand_name, model_name, reference, url, png, svg = line
+                    brand_name, model_name, reference, url, png, svg, pdf = line
                     assert (brand_name, model_name, reference) == ("charmast", "新二维码", png)
-                    assert png.startswith("png/") and svg.startswith("svg/")
+                    assert png.startswith("png/") and svg.startswith("svg/") and pdf.startswith("pdf/")
                     code = next(code for code in codes if code["url"] == url)
                     created = datetime.fromisoformat(code["created_at"]).astimezone(timezone(timedelta(hours=8)))
                     assert [cell.value for cell in sheet[row_no]] == [
                         brand_name, model_name, None, url, code["requested_quantity"], code["po_number"],
-                        code["sn_code"], created.replace(tzinfo=None, microsecond=0), png, svg,
+                        code["sn_code"], created.replace(tzinfo=None, microsecond=0), png, svg, pdf,
                     ]
                     assert images[row_no - 1, 2]._data() == archive.read(png)
-                    assert verify_qr("png", archive.read(png), url) == verify_qr("svg", archive.read(svg), url)
+                    assert verify_qr("png", archive.read(png), url) == verify_qr("svg", archive.read(svg), url) == verify_qr("pdf", archive.read(pdf), url)
                 workbook.close()
 
             deleted = await client.delete(target, headers=version)

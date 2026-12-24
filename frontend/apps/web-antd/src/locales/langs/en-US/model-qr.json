@@ -24,6 +24,7 @@
   "exportFormats": {
     "xlsx": "QR code spreadsheet",
     "svg": "SVG files",
+    "pdf": "Vector PDF (laser engraving)",
     "png": "PNG files"
   },
   "exportConfirm": "Export",

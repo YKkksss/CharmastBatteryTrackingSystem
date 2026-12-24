@@ -36,6 +36,7 @@
   "modelProcessed": "{count} of {total} QR codes processed",
   "png": "Download PNG",
   "svg": "Download SVG",
+  "pdf": "Download vector PDF",
   "zip": "Download ZIP package",
   "csv": "Download CSV manifest",
   "xlsx": "Download XLSX manifest",

@@ -133,6 +133,7 @@ const columns = computed<TableColumnsType<QrItem>>(() => [
 const artifactLabels = {
   'batch.png': 'qr.png',
   'batch.svg': 'qr.svg',
+  'batch.pdf': 'qr.pdf',
   'manifest.csv': 'qr.csv',
   'manifest.xlsx': 'qr.xlsx',
   'qr-export.zip': 'qr.zip',
