@@ -31,6 +31,8 @@ def export_row(*, brand_id=None, model_id=None, published=True):
     return {
         "id": uuid4(), "qr_name": "同名码", "brand_id": brand_id or uuid4(), "model_id": model_id, "brand": "品牌台账",
         "brand_code": "brand", "model": "型号台账", "host": host, "path": path, "url": url, "token": token,
+        "requested_quantity": None, "po_number": None, "sn_code": None,
+        "created_at": datetime(2026, 12, 1, 18, 23, 45, tzinfo=timezone.utc),
         "published_at": datetime.now(timezone.utc) if published else None, "publication_id": uuid4() if published else None,
         "published_version": 3 if published else None, "release_version": "3" if published else None,
         "release_url": url, "release_brand_code": "brand", "release_token": token, "route_allowed": True,
@@ -137,6 +139,7 @@ def test_export_pins_keep_legacy_packages_and_bind_new_publication_version():
 ])
 def test_model_export_packages_only_selected_formats(tmp_path, formats):
     rows = [export_row(published=False), export_row(published=False)]
+    rows[0].update(requested_quantity=1500, po_number="0001234567890123456789", sn_code="=1+2")
     items = write_model_export_files(
         tmp_path, rows, {"test_only": True, "purpose": "preprint", "formats": formats},
         publication_root=None, verify_port=443, verify_ca_file=None,
@@ -170,13 +173,20 @@ def test_model_export_packages_only_selected_formats(tmp_path, formats):
     assert workbook_data == (tmp_path / "manifest.xlsx").read_bytes()
     workbook = load_workbook(BytesIO(workbook_data))
     sheet = workbook.active
-    assert [cell.value for cell in sheet[1]] == ["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件"]
+    assert [cell.value for cell in sheet[1]] == [
+        "品牌", "品牌型号", "二维码", "完整 URL", "申请数量", "PO 号", "S/N 码", "二维码创建时间", "PNG 文件", "SVG 文件",
+    ]
+    assert sheet.auto_filter.ref == "A1:J3"
+    assert sheet["F2"].data_type == sheet["G2"].data_type == "s"
     assert sheet.max_row == 3 and len(sheet._images) == 2
     images = {(image.anchor._from.row, image.anchor._from.col): image for image in sheet._images}
     for number, (row, item, files) in enumerate(zip(rows, items, paths, strict=True), 2):
         assert [cell.value for cell in sheet[number]] == [
-            row["brand"], row["model"], None, row["url"], files.get("png"), files.get("svg"),
+            row["brand"], row["model"], None, row["url"], row["requested_quantity"], row["po_number"],
+            row["sn_code"], datetime(2026, 12, 2, 2, 23, 45), files.get("png"), files.get("svg"),
         ]
+        assert sheet.cell(number, 4).hyperlink.target == row["url"]
+        assert sheet.cell(number, 8).number_format == "yyyy-mm-dd hh:mm"
         assert verify_qr("png", images[number - 1, 2]._data(), row["url"]) == item["qr_version"]
     workbook.close()
 

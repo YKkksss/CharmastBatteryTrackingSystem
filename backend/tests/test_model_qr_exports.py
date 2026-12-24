@@ -1,5 +1,6 @@
 import csv
 from contextlib import AsyncExitStack
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from io import BytesIO, StringIO
 from uuid import uuid4
@@ -49,12 +50,12 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
             model = await create(client, model_path, brand_model="新二维码")
             base = f"{model_path}/{model['id']}/qr-codes"
 
-            async def create_qr():
-                response = await client.post(base, headers={"Idempotency-Key": uuid4().hex}, json={})
+            async def create_qr(**fields):
+                response = await client.post(base, headers={"Idempotency-Key": uuid4().hex}, json=fields)
                 assert response.status_code == 201, response.text
                 return response.json()["data"]
 
-            codes = [await create_qr(), await create_qr()]
+            codes = [await create_qr(requested_quantity=800, po_number="00075", sn_code="SN-088"), await create_qr()]
             ids = sorted(row["id"] for row in codes)
             all_url = "/api/v1/model-qr-codes"
             options = {"brand_id": brand["id"], "model_id": model["id"], "q": "新二维码", "page_size": 10}
@@ -114,16 +115,22 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
                 assert (await client.get(f"{artifact_path}/manifest.xlsx")).content == manifest_xlsx
                 workbook = load_workbook(BytesIO(manifest_xlsx))
                 sheet = workbook.active
-                assert [cell.value for cell in sheet[1]] == headings
-                assert sheet.max_row == len(csv_rows) and sheet.max_column == 6
+                assert [cell.value for cell in sheet[1]] == [
+                    *headings[:4], "申请数量", "PO 号", "S/N 码", "二维码创建时间", *headings[4:],
+                ]
+                assert sheet.max_row == len(csv_rows) and sheet.max_column == 10
                 images = {(image.anchor._from.row, image.anchor._from.col): image for image in sheet._images}
                 assert set(images) == {(1, 2), (2, 2)}
                 for row_no, line in enumerate(csv_rows[1:], 2):
                     brand_name, model_name, reference, url, png, svg = line
                     assert (brand_name, model_name, reference) == ("charmast", "新二维码", png)
                     assert png.startswith("png/") and svg.startswith("svg/")
-                    assert url in {code["url"] for code in codes}
-                    assert [cell.value for cell in sheet[row_no]] == [brand_name, model_name, None, url, png, svg]
+                    code = next(code for code in codes if code["url"] == url)
+                    created = datetime.fromisoformat(code["created_at"]).astimezone(timezone(timedelta(hours=8)))
+                    assert [cell.value for cell in sheet[row_no]] == [
+                        brand_name, model_name, None, url, code["requested_quantity"], code["po_number"],
+                        code["sn_code"], created.replace(tzinfo=None, microsecond=0), png, svg,
+                    ]
                     assert images[row_no - 1, 2]._data() == archive.read(png)
                     assert verify_qr("png", archive.read(png), url) == verify_qr("svg", archive.read(svg), url)
                 workbook.close()
