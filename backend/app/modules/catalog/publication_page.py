@@ -308,7 +308,9 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
                 item["number"], tuple(item.get("groups", ())),
             ) for item in content["sections"] if item["title"]
         ) if draft or section.rows or section.groups)
-        return combine_documents(sections, approved["locale"])
+        combined = combine_documents(sections, approved["locale"])
+        return tuple(section for section in combined
+                     if section.anchor != "documents" or section_has_content(section, assets))
     names = (approved.get("ui_labels") or {}).get("field_labels") or (
         FIELD_NAMES_ZH if approved["locale"] == "zh-CN" else BASIC_FIELDS
     )
@@ -322,6 +324,18 @@ def sections_for(approved: dict, assets: dict[str, str], labels: PageLabels) -> 
     return tuple(section for section in (
         Section("basic", labels.basic, facts, "01"), Section("documents", labels.documents, files),
     ) if section.rows)
+
+
+def section_has_content(section: Section, assets: dict[str, str]) -> bool:
+    if any(row.file or row.image_url or row.value.strip() or row.href for row in section.rows):
+        return True
+    return any(
+        any(str(value).strip() for value in (row.get("values") or {}).values())
+        or row.get("href")
+        or row.get("image_slot_key") in assets
+        for group in section.groups
+        for row in group.get("rows", ())
+    )
 
 
 def attachment_row(item: dict, assets: dict[str, str]) -> InfoRow:
@@ -453,10 +467,7 @@ def render_reports(attachments: list[InfoRow], links: list[dict], labels: PageLa
 
     for row in attachments:
         add(row.category_name, row.category_id, render_attachment(row, labels))
-    placeholders = []
     for group in links:
-        if show_empty_fields and not group["rows"]:
-            placeholders.append(render_rows([InfoRow(column["label"], "") for column in group["columns"]], labels))
         for item in group["rows"]:
             values = item["values"]
             title = values.get("name") or "—"
@@ -479,7 +490,7 @@ def render_reports(attachments: list[InfoRow], links: list[dict], labels: PageLa
         f'<div class="attachments">{"".join(cards)}</div></details>'
         for name, cards in categories.values()
     ) + '</div>') if categories else ""
-    return grouped + "".join(placeholders)
+    return grouped
 
 
 def render_section(section: Section, labels: PageLabels, ui_labels: dict, *, show_empty_fields: bool = False,
