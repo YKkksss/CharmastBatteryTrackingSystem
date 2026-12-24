@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from datetime import timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 
@@ -18,8 +19,10 @@ COLUMNS = (
 
 MODEL_COLUMNS = (
     ("品牌", 18), ("品牌型号", 22), ("二维码", 22),
-    ("完整 URL", 57), ("PNG 文件", 42), ("SVG 文件", 42),
+    ("完整 URL", 57), ("申请数量", 14), ("PO 号", 26), ("S/N 码", 30),
+    ("二维码创建时间", 24), ("PNG 文件", 42), ("SVG 文件", 42),
 )
+SHANGHAI = timezone(timedelta(hours=8))
 
 
 def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *, model_qrs: bool = False) -> None:
@@ -44,7 +47,7 @@ def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *,
     columns = MODEL_COLUMNS if model_qrs else COLUMNS
     qr_column = 3 if model_qrs else 6
     url_column = 4 if model_qrs else 7
-    centered_columns = (qr_column,) if model_qrs else (5, 6, 8)
+    centered_columns = (qr_column, 5, 8) if model_qrs else (5, 6, 8)
 
     for column, (label, width) in enumerate(columns, 1):
         sheet.column_dimensions[get_column_letter(column)].width = width
@@ -56,7 +59,11 @@ def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *,
     for row_number, (item, png) in enumerate(zip(items, images, strict=True), 2):
         sheet.row_dimensions[row_number].height = 111
         if model_qrs:
-            values = (item["brand"], item["model"], None, item["url"], item["png_file"], item["svg_file"])
+            values = (
+                item["brand"], item["model"], None, item["url"], item["requested_quantity"],
+                item["po_number"], item["sn_code"], item["created_at"].astimezone(SHANGHAI).replace(tzinfo=None, microsecond=0),
+                item["png_file"], item["svg_file"],
+            )
         else:
             status = "测试包\n码图通过" if item["test_only"] else "码图通过"
             if item.get("purpose") == "preprint":
@@ -74,7 +81,11 @@ def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *,
             cell.border = row_border
             if row_number % 2 == 0:
                 cell.fill = alternate_fill
-        if not model_qrs:
+        if model_qrs:
+            sheet.cell(row_number, 6).number_format = "@"
+            sheet.cell(row_number, 7).number_format = "@"
+            sheet.cell(row_number, 8).number_format = "yyyy-mm-dd hh:mm"
+        else:
             sheet.cell(row_number, 4).number_format = "@"
         url_cell = sheet.cell(row_number, url_column)
         url_cell.hyperlink = item["url"]

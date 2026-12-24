@@ -20,7 +20,7 @@ from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, enco
 from app.modules.catalog.qr_tasks import (
     QrExportFailure, actor_current, artifact_prefix, audit_export, collect_artifacts, csv_value, export_folder, export_root,
 )
-from app.modules.catalog.qr_workbook import MODEL_COLUMNS, write_qr_workbook
+from app.modules.catalog.qr_workbook import write_qr_workbook
 
 
 ModelExportFormat = Literal["png", "svg", "xlsx"]
@@ -29,6 +29,7 @@ MODEL_EXPORT_FORMATS = get_args(ModelExportFormat)
 
 MODEL_EXPORT_ROWS = """
     SELECT q.id, q.qr_name, q.url, q.brand_id, q.model_id, q.host, q.path, q.token,
+           q.requested_quantity, q.po_number, q.sn_code, q.created_at,
            q.published_at, q.published_version, q.published_release_id AS publication_id,
            w.internal_name AS brand, w.code AS brand_code, m.brand_model AS model,
            (w.status = 'active' AND m.status = 'active'
@@ -123,6 +124,7 @@ def write_model_export_files(
     prefix = artifact_prefix(payload)
     formats = payload.get("formats", MODEL_EXPORT_FORMATS)
     workbook_images = []
+    workbook_items = []
     csv_path = directory / "manifest.csv"
     workbook_path = directory / "manifest.xlsx"
     verification_path = directory / "verification.json"
@@ -165,6 +167,10 @@ def write_model_export_files(
                     archive.writestr(name, image)
             if "xlsx" in formats:
                 workbook_images.append(images["png"])
+                workbook_items.append({
+                    **item, "requested_quantity": row["requested_quantity"], "po_number": row["po_number"],
+                    "sn_code": row["sn_code"], "created_at": row["created_at"],
+                })
             items.append(item)
 
         deadline = monotonic() + VERIFY_SECONDS
@@ -178,7 +184,7 @@ def write_model_export_files(
 
         with csv_path.open("w", encoding="utf-8-sig", newline="") as output:
             writer = csv.writer(output)
-            writer.writerow([title for title, _width in MODEL_COLUMNS])
+            writer.writerow(["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件"])
             writer.writerows(
                 [csv_value(value) for value in (
                     item["brand"], item["model"], item["png_file"] or item["svg_file"], item["url"],
@@ -187,7 +193,7 @@ def write_model_export_files(
                 for item in items
             )
         if "xlsx" in formats:
-            write_qr_workbook(workbook_path, items, workbook_images, model_qrs=True)
+            write_qr_workbook(workbook_path, workbook_items, workbook_images, model_qrs=True)
             archive.write(workbook_path, workbook_path.name)
         verification_path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
     return items
