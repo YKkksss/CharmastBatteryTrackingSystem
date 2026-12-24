@@ -98,7 +98,7 @@ def page_translation_fields(page: dict) -> Iterator[tuple[str, dict | list, str 
             row_path = f"{section_path}.fields.{key}"
             if key not in {"manufacture_location", "factory_model"}:
                 yield f"{row_path}.label", row, "label"
-            if key not in FIXED_KEYS and not row.get("href") and row.get("kind") not in {"date", "month"}:
+            if key not in FIXED_KEYS and not row.get("href") and row.get("kind") not in {"date", "month", "manufacture_date"}:
                 value_path = f"basic.{key}" if key in page["ui_labels"]["field_labels"] else f"{row_path}.value"
                 yield value_path, row, "value"
             structured = row.get("structured", {})

@@ -9,7 +9,7 @@ from app.errors import FormValidationError
 from app.modules.catalog.brand_support import validate_display_text
 from app.modules.catalog.entry_content import BASIC_FIELDS, basic_info_view, with_basic_info
 from app.modules.catalog.entry_schemas import BasicInfo, EntryInput
-from app.modules.catalog.identity import IdentityInputError, parse_manufacture_month
+from app.modules.catalog.identity import IdentityInputError, parse_manufacture_date, parse_manufacture_month
 
 
 def field(key: str, zh: str, en: str, kind: str = "text") -> dict:
@@ -57,7 +57,7 @@ LAYOUT = (
         field("regulation", "法规名称", "Regulation"), field("subtitle", "适用说明 / 副标题", "Applicability / subtitle", "textarea"),
     )),
     section("basic", "01", "基本信息", "Basic information", (
-        field("manufacture_date", "产品制造年月", "Product manufacture date", "month"),
+        field("manufacture_date", "产品制造日期", "Product manufacture date", "manufacture_date"),
     )),
     section("manufacturer", "02", "制造商", "Manufacturer", CONTACTS),
     section("representative", "03", "欧盟授权代表", "EU authorised representative", (
@@ -134,7 +134,7 @@ def secure_url(value: str) -> str | None:
 
 ContentText = Annotated[str, StringConstraints(max_length=6000), AfterValidator(clean_text)]
 LabelText = Annotated[str, StringConstraints(max_length=120), AfterValidator(clean_text)]
-FieldKind = Literal["text", "textarea", "https", "date", "measurement", "month", "image", "list", "table"]
+FieldKind = Literal["text", "textarea", "https", "date", "measurement", "month", "manufacture_date", "image", "list", "table"]
 MeasurementKey = Literal["approximate_weight", "rated_capacity", "nominal_energy", "rated_voltage"]
 DecimalText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40,
                                                pattern=r"^(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))?$")]
@@ -233,7 +233,12 @@ def check_link(kind: str, value: str, label: str = "自定义链接") -> None:
         raise FormValidationError(f"{label}须填写完整的 HTTPS 地址，例如 https://www.example.com。")
 
 
-def check_month(kind: str, value: str, label: str = "自定义年月") -> None:
+def check_date(kind: str, value: str, label: str = "自定义日期") -> None:
+    if kind == "manufacture_date" and value.strip():
+        try:
+            parse_manufacture_date(value)
+        except IdentityInputError:
+            raise FormValidationError(f"{label}须使用 YYYY-MM 或 YYYY-MM-DD 格式。") from None
     if kind == "month" and value.strip():
         try:
             parse_manufacture_month(value)
@@ -247,7 +252,7 @@ def check_fields(values: dict[str, str], definitions: tuple, require_secure_link
         raise ValueError("栏目包含未知字段。")
     for key, value in values.items():
         label = f"{section} · {allowed[key]['zh']}"
-        check_month(allowed[key]["kind"], value, label)
+        check_date(allowed[key]["kind"], value, label)
         if require_secure_links:
             check_link(allowed[key]["kind"], value, label)
 
@@ -309,7 +314,7 @@ class ProductContent(EntryInput):
             if isinstance(value, str):
                 if self.require_secure_links:
                     check_link(item.kind, value)
-                check_month(item.kind, value)
+                check_date(item.kind, value)
             elif isinstance(value, ListValue):
                 identifiers.extend(row.id for row in value.items)
             elif isinstance(value, TableValue):

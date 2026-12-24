@@ -60,6 +60,7 @@
   "https": "HTTPS link",
   "date": "Date",
   "month": "Year and month",
+  "manufacture_date": "Manufacture date",
   "measurement": "Number and unit",
   "measurementNumber": "Number",
   "measurementUnit": "Unit",
