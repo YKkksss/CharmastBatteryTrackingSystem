@@ -226,7 +226,7 @@ async def get_model_qr_thumbnail(request: Request, brand_id: UUID, model_id: UUI
 
 @qr_pages.get(f"{ITEM}/download/{{file_format}}")
 async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
-                            file_format: Literal["png", "svg"],
+                            file_format: Literal["png", "svg", "pdf"],
                             session: Annotated[StaffSession, Depends(require_permission("qr.export.single"))]):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
@@ -241,7 +241,7 @@ async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr
             UPDATE public.model_qr_codes SET first_downloaded_at = clock_timestamp()
             WHERE id = %s AND first_downloaded_at IS NULL
         """, (qr_id,))
-    media_type = "image/png" if file_format == "png" else "image/svg+xml"
+    media_type = {"png": "image/png", "svg": "image/svg+xml", "pdf": "application/pdf"}[file_format]
     return Response(data, media_type=media_type, headers={
         "Content-Disposition": f"attachment; filename=qr-{qr_id.hex}.{file_format}; "
                                f"filename*=UTF-8''{quote(qr_filename(row['qr_name'], qr_id))}.{file_format}",

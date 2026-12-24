@@ -63,6 +63,7 @@ export function preprintOptions(rows: BatchLink[]): PreprintOptions {
 type QrArtifactId =
   | 'batch.png'
   | 'batch.svg'
+  | 'batch.pdf'
   | 'manifest.csv'
   | 'manifest.xlsx'
   | 'qr-export.zip'

@@ -58,7 +58,7 @@ def assert_qr_workbook(archive, items):
         assert sheet.max_row == len(items) + 1
         assert [cell.value for cell in sheet[1]] == [
             "品牌", "品牌型号", "颜色", "实际批号", "制造年月", "二维码",
-            "完整 URL", "核验结果", "PNG 文件", "SVG 文件",
+            "完整 URL", "核验结果", "PNG 文件", "SVG 文件", "PDF 文件",
         ]
         images = {(img.anchor._from.row, img.anchor._from.col): img for img in sheet._images}
         assert len(images) == len(sheet._images) == len(items)
@@ -75,7 +75,7 @@ def assert_qr_workbook(archive, items):
             if item.get("purpose") == "preprint":
                 expected_status += "\n线上待核验"
             assert cells[7].value == expected_status
-            assert [cell.value for cell in cells[8:10]] == [item["png_file"], item["svg_file"]]
+            assert [cell.value for cell in cells[8:11]] == [item["png_file"], item["svg_file"], item["pdf_file"]]
             image = images[row_no - 1, 5]
             assert image.anchor.editAs == "twoCell"
             assert (image.anchor.to.row, image.anchor.to.col) == (row_no - 1, 5)
@@ -270,7 +270,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
             assert (await client.get(row_link_url)).json()["data"]["single_run_id"] == single
             single_status = (await client.get(f"{EXPORTS}/{single}")).json()["data"]
             assert single_status["image_standard"] == QR_IMAGE_STANDARD and not single_status["requires_regeneration"]
-            assert {artifact["id"] for artifact in single_status["artifacts"]} == {"batch.png", "batch.svg"}
+            assert {artifact["id"] for artifact in single_status["artifacts"]} == {"batch.png", "batch.svg", "batch.pdf"}
             preview_url = f"{RUNS}/{single}/qr-artifacts/batch.png?preview=true"
             preview = await client.get(preview_url)
             assert preview.status_code == 200 and preview.headers["content-disposition"].startswith("inline")

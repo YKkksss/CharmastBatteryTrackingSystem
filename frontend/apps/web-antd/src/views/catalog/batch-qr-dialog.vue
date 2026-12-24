@@ -95,6 +95,7 @@ const preview = computed(() =>
 const downloads = [
   { id: 'batch.png', label: 'qr.png' },
   { id: 'batch.svg', label: 'qr.svg' },
+  { id: 'batch.pdf', label: 'qr.pdf' },
 ] as const;
 
 watch(

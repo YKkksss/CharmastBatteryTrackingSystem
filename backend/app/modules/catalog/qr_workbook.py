@@ -13,14 +13,14 @@ from openpyxl.utils.units import pixels_to_EMU
 
 COLUMNS = (
     ("品牌", 18), ("品牌型号", 22), ("颜色", 16), ("实际批号", 24), ("制造年月", 14),
-    ("二维码", 22), ("完整 URL", 57), ("核验结果", 16), ("PNG 文件", 42), ("SVG 文件", 42),
+    ("二维码", 22), ("完整 URL", 57), ("核验结果", 16), ("PNG 文件", 42), ("SVG 文件", 42), ("PDF 文件", 42),
 )
 
 
 MODEL_COLUMNS = (
     ("品牌", 18), ("品牌型号", 22), ("二维码", 22),
     ("完整 URL", 57), ("申请数量", 14), ("PO 号", 26), ("S/N 码", 30),
-    ("二维码创建时间", 24), ("PNG 文件", 42), ("SVG 文件", 42),
+    ("二维码创建时间", 24), ("PNG 文件", 42), ("SVG 文件", 42), ("PDF 文件", 42),
 )
 SHANGHAI = timezone(timedelta(hours=8))
 
@@ -62,7 +62,7 @@ def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *,
             values = (
                 item["brand"], item["model"], None, item["url"], item["requested_quantity"],
                 item["po_number"], item["sn_code"], item["created_at"].astimezone(SHANGHAI).replace(tzinfo=None, microsecond=0),
-                item["png_file"], item["svg_file"],
+                item["png_file"], item["svg_file"], item["pdf_file"],
             )
         else:
             status = "测试包\n码图通过" if item["test_only"] else "码图通过"
@@ -70,7 +70,7 @@ def write_qr_workbook(path: Path, items: list[dict], images: Iterable[bytes], *,
                 status += "\n线上待核验"
             values = (
                 item["brand"], item["model"], item["color"], item["batch_code"], item["manufacture_month"],
-                None, item["url"], status, item["png_file"], item["svg_file"],
+                None, item["url"], status, item["png_file"], item["svg_file"], item["pdf_file"],
             )
         for column, value in enumerate(values, 1):
             cell = sheet.cell(row_number, column, value)

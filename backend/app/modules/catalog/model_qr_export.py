@@ -23,7 +23,7 @@ from app.modules.catalog.qr_tasks import (
 from app.modules.catalog.qr_workbook import write_qr_workbook
 
 
-ModelExportFormat = Literal["png", "svg", "xlsx"]
+ModelExportFormat = Literal["png", "svg", "pdf", "xlsx"]
 MODEL_EXPORT_FORMATS = get_args(ModelExportFormat)
 
 
@@ -184,11 +184,11 @@ def write_model_export_files(
 
         with csv_path.open("w", encoding="utf-8-sig", newline="") as output:
             writer = csv.writer(output)
-            writer.writerow(["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件"])
+            writer.writerow(["品牌", "品牌型号", "二维码", "完整 URL", "PNG 文件", "SVG 文件", "PDF 文件"])
             writer.writerows(
                 [csv_value(value) for value in (
                     item["brand"], item["model"], item["png_file"] or item["svg_file"], item["url"],
-                    item["png_file"], item["svg_file"],
+                    item["png_file"], item["svg_file"], item["pdf_file"],
                 )]
                 for item in items
             )

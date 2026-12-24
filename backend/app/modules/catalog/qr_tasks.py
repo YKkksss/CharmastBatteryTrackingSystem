@@ -28,6 +28,7 @@ from app.modules.catalog.qr_workbook import write_qr_workbook
 ARTIFACT_TYPES = {
     "batch.png": "image/png",
     "batch.svg": "image/svg+xml",
+    "batch.pdf": "application/pdf",
     "qr-export.zip": "application/zip",
     "manifest.csv": "text/csv",
     "manifest.xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -36,7 +37,7 @@ ARTIFACT_TYPES = {
 CSV_COLUMNS = (
     "brand", "model", "color", "manufacture_month", "batch_code", "batch_id", "url",
     "publication_id", "exported_at", "test_only", "png_file", "png_sha256", "png_status",
-    "svg_file", "svg_sha256", "svg_status", "sample_status",
+    "svg_file", "svg_sha256", "svg_status", "pdf_file", "pdf_sha256", "pdf_status", "sample_status",
     "qr_version", "qr_error_level", "qr_modules", "qr_quiet_zone", "purpose",
     "brand_id", "model_id", "variant_id", "publication_generation", "manifest_sha256",
     "sample_verified_at", "sample_http_status", "page_sha256",
@@ -307,7 +308,7 @@ def build_files(
             workbook_path = directory / "manifest.xlsx"
             write_qr_workbook(workbook_path, items, (archive.read(item["png_file"]) for item in items))
             archive.write(workbook_path, workbook_path.name)
-    return items, ["qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"] if package else ["batch.png", "batch.svg"]
+    return items, ["qr-export.zip", "manifest.csv", "manifest.xlsx", "verification.json"] if package else ["batch.png", "batch.svg", "batch.pdf"]
 
 
 def build_qr_export(

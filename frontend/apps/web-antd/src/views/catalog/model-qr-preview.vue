@@ -113,7 +113,7 @@ defineExpose({ open });
         <div class="flex max-w-full items-center justify-center gap-2">
           <template v-if="allows('qr.export.single')">
             <Button
-              v-for="format in ['png', 'svg'] as const"
+              v-for="format in ['png', 'svg', 'pdf'] as const"
               :key="format"
               type="link"
               size="small"

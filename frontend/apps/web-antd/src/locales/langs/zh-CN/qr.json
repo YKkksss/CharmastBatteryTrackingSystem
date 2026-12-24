@@ -36,6 +36,7 @@
   "modelProcessed": "已处理 {count} / {total} 个二维码",
   "png": "下载 PNG",
   "svg": "下载 SVG",
+  "pdf": "下载矢量 PDF",
   "zip": "下载 ZIP 码包",
   "csv": "下载 CSV 清单",
   "xlsx": "下载 XLSX 清单",

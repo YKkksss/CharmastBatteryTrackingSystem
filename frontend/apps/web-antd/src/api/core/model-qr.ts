@@ -6,7 +6,7 @@ import type { ScanLanguageProgress } from './scan-translations';
 
 import { requestClient } from '#/api/request';
 
-export const modelQrExportFormats = ['xlsx', 'svg', 'png'] as const;
+export const modelQrExportFormats = ['xlsx', 'svg', 'pdf', 'png'] as const;
 export type ModelQrExportFormat = (typeof modelQrExportFormats)[number];
 export type ModelQrExportStatus = 'failed' | 'queued' | 'running' | 'succeeded';
 
@@ -309,7 +309,7 @@ export const modelQrApi = {
       image_url: string;
     }>(`${entry(brand, model, id)}/image`, { signal });
   },
-  download(brand: string, model: string, id: string, format: 'png' | 'svg') {
+  download(brand: string, model: string, id: string, format: 'png' | 'svg' | 'pdf') {
     const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
     return `${base}${entry(brand, model, id)}/download/${format}`;
   },
