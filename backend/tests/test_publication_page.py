@@ -269,12 +269,12 @@ def test_brand_pages_preview_uses_full_layout_and_visible_values():
         assert f'data-brand="{code}"' in html
         header = html.split('<header class="page-header">', 1)[1].split("</header>", 1)[0]
         assert 'class="wrap mobile-nav"' in header and 'href="#preview-menu"' in header
-        assert 'href="#documents"' in header
+        assert 'href="#documents"' not in header
         reading = html.split('<div class="wrap reading-layout">', 1)[1]
         assert '<nav class="contents"' in reading and 'class="wrap mobile-nav"' not in reading
-        assert reading.count('class="toc-number"') == header.count('class="toc-number"') == 12
-        assert html.count('<section class="panel"') == 12
-        assert 'href="#documents"' in html and 'id="documents"' in html
+        assert reading.count('class="toc-number"') == header.count('class="toc-number"') == 11
+        assert html.count('<section class="panel"') == 11
+        assert 'href="#documents"' not in html and 'id="documents"' not in html
         assert '&amp; New title' in html and 'LFP' in html and '&lt; 10%' in html
         assert 'Electrical specifications' in html and '<dl class="metrics">' in html
         assert '<dt>Country of origin</dt><dd class="field-value">—</dd>' in html
@@ -339,6 +339,22 @@ def test_visible_empty_fields_render_as_dashes(draft_preview):
         "Internal regulation", "Battery chemistry", "Batch number", "Internal component", "Internal container",
         "unpublished.example", 'id="representative"', 'id="declaration"',
     ))
+
+
+def test_empty_visible_compliance_section_is_not_rendered():
+    approved = approved_page()
+    document = {"product_content": {"sections": {
+        "declaration": {"title": "Declaration", "visible": True, "fields": {
+            "reference": {"value": ""}, "statement": {"value": ""},
+        }},
+        "reports": {"title": "Reports", "visible": True, "groups": {"links": []}},
+    }}}
+    approved["page_content"] = project_for_page(
+        document, approved["basic_info"], approved["identity"], "en", draft_preview=True,
+    )
+    html = render_page(approved, {}, model_preview=True).decode()
+    assert 'id="documents"' not in html
+    assert "HTTPS address" not in html
 
 
 def test_attachment_name_tracks_visible_reference_and_exact_file_version():
