@@ -131,6 +131,7 @@ def require_admin_page(page: str):
     return dependency
 
 
+require_member_admin = require_admin_page("page.members")
 Admin = Annotated[StaffSession, Depends(require_admin_page("page.members"))]
 SettingsAdmin = Annotated[StaffSession, Depends(require_admin_page("page.settings"))]
 require_audit_admin = require_admin_page("page.audit")
