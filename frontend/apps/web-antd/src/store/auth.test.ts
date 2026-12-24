@@ -76,6 +76,19 @@ beforeEach(() => {
 });
 
 describe('员工登录会话恢复', () => {
+  it('强制恢复时不复用登录前仍在等待的匿名会话请求', async () => {
+    const { auth } = await setupAuth();
+    const pending = Promise.withResolvers<StaffSession>();
+    getSession.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(staffSession());
+
+    void auth.restoreSession();
+    const forced = auth.restoreSession(true);
+    pending.reject({ response: { status: 401 } });
+
+    await expect(forced).resolves.toMatchObject({ status: 'authenticated' });
+    expect(getSession).toHaveBeenCalledTimes(2);
+  });
+
   it.each([
     { error: { response: { status: 502 } }, name: '代理返回 502' },
     { error: new TypeError('Network Error'), name: '网络断开' },

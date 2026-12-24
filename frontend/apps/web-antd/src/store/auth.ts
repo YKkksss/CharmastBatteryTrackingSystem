@@ -39,7 +39,21 @@ export const useAuthStore = defineStore('auth', () => {
 
   function restoreSession(force = false): Promise<SessionRestoreResult> {
     if (pendingSession) {
-      return pendingSession;
+      if (!force) {
+        return pendingSession;
+      }
+      const pending = pendingSession;
+      return pending
+        .catch(() => undefined)
+        .then(() => {
+          if (pendingSession === pending) {
+            pendingSession = undefined;
+          }
+          if (session.value && sessionChecked.value) {
+            return { session: session.value, status: 'authenticated' };
+          }
+          return restoreSession(true);
+        });
     }
     if (
       !force &&
