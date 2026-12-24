@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.modules.catalog import published_snapshot
+from app.modules.catalog import model_qr_sampling, published_snapshot
 from app.modules.catalog.publication_store import ModelQrReleaseRoute, PublicationError, encoded_json
 from test_publication_page import approved_page
 
@@ -22,11 +22,12 @@ def snapshot(tmp_path_factory, monkeypatch):
         "confirmation_id": str(release_id),
         "host": route.host,
         "path": route.path,
-        "pages": {"index.html": sha256(b"old").hexdigest()},
+        "pages": dict.fromkeys(("index.html", "en.html"), sha256(b"old").hexdigest()),
         "files": {},
         "logo_sha256": None,
     }
     (release / "index.html").write_bytes(b"old")
+    (release / "en.html").write_bytes(b"old")
     (release / "manifest.json").write_bytes(encoded_json(manifest))
     active = route.active(tmp_path)
     active.parent.mkdir(parents=True)
@@ -89,4 +90,36 @@ def test_failed_sync_restores_override_and_original(snapshot, monkeypatch):
         published_snapshot.rerender_published_release(*snapshot)
     assert (menu / "index.html").read_bytes() == b"previous"
     assert (release / "index.html").read_bytes() == b"old"
-    assert not (release / "en.html").exists()
+    assert (release / "en.html").read_bytes() == b"old"
+
+
+def test_export_requires_original_manifest_and_exact_approved_rerender(snapshot):
+    root, route, release, approved = snapshot
+    original = (release / "manifest.json").read_bytes()
+    row = {"manifest_sha256": sha256(original).hexdigest(), "approved_snapshot": approved}
+    published_snapshot.rerender_published_release(*snapshot)
+    published_snapshot.rerender_published_release(*snapshot)
+    evidence = release / published_snapshot.ORIGINAL_MANIFEST
+    assert evidence.read_bytes() == original
+
+    def check():
+        model_qr_sampling._verify_rerender(row, root, route, release, (release / "manifest.json").read_bytes())
+
+    check()
+    evidence.unlink()
+    with pytest.raises(PublicationError):
+        check()
+    evidence.write_bytes(original + b" ")
+    with pytest.raises(PublicationError):
+        check()
+    evidence.write_bytes(original)
+    row["approved_snapshot"] = {**approved, "identity": {**approved["identity"], "model": "changed"}}
+    with pytest.raises(PublicationError):
+        check()
+    row["approved_snapshot"] = approved
+    manifest = json.loads((release / "manifest.json").read_bytes())
+    (release / "index.html").write_bytes(b"changed")
+    manifest["pages"]["index.html"] = sha256(b"changed").hexdigest()
+    (release / "manifest.json").write_bytes(encoded_json(manifest))
+    with pytest.raises(PublicationError):
+        check()

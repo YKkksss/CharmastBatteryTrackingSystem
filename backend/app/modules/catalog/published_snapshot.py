@@ -23,6 +23,9 @@ class SnapshotRerenderPlan:
     stale_pages: tuple[str, ...]
 
 
+ORIGINAL_MANIFEST = ".published-manifest.json"
+
+
 def _asset_names(route: ModelQrReleaseRoute, approved: dict, manifest: dict, layout: int) -> tuple[dict[str, str], dict[str, str]]:
     names: dict[str, str] = {}
     assets: dict[str, str] = {}
@@ -115,6 +118,11 @@ def build_rerender_plan(root: Path, route: ModelQrReleaseRoute, release: Path, a
 
 def rerender_published_release(root: Path, route: ModelQrReleaseRoute, release: Path, approved: dict) -> str:
     plan = build_rerender_plan(root, route, release, approved)
+    original = release / ORIGINAL_MANIFEST
+    if original.is_symlink() or (original.exists() and not original.is_file()):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    if not original.exists():
+        atomic_bytes(original, (release / "manifest.json").read_bytes())
     parent = release.parent
     scratch = Path(tempfile.mkdtemp(prefix=".rerender-", dir=parent))
     managed = set(plan.rendered) | {"manifest.json"}

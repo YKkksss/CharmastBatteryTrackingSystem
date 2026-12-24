@@ -9,7 +9,8 @@ from uuid import UUID
 
 from app.modules.catalog.identity import IdentityInputError, production_host
 from app.modules.catalog.publication_page import AUTO_LANGUAGE_SCRIPT, LANGUAGE_SCRIPT
-from app.modules.catalog.publication_store import ModelQrReleaseRoute, PublicationError, current_release
+from app.modules.catalog.publication_store import ModelQrReleaseRoute, PublicationError, current_release, encoded_json
+from app.modules.catalog.published_snapshot import ORIGINAL_MANIFEST, build_rerender_plan
 from app.modules.catalog.publication_verification import OnlineVerificationError, verify_response
 
 
@@ -109,6 +110,25 @@ def _served_index(release: Path, pages: dict) -> tuple[int, str]:
     return len(served), sha256(served).hexdigest()
 
 
+def _verify_rerender(row: dict, root: Path, route: ModelQrReleaseRoute, release: Path, raw: bytes) -> None:
+    original = release / ORIGINAL_MANIFEST
+    approved = row.get("approved_snapshot")
+    if original.is_symlink() or not original.is_file() or not isinstance(approved, dict):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    evidence = original.read_bytes()
+    if sha256(evidence).hexdigest() != row["manifest_sha256"]:
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    before, after = json.loads(evidence), json.loads(raw)
+    if (not isinstance(before, dict) or not isinstance(after, dict)
+            or not isinstance(before.get("pages"), dict) or not isinstance(after.get("pages"), dict)
+            or before["pages"].keys() != after["pages"].keys()
+            or {**before, "pages": after["pages"]} != after):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    plan = build_rerender_plan(root, route, release, {**approved, "qr_token": route.token})
+    if raw != encoded_json(plan.manifest):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+
+
 def verify_model_qr_page(
     row: dict, *, publication_root: Path | None, port: int, tls: ssl.SSLContext, deadline: float,
 ) -> dict:
@@ -133,7 +153,7 @@ def verify_model_qr_page(
             raise PublicationError("QR_SELECTION_CHANGED")
         manifest_bytes = (release / "manifest.json").read_bytes()
         if sha256(manifest_bytes).hexdigest() != manifest_hash:
-            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+            _verify_rerender(row, publication_root, route, release, manifest_bytes)
         manifest = json.loads(manifest_bytes)
         if (
             manifest["confirmation_id"] != str(row["publication_id"])

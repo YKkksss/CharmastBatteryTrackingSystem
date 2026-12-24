@@ -66,11 +66,6 @@ QR_ROWS = f"""
 TITLE_KEYS = ("h1", "title")
 
 
-def qr_filename(name: str, qr_id: UUID) -> str:
-    safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in name)
-    return f"qr-{safe}-{qr_id.hex}"
-
-
 def qr_title_values(layout: dict) -> dict:
     return {key: layout[key] for key in TITLE_KEYS if layout.get(key)}
 

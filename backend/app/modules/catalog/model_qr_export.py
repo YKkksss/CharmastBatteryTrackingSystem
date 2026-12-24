@@ -14,10 +14,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from psycopg.rows import dict_row
 from segno import DataOverflowError
 
-from app.modules.catalog.model_qr_repository import qr_filename
 from app.modules.catalog.model_qr_sampling import has_publication, model_qr_sample_ids, model_qr_sample_result, publication_identity
 from app.modules.catalog.publication_verification import VERIFY_SECONDS
-from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, verify_qr
+from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, qr_filename, verify_qr
 from app.modules.catalog.qr_tasks import (
     QrExportFailure, actor_current, artifact_prefix, audit_export, collect_artifacts, csv_value, export_folder, export_root,
 )
@@ -94,6 +93,18 @@ def current_model_export_rows(connection, payload: dict, *, lock: bool = False) 
         rows = cursor.fetchall()
     if not model_export_selection_current(rows, payload["pins"]):
         raise QrExportFailure("QR_SELECTION_CHANGED")
+    if not lock:
+        samples = model_qr_sample_ids(rows)
+        releases = {row["publication_id"]: row for row in rows if row["id"] in samples and row["publication_id"]}
+        if releases:
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute("""
+                    SELECT id, payload->'approved' AS approved FROM public.background_jobs
+                    WHERE id = ANY(%s::uuid[]) AND kind = 'model_qr.publish' AND state = 'succeeded'
+                        AND result->>'status' = 'verified'
+                """, (list(releases),))
+                for job in cursor:
+                    releases[job["id"]]["approved_snapshot"] = job["approved"]
     return rows
 
 
