@@ -15,7 +15,6 @@
       --ink: #12213a;
       --muted: #63738b;
       --line: #dbe4ef;
-      --sidebar-width: 272px;
       --header-height: 72px;
       color: var(--ink);
       background: var(--canvas);
@@ -81,16 +80,17 @@
     .chevron { width: 7px; height: 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg) translateY(-2px); }
 
     .sidebar {
-      position: fixed;
-      z-index: 10;
-      top: var(--header-height);
-      bottom: 0;
-      left: 0;
-      width: var(--sidebar-width);
+      position: sticky;
+      top: calc(var(--header-height) + 24px);
+      align-self: start;
+      width: auto;
+      max-height: calc(100vh - var(--header-height) - 48px);
       overflow-y: auto;
-      padding: 28px 18px 32px;
+      padding: 18px 16px;
       background: #fff;
-      border-right: 1px solid var(--line);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(21, 50, 83, .05);
     }
     .sidebar-kicker { margin: 0 14px 7px; color: var(--brand); font-size: 11px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; }
     .sidebar-title { margin: 0 14px 20px; color: var(--ink); font-size: 18px; font-weight: 750; }
@@ -114,8 +114,11 @@
     .sidebar-note { margin: 30px 9px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #f8fafc; color: var(--muted); font-size: 12px; }
     .sidebar-note strong { display: block; margin-bottom: 5px; color: var(--ink); font-size: 12px; }
 
-    .main { min-height: 100vh; margin-left: var(--sidebar-width); padding: calc(var(--header-height) + 34px) 40px 64px; }
-    .content-wrap { width: min(100%, 900px); margin: 0 auto; }
+    .main { min-height: 100vh; padding: calc(var(--header-height) + 34px) 40px 64px; }
+    .content-wrap { width: min(100%, 1180px); margin: 0 auto; }
+    .reading-layout { display: grid; grid-template-columns: 224px minmax(0, 1fr); align-items: start; gap: 24px; margin-top: 24px; }
+    .sections { display: grid; gap: 22px; min-width: 0; }
+    .sections .section { margin-top: 0; }
     .hero { padding: 36px 38px 32px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 12px 34px rgba(21, 50, 83, .06); }
     .eyebrow { margin: 0 0 12px; color: var(--brand); font-size: 12px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
     h1 { margin: 0; color: var(--ink); font-size: clamp(30px, 4vw, 44px); line-height: 1.1; letter-spacing: -.02em; }
@@ -143,7 +146,6 @@
     .mobile-menu { display: none; }
 
     @media (max-width: 860px) {
-      :root { --sidebar-width: 238px; }
       .page-header { padding: 0 18px; }
       .main { padding-inline: 22px; }
     }
@@ -151,11 +153,12 @@
       :root { --header-height: 64px; }
       .page-header { padding: 0 14px; }
       .brand-copy span, .home-button { display: none; }
-      .sidebar { top: var(--header-height); width: min(84vw, 290px); transform: translateX(-100%); transition: transform .2s ease; box-shadow: 10px 0 28px rgba(14, 37, 66, .12); }
+      .reading-layout { grid-template-columns: 1fr; margin-top: 18px; }
+      .sidebar { position: fixed; z-index: 30; top: var(--header-height); bottom: 0; left: 0; width: min(84vw, 290px); max-height: none; transform: translateX(-105%); transition: transform .2s ease; border: 0; border-radius: 0 14px 14px 0; box-shadow: 10px 0 28px rgba(14, 37, 66, .12); }
       .sidebar.open { transform: translateX(0); }
       .mobile-menu { width: 34px; height: 34px; display: grid; place-items: center; margin-right: 3px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
       .brand-mark { gap: 8px; }
-      .main { margin-left: 0; padding: calc(var(--header-height) + 20px) 14px 40px; }
+      .main { padding: calc(var(--header-height) + 20px) 14px 40px; }
       .hero, .section { padding: 24px 20px; border-radius: 12px; }
       .info-grid { grid-template-columns: 1fr; }
       .header-tools { gap: 6px; }
@@ -176,23 +179,6 @@
     </div>
   </header>
 
-  <aside class="sidebar" aria-label="页面目录">
-    <p class="sidebar-kicker">Product guide</p>
-    <h2 class="sidebar-title">Battery information</h2>
-    <nav>
-      <ol class="nav-list">
-        <li><a class="nav-link active" href="#overview"><span class="nav-index">01</span><span>Overview</span></a></li>
-        <li><a class="nav-link" href="#basic"><span class="nav-index">02</span><span>Basic information</span></a></li>
-        <li><a class="nav-link" href="#manufacturer"><span class="nav-index">03</span><span>Manufacturer</span></a></li>
-        <li><a class="nav-link" href="#performance"><span class="nav-index">04</span><span>Electrical performance</span></a></li>
-        <li><a class="nav-link" href="#materials"><span class="nav-index">05</span><span>Materials &amp; composition</span></a></li>
-        <li><a class="nav-link" href="#compliance"><span class="nav-index">06</span><span>Compliance &amp; traceability</span></a></li>
-        <li><a class="nav-link" href="#attachments"><span class="nav-index">07</span><span>Documents &amp; attachments</span></a></li>
-      </ol>
-    </nav>
-    <div class="sidebar-note"><strong>VEGER · W1229S</strong>本页面采用通用扫码页模板，品牌颜色与 Logo 可由品牌管理员配置。</div>
-  </aside>
-
   <main id="top" class="main">
     <div class="content-wrap">
       <section id="overview" class="hero">
@@ -202,6 +188,25 @@
         <div class="hero-meta"><span class="meta-chip">Lithium-ion battery</span><span class="meta-chip">Model W1229S</span><span class="meta-chip">Updated 2026-12</span></div>
       </section>
 
+      <div class="reading-layout">
+        <aside class="sidebar" aria-label="页面目录">
+          <p class="sidebar-kicker">Product guide</p>
+          <h2 class="sidebar-title">Battery information</h2>
+          <nav>
+            <ol class="nav-list">
+              <li><a class="nav-link active" href="#overview"><span class="nav-index">01</span><span>Overview</span></a></li>
+              <li><a class="nav-link" href="#basic"><span class="nav-index">02</span><span>Basic information</span></a></li>
+              <li><a class="nav-link" href="#manufacturer"><span class="nav-index">03</span><span>Manufacturer</span></a></li>
+              <li><a class="nav-link" href="#performance"><span class="nav-index">04</span><span>Electrical performance</span></a></li>
+              <li><a class="nav-link" href="#materials"><span class="nav-index">05</span><span>Materials &amp; composition</span></a></li>
+              <li><a class="nav-link" href="#compliance"><span class="nav-index">06</span><span>Compliance &amp; traceability</span></a></li>
+              <li><a class="nav-link" href="#attachments"><span class="nav-index">07</span><span>Documents &amp; attachments</span></a></li>
+            </ol>
+          </nav>
+          <div class="sidebar-note"><strong>VEGER · W1229S</strong>本页面采用通用扫码页模板，品牌颜色与 Logo 可由品牌管理员配置。</div>
+        </aside>
+
+        <div class="sections">
       <section id="basic" class="section">
         <div class="section-heading"><div><h2>Basic information</h2><p>Core identity and classification of this battery product.</p></div><span>01 / 07</span></div>
         <dl class="info-grid"><div class="info-item"><dt>Product name</dt><dd>VEGER Rechargeable Battery</dd></div><div class="info-item"><dt>Battery category</dt><dd>Portable battery</dd></div><div class="info-item"><dt>Model</dt><dd>W1229S</dd></div><div class="info-item"><dt>Battery chemistry</dt><dd>Li-ion</dd></div></dl>
@@ -221,6 +226,8 @@
       <section id="materials" class="section"><div class="section-heading"><div><h2>Materials &amp; composition</h2><p>Material and component information supplied for traceability.</p></div><span>04 / 07</span></div><dl class="info-grid"><div class="info-item"><dt>Cell type</dt><dd>Prismatic cell</dd></div><div class="info-item"><dt>Shell material</dt><dd>PC + ABS</dd></div><div class="info-item"><dt>Protection board</dt><dd>Integrated BMS</dd></div><div class="info-item"><dt>Recyclable material</dt><dd>Declared in product documents</dd></div></dl></section>
       <section id="compliance" class="section"><div class="section-heading"><div><h2>Compliance &amp; traceability</h2><p>Regulatory and production traceability information.</p></div><span>05 / 07</span></div><dl class="info-grid"><div class="info-item"><dt>Production batch</dt><dd>2026-12-A</dd></div><div class="info-item"><dt>Manufacture date</dt><dd>December 2026</dd></div><div class="info-item"><dt>Compliance status</dt><dd>Documents available</dd></div><div class="info-item"><dt>Traceability code</dt><dd>W1229S-2612-A</dd></div></dl></section>
       <section id="attachments" class="section"><div class="section-heading"><div><h2>Documents &amp; attachments</h2><p>Download the documents associated with this product page.</p></div><span>06 / 07</span></div><div class="attachments"><a class="attachment" href="#"><span class="attachment-title"><span class="file-icon">PDF</span><span>Product specification and safety guide.pdf</span></span><span class="download">Download ↗</span></a><a class="attachment" href="#"><span class="attachment-title"><span class="file-icon">PDF</span><span>Compliance and traceability statement.pdf</span></span><span class="download">Download ↗</span></a><a class="attachment" href="#"><span class="attachment-title"><span class="file-icon">IMG</span><span>Product label reference image.jpg</span></span><span class="download">Download ↗</span></a></div></section>
+        </div>
+      </div>
       <footer class="page-footer">VEGER · Battery Information · This page is generated from the universal scan page template.</footer>
     </div>
   </main>
