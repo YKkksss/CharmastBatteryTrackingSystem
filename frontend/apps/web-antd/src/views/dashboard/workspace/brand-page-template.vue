@@ -40,6 +40,7 @@ import ScanTranslationPanel from '#/views/catalog/scan-translation-panel.vue';
 
 import BrandPageTemplateHistory from './brand-page-template-history.vue';
 import BrandPageTemplatePreview from './brand-page-template-preview.vue';
+import GenericScanStyleEditor from './generic-scan-style-editor.vue';
 
 type LayoutView = 'active' | 'approved' | 'draft';
 
@@ -115,6 +116,7 @@ const dirty = computed(
 const busy = ref(false);
 const error = ref('');
 const showHistory = ref(false);
+const templatePanel = ref<'content' | 'style'>('content');
 const showTranslations = ref(false);
 const translationLocale = ref<string>();
 const translationLocales = ref<string[]>([]);
@@ -725,9 +727,19 @@ function reload() {
         {{ $t('scan-template.assets') }}
       </Button>
     </div>
+    <div class="mb-4 shrink-0">
+      <Segmented
+        v-model:value="templatePanel"
+        :aria-label="'扫码页模板配置'"
+        :options="[
+          { label: '模板内容', value: 'content' },
+          { label: '通用样式', value: 'style' },
+        ]"
+      />
+    </div>
 
     <Alert
-      v-if="selected?.review"
+      v-if="templatePanel === 'content' && selected?.review"
       class="mb-4 shrink-0"
       :type="pending ? 'info' : 'warning'"
       :message="
@@ -745,6 +757,7 @@ function reload() {
     />
     <Alert
       v-if="
+        templatePanel === 'content' &&
         view === 'draft' &&
         selected?.draft_restored_from_revision_number != null
       "
@@ -757,7 +770,7 @@ function reload() {
       "
       show-icon
     />
-    <div v-if="viewOptions.length > 1" class="mb-4 shrink-0">
+    <div v-if="templatePanel === 'content' && viewOptions.length > 1" class="mb-4 shrink-0">
       <Segmented
         :aria-label="$t('scan-template.versionColumn')"
         :disabled="busy"
@@ -766,7 +779,7 @@ function reload() {
         @change="selectView"
       />
     </div>
-    <div v-if="translationTarget" class="mb-3 shrink-0">
+    <div v-if="templatePanel === 'content' && translationTarget" class="mb-3 shrink-0">
       <Segmented
         :aria-label="$t('scan-template.brandDefaultLayout')"
         :options="[
@@ -778,7 +791,7 @@ function reload() {
       />
     </div>
     <div
-      v-if="creating || selected"
+      v-if="templatePanel === 'content' && (creating || selected)"
       class="template-layout grid min-w-0 gap-4"
       :class="{ 'template-layout-translations': showTranslations }"
     >
@@ -828,7 +841,7 @@ function reload() {
       </Card>
     </div>
     <details
-      v-if="selected"
+      v-if="templatePanel === 'content' && selected"
       :key="selected.id"
       :open="showHistory"
       class="mt-3 shrink-0 rounded border border-border px-3 py-2"
@@ -851,7 +864,7 @@ function reload() {
       </div>
     </details>
     <div
-      v-if="selected?.review?.can_decide"
+      v-if="templatePanel === 'content' && selected?.review?.can_decide"
       class="sticky bottom-0 z-10 mt-4 flex shrink-0 flex-wrap gap-2 border-t border-border bg-background py-3"
     >
       <Button
@@ -868,6 +881,7 @@ function reload() {
         {{ $t('scan-template.approve') }}
       </Button>
     </div>
+    <GenericScanStyleEditor v-if="templatePanel === 'style'" :brand="brand" />
   </div>
   <BrandPageTemplatePreview
     v-if="preview"
