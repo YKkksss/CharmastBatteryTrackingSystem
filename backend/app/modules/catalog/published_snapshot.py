@@ -6,10 +6,9 @@ import tempfile
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from app.config import PUBLICATION_LOCALES
-from app.modules.catalog.model_qr_sampling import _expected_menu
 from app.modules.catalog.publication_page import localized_approved, render_page
 from app.modules.catalog.publication_store import (
     ModelQrReleaseRoute, PublicationError, atomic_bytes, attachment_name, check_manifest, encoded_json,
@@ -20,7 +19,6 @@ from app.modules.catalog.publication_store import (
 @dataclass(frozen=True)
 class SnapshotRerenderPlan:
     rendered: dict[str, bytes]
-    language_menu: dict[str, bytes]
     manifest: dict
     stale_pages: tuple[str, ...]
 
@@ -101,22 +99,27 @@ def build_rerender_plan(root: Path, route: ModelQrReleaseRoute, release: Path, a
         for language in required
     }
     rendered["index.html"] = rendered["en.html" if automatic_languages else f"{locale}.html"]
-    language_menu = {}
-    if (release / "language-menu").is_dir():
-        menu = _expected_menu(rendered["index.html"], rendered)
-        language_menu = {"index.html": menu, "en.html": menu}
+    for page in rendered.values():
+        if (b"<style>" not in page or b"</style>" not in page
+                or b'<button type="button" class="language" popovertarget="languages"' not in page):
+            raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
+    menu = release / "language-menu"
+    if menu.is_symlink() or (menu.exists() and not menu.is_dir()):
+        raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
     pages = {name: sha256(page).hexdigest() for name, page in rendered.items()}
     new_manifest = {**manifest, "pages": pages}
     existing_pages = set(manifest.get("pages") or {})
     stale = tuple(sorted(existing_pages - set(rendered)))
-    return SnapshotRerenderPlan(rendered, language_menu, new_manifest, stale)
+    return SnapshotRerenderPlan(rendered, new_manifest, stale)
 
 
 def rerender_published_release(root: Path, route: ModelQrReleaseRoute, release: Path, approved: dict) -> str:
     plan = build_rerender_plan(root, route, release, approved)
     parent = release.parent
     scratch = Path(tempfile.mkdtemp(prefix=".rerender-", dir=parent))
-    managed = set(plan.rendered) | {"manifest.json"} | {f"language-menu/{name}" for name in plan.language_menu}
+    managed = set(plan.rendered) | {"manifest.json"}
+    menu = release / "language-menu"
+    retired = release / f".retired-menu-{uuid4().hex}"
     old_pages = {name: (release / name).read_bytes() for name in set(plan.stale_pages) | managed if (release / name).is_file()}
     try:
         scratch.chmod(0o755)
@@ -126,23 +129,20 @@ def rerender_published_release(root: Path, route: ModelQrReleaseRoute, release: 
             with path.open("rb") as stream:
                 if sha256(stream.read()).hexdigest() != plan.manifest["pages"][name]:
                     raise PublicationError("PUBLICATION_RELEASE_MISMATCH")
-        for name, page in plan.language_menu.items():
-            path = scratch / "language-menu" / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(page)
         manifest_path = scratch / "manifest.json"
         manifest_path.write_bytes(encoded_json(plan.manifest))
+        _validate_release(root, route, release, plan.manifest)
         for name in plan.rendered:
             os.replace(scratch / name, release / name)
         for name in plan.stale_pages:
             (release / name).unlink(missing_ok=True)
-        if plan.language_menu:
-            (release / "language-menu").mkdir(parents=True, exist_ok=True)
-            for name in plan.language_menu:
-                os.replace(scratch / "language-menu" / name, release / "language-menu" / name)
         os.replace(manifest_path, release / "manifest.json")
+        if menu.is_dir():
+            menu.rename(retired)
         fsync_parents(release, root)
     except Exception:
+        if retired.exists():
+            retired.rename(menu)
         for name in set(plan.stale_pages) | managed:
             path = release / name
             if name in old_pages:
