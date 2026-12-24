@@ -158,6 +158,10 @@ export const useAuthStore = defineStore('auth', () => {
     sessionError.value = '';
     try {
       await submit();
+      sessionRevision += 1;
+      pendingSession = undefined;
+      session.value = null;
+      sessionChecked.value = false;
       const current = await restoreSession(true);
       const next = safeReturnPath(
         router.currentRoute.value.query.redirect,
