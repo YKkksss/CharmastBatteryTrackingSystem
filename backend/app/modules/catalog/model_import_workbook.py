@@ -28,7 +28,7 @@ EXAMPLES = {
     "approximate_weight": "含单位，例如 205 g",
     "manufacture_location": "生产工厂的完整地址，例如 10 Example Road, Shenzhen, China",
     "country_of_origin": "例如 China",
-    "manufacture_date": "按年和月填写，例如 2026-12",
+    "manufacture_date": "按 YYYY-MM 或 YYYY-MM-DD 填写，例如 2026-12 或 2026-12-11",
     "address": "完整注册地址，包含城市和国家或地区",
     "postal_code": "保留前导零，例如 00100",
     "website": "完整 HTTPS 地址，例如 https://example.org",

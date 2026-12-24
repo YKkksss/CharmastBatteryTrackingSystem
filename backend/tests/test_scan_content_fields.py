@@ -77,6 +77,22 @@ def test_qr_manufacture_date_is_independent_from_batch_identity():
     assert all(row["key"] != "manufacture_month" for row in basic["rows"])
 
 
+@pytest.mark.parametrize("value", ["2026-12", "2026-12-11"])
+def test_qr_manufacture_date_accepts_month_or_day(value):
+    content = {"basic": {"fields": {"manufacture_date": {"value": value}}}}
+    document = document_with_fields(sections=content)
+    public = project_content(document, [], {}, "en", BASIC_FIELDS)
+    basic = next(section for section in public["sections"] if section["key"] == "basic")
+    assert next(row["value"] for row in basic["rows"] if row["key"] == "manufacture_date") == value
+
+
+@pytest.mark.parametrize("value", ["2026-13", "2026-02-29", "2026-12-1", "2026/12"])
+def test_qr_manufacture_date_rejects_invalid_format(value):
+    content = {"basic": {"fields": {"manufacture_date": {"value": value}}}}
+    with pytest.raises(ValidationError):
+        document_with_fields(sections=content)
+
+
 def test_excel_template_merge_preserves_structured_fields_and_applies_new_measurements():
     field = custom_field("measurement", {"number": "42", "unit": "g"}, "Weight")
     document = document_with_fields(field, basic_measurements={"rated_capacity": {"number": "10", "unit": "Ah"}})

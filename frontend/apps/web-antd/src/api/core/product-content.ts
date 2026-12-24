@@ -8,7 +8,13 @@ import type { BatchAttachment, BatchAttachmentInput } from './files';
 
 import { requestClient } from '#/api/request';
 
-export type FieldKind = 'date' | 'https' | 'month' | 'text' | 'textarea';
+export type FieldKind =
+  | 'date'
+  | 'https'
+  | 'manufacture_date'
+  | 'month'
+  | 'text'
+  | 'textarea';
 export type CustomFieldKind =
   | 'image'
   | 'list'

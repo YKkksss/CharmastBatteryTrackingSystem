@@ -9,6 +9,7 @@ from uuid import UUID
 
 BRAND_CODE_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 MONTH_PATTERN = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
+MANUFACTURE_DATE_PATTERN = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12][0-9]|3[01]))?")
 ROUTE_SLUG_LENGTH = 12
 ROUTE_SLUG_PATTERN = re.compile(r"[a-z0-9]{12}")
 HOST_LABEL_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -71,6 +72,15 @@ def parse_manufacture_month(value: str) -> date:
         return date.fromisoformat(f"{value}-01")
     except ValueError:
         raise IdentityInputError("manufacture_month", "YEAR_MONTH_REQUIRED") from None
+
+
+def parse_manufacture_date(value: str) -> date:
+    if not isinstance(value, str) or not MANUFACTURE_DATE_PATTERN.fullmatch(value):
+        raise IdentityInputError("manufacture_date", "INVALID_MANUFACTURE_DATE")
+    try:
+        return date.fromisoformat(value if len(value) == 10 else f"{value}-01")
+    except ValueError:
+        raise IdentityInputError("manufacture_date", "INVALID_MANUFACTURE_DATE") from None
 
 
 def candidate_duplicate_key(

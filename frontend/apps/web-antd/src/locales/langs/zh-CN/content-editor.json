@@ -60,6 +60,7 @@
   "https": "HTTPS 链接",
   "date": "日期",
   "month": "年月",
+  "manufacture_date": "制造日期",
   "measurement": "数值与单位",
   "measurementNumber": "数值",
   "measurementUnit": "单位",

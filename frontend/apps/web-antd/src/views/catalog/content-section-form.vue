@@ -115,6 +115,7 @@ const attachments = defineModel<BatchAttachment[]>('attachments', {
 });
 const { locale } = useI18n();
 const httpsPlaceholder = 'https://';
+const manufactureDatePlaceholder = 'YYYY-MM 或 YYYY-MM-DD';
 const descriptor = computed(() =>
   props.layout.sections.find((item) => item.key === props.active),
 );
@@ -446,7 +447,11 @@ function addField(block: ContentSection | CustomSection) {
                       : 'text'
                   "
                   :placeholder="
-                    entry.kind === 'https' ? httpsPlaceholder : undefined
+                    entry.kind === 'https'
+                      ? httpsPlaceholder
+                      : entry.kind === 'manufacture_date'
+                        ? manufactureDatePlaceholder
+                        : undefined
                   "
                   :maxlength="6000"
                 />
