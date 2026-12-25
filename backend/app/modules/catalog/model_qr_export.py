@@ -2,7 +2,7 @@ import csv
 import json
 import shutil
 import ssl
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,6 +25,15 @@ from app.modules.catalog.qr_workbook import write_qr_workbook
 
 ModelExportFormat = Literal["png", "svg", "pdf", "xlsx"]
 MODEL_EXPORT_FORMATS = get_args(ModelExportFormat)
+BEIJING = timezone(timedelta(hours=8))
+
+
+def model_qr_export_zip_filename(exported_at: str, count: int) -> str:
+    timestamp = datetime.fromisoformat(exported_at)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    local_time = timestamp.astimezone(BEIJING)
+    return f"二维码批量导出-{local_time:%Y%m%d-%H%M%S}-数量{count}.zip"
 
 
 MODEL_EXPORT_ROWS = """
@@ -231,6 +240,9 @@ def build_model_qr_export(
         if "xlsx" in payload.get("formats", MODEL_EXPORT_FORMATS):
             files.append("manifest.xlsx")
         artifacts = collect_artifacts(directory, [*files, "verification.json"], label)
+        next(item for item in artifacts if item["id"] == "qr-export.zip")["filename"] = model_qr_export_zip_filename(
+            items[0]["exported_at"], len(rows),
+        )
         final = export_folder(root, job_id)
         if final.exists():
             shutil.rmtree(final)

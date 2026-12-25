@@ -14,7 +14,9 @@ import pytest
 from openpyxl import load_workbook
 
 from app.modules.catalog import model_qr_sampling
-from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, write_model_export_files
+from app.modules.catalog.model_qr_export import (
+    model_export_pin, model_export_selection_current, model_qr_export_zip_filename, write_model_export_files,
+)
 from app.modules.catalog.publication_page import LANGUAGE_CSP, LANGUAGE_SCRIPT, render_page
 from app.modules.catalog.publication_verification import OnlineVerificationError
 from app.modules.catalog.qr_images import qr_export_stem, verify_qr
@@ -137,6 +139,7 @@ def test_export_pins_keep_legacy_packages_and_bind_new_publication_version():
 def test_qr_export_stem_uses_business_fields_and_keeps_empty_po_suffix():
     assert qr_export_stem("charmast", "A0001", "qr1", "123456") == "charmast-A0001-qr1-123456"
     assert qr_export_stem("品牌/台账", "型号:一", "二维码 1", None) == "品牌_台账-型号_一-二维码 1-"
+    assert model_qr_export_zip_filename("2026-12-25T06:30:15+00:00", 2) == "二维码批量导出-20261225-143015-数量2.zip"
 
 
 @pytest.mark.parametrize("formats", [
