@@ -20,6 +20,7 @@ import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPagination from './catalog-pagination.vue';
 import { displayTime, useCatalogLoad } from './catalog-state';
 import ModelQrCancelReview from './model-qr-cancel-review.vue';
+import ModelQrBatchCreateDialog from './model-qr-batch-create-dialog.vue';
 import ModelQrEditor from './model-qr-editor.vue';
 import ModelQrExportModal from './model-qr-export-modal.vue';
 import ModelQrPreview from './model-qr-preview.vue';
@@ -98,6 +99,7 @@ watch([publishing, loading], ([pending, busy], _previous, onCleanup) => {
 
 const formFields = useTemplateRef('formFields');
 const creating = ref(false);
+const batchCreating = useTemplateRef('batchCreating');
 async function newQr() {
   const input = formFields.value?.input;
   if (!canCreate.value || saving.value || !input) return;
@@ -201,6 +203,14 @@ function paginate(current: number, size: number) {
       <Button v-if="canCreate" type="primary" :loading="saving" @click="reset(); creating = true">
         <template #icon><Plus class="size-4" /></template>
         {{ $t('model-qr.create') }}
+      </Button>
+      <Button
+        v-if="canCreate"
+        class="!border-emerald-600 !bg-emerald-600 !text-white hover:!border-emerald-500 hover:!bg-emerald-500"
+        @click="batchCreating?.open()"
+      >
+        <template #icon><Plus class="size-4" /></template>
+        {{ $t('model-qr.bulkCreate') }}
       </Button>
     </header>
     <Alert
@@ -375,6 +385,12 @@ function paginate(current: number, size: number) {
     </Form>
   </Modal>
   <ModelQrPreview ref="preview" />
+  <ModelQrBatchCreateDialog
+    ref="batchCreating"
+    :brand-id="brandId"
+    :model-id="modelId"
+    @created="reload"
+  />
   <ModelQrEditor
     ref="editor"
     :items="data?.items"
