@@ -16,7 +16,7 @@ from segno import DataOverflowError
 
 from app.modules.catalog.model_qr_sampling import has_publication, model_qr_sample_ids, model_qr_sample_result, publication_identity
 from app.modules.catalog.publication_verification import VERIFY_SECONDS
-from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, qr_filename, verify_qr
+from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, qr_export_stem, verify_qr
 from app.modules.catalog.qr_tasks import (
     QrExportFailure, actor_current, artifact_prefix, audit_export, collect_artifacts, csv_value, export_folder, export_root,
 )
@@ -121,7 +121,6 @@ def write_model_export_files(
         except OSError:
             pass
     exported_at = datetime.now(timezone.utc).isoformat()
-    prefix = artifact_prefix(payload)
     formats = payload.get("formats", MODEL_EXPORT_FORMATS)
     workbook_images = []
     workbook_items = []
@@ -130,7 +129,7 @@ def write_model_export_files(
     verification_path = directory / "verification.json"
     with ZipFile(directory / "qr-export.zip", "w", ZIP_DEFLATED) as archive:
         for row in rows:
-            stem = prefix + qr_filename(row["qr_name"], row["id"])
+            stem = qr_export_stem(row["brand"], row["model"], row["qr_name"], row["po_number"])
             identity = publication_identity(row)
             published = has_publication(row)
             item = {
@@ -194,7 +193,7 @@ def write_model_export_files(
             )
         if "xlsx" in formats:
             write_qr_workbook(workbook_path, workbook_items, workbook_images, model_qrs=True)
-            archive.write(workbook_path, workbook_path.name)
+            archive.write(workbook_path, "二维码总览表格.xlsx")
         verification_path.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
     return items
 

@@ -139,7 +139,7 @@ def test_export_checks_real_https_and_rejects_a_different_page_with_status_200(d
             assert archive.status_code == 200, archive.text
             with ZipFile(BytesIO(archive.content)) as package:
                 assert set(package.namelist()) == {
-                    "manifest.xlsx", *(item[f"{kind}_file"] for item in records.values() for kind in ("png", "svg")),
+                    "二维码总览表格.xlsx", *(item[f"{kind}_file"] for item in records.values() for kind in ("png", "svg")),
                 }
                 for code in (published, sibling, other, draft):
                     item = records[code["id"]]

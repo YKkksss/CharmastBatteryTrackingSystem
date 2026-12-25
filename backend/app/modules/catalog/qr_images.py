@@ -22,6 +22,20 @@ def qr_filename(name: str, qr_id: UUID) -> str:
     return f"qr-{safe}-{qr_id.hex}"
 
 
+def qr_export_stem(brand: str, model: str, qr_name: str, po_number: str | None) -> str:
+    def safe_part(value: str | None, *, required: bool) -> str:
+        text = "" if value is None else str(value).strip()
+        safe = "".join(c if c.isalnum() or c in " -_" else "_" for c in text).strip(" .")
+        return safe or ("_" if required else "")
+
+    return "-".join((
+        safe_part(brand, required=True),
+        safe_part(model, required=True),
+        safe_part(qr_name, required=True),
+        safe_part(po_number, required=False),
+    ))
+
+
 class QrDecodeError(ValueError):
     def __init__(self, file_format: str):
         super().__init__(file_format)
