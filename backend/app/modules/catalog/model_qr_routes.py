@@ -9,6 +9,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, Field, ValidationError
+from starlette.datastructures import UploadFile
 
 from app.errors import ApiError
 from app.modules.audit_changes import qr_content_audit, translation_audit
@@ -26,6 +27,7 @@ from app.modules.catalog.content_routes import ContentPreview, Staff, render_sca
 from app.modules.catalog.entry_repository import MODEL, fetch_entry, read_brand_status
 from app.modules.catalog.entry_schemas import EntryInput, PageQuery
 from app.modules.catalog.model_qr_copy import NamedQr, QrBasicFields, RenameQr, copy_options, copy_translations, read_source
+from app.modules.catalog.model_qr_batch import BATCH_MAX_BYTES, create_rows, parse_rows, template_bytes
 from app.modules.catalog.model_qr_repository import (
     allocate_name, can_cancel_review,
     check_withdrawal_idle, create_qr, existing_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
@@ -168,6 +170,56 @@ async def rename_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUI
                                     object_kind="model_qr_codes", object_id=qr_id,
                                     changes={"before": before, "after": after})
         return success(request, {**after, "basic_version": version, "created_at": row["created_at"]})
+
+
+@qr_pages.get(f"{BASE}/bulk-template.xlsx")
+async def download_model_qr_bulk_template(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr):
+    async with brand_connection(request) as connection:
+        await fetch_entry(connection, MODEL, brand_id, model_id)
+    return Response(
+        template_bytes(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": "attachment; filename*=UTF-8''%E4%BA%8C%E7%BB%B4%E7%A0%81%E6%89%B9%E9%87%8F%E5%88%9B%E5%BB%BA%E6%A8%A1%E6%9D%BF.xlsx"},
+    )
+
+
+@qr_pages.post(f"{BASE}/bulk", status_code=201)
+async def post_model_qr_bulk(request: Request, brand_id: UUID, model_id: UUID, session: CreateQr):
+    key = require_idempotency_key(request, "批量新建二维码")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "multipart/form-data":
+        raise ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "请上传 .xlsx 文件。")
+    form = await request.form(max_files=1, max_fields=1)
+    file = form.get("file")
+    if not isinstance(file, UploadFile):
+        raise ApiError(422, "INVALID_MODEL_QR_BATCH_FILE", "请在 file 字段上传 .xlsx 文件。")
+    filename = (file.filename or "").strip()
+    if not filename.lower().endswith(".xlsx"):
+        raise ApiError(422, "INVALID_MODEL_QR_BATCH_FILE", "请选择 .xlsx 格式的 Excel 文件。")
+    data = await file.read(BATCH_MAX_BYTES + 1)
+    await form.close()
+    if len(data) > BATCH_MAX_BYTES:
+        raise ApiError(413, "FILE_TOO_LARGE", "批量二维码 Excel 文件不能超过 10 MiB。")
+    rows = parse_rows(data)
+    async with brand_connection(request) as connection, connection.transaction():
+        await lock_permissions(connection, session, "model.qr.create")
+        model = await writable_model(connection, brand_id, model_id)
+
+        async def audit(row, source_name):
+            await write_brand_audit(
+                connection, request.state.request_id, session, brand_id, action="model_qr_bulk_create",
+                object_kind="model_qr_codes", object_id=row["id"], changes={
+                    "qr_name": row["qr_name"], "source": source_name,
+                    **{field: row[field] for field in QrBasicFields.model_fields},
+                    "url": row["url"], "template_revision_id": row["template_revision_id"],
+                },
+            )
+
+        created = await create_rows(
+            connection, brand_id=brand_id, model=model, user_id=session.user_id,
+            request_key=key, rows=rows, max_bytes=request.app.state.settings.max_attachment_bytes,
+            audit=audit, page_builder=qr_translation_page,
+        )
+    return success(request, {"total": len(created), "items": [view(request, row, session) for row in created]}, status_code=201)
 
 
 @qr_pages.post(BASE, status_code=201)

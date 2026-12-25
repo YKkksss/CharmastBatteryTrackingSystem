@@ -123,6 +123,11 @@ export interface ModelQr extends QrBasicInfo {
   withdrawal_review_status?: 'approved' | 'pending' | 'returned' | null;
 }
 
+export interface ModelQrBatchCreateResult {
+  items: ModelQr[];
+  total: number;
+}
+
 export interface GlobalModelQr extends ModelQr {
   brand_code: string;
   brand_id: string;
@@ -200,6 +205,22 @@ export const modelQrApi = {
       body,
       {
         headers: { 'Idempotency-Key': key },
+      },
+    );
+  },
+  bulkTemplate(brand: string, model: string) {
+    const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
+    return `${base}${collection(brand, model)}/bulk-template.xlsx`;
+  },
+  bulkCreate(brand: string, model: string, key: string, file: File) {
+    const form = new FormData();
+    form.append('file', file);
+    return requestClient.post<ModelQrBatchCreateResult>(
+      `${collection(brand, model)}/bulk`,
+      form,
+      {
+        headers: { 'Content-Type': 'multipart/form-data', 'Idempotency-Key': key },
+        timeout: 120_000,
       },
     );
   },
