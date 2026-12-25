@@ -267,7 +267,7 @@ const checkPackage: GuideSection = {
   id: 'check-package',
   title: '核对并保存批量导出成果',
   actions: [
-    '解压 ZIP。每个批次的 PNG 和 SVG 原图直接在根目录。根目录还包含 Excel 清单 manifest.xlsx、CSV 清单 manifest.csv 和核验记录 verification.json。',
+    '解压 ZIP。PNG、SVG 和 PDF 文件按格式放在对应文件夹，Excel 文件名为「二维码总览表格.xlsx」。CSV 清单和核验记录作为单独下载文件提供。',
     '打开 Excel，按行核对品牌、品牌型号、颜色、制造年月、实际批号与完整 URL。实际批号以文本保存，前导零会保留。二维码列已经内嵌对应批次的 PNG，可以按同一行的文件名核对原图。',
     '交接时保存整包与校验结果，保留项目要求的码图留白。工厂用实际材质、尺寸和工艺打样，按已确认的实物放行条件验收。',
   ],

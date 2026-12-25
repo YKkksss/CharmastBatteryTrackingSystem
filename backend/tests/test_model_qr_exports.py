@@ -110,8 +110,8 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
             csv_rows = list(csv.reader(StringIO(manifest_csv.content.decode("utf-8-sig"))))
             assert csv_rows[0] == headings and len(csv_rows) == 3
             with ZipFile(BytesIO(download.content)) as archive:
-                assert set(archive.namelist()) == {"manifest.xlsx", *(path for line in csv_rows[1:] for path in line[4:])}
-                manifest_xlsx = archive.read("manifest.xlsx")
+                assert set(archive.namelist()) == {"二维码总览表格.xlsx", *(path for line in csv_rows[1:] for path in line[4:])}
+                manifest_xlsx = archive.read("二维码总览表格.xlsx")
                 assert (await client.get(f"{artifact_path}/manifest.xlsx")).content == manifest_xlsx
                 workbook = load_workbook(BytesIO(manifest_xlsx))
                 sheet = workbook.active

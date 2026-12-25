@@ -17,7 +17,7 @@ from app.modules.catalog import model_qr_sampling
 from app.modules.catalog.model_qr_export import model_export_pin, model_export_selection_current, write_model_export_files
 from app.modules.catalog.publication_page import LANGUAGE_CSP, LANGUAGE_SCRIPT, render_page
 from app.modules.catalog.publication_verification import OnlineVerificationError
-from app.modules.catalog.qr_images import verify_qr
+from app.modules.catalog.qr_images import qr_export_stem, verify_qr
 from app.modules.catalog.qr_tasks import QrExportFailure
 from test_publication_page import approved_page
 
@@ -134,6 +134,11 @@ def test_export_pins_keep_legacy_packages_and_bind_new_publication_version():
     assert model_export_selection_current([draft], [draft_pin])
 
 
+def test_qr_export_stem_uses_business_fields_and_keeps_empty_po_suffix():
+    assert qr_export_stem("charmast", "A0001", "qr1", "123456") == "charmast-A0001-qr1-123456"
+    assert qr_export_stem("品牌/台账", "型号:一", "二维码 1", None) == "品牌_台账-型号_一-二维码 1-"
+
+
 @pytest.mark.parametrize("formats", [
     ["png"], ["svg"], ["pdf"], ["xlsx"], ["png", "svg"], ["png", "xlsx"], ["svg", "xlsx"], ["png", "svg", "pdf", "xlsx"],
 ])
@@ -149,12 +154,13 @@ def test_model_export_packages_only_selected_formats(tmp_path, formats):
         csv_rows = list(csv.DictReader(manifest))
     assert (tmp_path / "manifest.xlsx").exists() == ("xlsx" in formats)
     paths = [
-            {kind: f"{kind}/TEST-PREPRINT-qr-同名码-{row['id'].hex}.{kind}" for kind in ("png", "svg", "pdf") if kind in formats}
+            {kind: f"{kind}/{qr_export_stem(row['brand'], row['model'], row['qr_name'], row['po_number'])}.{kind}"
+             for kind in ("png", "svg", "pdf") if kind in formats}
         for row in rows
     ]
     expected = [path for files in paths for path in files.values()]
     if "xlsx" in formats:
-        expected.append("manifest.xlsx")
+        expected.append("二维码总览表格.xlsx")
     with ZipFile(tmp_path / "qr-export.zip") as package:
         assert sorted(package.namelist()) == sorted(expected)
         for row, item, files, line in zip(rows, items, paths, csv_rows, strict=True):
@@ -169,7 +175,7 @@ def test_model_export_packages_only_selected_formats(tmp_path, formats):
                 assert verify_qr(kind, data, row["url"]) == item["qr_version"]
         if "xlsx" not in formats:
             return
-        workbook_data = package.read("manifest.xlsx")
+        workbook_data = package.read("二维码总览表格.xlsx")
     assert workbook_data == (tmp_path / "manifest.xlsx").read_bytes()
     workbook = load_workbook(BytesIO(workbook_data))
     sheet = workbook.active
@@ -196,6 +202,7 @@ def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
     monkeypatch, tmp_path, outcome,
 ):
     published, pending = export_row(), export_row(published=False)
+    pending["qr_name"] = "待发布码"
     _, expected_size, expected_hash = prepare_sample(monkeypatch, tmp_path, published)
     calls = []
 
@@ -226,7 +233,7 @@ def test_model_export_evidence_tracks_identity_and_blocks_bad_https(
         assert json.loads((delivery / "verification.json").read_text(encoding="utf-8")) == items
         with ZipFile(delivery / "qr-export.zip") as package:
             assert set(package.namelist()) == {
-                "manifest.xlsx", *(item[f"{kind}_file"] for item in items for kind in ("png", "svg", "pdf")),
+                "二维码总览表格.xlsx", *(item[f"{kind}_file"] for item in items for kind in ("png", "svg", "pdf")),
             }
         assert items[0]["sample_http_status"] == 200
         assert items[0]["page_sha256"] == expected_hash
