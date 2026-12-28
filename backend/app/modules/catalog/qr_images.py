@@ -3,6 +3,7 @@ from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
 import re
+from pathlib import Path
 from typing import Literal, get_args
 from uuid import UUID
 import zlib
@@ -141,6 +142,28 @@ def encode_qr(url: str, size: str | float | None = None) -> dict[str, bytes]:
             qr.save(buffer, kind=file_format, scale=10, border=QR_QUIET_ZONE, dark="#000", light="#fff")
             images[file_format] = buffer.getvalue()
     return images
+
+
+def qr_variant_key(qr_id: UUID, size: str, file_format: str) -> str:
+    return f"qr-images/{qr_id.hex}/{size}.{file_format}"
+
+
+def qr_variant_path(root: Path, qr_id: UUID, size: str, file_format: str) -> Path:
+    return root / qr_variant_key(qr_id, size, file_format)
+
+
+def read_qr_variant(root: Path, qr_id: UUID, verification: dict | None, size: str, file_format: str) -> bytes | None:
+    verification = getattr(verification, "obj", verification)
+    variants = (verification or {}).get("precomputed_variants", {})
+    item = variants.get(size, {}).get(file_format)
+    if not isinstance(item, dict) or not item.get("sha256"):
+        return None
+    path = qr_variant_path(root, qr_id, size, file_format)
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return None
+    return data if sha256(data).hexdigest() == item["sha256"] else None
 
 
 @lru_cache(maxsize=512)

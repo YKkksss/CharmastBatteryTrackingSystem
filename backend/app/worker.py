@@ -34,6 +34,7 @@ from app.modules.catalog.publication_worker import (
     PUBLICATION_JOB, build_publication, publication_audit, recover_interrupted_publication,
 )
 from app.modules.catalog.model_qr_export import build_model_qr_export
+from app.modules.catalog.model_qr_precompute import MODEL_QR_PRECOMPUTE_JOB, precompute_model_qr_images
 from app.modules.catalog.qr_links import MODEL_QR_EXPORT_JOB, QR_JOB
 from app.modules.catalog.qr_tasks import QrExportFailure, audit_export, build_qr_export, expire_qr_exports
 from app.modules.catalog.visit_collection import collect_visits, expire_visit_statistics, read_country_prefixes
@@ -236,6 +237,7 @@ def serve(
             build_model_qr_export, root=file_root, test_only=verify_port != 443 or verify_ca_file is not None,
             publication_root=publication_root, verify_port=verify_port, verify_ca_file=verify_ca_file,
         )
+        handlers[MODEL_QR_PRECOMPUTE_JOB] = partial(precompute_model_qr_images, root=file_root)
     if file_root is not None and publication_root is not None:
         handlers[PUBLICATION_JOB] = partial(build_publication, file_root=file_root, publication_root=publication_root,
                                             verify_port=verify_port, verify_ca_file=verify_ca_file, cos=cos)
