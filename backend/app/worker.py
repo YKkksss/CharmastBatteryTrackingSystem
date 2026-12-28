@@ -150,10 +150,10 @@ def run_one(connection: psycopg.Connection, handlers: dict[str, Handler]) -> boo
         WHERE id = (
             SELECT id FROM public.background_jobs
             WHERE state = 'queued' AND available_at <= now()
-            ORDER BY available_at, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+            ORDER BY (kind = ANY(%s)) DESC, available_at, created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
         )
         RETURNING id, kind, payload, attempts, max_attempts
-    """).fetchone()
+    """, (list(handlers),)).fetchone()
     if job is None:
         return False
     job_id, kind, payload, attempts, max_attempts = job
