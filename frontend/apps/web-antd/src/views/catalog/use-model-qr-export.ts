@@ -1,4 +1,4 @@
-import type { ModelQrExportFormat } from '#/api/core/model-qr';
+import type { ModelQrExportFormat, ModelQrOutputSize } from '#/api/core/model-qr';
 
 import { onScopeDispose, ref } from 'vue';
 
@@ -16,7 +16,11 @@ export function useModelQrExport() {
 
   onScopeDispose(() => controller?.abort());
 
-  async function exportSelected(ids: string[], selected: ModelQrExportFormat[]) {
+  async function exportSelected(
+    ids: string[],
+    selected: ModelQrExportFormat[],
+    size: ModelQrOutputSize,
+  ) {
     const formats = modelQrExportFormats.filter((item) => selected.includes(item));
     if (exporting.value || !ids.length || !formats.length) return false;
     if (ids.length > maxQrBatches) {
@@ -25,7 +29,7 @@ export function useModelQrExport() {
     }
 
     const qrIds = [...new Set(ids)].sort();
-    const selection = JSON.stringify([qrIds, formats]);
+    const selection = JSON.stringify([qrIds, formats, size]);
     if (pending?.selection !== selection) {
       pending = { key: crypto.randomUUID(), selection };
     }
@@ -36,7 +40,7 @@ export function useModelQrExport() {
 
     try {
       request.id ??= (
-        await modelQrApi.createExport(qrIds, formats, request.key, signal)
+        await modelQrApi.createExport(qrIds, formats, size, request.key, signal)
       ).resource_id;
       exportRunId.value = request.id;
       for (;;) {

@@ -5,6 +5,7 @@ import type {
   GlobalModelQr,
   ModelQr,
   ModelQrExportFormat,
+  ModelQrOutputSize,
 } from '#/api/core/model-qr';
 
 import { computed, onActivated, ref, useTemplateRef, watch } from 'vue';
@@ -308,9 +309,9 @@ async function copyLink(url: string) {
   }
 }
 
-async function exportCodes(formats: ModelQrExportFormat[]) {
+async function exportCodes(formats: ModelQrExportFormat[], size: ModelQrOutputSize) {
   if (!canExport.value) return;
-  const success = await exportSelected(selectedIds.value, formats);
+  const success = await exportSelected(selectedIds.value, formats, size);
   if (success) selectedIds.value = [];
   reload();
 }

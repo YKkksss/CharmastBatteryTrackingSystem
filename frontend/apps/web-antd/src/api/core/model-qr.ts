@@ -8,6 +8,8 @@ import { requestClient } from '#/api/request';
 
 export const modelQrExportFormats = ['xlsx', 'svg', 'pdf', 'png'] as const;
 export type ModelQrExportFormat = (typeof modelQrExportFormats)[number];
+export const modelQrOutputSizes = ['6.5', '7.5', '9', '10'] as const;
+export type ModelQrOutputSize = (typeof modelQrOutputSizes)[number];
 export type ModelQrExportStatus = 'failed' | 'queued' | 'running' | 'succeeded';
 
 export type ModelQrContentDraft = ContentDraft & {
@@ -180,12 +182,13 @@ export const modelQrApi = {
   createExport(
     qrIds: string[],
     formats: readonly ModelQrExportFormat[],
+    size: ModelQrOutputSize,
     key: string,
     signal?: AbortSignal,
   ) {
     return requestClient.post<{ resource_id: string }>(
       '/bulk-runs/qr-exports',
-      { delivery: 'package', formats, selection: { qr_ids: qrIds } },
+      { delivery: 'package', formats, size, selection: { qr_ids: qrIds } },
       { headers: { 'Idempotency-Key': key }, signal },
     );
   },
@@ -349,9 +352,15 @@ export const modelQrApi = {
       image_url: string;
     }>(`${entry(brand, model, id)}/image`, { signal });
   },
-  download(brand: string, model: string, id: string, format: 'png' | 'svg' | 'pdf') {
+  download(
+    brand: string,
+    model: string,
+    id: string,
+    format: 'png' | 'svg' | 'pdf',
+    size: ModelQrOutputSize = '10',
+  ) {
     const base = (requestClient.getBaseUrl() || '/api/v1').replace(/\/+$/, '');
-    return `${base}${entry(brand, model, id)}/download/${format}`;
+    return `${base}${entry(brand, model, id)}/download/${format}?size=${size}`;
   },
   savedPreview(brand: string, model: string, id: string, signal: AbortSignal, locale?: string) {
     return requestClient.get<{ html: string; locales?: string[] }>(

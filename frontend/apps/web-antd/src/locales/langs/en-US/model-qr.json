@@ -28,6 +28,16 @@
     "png": "PNG files"
   },
   "exportConfirm": "Export",
+  "outputSize": "QR output size",
+  "outputSizeHint": "The final QR frame includes a 1 mm white border on all four sides.",
+  "downloadSizeTitle": "Choose QR size",
+  "downloadConfirm": "Download",
+  "qrSizes": {
+    "6.5": "6.5 × 6.5 mm",
+    "7.5": "7.5 × 7.5 mm",
+    "9": "9 × 9 mm",
+    "10": "10 × 10 mm"
+  },
   "create": "Create QR code",
   "bulkCreate": "Bulk create QR codes",
   "bulkCreateTitle": "Bulk create QR codes",
