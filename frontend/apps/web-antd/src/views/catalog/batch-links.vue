@@ -125,7 +125,6 @@ const { data, error, loading, reload } = useCatalogLoad(
 const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 110 },
   { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 130 },
-  { title: $t('model-qr.createdBy'), key: 'created_by', width: 130 },
   { title: $t('model-qr.name'), key: 'name', width: 145 },
   { title: $t('model-qr.qr'), key: 'qr', width: 120 },
   { title: $t('model-qr.qrAddress'), key: 'url' },
@@ -133,6 +132,7 @@ const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
   { title: $t('model-qr.poNumber'), key: 'po_number', width: 127 },
   { title: $t('model-qr.snCode'), key: 'sn_code', width: 137 },
   { title: $t('model-qr.qrCreatedAt'), key: 'created_at', width: 160 },
+  { title: $t('model-qr.createdBy'), key: 'created_by', width: 130 },
   { title: $t('model-qr.exportStatusLabel'), key: 'export', width: 120 },
   { title: $t('model-qr.lastVerified'), key: 'verified', width: 170 },
 ]);
