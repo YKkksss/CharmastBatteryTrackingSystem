@@ -230,8 +230,8 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                 exact_items = json.loads(archive.read("verification.json"))
                 assert len(manifest) == 2
                 assert {item["color"] for item in exact_items} == {"深灰", "=1+2"}
-                files = {item[field] for item in manifest for field in ("png_file", "svg_file")}
-                assert len(files) == 4 and all("/" not in file for file in files)
+                files = {item[field] for item in manifest for field in ("png_file", "svg_file", "pdf_file")}
+                assert len(files) == 6 and all("/" not in file for file in files)
                 assert sorted(archive.namelist()) == sorted(files | {"manifest.csv", "verification.json", "manifest.xlsx"})
                 for item, exact in zip(manifest, exact_items, strict=True):
                     assert item["batch_id"] == exact["batch_id"] and item["url"] == exact["url"]
@@ -239,7 +239,7 @@ def test_batch_qr_export_pins_verified_publication_and_controls_download(databas
                     assert item["batch_code"] == "0001" and item["sample_status"] == "passed"
                     assert item["qr_error_level"] == "H" and item["qr_quiet_zone"] == "4"
                     assert int(item["qr_modules"]) == int(item["qr_version"]) * 4 + 17
-                    for kind in ("png", "svg"):
+                    for kind in ("png", "svg", "pdf"):
                         data = archive.read(item[f"{kind}_file"])
                         assert sha256(data).hexdigest() == item[f"{kind}_sha256"]
                         assert verify_qr(kind, data, item["url"]) == int(item["qr_version"])

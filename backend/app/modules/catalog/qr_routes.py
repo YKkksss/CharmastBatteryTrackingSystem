@@ -20,7 +20,7 @@ from app.modules.catalog.identity import canonical_public_host
 from app.modules.catalog.model_qr_export import (
     MODEL_EXPORT_FORMATS, ModelExportFormat, model_export_pin, model_export_selection_current, select_model_export_rows,
 )
-from app.modules.catalog.qr_images import DEFAULT_QR_OUTPUT_SIZE, QR_IMAGE_STANDARD
+from app.modules.catalog.qr_images import DEFAULT_QR_OUTPUT_SIZE, QR_IMAGE_STANDARD, QrOutputSize
 from app.modules.catalog.qr_links import (
     MAX_QR_BATCHES, MODEL_QR_EXPORT_JOB, QR_JOB, RETENTION_DAYS, add_link_previews, list_links, public_link, qr_export_permission,
     safety_block, selected_links, selection_pin,
@@ -81,7 +81,7 @@ class ModelQrExportInput(EntryInput):
     selection: ModelQrSelection
     purpose: Literal["preprint"] = "preprint"
     formats: tuple[ModelExportFormat, ...] = Field(default=MODEL_EXPORT_FORMATS, min_length=1, max_length=4)
-    size: Literal["6.5", "7.5", "9", "10"] = DEFAULT_QR_OUTPUT_SIZE
+    size: QrOutputSize = DEFAULT_QR_OUTPUT_SIZE
 
     @model_validator(mode="after")
     def validate_selection(self):
@@ -193,7 +193,8 @@ async def audit_export_request(connection, run_id: UUID, payload: dict, session:
             action=action, object_kind="qr_export", object_id=run_id,
             changes={
                 "count": count, "delivery": payload["delivery"], "purpose": payload["purpose"],
-                "test_only": payload["test_only"], "size": payload.get("size", DEFAULT_QR_OUTPUT_SIZE),
+                "test_only": payload["test_only"],
+                **({"size": payload["size"]} if "size" in payload else {}),
                 **({"formats": payload["formats"]} if "formats" in payload else {}),
             },
         )
@@ -293,7 +294,7 @@ async def create_qr_export(request: Request, body: QrExportInput | ModelQrExport
                 "actor_id": str(session.user_id), "actor_name": session.display_name, "auth_version": session.auth_version,
                 "request_id": request.state.request_id, "batch_ids": selection,
                 "pins": [selection_pin(row, purpose=purpose) for row in rows], "delivery": body.delivery, "test_only": test_only,
-                "purpose": purpose, "issued_only": issued_only, "size": body.size,
+                "purpose": purpose, "issued_only": issued_only,
                 **({"confirmed_hosts": hosts} if hosts is not None else {}),
                 "image_standard": QR_IMAGE_STANDARD,
             }

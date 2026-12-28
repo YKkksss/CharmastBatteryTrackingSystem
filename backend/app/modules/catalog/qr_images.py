@@ -3,7 +3,9 @@ from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
 import re
+from typing import Literal, get_args
 from uuid import UUID
+import zlib
 
 import resvg_py
 import segno
@@ -15,9 +17,10 @@ QR_IMAGE_STANDARD = "v8-h"
 MIN_QR_VERSION = 8
 QR_ERROR_LEVEL = "H"
 QR_QUIET_ZONE = 4
-QR_OUTPUT_SIZES = ("6.5", "7.5", "9", "10")
-DEFAULT_QR_OUTPUT_SIZE = "10"
-PNG_DPI = 1200
+QrOutputSize = Literal["6.5", "7.5", "9", "10"]
+QR_OUTPUT_SIZES = get_args(QrOutputSize)
+DEFAULT_QR_OUTPUT_SIZE: QrOutputSize = "10"
+QR_BORDER_MM = 1
 MM_TO_PT = 72 / 25.4
 
 
@@ -53,77 +56,56 @@ def qr_symbol(url: str) -> segno.QRCode:
         return segno.make_qr(url, error=QR_ERROR_LEVEL, encoding="utf-8")
 
 
-def _output_size_mm(size: str | float) -> float:
-    value = float(size)
-    if f"{value:g}" not in QR_OUTPUT_SIZES:
+def _print_qr(qr: segno.QRCode, url: str, size: str | float) -> dict[str, bytes]:
+    code_mm = float(size)
+    if code_mm not in map(float, QR_OUTPUT_SIZES):
         raise ValueError("unsupported QR output size")
-    if value <= 2:
-        raise ValueError("QR output size is too small")
-    return value
-
-
-def _physical_qr_svg(qr: segno.QRCode, size: str | float) -> bytes:
-    outer_mm = _output_size_mm(size)
-    module_count = qr.symbol_size(border=QR_QUIET_ZONE)[0]
-    module_mm = (outer_mm - 2) / module_count
-    rows = qr.matrix_iter(scale=1, border=QR_QUIET_ZONE)
-    parts = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{outer_mm:g}mm" height="{outer_mm:g}mm" viewBox="0 0 {outer_mm:g} {outer_mm:g}">',
-        '<rect width="100%" height="100%" fill="#fff"/>',
-    ]
-    for row_index, row in enumerate(rows):
-        for column_index, dark in enumerate(row):
+    outer_mm = code_mm + 2 * QR_BORDER_MM
+    modules = qr.symbol_size(border=0)[0]
+    pixels_per_mm = 2 * modules
+    scale = int(code_mm * 2)
+    border = QR_BORDER_MM * pixels_per_mm
+    pixels = modules * scale + 2 * border
+    paths = []
+    for y, row in enumerate(qr.matrix_iter(border=0)):
+        for x, dark in enumerate(row):
             if dark:
-                x = 1 + column_index * module_mm
-                y = 1 + row_index * module_mm
-                parts.append(
-                    f'<rect x="{x:.8f}" y="{y:.8f}" width="{module_mm:.8f}" height="{module_mm:.8f}" fill="#000"/>'
-                )
-    parts.append('</svg>')
-    return ''.join(parts).encode('utf-8')
-
-
-def _physical_qr_png(svg: bytes, size: str | float) -> bytes:
-    pixels = max(1, round(_output_size_mm(size) / 25.4 * PNG_DPI))
-    render_svg = svg.decode('utf-8')
-    render_svg = re.sub(r'width="[0-9.]+mm"', f'width="{pixels}"', render_svg, count=1)
-    render_svg = re.sub(r'height="[0-9.]+mm"', f'height="{pixels}"', render_svg, count=1)
+                paths.append(f"M{border + x * scale} {border + y * scale}h{scale}v{scale}h-{scale}z")
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{outer_mm:g}mm" height="{outer_mm:g}mm" '
+        f'viewBox="0 0 {pixels} {pixels}"><rect width="100%" height="100%" fill="#fff"/>'
+        f'<path fill="#000" shape-rendering="crispEdges" d="{"".join(paths)}"/></svg>'
+    )
+    dpi = pixels_per_mm * 25.4
     rendered = resvg_py.svg_to_bytes(
-        svg_string=render_svg, width=pixels, height=pixels,
-        dpi=PNG_DPI, skip_system_fonts=True,
+        svg_string=svg, width=pixels, height=pixels, dpi=dpi, skip_system_fonts=True,
     )
     output = BytesIO()
     with Image.open(BytesIO(rendered)) as bitmap:
-        bitmap.save(output, format="PNG", dpi=(PNG_DPI, PNG_DPI))
-    return output.getvalue()
+        bitmap.convert("1").save(output, format="PNG", dpi=(dpi, dpi))
+    return {
+        "png": output.getvalue(),
+        "svg": svg.encode("ascii"),
+        "pdf": _physical_qr_pdf(qr, url, outer_mm, code_mm / modules),
+    }
 
 
-def _renderable_svg(svg: str) -> str:
-    match = re.search(r'<svg\b[^>]*\bwidth="([0-9.]+)mm"[^>]*\bheight="([0-9.]+)mm"', svg)
-    if not match:
-        return svg
-    return svg[:match.start()] + svg[match.start():].replace(
-        f'width="{match.group(1)}mm"', 'width="1200"', 1
-    ).replace(f'height="{match.group(2)}mm"', 'height="1200"', 1)
-
-
-def _physical_qr_pdf(qr: segno.QRCode, url: str, size: str | float) -> bytes:
-    outer_mm = _output_size_mm(size)
+def _physical_qr_pdf(qr: segno.QRCode, url: str, outer_mm: float, module_mm: float) -> bytes:
     outer_pt = outer_mm * MM_TO_PT
-    module_count = qr.symbol_size(border=QR_QUIET_ZONE)[0]
-    module_pt = (outer_pt - 2 * MM_TO_PT) / module_count
+    border_pt = QR_BORDER_MM * MM_TO_PT
+    module_pt = module_mm * MM_TO_PT
     commands = [
         f'1 1 1 rg 0 0 {outer_pt:.6f} {outer_pt:.6f} re f',
         '0 0 0 rg',
     ]
-    for row_index, row in enumerate(qr.matrix_iter(scale=1, border=QR_QUIET_ZONE)):
+    for row_index, row in enumerate(qr.matrix_iter(border=0)):
         for column_index, dark in enumerate(row):
             if dark:
-                x = MM_TO_PT + column_index * module_pt
-                y = outer_pt - MM_TO_PT - (row_index + 1) * module_pt
-                commands.append(f'{x:.6f} {y:.6f} {module_pt:.6f} {module_pt:.6f} re f')
+                x = border_pt + column_index * module_pt
+                y = outer_pt - border_pt - (row_index + 1) * module_pt
+                commands.append(f'{x:.6f} {y:.6f} {module_pt:.6f} {module_pt:.6f} re')
+    commands.append("f")
     stream = ('\n'.join(commands) + '\n').encode('ascii')
-    import zlib
     compressed = zlib.compress(stream)
     objects = [
         b'<< /Type /Catalog /Pages 2 0 R >>',
@@ -149,12 +131,7 @@ def _physical_qr_pdf(qr: segno.QRCode, url: str, size: str | float) -> bytes:
 def encode_qr(url: str, size: str | float | None = None) -> dict[str, bytes]:
     qr = qr_symbol(url)
     if size is not None:
-        svg = _physical_qr_svg(qr, size)
-        return {
-            "png": _physical_qr_png(svg, size),
-            "svg": svg,
-            "pdf": _physical_qr_pdf(qr, url, size),
-        }
+        return _print_qr(qr, url, size)
     images = {}
     for file_format in ("png", "svg", "pdf"):
         if file_format == "pdf":
@@ -188,7 +165,9 @@ def verify_qr(file_format: str, image: bytes, expected_url: str) -> int:
     if file_format == "pdf":
         return verify_pdf(image, expected_url)
     try:
-        pixels = resvg_py.svg_to_bytes(svg_string=_renderable_svg(image.decode("utf-8")), skip_system_fonts=True) if file_format == "svg" else image
+        pixels = resvg_py.svg_to_bytes(
+            svg_string=image.decode("utf-8"), dpi=2540, skip_system_fonts=True,
+        ) if file_format == "svg" else image
         with Image.open(BytesIO(pixels)) as bitmap:
             matches = zxingcpp.read_barcodes(bitmap.convert("L"), formats=zxingcpp.BarcodeFormat.QRCode)
     except (ValueError, OSError, RuntimeError) as error:

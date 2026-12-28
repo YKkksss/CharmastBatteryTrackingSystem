@@ -13,16 +13,10 @@
     "png": "PNG 文件"
   },
   "exportConfirm": "确认导出",
-  "outputSize": "二维码尺寸",
-  "outputSizeHint": "最终二维码外框包含四周各 1mm 白边。",
+  "outputSize": "二维码尺寸（不含白边）",
+  "outputSizeHint": "四周各加 1 mm 白边，成品尺寸为 {outer} × {outer} mm。",
   "downloadSizeTitle": "选择二维码尺寸",
   "downloadConfirm": "确认下载",
-  "qrSizes": {
-    "6.5": "6.5 × 6.5 mm",
-    "7.5": "7.5 × 7.5 mm",
-    "9": "9 × 9 mm",
-    "10": "10 × 10 mm"
-  },
   "changeField": "项目",
   "changeNotDisplayed": "未显示",
   "changeSection": "栏目",

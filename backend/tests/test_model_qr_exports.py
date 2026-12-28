@@ -85,6 +85,8 @@ def test_shared_model_qr_list_and_export(database_dsn, tmp_path):
             assert (clash.status_code, clash.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
             changed = await client.post(EXPORTS, headers=headers, json={**body, "formats": ["png", "svg"]})
             assert (changed.status_code, changed.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
+            resized = await client.post(EXPORTS, headers=headers, json={**body, "size": "6.5"})
+            assert (resized.status_code, resized.json()["code"]) == (409, "IDEMPOTENCY_CONFLICT")
             assert all(row["export_status"] == "queued" for row in await get_shared())
             target = f"{base}/{ids[0]}"
             version = {"If-Match": '"1"'}
@@ -178,7 +180,7 @@ def test_operation_grants_control_model_qr_creation_and_download(database_dsn, t
             assert (await editor.get(f"{qr_url}/{qr['id']}/content")).status_code == 200
             download_path = f"{qr_url}/{qr['id']}/download/png"
             assert (await editor.get(download_path)).status_code == 403
-            body = {"selection": {"qr_ids": [qr["id"]]}, "formats": ["svg", "png"]}
+            body = {"selection": {"qr_ids": [qr["id"]]}, "formats": ["svg", "png"], "size": "7.5"}
             export = await editor.post(EXPORTS, headers=headers, json=body)
             assert export.status_code == 202, export.text
             job_id = export.json()["data"]["resource_id"]
@@ -189,6 +191,7 @@ def test_operation_grants_control_model_qr_creation_and_download(database_dsn, t
             result = (await editor.get(f"{EXPORTS}/{job_id}")).json()["data"]
             assert result["state"] == "succeeded", result
             assert result["formats"] == ["png", "svg"]
+            assert result["size"] == "7.5"
             assert {item["id"] for item in result["artifacts"]} == {"qr-export.zip", "manifest.csv", "verification.json"}
             artifacts = f"{RUNS}/{job_id}/qr-artifacts"
             assert (await editor.get(f"{artifacts}/manifest.xlsx")).status_code == 404
@@ -203,6 +206,9 @@ def test_operation_grants_control_model_qr_creation_and_download(database_dsn, t
             await grant_pages(admin, user_id, ("page.links",), ("qr.export.bulk", "qr.export.single"))
             assert (await editor.get("/api/v1/model-qr-codes")).status_code == 200
             assert (await editor.get(download_path)).status_code == 200
+            assert (await editor.get(f"{download_path}?size=8")).status_code == 422
+            svg = await editor.get(f"{qr_url}/{qr['id']}/download/svg?size=6.5")
+            assert svg.status_code == 200 and b'width="8.5mm"' in svg.content
             new_export = await editor.post(
                 EXPORTS,
                 headers={"Idempotency-Key": uuid4().hex},

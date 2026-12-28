@@ -1,6 +1,8 @@
 import csv
 import json
+import re
 import ssl
+import zlib
 from base64 import b64encode
 from collections import Counter
 from datetime import datetime, timezone
@@ -11,7 +13,9 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 import pytest
+import resvg_py
 from openpyxl import load_workbook
+from PIL import Image, ImageChops
 
 from app.modules.catalog import model_qr_sampling
 from app.modules.catalog.model_qr_export import (
@@ -19,7 +23,7 @@ from app.modules.catalog.model_qr_export import (
 )
 from app.modules.catalog.publication_page import LANGUAGE_CSP, LANGUAGE_SCRIPT, render_page
 from app.modules.catalog.publication_verification import OnlineVerificationError
-from app.modules.catalog.qr_images import qr_export_stem, verify_qr
+from app.modules.catalog.qr_images import encode_qr, qr_export_stem, verify_qr
 from app.modules.catalog.qr_tasks import QrExportFailure
 from test_publication_page import approved_page
 
@@ -40,6 +44,43 @@ def export_row(*, brand_id=None, model_id=None, published=True):
         "release_url": url, "release_brand_code": "brand", "release_token": token, "route_allowed": True,
         "published_identity": {"brand_name": "公开品牌", "model": "已发布型号"}, "manifest_sha256": None,
     }
+
+
+@pytest.mark.parametrize(("size", "outer"), [("6.5", 8.5), ("7.5", 9.5), ("9", 11), ("10", 12)])
+def test_print_size_excludes_balanced_white_border(tmp_path, size, outer):
+    row = export_row(published=False)
+    images = encode_qr(row["url"], size)
+    items = write_model_export_files(
+        tmp_path, [row], {"test_only": True, "formats": list(images), "size": size},
+        publication_root=None, verify_port=443, verify_ca_file=None,
+    )
+    assert items[0]["output_size"] == size
+    with ZipFile(tmp_path / "qr-export.zip") as package:
+        for kind, data in images.items():
+            assert package.read(items[0][f"{kind}_file"]) == data
+            assert verify_qr(kind, data, row["url"]) == items[0]["qr_version"]
+
+    svg = images["svg"].decode("ascii")
+    assert f'width="{outer}mm" height="{outer}mm"' in svg
+    rendered = resvg_py.svg_to_bytes(svg_string=svg, dpi=2540, skip_system_fonts=True)
+    for data in (images["png"], rendered):
+        with Image.open(BytesIO(data)) as bitmap:
+            density = bitmap.info["dpi"][0] / 25.4 if data is images["png"] else 100
+            assert bitmap.size == pytest.approx((outer * density,) * 2)
+            assert {color for _, color in bitmap.convert("RGBA").getcolors()} == {(0, 0, 0, 255), (255, 255, 255, 255)}
+            bounds = ImageChops.invert(bitmap.convert("L")).getbbox()
+            assert tuple(edge / density for edge in bounds) == pytest.approx((1, 1, outer - 1, outer - 1))
+
+    pdf = images["pdf"]
+    page = re.search(rb"/MediaBox \[0 0 ([\d.]+) ([\d.]+)\]", pdf)
+    assert tuple(float(x) * 25.4 / 72 for x in page.groups()) == pytest.approx((outer, outer))
+    drawing = zlib.decompress(pdf.split(b"stream\n", 1)[1])
+    blocks = [tuple(float(n) * 25.4 / 72 for n in line.split()[:4])
+              for line in drawing.splitlines() if line.endswith(b" re")]
+    assert min(x for x, _, _, _ in blocks) == pytest.approx(1)
+    assert min(y for _, y, _, _ in blocks) == pytest.approx(1)
+    assert max(x + w for x, _, w, _ in blocks) == pytest.approx(outer - 1)
+    assert max(y + h for _, y, _, h in blocks) == pytest.approx(outer - 1)
 
 
 def prepare_sample(monkeypatch, folder, row):
