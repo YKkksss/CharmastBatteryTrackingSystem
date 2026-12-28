@@ -209,7 +209,7 @@ async def qr_model_options(connection, query, brand_id=None) -> dict:
         FROM public.product_models m
         JOIN public.brand_workspaces w ON w.id = m.brand_id
         WHERE """ + " AND ".join(filters)
-    return await page_result(connection, selection, "w.internal_name, m.brand_model, m.id", params, query)
+    return await page_result(connection, selection, "brand_name, brand_model, id", params, query)
 
 
 async def read_qr_domain(connection, brand_id: UUID, *, locked: bool = False) -> tuple | None:
