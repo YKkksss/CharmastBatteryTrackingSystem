@@ -53,6 +53,7 @@
   "optional": "Optional",
   "qrActions": "QR code actions",
   "qrCreatedAt": "QR code created at",
+  "createdBy": "Created by",
   "editBasic": "Edit QR code details",
   "editBasicFailed": "Could not save QR code details. Refresh and retry.",
   "source": "Page source",

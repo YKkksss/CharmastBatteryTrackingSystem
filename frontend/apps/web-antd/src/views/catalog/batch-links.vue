@@ -125,6 +125,7 @@ const { data, error, loading, reload } = useCatalogLoad(
 const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 110 },
   { title: $t('catalog.brandModel'), dataIndex: 'model_name', width: 130 },
+  { title: $t('model-qr.createdBy'), key: 'created_by', width: 130 },
   { title: $t('model-qr.name'), key: 'name', width: 145 },
   { title: $t('model-qr.qr'), key: 'qr', width: 120 },
   { title: $t('model-qr.qrAddress'), key: 'url' },
@@ -207,9 +208,12 @@ function resetFilters() {
 }
 
 function modelsForFilter(q: string, signal: AbortSignal) {
-  return brand.value
-    ? modelOptions(brand.value.id, q, signal)
-    : Promise.resolve([]);
+  if (brand.value) return modelOptions(brand.value.id, q, signal);
+  return modelQrApi.modelOptions({ q: q || undefined, page: 1, page_size: 50 }, signal)
+    .then((result) => result.items.map((item) => ({
+      label: `${item.brand_name} · ${item.brand_model}`,
+      value: item.id,
+    })));
 }
 
 function modelsForCreation(q: string, signal: AbortSignal) {
@@ -371,8 +375,7 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
         <CatalogPicker
           class="!w-36"
           :label="$t('catalog.model')"
-          :scope="brand?.id ?? ''"
-          :disabled="!brand"
+          :scope="brand?.id ?? 'all-models'"
           :load="modelsForFilter"
           :value="model || undefined"
           @update:value="(value) => navigate({ model: value })"
@@ -420,7 +423,7 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
         :loading="{ spinning: loading, delay: 200 }"
         :pagination="false"
         :row-selection="canExport ? rowSelection : undefined"
-        :scroll="{ x: 1610 }"
+        :scroll="{ x: 1740 }"
         table-layout="fixed"
         row-key="id"
         size="middle"
@@ -444,6 +447,9 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
           </span>
           <span v-else-if="column.dataIndex === 'model_name'" class="break-all">
             {{ record.model_name || '—' }}
+          </span>
+          <span v-else-if="column.key === 'created_by'" class="break-all">
+            {{ record.created_by_name || '—' }}
           </span>
           <div
             v-else-if="column.key === 'qr'"

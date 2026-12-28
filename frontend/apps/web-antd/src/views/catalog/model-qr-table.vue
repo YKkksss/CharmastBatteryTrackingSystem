@@ -78,6 +78,7 @@ const columns = computed<TableColumnsType<ModelQr>>(() => [
   { title: $t('model-qr.snCode'), key: 'sn_code', width: 137 },
   { title: $t('model-qr.pageStatus'), key: 'status', width: 112 },
   { title: $t('model-qr.createdAt'), key: 'created_at', width: 160 },
+  { title: $t('model-qr.createdBy'), key: 'created_by', width: 130 },
   { title: $t('model-qr.qrActions'), key: 'qrActions', width: 144 },
   { title: $t('model-qr.pageActions'), key: 'action', width: 194 },
 ]);
@@ -287,6 +288,9 @@ function paginate(current: number, size: number) {
         >
           {{ displayTime(record.created_at) }}
         </time>
+        <span v-else-if="column.key === 'created_by'" class="break-all">
+          {{ record.created_by_name || '—' }}
+        </span>
         <div
           v-else-if="column.key === 'qrActions'"
           class="flex flex-wrap items-center justify-center gap-2"

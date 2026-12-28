@@ -22,7 +22,7 @@ from app.modules.catalog.scan_title_inheritance import effective_scan_layout, mo
 
 QR_PUBLIC_FIELDS = """
     q.id, q.qr_name, q.brand_id, q.model_id, q.url, q.token, q.created_at, q.published_at, q.published_version, q.template_revision_id,
-    q.requested_quantity, q.po_number, q.sn_code, q.basic_version,
+    q.requested_quantity, q.po_number, q.sn_code, q.basic_version, q.created_by,
     p.version, j.state AS job_state, j.kind AS job_kind, j.last_error, w.code AS brand_code,
     CASE WHEN j.kind = 'model_qr.publish' AND j.state = 'failed'
         AND j.payload->>'qr_id' = q.id::text AND j.payload #>> '{approved,public_url}' = q.url
@@ -34,6 +34,7 @@ QR_PUBLIC_FIELDS = """
         ))
         THEN j.id END AS retryable_publication_job_id,
     w.internal_name AS brand_name, m.brand_model AS model_name,
+    COALESCE(creator.display_name, creator.username) AS created_by_name,
     e.state AS export_status, q.last_verified_at, q.first_downloaded_at, q.generation_verification,
     r.id AS review_id, r.status AS review_status, r.participants, r.reason AS review_reason,
     r.submitted_by AS review_submitted_by,
@@ -45,6 +46,7 @@ QR_JOINS = """
     JOIN public.model_qr_pages p ON p.qr_id = q.id
     JOIN public.brand_workspaces w ON w.id = q.brand_id AND w.deleted_at IS NULL
     JOIN public.product_models m ON m.brand_id = q.brand_id AND m.id = q.model_id AND m.deleted_at IS NULL
+    LEFT JOIN public.app_users creator ON creator.id = q.created_by
     LEFT JOIN public.background_jobs j ON j.id = q.job_id
     LEFT JOIN public.background_jobs e ON e.id = q.export_job_id
     LEFT JOIN LATERAL (
@@ -133,6 +135,7 @@ def qr_view(row: dict, session, review_required: bool) -> dict:
         **{key: row[key] for key in (
             "id", "url", "token", "version", "created_at", "published_at", "brand_id", "model_id",
             "brand_code", "brand_name", "model_name", "export_status", "last_verified_at", "template_revision_id",
+            "created_by", "created_by_name",
             "generation_verification", "qr_name", "requested_quantity", "po_number", "sn_code", "basic_version",
             "withdrawal_review_id", "withdrawal_review_status", "withdrawal_review_reason",
         )},
@@ -192,6 +195,21 @@ async def qr_list(
     selection = f"SELECT {QR_PUBLIC_FIELDS} {QR_JOINS} WHERE {' AND '.join(filters)}"
     page = await page_result(connection, selection, "created_at DESC, id", params, query)
     return {**page, "items": [qr_view(row, session, review_required) for row in page["items"]]}
+
+
+async def qr_model_options(connection, query, brand_id=None) -> dict:
+    filters = ["m.deleted_at IS NULL", "w.deleted_at IS NULL", "w.status = 'active'"]
+    params = []
+    if brand_id is not None:
+        filters.append("m.brand_id = %s")
+        params.append(brand_id)
+    add_search(filters, params, ("w.internal_name", "m.brand_model"), query.q)
+    selection = """
+        SELECT m.id, m.brand_id, m.brand_model, w.code AS brand_code, w.internal_name AS brand_name
+        FROM public.product_models m
+        JOIN public.brand_workspaces w ON w.id = m.brand_id
+        WHERE """ + " AND ".join(filters)
+    return await page_result(connection, selection, "w.internal_name, m.brand_model, m.id", params, query)
 
 
 async def read_qr_domain(connection, brand_id: UUID, *, locked: bool = False) -> tuple | None:

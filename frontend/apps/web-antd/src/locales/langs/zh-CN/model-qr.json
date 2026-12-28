@@ -41,6 +41,7 @@
   "optional": "选填",
   "qrActions": "二维码操作",
   "qrCreatedAt": "二维码创建时间",
+  "createdBy": "创建人",
   "editBasic": "编辑二维码基础信息",
   "editBasicFailed": "二维码基础信息保存失败，请刷新后重试。",
   "source": "扫码页数据来源",
