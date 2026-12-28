@@ -119,6 +119,9 @@ def test_qr_names_are_scoped_and_renaming_preserves_images(database_dsn):
             assert before == after
             item = (await client.get("/api/v1/model-qr-codes", params={"q": "第二批"})).json()["data"]["items"][0]
             assert item["url"] == first["url"] and item["qr_name"] == "第二批"
+            assert item["created_by_name"] == "品牌管理员"
+            options = (await client.get("/api/v1/model-qr-model-options", params={"q": "A001"})).json()["data"]["items"]
+            assert options and options[0]["brand_model"] == "A001"
 
     run(check())
 

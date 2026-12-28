@@ -31,7 +31,7 @@ from app.modules.catalog.model_qr_batch import BATCH_MAX_BYTES, create_rows, par
 from app.modules.catalog.model_qr_repository import (
     allocate_name, can_cancel_review,
     check_withdrawal_idle, create_qr, existing_qr, model_document, one_qr, page_files, page_identity, page_view, qr_list,
-    qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
+    qr_model_options, qr_protection_reasons, qr_title_values, qr_view, queue_model_qr_job, resolve_qr_titles, update_page,
 )
 from app.modules.catalog.model_qr_history import snapshot_html, snapshot_locales
 from app.modules.catalog.product_content import apply_form, content_image_slots, missing_required_fields, visible_files
@@ -66,11 +66,25 @@ class ModelQrQuery(PageQuery):
     model_id: UUID | None = None
 
 
+class ModelQrModelOptionQuery(PageQuery):
+    q: Annotated[str, Field(max_length=2048), AfterValidator(validate_display_text)] = ""
+    brand_id: UUID | None = None
+
+
 @qr_pages.get("/model-qr-codes", dependencies=[Depends(require_page("page.links"))])
 async def list_all_model_qrs(request: Request, query: Annotated[ModelQrQuery, Query()], session: Staff):
     async with brand_connection(request) as connection:
         data = await qr_list(connection, query, session, request.app.state.settings.publication_review_required,
                              query.brand_id, query.model_id)
+    return success(request, data)
+
+
+@qr_pages.get("/model-qr-model-options", dependencies=[Depends(require_page("page.links"))])
+async def list_model_qr_model_options(
+    request: Request, query: Annotated[ModelQrModelOptionQuery, Query()], session: Staff,
+):
+    async with brand_connection(request) as connection:
+        data = await qr_model_options(connection, query, query.brand_id)
     return success(request, data)
 
 

@@ -96,6 +96,8 @@ export interface ModelQr extends QrBasicInfo {
   can_cancel_review?: boolean;
   can_decide?: boolean;
   created_at: string;
+  created_by?: null | string;
+  created_by_name?: null | string;
   error?: null | string;
   id: string;
   export_status?: ModelQrExportStatus | null;
@@ -136,6 +138,14 @@ export interface GlobalModelQr extends ModelQr {
   model_name: string;
 }
 
+export interface ModelQrModelOption {
+  brand_code: string;
+  brand_id: string;
+  brand_name: string;
+  brand_model: string;
+  id: string;
+}
+
 const collection = (brand: string, model: string) =>
   `/brands/${brand}/models/${model}/qr-codes`;
 const entry = (brand: string, model: string, id: string) =>
@@ -157,6 +167,15 @@ export const modelQrApi = {
       params,
       signal,
     });
+  },
+  modelOptions(
+    params: { brand_id?: string; page: number; page_size: number; q?: string },
+    signal?: AbortSignal,
+  ) {
+    return requestClient.get<CatalogPage<ModelQrModelOption>>(
+      '/model-qr-model-options',
+      { params, signal },
+    );
   },
   createExport(
     qrIds: string[],
