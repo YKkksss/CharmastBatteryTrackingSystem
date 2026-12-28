@@ -88,10 +88,14 @@ def _physical_qr_png(svg: bytes, size: str | float) -> bytes:
     render_svg = svg.decode('utf-8')
     render_svg = re.sub(r'width="[0-9.]+mm"', f'width="{pixels}"', render_svg, count=1)
     render_svg = re.sub(r'height="[0-9.]+mm"', f'height="{pixels}"', render_svg, count=1)
-    return resvg_py.svg_to_bytes(
+    rendered = resvg_py.svg_to_bytes(
         svg_string=render_svg, width=pixels, height=pixels,
         dpi=PNG_DPI, skip_system_fonts=True,
     )
+    output = BytesIO()
+    with Image.open(BytesIO(rendered)) as bitmap:
+        bitmap.save(output, format="PNG", dpi=(PNG_DPI, PNG_DPI))
+    return output.getvalue()
 
 
 def _renderable_svg(svg: str) -> str:
