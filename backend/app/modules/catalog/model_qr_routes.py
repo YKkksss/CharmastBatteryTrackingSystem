@@ -38,7 +38,8 @@ from app.modules.catalog.product_content import apply_form, content_image_slots,
 from app.modules.catalog.product_templates import ContentEdit
 from app.modules.catalog.publication_page import project_for_page
 from app.modules.catalog.qr_images import (
-    DEFAULT_QR_OUTPUT_SIZE, QrOutputSize, encode_qr, encode_qr_preview, encode_qr_thumbnail, qr_filename, verify_qr,
+    DEFAULT_QR_OUTPUT_SIZE, QrOutputSize, encode_qr, encode_qr_preview, encode_qr_thumbnail, qr_filename,
+    read_qr_variant, verify_qr,
 )
 from app.modules.catalog.review_audit import review_audit_data, review_submitter_name
 from app.modules.catalog.scan_content_exchange import SCAN_CONTENT_EXCHANGE_MAX_BYTES, export_scan_content, import_scan_content
@@ -299,8 +300,12 @@ async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr
                             size: QrOutputSize = DEFAULT_QR_OUTPUT_SIZE):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
-    image = await run_in_threadpool(encode_qr, row["url"], size)
-    data = image[file_format]
+    image = await run_in_threadpool(
+        read_qr_variant, request.app.state.settings.file_root, qr_id, row.get("generation_verification"), size, file_format,
+    )
+    if image is None:
+        image = (await run_in_threadpool(encode_qr, row["url"], size))[file_format]
+    data = image
     await run_in_threadpool(verify_qr, file_format, data, row["url"])
     async with brand_connection(request) as connection, connection.transaction():
         await lock_permissions(connection, session, "qr.export.single")

@@ -9,6 +9,7 @@ from app.modules.catalog.qr_images import encode_qr_preview
 
 MAX_QR_BATCHES = 1000
 MODEL_QR_EXPORT_JOB = "model_qr.export"
+MODEL_QR_PRECOMPUTE_JOB = "model_qr.precompute"
 QR_JOB = "catalog.qr_export"
 RETENTION_DAYS = 7
 

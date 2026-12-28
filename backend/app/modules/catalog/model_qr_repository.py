@@ -15,6 +15,7 @@ from app.modules.catalog.identity import production_host
 from app.modules.catalog.product_content import apply_form, content_image_slots, file_section, form_from_document, visible_files
 from app.modules.catalog.product_templates import ContentEdit, model_content_row, model_content_source
 from app.modules.catalog.qr_images import QrDecodeError, verify_generated_qr
+from app.modules.catalog.qr_links import MODEL_QR_PRECOMPUTE_JOB
 from app.modules.catalog.scan_layout import initial_scan_document, page_layout
 from app.modules.catalog.scan_templates import active_scan_template, scan_template_revision
 from app.modules.catalog.scan_title_inheritance import effective_scan_layout, model_scan_layout
@@ -357,6 +358,11 @@ async def create_qr(
         INSERT INTO public.model_qr_pages (qr_id, source_data, source_locale, updated_by, layout)
         VALUES (%s, %s, %s, %s, %s)
     """, (qr_id, Jsonb(document), locale, user_id, Jsonb(layout)))
+    await connection.execute("""
+        INSERT INTO public.background_jobs (kind, payload, idempotency_key)
+        VALUES (%s, %s, %s)
+    """, (MODEL_QR_PRECOMPUTE_JOB, Jsonb({"qr_id": str(qr_id), "url": url}), f"model-qr-precompute:{qr_id}"))
+    await connection.execute("NOTIFY pbdmps_jobs")
     return await one_qr(connection, brand_id, model_id, qr_id), True
 
 
