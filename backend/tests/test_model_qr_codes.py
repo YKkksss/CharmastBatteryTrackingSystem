@@ -126,7 +126,15 @@ def test_qr_names_are_scoped_and_renaming_preserves_images(database_dsn):
     run(check())
 
 
-def test_model_qrs_keep_their_urls_and_have_independent_drafts(database_dsn, tmp_path):
+def test_model_qrs_keep_their_urls_and_have_independent_drafts(database_dsn, tmp_path, monkeypatch):
+    generated = {}
+
+    def record_images(url):
+        generated[url] = encode_qr(url)
+        return generated[url]
+
+    monkeypatch.setattr(qr_images, "encode_qr", record_images)
+
     async def check():
         async with brand_client(database_dsn, settings=replace(config(tmp_path), publication_review_required=False)) as (client, _):
             brand = await brand_row(client, "charmast")
@@ -150,7 +158,8 @@ def test_model_qrs_keep_their_urls_and_have_independent_drafts(database_dsn, tmp
             assert verify_qr("png", b64decode(first["image_url"].partition(",")[2]), first["url"]) >= 8
             verification = first["generation_verification"]
             assert verification["verified_at"] and verification["image_standard"] == qr_images.QR_IMAGE_STANDARD
-            for file_format, artifact in encode_qr(first["url"]).items():
+            assert set(generated[first["url"]]) == {"png", "svg", "pdf"}
+            for file_format, artifact in generated[first["url"]].items():
                 assert verification[f"{file_format}_sha256"] == sha256(artifact).hexdigest()
                 assert verification["qr_version"] == verify_qr(file_format, artifact, first["url"])
             image = (await client.get(f"{base}/{first['id']}/image")).json()["data"]
