@@ -207,6 +207,7 @@ async function retry() {
       ? await modelQrApi.createExport(
           current.qr_ids,
           current.formats ?? modelQrExportFormats,
+          current.size ?? '10',
           retryKey,
         )
       : await qrApi.create(

@@ -1,7 +1,11 @@
 <script lang="ts" setup>
 import type { TableColumnsType } from 'ant-design-vue';
 
-import type { ModelQr, ModelQrExportFormat } from '#/api/core/model-qr';
+import type {
+  ModelQr,
+  ModelQrExportFormat,
+  ModelQrOutputSize,
+} from '#/api/core/model-qr';
 
 import { computed, ref, useTemplateRef, watch } from 'vue';
 
@@ -120,9 +124,9 @@ function openPreview(qr: ModelQr) {
   preview.value?.open(props.brandId, props.modelId, qr);
 }
 
-async function exportRows(formats: ModelQrExportFormat[]) {
+async function exportRows(formats: ModelQrExportFormat[], size: ModelQrOutputSize) {
   if (!canExport.value) return;
-  if (await exportSelected(selectedIds.value, formats)) {
+  if (await exportSelected(selectedIds.value, formats, size)) {
     clearSelection();
     reload();
   }

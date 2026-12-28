@@ -1,5 +1,5 @@
 import type { CatalogPage } from '#/api/core/catalog';
-import type { ModelQrExportFormat } from '#/api/core/model-qr';
+import type { ModelQrExportFormat, ModelQrOutputSize } from '#/api/core/model-qr';
 
 import { requestClient } from '#/api/request';
 
@@ -91,6 +91,7 @@ export interface QrExportRun {
   processed: number;
   purpose: QrPurpose;
   qr_ids?: string[];
+    size?: ModelQrOutputSize;
   regeneration_reason?: null | string;
   requires_regeneration?: boolean;
   state: 'failed' | 'queued' | 'running' | 'succeeded';

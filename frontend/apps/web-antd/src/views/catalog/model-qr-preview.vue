@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import type { ModelQr } from '#/api/core/model-qr';
+import type { ModelQr, ModelQrOutputSize } from '#/api/core/model-qr';
 
 import { computed, ref, shallowRef } from 'vue';
 
@@ -7,7 +7,7 @@ import { Download } from '@vben/icons';
 
 import { Alert, Button, Modal, Select, Skeleton, Tag } from 'ant-design-vue';
 
-import { modelQrApi } from '#/api/core/model-qr';
+import { modelQrApi, modelQrOutputSizes } from '#/api/core/model-qr';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
@@ -29,6 +29,9 @@ const preview = useCatalogLoad(selected, ({ brandId, modelId, qr }, signal) =>
   modelQrApi.savedPreview(brandId, modelId, qr.id, signal),
 );
 const previewLocale = ref<string>();
+const downloadOpen = ref(false);
+const downloadFormat = ref<'pdf' | 'png' | 'svg'>('png');
+const downloadSize = ref<ModelQrOutputSize>('10');
 const languageOptions = computed(() =>
   scanPreviewLanguageOptions(preview.data.value?.locales ?? []),
 );
@@ -72,6 +75,28 @@ function open(brandId: string, modelId: string, qr: PreviewQr) {
 
 function close() {
   selected.value = undefined;
+}
+
+function requestDownload(format: 'pdf' | 'png' | 'svg') {
+  downloadFormat.value = format;
+  downloadSize.value = '10';
+  downloadOpen.value = true;
+}
+
+function confirmDownload() {
+  const row = selected.value;
+  if (!row) return;
+  const link = document.createElement('a');
+  link.href = modelQrApi.download(
+    row.brandId,
+    row.modelId,
+    row.qr.id,
+    downloadFormat.value,
+    downloadSize.value,
+  );
+  link.download = `qr-${row.qr.qr_name || row.qr.id}-${row.qr.token}.${downloadFormat.value}`;
+  link.click();
+  downloadOpen.value = false;
 }
 
 defineExpose({ open });
@@ -118,15 +143,7 @@ defineExpose({ open });
               type="link"
               size="small"
               class="!inline-flex !h-8 min-w-0 items-center justify-center gap-1.5 !whitespace-normal !px-1"
-              :href="
-                modelQrApi.download(
-                  selected.brandId,
-                  selected.modelId,
-                  selected.qr.id,
-                  format,
-                )
-              "
-              :download="`qr-${selected.qr.qr_name || selected.qr.id}-${selected.qr.token}.${format}`"
+              @click="requestDownload(format)"
             >
               <template #icon><Download class="size-4 shrink-0" /></template>
               {{ $t('model-qr.download', { format: format.toUpperCase() }) }}
@@ -175,5 +192,27 @@ defineExpose({ open });
         {{ $t('catalog.closeDetails') }}
       </Button>
     </template>
+  </Modal>
+  <Modal
+    v-model:open="downloadOpen"
+    centered
+    :title="$t('model-qr.downloadSizeTitle')"
+    :ok-text="$t('model-qr.downloadConfirm')"
+    :width="400"
+    @ok="confirmDownload"
+  >
+    <div class="mb-1 text-sm font-medium">{{ $t('model-qr.outputSize') }}</div>
+    <Select
+      v-model:value="downloadSize"
+      class="w-full"
+      :options="modelQrOutputSizes.map((item) => ({
+        label: $t(`model-qr.qrSizes.${item}`),
+        value: item,
+      }))"
+      :aria-label="$t('model-qr.outputSize')"
+    />
+    <div class="mt-2 text-xs text-muted-foreground">
+      {{ $t('model-qr.outputSizeHint') }}
+    </div>
   </Modal>
 </template>

@@ -37,7 +37,7 @@ from app.modules.catalog.model_qr_history import snapshot_html, snapshot_locales
 from app.modules.catalog.product_content import apply_form, content_image_slots, missing_required_fields, visible_files
 from app.modules.catalog.product_templates import ContentEdit
 from app.modules.catalog.publication_page import project_for_page
-from app.modules.catalog.qr_images import encode_qr, encode_qr_preview, encode_qr_thumbnail, qr_filename, verify_qr
+from app.modules.catalog.qr_images import DEFAULT_QR_OUTPUT_SIZE, encode_qr, encode_qr_preview, encode_qr_thumbnail, qr_filename, verify_qr
 from app.modules.catalog.review_audit import review_audit_data, review_submitter_name
 from app.modules.catalog.scan_content_exchange import SCAN_CONTENT_EXCHANGE_MAX_BYTES, export_scan_content, import_scan_content
 from app.modules.catalog.scan_layout import ScanPageLayout, ScanTitleLayout
@@ -293,10 +293,11 @@ async def get_model_qr_thumbnail(request: Request, brand_id: UUID, model_id: UUI
 @qr_pages.get(f"{ITEM}/download/{{file_format}}")
 async def download_model_qr(request: Request, brand_id: UUID, model_id: UUID, qr_id: UUID,
                             file_format: Literal["png", "svg", "pdf"],
-                            session: Annotated[StaffSession, Depends(require_permission("qr.export.single"))]):
+                            session: Annotated[StaffSession, Depends(require_permission("qr.export.single"))],
+                            size: Literal["6.5", "7.5", "9", "10"] = DEFAULT_QR_OUTPUT_SIZE):
     async with brand_connection(request) as connection:
         row = await one_qr(connection, brand_id, model_id, qr_id)
-    image = await run_in_threadpool(encode_qr, row["url"])
+    image = await run_in_threadpool(encode_qr, row["url"], size)
     data = image[file_format]
     await run_in_threadpool(verify_qr, file_format, data, row["url"])
     async with brand_connection(request) as connection, connection.transaction():

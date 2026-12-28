@@ -1,29 +1,33 @@
 <script lang="ts" setup>
-import type { ModelQrExportFormat } from '#/api/core/model-qr';
+import type { ModelQrExportFormat, ModelQrOutputSize } from '#/api/core/model-qr';
 
 import { ref } from 'vue';
 
 import { Download } from '@vben/icons';
 
-import { Button, Checkbox, CheckboxGroup, Modal } from 'ant-design-vue';
+import { Button, Checkbox, CheckboxGroup, Modal, Select } from 'ant-design-vue';
 
-import { modelQrExportFormats } from '#/api/core/model-qr';
+import { modelQrExportFormats, modelQrOutputSizes } from '#/api/core/model-qr';
 import { $t } from '#/locales';
 
 const props = defineProps<{ count: number; loading: boolean }>();
-const emit = defineEmits<{ confirm: [formats: ModelQrExportFormat[]] }>();
+const emit = defineEmits<{
+  confirm: [formats: ModelQrExportFormat[], size: ModelQrOutputSize];
+}>();
 const open = ref(false);
 const formats = ref<ModelQrExportFormat[]>([]);
+const size = ref<ModelQrOutputSize>('10');
 
 function show() {
   formats.value = [...modelQrExportFormats];
+  size.value = '10';
   open.value = true;
 }
 
 function confirm() {
   if (!open.value || props.loading || !formats.value.length) return;
   open.value = false;
-  emit('confirm', formats.value);
+  emit('confirm', formats.value, size.value);
 }
 </script>
 
@@ -62,5 +66,20 @@ function confirm() {
         </span>
       </Checkbox>
     </CheckboxGroup>
+    <div class="mt-3 border-t border-border pt-3">
+      <div class="mb-1 text-sm font-medium">{{ $t('model-qr.outputSize') }}</div>
+      <Select
+        v-model:value="size"
+        class="w-full"
+        :options="modelQrOutputSizes.map((item) => ({
+          label: $t(`model-qr.qrSizes.${item}`),
+          value: item,
+        }))"
+        :aria-label="$t('model-qr.outputSize')"
+      />
+      <div class="mt-1 text-xs text-muted-foreground">
+        {{ $t('model-qr.outputSizeHint') }}
+      </div>
+    </div>
   </Modal>
 </template>

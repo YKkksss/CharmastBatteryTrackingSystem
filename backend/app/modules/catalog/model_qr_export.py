@@ -16,7 +16,7 @@ from segno import DataOverflowError
 
 from app.modules.catalog.model_qr_sampling import has_publication, model_qr_sample_ids, model_qr_sample_result, publication_identity
 from app.modules.catalog.publication_verification import VERIFY_SECONDS
-from app.modules.catalog.qr_images import QR_IMAGE_STANDARD, QrDecodeError, encode_qr, qr_export_stem, verify_qr
+from app.modules.catalog.qr_images import DEFAULT_QR_OUTPUT_SIZE, QR_IMAGE_STANDARD, QrDecodeError, encode_qr, qr_export_stem, verify_qr
 from app.modules.catalog.qr_tasks import (
     QrExportFailure, actor_current, artifact_prefix, audit_export, collect_artifacts, csv_value, export_folder, export_root,
 )
@@ -152,9 +152,10 @@ def write_model_export_files(
                 "manifest_sha256": row["manifest_sha256"],
                 "sample_status": "not_sampled" if published else "pending_publication",
                 "sample_note": "QR_PUBLICATION_NOT_SAMPLED" if published else "QR_PUBLICATION_PENDING",
+                "output_size": payload.get("size", DEFAULT_QR_OUTPUT_SIZE),
             }
             try:
-                images = encode_qr(row["url"])
+                images = encode_qr(row["url"], payload.get("size", DEFAULT_QR_OUTPUT_SIZE))
             except DataOverflowError:
                 raise QrExportFailure("QR_CAPACITY_EXCEEDED", [*items, {**item, "error": "QR_CAPACITY_EXCEEDED"}]) from None
 
