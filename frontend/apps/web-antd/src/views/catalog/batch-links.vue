@@ -373,7 +373,7 @@ async function exportCodes(formats: ModelQrExportFormat[]) {
           "
         />
         <CatalogPicker
-          class="!w-36"
+          class="!w-56"
           :label="$t('catalog.model')"
           :scope="brand?.id ?? 'all-models'"
           :load="modelsForFilter"
