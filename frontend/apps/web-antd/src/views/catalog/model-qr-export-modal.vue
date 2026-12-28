@@ -5,10 +5,12 @@ import { ref } from 'vue';
 
 import { Download } from '@vben/icons';
 
-import { Button, Checkbox, CheckboxGroup, Modal, Select } from 'ant-design-vue';
+import { Button, Checkbox, CheckboxGroup, Modal } from 'ant-design-vue';
 
-import { modelQrExportFormats, modelQrOutputSizes } from '#/api/core/model-qr';
+import { modelQrExportFormats } from '#/api/core/model-qr';
 import { $t } from '#/locales';
+
+import ModelQrSize from './model-qr-size.vue';
 
 const props = defineProps<{ count: number; loading: boolean }>();
 const emit = defineEmits<{
@@ -67,19 +69,7 @@ function confirm() {
       </Checkbox>
     </CheckboxGroup>
     <div class="mt-3 border-t border-border pt-3">
-      <div class="mb-1 text-sm font-medium">{{ $t('model-qr.outputSize') }}</div>
-      <Select
-        v-model:value="size"
-        class="w-full"
-        :options="modelQrOutputSizes.map((item) => ({
-          label: $t(`model-qr.qrSizes.${item}`),
-          value: item,
-        }))"
-        :aria-label="$t('model-qr.outputSize')"
-      />
-      <div class="mt-1 text-xs text-muted-foreground">
-        {{ $t('model-qr.outputSizeHint') }}
-      </div>
+      <ModelQrSize v-model="size" />
     </div>
   </Modal>
 </template>

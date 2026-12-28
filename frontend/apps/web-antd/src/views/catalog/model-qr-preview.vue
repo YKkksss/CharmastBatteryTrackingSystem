@@ -7,12 +7,13 @@ import { Download } from '@vben/icons';
 
 import { Alert, Button, Modal, Select, Skeleton, Tag } from 'ant-design-vue';
 
-import { modelQrApi, modelQrOutputSizes } from '#/api/core/model-qr';
+import { modelQrApi } from '#/api/core/model-qr';
 import { useStaffPermissions } from '#/composables/use-staff-permissions';
 import { $t } from '#/locales';
 
 import { displayTime, useCatalogLoad } from './catalog-state';
 import { scanPreviewLanguageOptions } from './content-languages';
+import ModelQrSize from './model-qr-size.vue';
 
 type PreviewQr = Partial<
     Pick<ModelQr, 'generation_verification' | 'image_url' | 'published_at' | 'qr_name'>
@@ -74,6 +75,7 @@ function open(brandId: string, modelId: string, qr: PreviewQr) {
 }
 
 function close() {
+  downloadOpen.value = false;
   selected.value = undefined;
 }
 
@@ -195,24 +197,13 @@ defineExpose({ open });
   </Modal>
   <Modal
     v-model:open="downloadOpen"
+    :z-index="1100"
     centered
     :title="$t('model-qr.downloadSizeTitle')"
     :ok-text="$t('model-qr.downloadConfirm')"
     :width="400"
     @ok="confirmDownload"
   >
-    <div class="mb-1 text-sm font-medium">{{ $t('model-qr.outputSize') }}</div>
-    <Select
-      v-model:value="downloadSize"
-      class="w-full"
-      :options="modelQrOutputSizes.map((item) => ({
-        label: $t(`model-qr.qrSizes.${item}`),
-        value: item,
-      }))"
-      :aria-label="$t('model-qr.outputSize')"
-    />
-    <div class="mt-2 text-xs text-muted-foreground">
-      {{ $t('model-qr.outputSizeHint') }}
-    </div>
+    <ModelQrSize v-model="downloadSize" />
   </Modal>
 </template>
