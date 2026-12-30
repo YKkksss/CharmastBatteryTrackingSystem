@@ -7,11 +7,17 @@ import { catalogApi } from '#/api/core/catalog';
 import { $t } from '#/locales';
 
 import { useCatalogLoad, useTableSearch } from '../catalog/catalog-state';
+import { modelLabel } from '../catalog/model-label';
 
 const props = defineProps<{
   disabled?: boolean;
   multiple?: boolean;
-  selected?: { brand_model: string; brand_name?: string; id: string }[];
+  selected?: {
+    brand_model: string;
+    brand_name?: string;
+    factory_model?: string | null;
+    id: string;
+  }[];
 }>();
 const value = defineModel<string[]>({ default: () => [] });
 const search = ref('');
@@ -28,10 +34,8 @@ const options = computed(() => {
   ];
   const names = new Map(selectedNames.value);
   for (const item of items) {
-    const label = item.brand_name
-      ? `${item.brand_model} · ${item.brand_name}`
-      : item.brand_model;
-    names.set(item.id, label);
+    const label = modelLabel(item.brand_model, item.factory_model);
+    names.set(item.id, item.brand_name ? `${label} · ${item.brand_name}` : label);
   }
   return Array.from(names, ([value, label]) => ({ label, value }));
 });
@@ -64,6 +68,7 @@ function select(option: unknown) {
     :placeholder="$t('files.models')"
     :mode="multiple ? 'multiple' : undefined"
     :options="options"
+    :dropdown-match-select-width="false"
     :filter-option="false"
     :loading="request.loading.value"
     :disabled="disabled"

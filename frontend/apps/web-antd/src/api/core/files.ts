@@ -31,7 +31,7 @@ export interface LibraryFile {
   display_name: string;
   grant_id: null | string;
   id: string;
-  models?: { brand_model: string; id: string }[];
+  models?: { brand_model: string; factory_model?: string | null; id: string }[];
   owner_brand_id: null | string;
   owner_brand_name: null | string;
   purge_after?: null | string;

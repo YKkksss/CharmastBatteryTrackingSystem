@@ -36,7 +36,9 @@ def test_library_metadata_versions_authorization_and_reference_protection(databa
             previous = await current_etag(client, path)
             edited = await client.patch(path, headers=previous, json={"category_id": category_id, "model_ids": [model["id"]]})
             assert edited.status_code == 200, edited.text
-            assert edited.json()["data"]["models"] == [{"id": model["id"], "brand_model": model["brand_model"]}]
+            assert edited.json()["data"]["models"] == [
+                {"id": model["id"], "brand_model": model["brand_model"], "factory_model": model["factory_model"]},
+            ]
             assert (await client.patch(path, headers=previous, json={"display_name": "旧版本"})).status_code == 412
             assert (await client.get(FILES, params={"model_id": model["id"]})).json()["data"]["total"] == 1
             category_patch = await client.patch(f"/api/v1/file-categories/{category_id}", json={"is_active": False})

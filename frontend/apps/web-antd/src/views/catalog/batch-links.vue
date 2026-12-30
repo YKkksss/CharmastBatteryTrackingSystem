@@ -55,6 +55,7 @@ import {
   useCatalogLoad,
   useTableSearch,
 } from './catalog-state';
+import { modelLabel } from './model-label';
 import ModelQrEditor from './model-qr-editor.vue';
 import ModelQrExportModal from './model-qr-export-modal.vue';
 import ModelQrPreview from './model-qr-preview.vue';
@@ -122,6 +123,16 @@ const { data, error, loading, reload } = useCatalogLoad(
       signal,
     ),
 );
+
+const initialModel = computed(() => {
+  const row = data.value?.items.find((item) => item.model_id === model.value);
+  if (!row) return undefined;
+  const label = modelLabel(row.model_name, row.factory_model);
+  return {
+    label: brand.value ? label : `${row.brand_name} · ${label}`,
+    value: row.model_id,
+  };
+});
 
 const columns = computed<TableColumnsType<GlobalModelQr>>(() => [
   { title: $t('catalog.brand'), dataIndex: 'brand_name', width: 110 },
@@ -212,7 +223,7 @@ function modelsForFilter(q: string, signal: AbortSignal) {
   if (brand.value) return modelOptions(brand.value.id, q, signal);
   return modelQrApi.modelOptions({ q: q || undefined, page: 1, page_size: 50 }, signal)
     .then((result) => result.items.map((item) => ({
-      label: `${item.brand_name} · ${item.brand_model}`,
+      label: `${item.brand_name} · ${modelLabel(item.brand_model, item.factory_model)}`,
       value: item.id,
     })));
 }
@@ -378,6 +389,8 @@ async function exportCodes(formats: ModelQrExportFormat[], size: ModelQrOutputSi
           :label="$t('catalog.model')"
           :scope="brand?.id ?? 'all-models'"
           :load="modelsForFilter"
+          :dropdown-match-select-width="false"
+          :initial="initialModel"
           :value="model || undefined"
           @update:value="(value) => navigate({ model: value })"
         />
@@ -590,6 +603,8 @@ async function exportCodes(formats: ModelQrExportFormat[], size: ModelQrOutputSi
             :disabled="!createBrandId || creating"
             :label="$t('catalog.brandModel')"
             :load="modelsForCreation"
+            :dropdown-match-select-width="false"
+            :initial="createBrandId === brand?.id ? initialModel : undefined"
             :scope="createBrandId ?? ''"
             v-model:value="createModelId"
           />

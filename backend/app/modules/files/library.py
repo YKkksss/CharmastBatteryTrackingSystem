@@ -34,7 +34,8 @@ VER_ROWS = """
 SUMMARY_FIELDS = """
     f.id, f.owner_brand_id, f.category_id, f.display_name, f.created_by, f.created_at, f.lock_version AS version,
     f.trashed_at, category.display_name AS category_name, w.internal_name AS owner_brand_name,
-    COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'brand_model', m.brand_model) ORDER BY m.brand_model, m.id)
+    COALESCE((SELECT jsonb_agg(jsonb_build_object('id', m.id, 'brand_model', m.brand_model,
+                                                'factory_model', m.factory_model) ORDER BY m.brand_model, m.id)
         FROM public.library_file_models fm JOIN public.product_models m ON m.id = fm.model_id
         WHERE fm.file_id = f.id AND m.deleted_at IS NULL), '[]') AS models,
     selected.grant_id, to_jsonb(selected) - 'grant_id' AS current_version

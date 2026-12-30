@@ -94,7 +94,7 @@ def test_qr_names_are_scoped_and_renaming_preserves_images(database_dsn):
             models = f"{BRANDS}/{brand['id']}/models"
             paths = []
             for label in ("A001", "A002"):
-                model = await create(client, models, brand_model=label)
+                model = await create(client, models, brand_model=label, factory_model="F001" if label == "A001" else "")
                 paths.append(f"{models}/{model['id']}/qr-codes")
 
             async def issue(path, name, **extra):
@@ -122,6 +122,8 @@ def test_qr_names_are_scoped_and_renaming_preserves_images(database_dsn):
             assert item["created_by_name"] == "品牌管理员"
             options = (await client.get("/api/v1/model-qr-model-options", params={"q": "A001"})).json()["data"]["items"]
             assert options and options[0]["brand_model"] == "A001"
+            assert options[0]["factory_model"] == item["factory_model"] == "F001"
+            assert options[0]["id"] == item["model_id"]
 
     run(check())
 

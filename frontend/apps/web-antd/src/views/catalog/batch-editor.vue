@@ -42,6 +42,7 @@ import BatchColorSelection from './batch-color-selection.vue';
 import { modelOptions, ownerOptions } from './catalog-choices';
 import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPicker from './catalog-picker.vue';
+import { modelLabel } from './model-label';
 import { useCatalogLoad } from './catalog-state';
 
 const props = defineProps<{
@@ -130,7 +131,10 @@ watch(selectedDefaults, (current) => {
 });
 const modelChoice = computed(() =>
   editing.value
-    ? { label: editing.value.brand_model, value: editing.value.model_id }
+    ? {
+        label: modelLabel(editing.value.brand_model, editing.value.factory_model),
+        value: editing.value.model_id,
+      }
     : undefined,
 );
 const initialColors = computed(() => {
@@ -505,6 +509,7 @@ defineExpose({ open, openForVariant });
               :initial="modelChoice"
               :label="$t('catalog.brandModel')"
               :load="(q, signal) => modelOptions(fields.brandId, q, signal)"
+              :dropdown-match-select-width="false"
               :scope="opened ? fields.brandId : ''"
               :value="fields.modelId"
               @update:value="changeModel"

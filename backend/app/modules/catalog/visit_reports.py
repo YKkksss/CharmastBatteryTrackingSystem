@@ -296,7 +296,9 @@ async def visit_report(connection, query: VisitFilters, *, limit: int | None, of
 
 ENTITY_OPTIONS = {
     "model": """
-        SELECT m.id::text AS value, m.brand_model || ' · ' || b.internal_name AS label, m.brand_id, m.id AS model_id
+        SELECT m.id::text AS value, m.brand_model ||
+            COALESCE('（' || NULLIF(regexp_replace(m.factory_model, '^[[:space:]　]+|[[:space:]　]+$', '', 'g'), '') || '）', '')
+            || ' · ' || b.internal_name AS label, m.brand_id, m.id AS model_id
         FROM public.product_models m JOIN public.brand_workspaces b ON b.id = m.brand_id
     """,
     "batch": """
