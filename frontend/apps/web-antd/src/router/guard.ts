@@ -51,9 +51,7 @@ function setupAccessGuard(router: Router) {
     const authStore = useAuthStore();
     const accessStore = useAccessStore();
     const result = await authStore.restoreSession(
-      accessStore.isAccessChecked &&
-        authStore.session?.user.role !== 'super_admin' &&
-        authStore.session?.pages !== undefined,
+      accessStore.isAccessChecked && authStore.session?.pages !== undefined,
     );
     const next = safeReturnPath(
       isLogin ? to.query.redirect : to.fullPath,

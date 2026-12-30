@@ -53,7 +53,7 @@ function handleLogout() {
 }
 
 useEventListener(window, 'focus', () => {
-  if (authStore.session && authStore.session.user.role !== 'super_admin') {
+  if (authStore.session) {
     void authStore.refreshAccess();
   }
 });
@@ -80,6 +80,7 @@ watch(
 
 <template>
   <BasicLayout
+    :key="authStore.session?.id"
     :avatar
     :logo-text="shortName"
     :sidebar-logo-height="112"

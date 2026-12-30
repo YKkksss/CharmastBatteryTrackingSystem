@@ -232,6 +232,25 @@ describe('工作台页面权限', () => {
     expect(access.accessMenus.map((menu) => menu.path)).toContain(tutorial);
   });
 
+  it.each(['admin', 'editor'] as const)('总管理员会话换成 %s 后按新身份重建菜单和操作权限', async (role) => {
+    getSession.mockResolvedValue(staffSession([], 'super_admin'));
+    const { access, auth, router } = await setup();
+    await router.push(workspace);
+    const staff = useStaffPermissions();
+    expect(staff.superAdministrator.value).toBe(true);
+    const next = staffSession(['page.models'], role);
+    next.id = 'next-session';
+    next.user.id = 'other-user';
+    getSession.mockResolvedValue(next);
+    await router.push('/manage/settings');
+    expect(auth.session?.user.id).toBe('other-user');
+    expect(staff.superAdministrator.value).toBe(false);
+    expect(staff.administrator.value).toBe(role === 'admin');
+    expect(staff.allows('model.create')).toBe(false);
+    expect(access.accessMenus.map((item) => item.path)).toEqual(['/manage/models']);
+    expect(router.currentRoute.value.path).toBe('/manage/models');
+  });
+
   it('普通管理员只显示获授权的管理入口，不因角色绕过操作权限', async () => {
     getSession.mockResolvedValue(staffSession(['page.members', 'page.models'], 'admin'));
     const { access, router } = await setup();
