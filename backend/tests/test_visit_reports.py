@@ -9,6 +9,9 @@ from openpyxl import load_workbook
 
 from app.modules.catalog import visit_report_routes
 
+from test_batch_links import brand_row
+from test_brand_configuration import BRANDS, brand_client
+from test_catalog_entries import create
 from test_catalog_operation_permissions import catalog_users
 from test_page_permissions_routes import grant_pages
 from test_staff_authentication import ORIGIN, database_dsn, run
@@ -187,5 +190,23 @@ def test_visit_report_three_brand_query_capacity(database_dsn):
             assert data["totals"]["pv"] == 1_200_000
             assert len(data["items"]) == 20
             print(f"120,000 daily rows, 6,000 groups, 1,200,000 PV: {elapsed:.3f}s")
+
+    run(check())
+
+
+def test_model_filter_labels_keep_ids_and_omit_empty_factory(database_dsn):
+    async def check():
+        async with brand_client(database_dsn) as (client, _):
+            brand = await brand_row(client, "charmast")
+            expected = {}
+            for name, factory in (("CM100", "F001"), ("CM100", "F002"), ("CM200", "")):
+                model = await create(client, f"{BRANDS}/{brand['id']}/models", brand_model=name, factory_model=factory,
+                                     model_key=factory or name)
+                label = f"{name}（{factory}）" if factory else name
+                expected[model["id"]] = f"{label} · {brand['internal_name']}"
+            result = await client.get(OPTIONS, params={**RANGE, "kind": "model", "brand_id": brand["id"]})
+            assert result.status_code == 200, result.text
+            actual = {item["value"]: item["label"] for item in result.json()["data"]}
+            assert expected.items() <= actual.items()
 
     run(check())

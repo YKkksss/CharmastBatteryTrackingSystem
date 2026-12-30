@@ -38,6 +38,7 @@ import { useCatalogEditor } from './catalog-editor-state';
 import CatalogPagination from './catalog-pagination.vue';
 import CatalogPicker from './catalog-picker.vue';
 import { displayTime, useCatalogLoad } from './catalog-state';
+import { modelLabel } from './model-label';
 
 const props = defineProps<{
   brandId?: string | undefined;
@@ -239,8 +240,8 @@ async function loadModels(search: string, signal: AbortSignal) {
     : catalogApi.allModels(params, signal));
   return data.items.map((item) => ({
     label: exportBrand.value
-      ? item.brand_model
-      : item.brand_name + ' · ' + item.brand_model,
+      ? modelLabel(item.brand_model, item.factory_model)
+      : `${item.brand_name} · ${modelLabel(item.brand_model, item.factory_model)}`,
     value: item.id,
   }));
 }
@@ -412,6 +413,7 @@ async function loadModels(search: string, signal: AbortSignal) {
                   v-model:value="exportModel"
                   :label="$t('catalog.model')"
                   :load="loadModels"
+                  :dropdown-match-select-width="false"
                   :scope="exportBrand ?? 'all'"
                   :disabled="action.saving.value"
                 />

@@ -193,9 +193,13 @@ async def qr_list(
             filters.append(f"{column} = %s")
             params.append(value)
     add_search(filters, params, ("w.internal_name", "m.brand_model", "q.qr_name", "q.po_number", "q.sn_code", "q.url", "q.token"), query.q)
-    selection = f"SELECT {QR_PUBLIC_FIELDS} {QR_JOINS} WHERE {' AND '.join(filters)}"
+    selection = f"SELECT {QR_PUBLIC_FIELDS}, m.factory_model {QR_JOINS} WHERE {' AND '.join(filters)}"
     page = await page_result(connection, selection, "created_at DESC, id", params, query)
-    return {**page, "items": [qr_view(row, session, review_required) for row in page["items"]]}
+    items = [
+        {**qr_view(row, session, review_required), "factory_model": row["factory_model"]}
+        for row in page["items"]
+    ]
+    return {**page, "items": items}
 
 
 async def qr_model_options(connection, query, brand_id=None) -> dict:
@@ -206,7 +210,7 @@ async def qr_model_options(connection, query, brand_id=None) -> dict:
         params.append(brand_id)
     add_search(filters, params, ("w.internal_name", "m.brand_model"), query.q)
     selection = """
-        SELECT m.id, m.brand_id, m.brand_model, w.code AS brand_code, w.internal_name AS brand_name
+        SELECT m.id, m.brand_id, m.brand_model, m.factory_model, w.code AS brand_code, w.internal_name AS brand_name
         FROM public.product_models m
         JOIN public.brand_workspaces w ON w.id = m.brand_id
         WHERE """ + " AND ".join(filters)

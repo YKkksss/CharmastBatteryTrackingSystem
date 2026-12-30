@@ -447,6 +447,7 @@ async function download(format: 'csv' | 'xlsx') {
         <FilterSelect
           v-model:value="filter.model_id"
           kind="model"
+          :dropdown-match-select-width="false"
           :scope="optionScope"
           @change="
             filter.batch_id = undefined;

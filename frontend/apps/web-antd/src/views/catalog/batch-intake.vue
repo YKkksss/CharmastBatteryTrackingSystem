@@ -557,6 +557,7 @@ function batchLocation(id: string) {
               :disabled="validating"
               :filter-option="optionMatches"
               :options="modelChoices"
+              :dropdown-match-select-width="false"
               :placeholder="$t('batch-intake.modelKey')"
               :value="record.model_key"
               @change="

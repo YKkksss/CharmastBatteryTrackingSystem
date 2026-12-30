@@ -9,6 +9,7 @@ import { getApiMessage } from '#/api/request';
 import { $t } from '#/locales';
 
 import { useCatalogLoad } from './catalog-state';
+import { modelLabel } from './model-label';
 
 type Choice = { label: string; value: string };
 
@@ -41,7 +42,7 @@ export function useBatchIntakeChoices(
   const colorErrors = reactive(new Map<string, string>());
   const modelChoices = computed(() =>
     (models.data.value ?? []).map((item) => ({
-      label: `${item.brand_model} · ${item.model_key}`,
+      label: `${modelLabel(item.brand_model, item.factory_model)} · ${item.model_key}`,
       value: item.model_key,
     })),
   );

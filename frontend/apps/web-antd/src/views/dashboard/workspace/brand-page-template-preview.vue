@@ -23,6 +23,7 @@ import {
   contentLanguageOptions,
   scanPreviewLanguageOptions,
 } from '#/views/catalog/content-languages';
+import { modelLabel } from '#/views/catalog/model-label';
 
 type LayoutSource = { label: string; layout: ScanPageLayout; templateId?: string };
 type PreviewSource = LayoutSource | { label: string; revisionId: string };
@@ -205,7 +206,7 @@ async function sampleOptions(search: string, signal: AbortSignal) {
   return [
     { label: $t('scan-template.example'), value: '' },
     ...items.map((sample) => ({
-      label: `${sample.model_name} · ${sample.url}`,
+      label: `${modelLabel(sample.model_name, sample.factory_model)} · ${sample.url}`,
       value: sample.id,
     })),
   ];
@@ -295,6 +296,7 @@ function close() {
         :value="sampleId || ''"
         :label="$t('scan-template.sample')"
         :load="sampleOptions"
+        :dropdown-match-select-width="false"
         :scope="enabled ? brandId : ''"
         class="w-full"
         @update:value="sampleId = $event"

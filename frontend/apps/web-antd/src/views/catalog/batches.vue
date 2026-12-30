@@ -52,6 +52,7 @@ import {
 import CatalogPage from './catalog-page.vue';
 import CatalogPagination from './catalog-pagination.vue';
 import CatalogPicker from './catalog-picker.vue';
+import { modelLabel } from './model-label';
 import ContentEditorDrawer from './content-editor-drawer.vue';
 import {
   pageIn,
@@ -218,7 +219,10 @@ const { data: selectedVariant } = useCatalogLoad(
 );
 const initialModel = computed(() =>
   selectedModel.value
-    ? { label: selectedModel.value.brand_model, value: selectedModel.value.id }
+    ? {
+        label: modelLabel(selectedModel.value.brand_model, selectedModel.value.factory_model),
+        value: selectedModel.value.id,
+      }
     : undefined,
 );
 const initialVariant = computed(() =>
@@ -500,6 +504,7 @@ function editScanPage(batch: CatalogBatch, event?: MouseEvent) {
             :initial="initialModel"
             :label="$t('catalog.model')"
             :load="loadModels"
+            :dropdown-match-select-width="false"
             :scope="brand?.id ?? ''"
             :value="form.model_id"
             @update:value="changeModel"

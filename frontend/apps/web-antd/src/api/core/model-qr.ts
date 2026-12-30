@@ -133,6 +133,7 @@ export interface ModelQrBatchCreateResult {
 }
 
 export interface GlobalModelQr extends ModelQr {
+  factory_model?: string | null;
   brand_code: string;
   brand_id: string;
   brand_name: string;
@@ -141,6 +142,7 @@ export interface GlobalModelQr extends ModelQr {
 }
 
 export interface ModelQrModelOption {
+  factory_model?: string | null;
   brand_code: string;
   brand_id: string;
   brand_name: string;

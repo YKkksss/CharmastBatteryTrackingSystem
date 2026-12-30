@@ -3,6 +3,8 @@ import type { CatalogBatch, CatalogDraftSource } from '#/api/core/catalog';
 import { catalogApi } from '#/api/core/catalog';
 import { $t } from '#/locales';
 
+import { modelLabel } from './model-label';
+
 export function describeDraftSource(source: CatalogDraftSource) {
   return $t('catalog.sourceVersion', {
     source: $t(`catalog.sourceKinds.${source.kind}`),
@@ -21,7 +23,7 @@ export async function modelOptions(
     signal,
   );
   return result.items.map((item) => ({
-    label: item.brand_model,
+    label: modelLabel(item.brand_model, item.factory_model),
     value: item.id,
   }));
 }
